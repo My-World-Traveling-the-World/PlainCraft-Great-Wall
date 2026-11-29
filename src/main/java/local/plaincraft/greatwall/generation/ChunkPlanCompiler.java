@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import local.plaincraft.greatwall.geometry.CanonicalCodec;
 import local.plaincraft.greatwall.geometry.DeterministicHash;
@@ -33,7 +34,8 @@ public final class ChunkPlanCompiler {
             if(owns(owner,voxel.pos())&&voxel.kind()!=IntentKind.KEEP)owned++;
         }
         CompiledAllocation.charge(Math.addExact(4096L,Math.addExact(Math.multiplyExact(candidates,128L),Math.multiplyExact(owned,512L))));
-        return compileOwner(owner, recipeHash, beforeStates, resolve(owner.dimension(), recipeHash, cells, false), null);
+        return compileOwner(owner, recipeHash, beforeStates,
+                resolve(owner.dimension(), recipeHash, cells, false, ChunkPlanCompiler::verifyComponentHash), null);
     }
 
     /** 仅供启动窗口内复用；常规入口仍为每次调用独立记账。 */
@@ -44,9 +46,13 @@ public final class ChunkPlanCompiler {
         private Entry recent;
         private Entry previous;
         private long resolutions;
+        private final WindowComponentChecks componentChecks = new WindowComponentChecks(ChunkPlanCompiler::verifyComponentHash);
 
         /** 对比实际解析次数和 owner 数，确认窗口确实省下重复工作。 */
         public synchronized long resolutions() { return resolutions; }
+
+        /** 相邻构件组可能共享同一楼体，单独计数才能判断摘要有没有重复计算。 */
+        public long componentChecks() { return componentChecks.verifications(); }
 
         public ChunkWritePlan compile(ChunkKey owner, String recipeHash, List<RealizationCell> cells,
                 Map<Point3i,String> beforeStates) {
@@ -81,7 +87,9 @@ public final class ChunkPlanCompiler {
             }
             // 在锁外解析，避免一组的大墙体阻塞其他组。等待者只复用同一组的结果。
             if (prepare) {
-                try { entry.result.complete(resolve(entry.dimension, entry.recipeHash, entry.cells, true)); }
+                try {
+                    entry.result.complete(resolve(entry.dimension, entry.recipeHash, entry.cells, true, componentChecks::check));
+                }
                 catch (Throwable failure) { entry.result.completeExceptionally(failure); }
             }
             Resolved resolved;
@@ -119,7 +127,12 @@ public final class ChunkPlanCompiler {
             Map<ChunkKey, List<SpawnSlot>> slotsByOwner,
             TreeSet<String> inputs, TreeSet<String> t0, long revision) { }
 
-    private static Resolved resolve(String dimension, String recipeHash, List<RealizationCell> cells, boolean indexOwners) {
+    private static void verifyComponentHash(ComponentVoxels component) {
+        if (!component.hash().equals(CanonicalCodec.componentHash(component))) throw failure("component hash mismatch");
+    }
+
+    private static Resolved resolve(String dimension, String recipeHash, List<RealizationCell> cells, boolean indexOwners,
+            Consumer<ComponentVoxels> componentCheck) {
         var components=new TreeMap<SiteId,ComponentVoxels>(SITE);
         var inputs=new TreeSet<String>();var t0=new TreeSet<String>();long revision=0;
         for(var cell:cells) {
@@ -128,7 +141,7 @@ public final class ChunkPlanCompiler {
             inputs.add(cell.hash()+":"+cell.gateRevision()+":"+cell.protectionHash());
             t0.add(cell.t0Hash()); revision=Math.max(revision,cell.gateRevision());
             for(var c:cell.components()) {
-                if(!c.hash().equals(CanonicalCodec.componentHash(c))) throw failure("component hash mismatch");
+                componentCheck.accept(c);
                 var old=components.putIfAbsent(c.id(),c);
                 if(old!=null&&!old.hash().equals(c.hash())) throw failure("same component has two realizations");
             }

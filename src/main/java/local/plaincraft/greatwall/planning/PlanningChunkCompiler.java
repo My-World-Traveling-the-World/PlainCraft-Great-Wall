@@ -338,7 +338,8 @@ public final class PlanningChunkCompiler {
                 "[GreatWall:编译] 施工前状态体素分桶 cells={} indexedVoxels={} previousVoxelChecks={} peakCells={} peakQueued={}",
                 indexedCells, indexedVoxels, previousVoxelChecks, peakCells, peakQueued);
         local.plaincraft.greatwall.GreatWallMod.LOGGER.info(
-                "[GreatWall:编译] 构件解析次数 resolutions={} ownerJobs={}", windowCompiler.resolutions(), ownerJobs);
+                "[GreatWall:编译] 构件解析次数 resolutions={} ownerJobs={} componentChecks={}",
+                windowCompiler.resolutions(), ownerJobs, windowCompiler.componentChecks());
         int done = doneCounter.get();
         int failed = failedCounter.get();
         publishProgress(progress, done, ownerCount);

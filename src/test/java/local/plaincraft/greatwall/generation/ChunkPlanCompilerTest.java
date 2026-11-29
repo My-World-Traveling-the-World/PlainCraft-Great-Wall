@@ -125,6 +125,22 @@ class ChunkPlanCompilerTest {
         assertEquals("component hash mismatch", failure.getMessage());
     }
 
+    @Test void distinctOwnerGroupsVerifySharedImmutableComponentOnlyOnce() {
+        var c = component(List.of(voxel(0, IntentKind.SOLID, "minecraft:stone")));
+        var compiler = new ChunkPlanCompiler();
+        var window = compiler.window();
+        var owner = new ChunkKey("minecraft:overworld", 0, 0);
+        var before = Map.of(new Point3i(0, 1, 0), AIR);
+        for (int revision = 1; revision <= 3; revision++) {
+            // 不同单元必须重新裁决；只有共享构件的内容校验可省，写入产物仍逐字相同。
+            var group = List.of(cell(c, revision));
+            assertArrayEquals(CanonicalCodec.writePlan(compiler.compile(owner, H, group, before)),
+                    CanonicalCodec.writePlan(window.compile(owner, H, group, before)));
+        }
+        assertEquals(3, window.resolutions());
+        assertEquals(1, window.componentChecks());
+    }
+
     @Test void interleavedAdjacentGroupsReuseResolutionWithoutChangingPlanBytes() {
         // 两组构件都覆盖两个区块；交错裁切要保留各自体素、元数据和施工证据。
         var a = List.of(cell(component(List.of(voxel(0, IntentKind.SOLID, "minecraft:stone"),

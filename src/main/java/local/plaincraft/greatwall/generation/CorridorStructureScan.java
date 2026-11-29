@@ -10,6 +10,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import local.plaincraft.greatwall.GreatWallMod;
 import net.minecraft.core.Holder;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
@@ -38,6 +39,7 @@ import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement
  * prewarm's managed block.
  */
 public final class CorridorStructureScan {
+    private static final boolean TRACE_OVERLAP = Boolean.getBoolean("plaincraft.structureScanOverlap");
     /** 两级派生缓存共用修订号；候选坐标修正后，旧的漏扫结果不能参与新计划。 */
     public static final String CACHE_REVISION = "v3";
 
@@ -367,6 +369,8 @@ public final class CorridorStructureScan {
             // 整合包实测命中为零，暂只记账，不改变原生加权选择或跳过任何结构。
             FILTER_TESTED.increment();
             if (impossibleInDimension.contains(setHolder)) FILTER_WOULD_SKIP.increment();
+            long scanStarted = TRACE_OVERLAP ? System.nanoTime() : 0;
+            boolean present = false;
             ArrayList<StructureSet.StructureSelectionEntry> remaining =
                     entries.size() == 1 ? null : new ArrayList<>(entries);
             var random = STRUCTURE_SELECTION_RANDOM.get();
@@ -401,6 +405,8 @@ public final class CorridorStructureScan {
                         level,
                         structure.biomes()::contains);
                 if (start != null && start.isValid()) {
+                    present = true;
+                    traceOverlap(level, setHolder, pos, scanStarted, "present");
                     String id = structureId(level, structure);
                     STARTS.increment();
                     for (var piece : start.getPieces()) {
@@ -415,6 +421,7 @@ public final class CorridorStructureScan {
                 if (remaining == null) break;
                 remaining.remove(selectedIndex);
             }
+            if (!present) traceOverlap(level, setHolder, pos, scanStarted, "empty");
             // Every path that got here without adding a box died inside structure.generate: the placement
             // test, the biome filter, the height check, or a valid start with no pieces. Counting those tells
             // a pre-filter's expected yield - the one number that decides whether the 128 s scan can be cut
@@ -425,6 +432,16 @@ public final class CorridorStructureScan {
         int remainder = processed % 8;
         if (sliceProgress != null && remainder > 0) sliceProgress.accept(remainder);
         return List.copyOf(result);
+    }
+
+    /** 与道路使用同一维度和结构起点键，只计完成的原生解析，不共享结果或过滤候选。 */
+    private static void traceOverlap(ServerLevel level, Holder<StructureSet> holder, ChunkPos pos,
+                                     long started, String outcome) {
+        if (!TRACE_OVERLAP) return;
+        holder.unwrapKey().ifPresent(key -> GreatWallMod.LOGGER.info(
+                "【结构扫描重叠采样】 [STRUCTURE-SCAN-OVERLAP] source=wall level={} dimension={} set={} x={} z={} outcome={} nanos={}",
+                System.identityHashCode(level), level.dimension().location(), key.location(), pos.x, pos.z, outcome,
+                System.nanoTime() - started));
     }
 
     private static void addCandidate(ChunkGeneratorStructureState state, Holder<StructureSet> setHolder,
