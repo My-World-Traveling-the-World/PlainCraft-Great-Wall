@@ -39,4 +39,39 @@ class ProductionEvidenceTest {
                 DeterministicHash.sha256(CanonicalCodec.writePlan(other)));
         assertThrows(java.io.IOException.class,()->store.persistPlan(changed));
     }
+
+    @Test void newRecordEncodesOnceAndKeepsTheOriginalBytes() throws Exception {
+        // 跨过两个缓冲区，保证回填头部不会覆盖正文或漏刷尾部。
+        byte[] payload = new byte[19_871];
+        new Random(47).nextBytes(payload);
+        var digest = java.security.MessageDigest.getInstance("SHA-256").digest(payload);
+        var crc = new java.util.zip.CRC32C();
+        crc.update(payload);
+        int magic = 0x50475031;
+        var expected = java.nio.ByteBuffer.allocate(52 + payload.length)
+                .putInt(magic).putInt(1).putInt(payload.length).putLong(crc.getValue()).put(digest).put(payload);
+        var path = directory.resolve("build-proof.bin");
+        int[] writes = {0};
+        local.plaincraft.greatwall.diagnostics.CodecIO.Writer write = out -> {
+            writes[0]++;
+            out.write(payload);
+        };
+        ChunkEvidenceStore.persistRecord(path, magic, write, HexFormat.of().formatHex(digest));
+        assertEquals(1, writes[0], "新凭证不再提前编码一遍计算摘要");
+        assertArrayEquals(expected.array(), Files.readAllBytes(path));
+        ChunkEvidenceStore.persistRecord(path, magic, write, HexFormat.of().formatHex(digest));
+        assertEquals(2, writes[0], "已写好的凭证仍按同样内容核验");
+        assertArrayEquals(expected.array(), Files.readAllBytes(path));
+    }
+
+    @Test void invalidHashOrPartialWriteCannotPublishARecord() throws Exception {
+        var path = directory.resolve("build-proof.bin");
+        assertThrows(java.io.IOException.class, () -> ChunkEvidenceStore.persistRecord(path, 0x50475031,
+                out -> out.writeInt(123), H));
+        assertThrows(java.io.IOException.class, () -> ChunkEvidenceStore.persistRecord(path, 0x50475031,
+                out -> { out.write(new byte[19_871]); throw new java.io.IOException("模拟写到一半失败"); }, null));
+        try (var files = Files.list(directory)) {
+            assertEquals(List.of(), files.toList(), "未通过摘要的文件和中间文件都不能留作凭证");
+        }
+    }
 }

@@ -1,6 +1,7 @@
 package local.plaincraft.greatwall.persistence;
 
 import java.io.*;
+import java.nio.ByteBuffer;
 import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
 import java.nio.file.*;
@@ -23,6 +24,7 @@ public final class ChunkEvidenceStore {
     private static final int LIMIT = 2 * 1024 * 1024;
     private static final int RECORD_LIMIT = 8 * 1024 * 1024;
     private static final int PLAN_MAGIC = 0x50475031;
+    private static final int RECORD_HEADER_BYTES = 52;
     private final Path root;
     private final boolean partitioned;
 
@@ -344,34 +346,53 @@ public final class ChunkEvidenceStore {
         return magic == PLAN_MAGIC ? CanonicalCodec.WRITE_PLAN_LIMIT : RECORD_LIMIT;
     }
 
-    private void persistRecord(Path path, int magic, CodecIO.Writer writer, String expectedHash) throws IOException {
+    static void persistRecord(Path path, int magic, CodecIO.Writer writer, String expectedHash) throws IOException {
         try (var memory = CodecMemory.open()) {
-            var summary = CodecIO.summarize(recordLimit(magic), writer);
-            if (expectedHash != null && !summary.sha256().equals(expectedHash)) throw new IOException("authoritative evidence hash mismatch");
-            if (Files.exists(path)) { verifyRecord(path, magic, summary); return; }
+            if (Files.exists(path)) {
+                // 已有凭证仍校验内容，不改写文件，也不为比较结果写临时文件。
+                var summary = CodecIO.summarize(recordLimit(magic), writer);
+                requireRecordHash(summary, expectedHash);
+                verifyRecord(path, magic, summary);
+                return;
+            }
             Files.createDirectories(path.getParent()); Path temporary = Files.createTempFile(path.getParent(), "proof-", ".tmp");
             try (var scratch = CodecMemory.scratch(16384)) {
                 try (var channel = FileChannel.open(temporary, StandardOpenOption.WRITE)) {
+                    // 先留出原 v1 文件头，正文一次编码并计算摘要；补头和刷盘成功才发布。
+                    channel.position(RECORD_HEADER_BYTES);
                     var out = new DataOutputStream(new BufferedOutputStream(Channels.newOutputStream(channel), 8192));
-                    out.writeInt(magic); out.writeInt(1); out.writeInt(summary.length()); out.writeLong(summary.crc());
-                    out.write(HexFormat.of().parseHex(summary.sha256()));
-                    var actual = CodecIO.writeAndSummarize(out, recordLimit(magic), writer);
-                    if (!actual.equals(summary)) throw new IOException("authoritative payload changed between passes");
-                    out.flush(); channel.force(true);
+                    var summary = CodecIO.writeAndSummarize(out, recordLimit(magic), writer);
+                    requireRecordHash(summary, expectedHash);
+                    out.flush();
+                    var header = ByteBuffer.allocate(RECORD_HEADER_BYTES);
+                    header.putInt(magic).putInt(1).putInt(summary.length()).putLong(summary.crc())
+                            .put(HexFormat.of().parseHex(summary.sha256())).flip();
+                    channel.position(0);
+                    while (header.hasRemaining()) channel.write(header);
+                    channel.force(true);
                 }
                 Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE);
             } finally { Files.deleteIfExists(temporary); }
         }
     }
+
+    private static void requireRecordHash(CodecIO.Summary summary, String expectedHash) throws IOException {
+        if (expectedHash != null && !summary.sha256().equals(expectedHash)) {
+            throw new IOException("authoritative evidence hash mismatch");
+        }
+    }
+
     private Optional<byte[]> readRecord(Path path, int magic) throws IOException {
         try (var memory = CodecMemory.open()) {
             if (!Files.exists(path)) return Optional.empty();
             long length = Files.size(path);
-            if (length < 52 || length > recordLimit(magic) + 52L) throw new IOException("authoritative evidence length");
+            if (length < RECORD_HEADER_BYTES || length > (long) recordLimit(magic) + RECORD_HEADER_BYTES)
+                throw new IOException("authoritative evidence length");
             try (var in = new DataInputStream(Files.newInputStream(path))) {
                 if (in.readInt() != magic || in.readInt() != 1) throw new IOException("authoritative evidence header");
                 int size = in.readInt(); long checksum = in.readLong();
-                if (size < 0 || size > recordLimit(magic) || length != size + 52L) throw new IOException("authoritative evidence length");
+                if (size < 0 || size > recordLimit(magic) || length != (long) size + RECORD_HEADER_BYTES)
+                    throw new IOException("authoritative evidence length");
                 byte[] sha = new byte[32]; in.readFully(sha);
                 CodecMemory.charge(CodecMemory.arrayBytes(size));
                 byte[] bytes = new byte[size]; in.readFully(bytes);
@@ -383,14 +404,16 @@ public final class ChunkEvidenceStore {
         }
     }
     /** Validate existing records with a bounded scratch buffer, without loading another payload copy. */
-    private void verifyRecord(Path path, int magic, CodecIO.Summary expected) throws IOException {
+    private static void verifyRecord(Path path, int magic, CodecIO.Summary expected) throws IOException {
         try (var memory = CodecMemory.open(); var scratch = CodecMemory.scratch(CodecMemory.arrayBytes(8192))) {
             long length = Files.size(path);
-            if (length < 52 || length > recordLimit(magic) + 52L) throw new IOException("authoritative evidence length");
+            if (length < RECORD_HEADER_BYTES || length > (long) recordLimit(magic) + RECORD_HEADER_BYTES)
+                throw new IOException("authoritative evidence length");
             try (var in = new DataInputStream(Files.newInputStream(path))) {
                 if (in.readInt() != magic || in.readInt() != 1) throw new IOException("authoritative evidence header");
                 int size = in.readInt(); long checksum = in.readLong();
-                if (size < 0 || size > recordLimit(magic) || length != size + 52L) throw new IOException("authoritative evidence length");
+                if (size < 0 || size > recordLimit(magic) || length != (long) size + RECORD_HEADER_BYTES)
+                    throw new IOException("authoritative evidence length");
                 byte[] sha = new byte[32]; in.readFully(sha);
                 byte[] buffer = new byte[8192]; int remaining = size;
                 var digest = CodecIO.digest(); var crc = new CRC32C();
