@@ -7,7 +7,7 @@
 3. **守卫**：三个独立组共享一个构件，确认三次组裁决、一次构件校验、写集和凭证逐字一致；已有伪造摘要用例仍应拒绝。
 4. **负控**：临时禁用身份查表，`distinctOwnerGroupsVerifySharedImmutableComponentOnlyOnce` 由 1 次变 3 次而失败；已从 Git 恢复。
 5. **我没能验证什么**：尚未在 WAYFARING 同种子量 `componentChecks`、编译/发布时间、两模组原生起点重叠率或登录后最慢补建 tick。启动扫描重叠日志默认关，不共享数据或减少保护对象。
-6. **验证与交付**：1137 项通过，零跳过、失败和错误；客户端编译、正式包和 `interopJar` 完成。日志 `build/evidence-stream-final.log`，正式包 SHA-256 `345c700562b404dca3c9640bb0c3041e50cb5ce6741c6b94c0b5c723513763a4`。
+6. **验证与交付**：1137 项通过，零跳过、失败和错误；客户端编译、正式包和 `interopJar` 完成。日志 `build/evidence-stream-final.log`，正式包 SHA-256 `345c700562b404dca3c9640bb0c3041e50cb5ce6741c6b94c0b5c723513763a4`。联测时按同一维度、结构集和原始起点区块配对日志，区分两边的有效起点与空结果。
 
 ## 2026-11-29 · 0.7.153 新施工凭证单遍写入
 
