@@ -132,8 +132,9 @@ public final class PlannerScheduler implements AutoCloseable {
                 this::closedFailure, PlannerScheduler::retainedBytes);
         this.cacheIo = new PlannerCacheIo(pump, io, cache, state, this::failCacheIo);
         this.prefixes = new PrefixSummaryIndex(i -> requireGeometry(i, Priority.PLAYER_PREFETCH), pump, cache, cacheIo::execute);
-        this.fineSamples = new FineSampleStage(this, pump, prefixes, sites, laneState.size(), geometryFlights::get, io);
         this.bulkPrewarm = new BulkPrewarmStage(this, pump, state, laneState.size(), recipe.config().maxGeometryInflight());
+        this.fineSamples = new FineSampleStage(this, pump, prefixes, sites, laneState.size(), geometryFlights::get, io,
+                bulkPrewarm::scheduledPlan);
     }
 
     private static List<OracleLane> lanes(WorldRecipe recipe, Supplier<NaturalTerrainOracle> oracleFactory,
@@ -226,7 +227,7 @@ public final class PlannerScheduler implements AutoCloseable {
 
     /** 对外保留原调度入口；精采样和批量预热不创建额外线程池。 */
     public CompletableFuture<FineHeightIndex> requireFineSamples(Priority priority) {
-        return fineSamples.requireFineSamples(priority);
+        return fineSamples.requireFineSamplesOrdered(priority);
     }
 
     public void setFineSampleCache(local.plaincraft.greatwall.terrain.FineSampleCache cache) {

@@ -19,6 +19,16 @@ import org.junit.jupiter.api.Test;
  * what an unconditional latch replacement would break.
  */
 class PrewarmProgressTest {
+    @Test void delayedScanCallbackCannotMoveTheCompletedCounterBackward() {
+        PrewarmProgress.clear();
+        var scan = PrewarmProgress.Stage.STRUCTURE_SCAN;
+        PrewarmProgress.setSubProgress(scan, 95, 100);
+        PrewarmProgress.setSubProgress(scan, 88, 100);
+        org.junit.jupiter.api.Assertions.assertEquals(95, PrewarmProgress.subDoneFor(scan));
+        PrewarmProgress.setSubProgress(scan, 100, 100);
+        org.junit.jupiter.api.Assertions.assertEquals(100, PrewarmProgress.subDoneFor(scan));
+    }
+
     @AfterEach
     void clearState() {
         PrewarmProgress.clear();

@@ -29,6 +29,8 @@ final class BulkPrewarmStage {
     /** 段租约保存到编译读取后，避免计划被淘汰后重算。 */
     private final java.util.List<PlanLease<SegmentPlan>> prewarmLeases =
             java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+    // 启动精采只读这批已持有的计划；不为同一分段再排计划或几何的准入队列。
+    private volatile java.util.List<PlanLease<SegmentPlan>> scheduledPlans = java.util.List.of();
 
     /** 成功后通知会话把编译安排到服务端队列，启动等待可同步泵送。 */
     private volatile Runnable bulkReadyHook;
@@ -101,6 +103,7 @@ final class BulkPrewarmStage {
                 }, pump);
                 prewarm.add(lease);
             }
+            scheduledPlans = java.util.List.copyOf(prewarm);
             state.put("prewarm-requested-segments", (long) prewarm.size());
             GreatWallMod.LOGGER.info("[GreatWall:S1C] PREWARM_BEGIN requested={} target={}",
                     prewarm.size(), target);
@@ -121,6 +124,7 @@ final class BulkPrewarmStage {
                             // 成功计划交给编译使用，失败归还本批所有租约。
                             prewarmLeases.addAll(prewarm);
                         } else {
+                            scheduledPlans = java.util.List.of();
                             prewarm.forEach(PlanLease::close);
                         }
                         state.put(error == null ? "bulk-ready" : "bulk-failed", 1L);
@@ -169,8 +173,19 @@ final class BulkPrewarmStage {
         }
     }
 
+    CompletableFuture<SegmentPlan> scheduledPlan(long segment) {
+        return viewOf(scheduledPlans, segment);
+    }
+
+    static <T> CompletableFuture<T> viewOf(java.util.List<PlanLease<T>> batch, long segment) {
+        if (segment < 0 || segment >= batch.size()) return null;
+        // 只借独立视图：精采取消不能取消批量计划，租约仍归原批次直到编译结案。
+        return batch.get((int) segment).future().copy();
+    }
+
     /** 租约仅从持有表移出一次，关闭与编译可重复调用。 */
     void releasePrewarmLeases() {
+        scheduledPlans = java.util.List.of();
         java.util.List<PlanLease<SegmentPlan>> copy;
         synchronized (prewarmLeases) {
             copy = java.util.List.copyOf(prewarmLeases);

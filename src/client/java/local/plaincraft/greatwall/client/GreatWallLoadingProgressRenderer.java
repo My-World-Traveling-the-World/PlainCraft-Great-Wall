@@ -424,6 +424,10 @@ public final class GreatWallLoadingProgressRenderer {
         // a couple of hundred operations is noise.
         boolean rateWorthy = stage == PrewarmProgress.Stage.FINE_SAMPLE
                 || stage == PrewarmProgress.Stage.STRUCTURE_SCAN;
+        // 尾段易转为少数慢候选，全程均速已不代表剩余工作；只显示真实的完成数。
+        if (stage == PrewarmProgress.Stage.STRUCTURE_SCAN && done * 50L >= total * 49L) {
+            return Component.translatable(key, done, total);
+        }
         if (!rateWorthy || done <= 0 || total <= done || elapsedMs < 1000L) {
             return Component.translatable(key, done, total);
         }

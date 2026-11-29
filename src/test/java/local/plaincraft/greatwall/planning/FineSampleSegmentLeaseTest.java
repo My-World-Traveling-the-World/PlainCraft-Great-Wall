@@ -10,6 +10,21 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FineSampleSegmentLeaseTest {
+    @Test void firstScheduledPlanCanFeedSamplingBeforeTheRestAndCancelDoesNotCloseTheBatch() {
+        var events = new ArrayList<String>();
+        var head = lease(events, "首段");
+        var tail = lease(events, "末段");
+        var batch = List.of(head, tail);
+        var firstView = BulkPrewarmStage.viewOf(batch, 0);
+        var lastView = BulkPrewarmStage.viewOf(batch, 1);
+        assertTrue(lastView.cancel(false));
+        assertFalse(tail.future().isDone(), "结束精采等待不能取消批量规划");
+        head.future().complete(null);
+        assertTrue(firstView.isDone(), "首段就绪不依赖最慢段结案");
+        assertNull(firstView.join());
+        assertTrue(events.isEmpty(), "计划仍由批量预热持有给后续编译");
+    }
+
     @Test void lastSliceReleasesItsSegmentWhileAnotherSegmentIsStillPending() {
         var events = new ArrayList<String>();
         var head = new FineSampleSegmentLease(() -> events.add("首段结案"));

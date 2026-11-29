@@ -40,6 +40,7 @@ import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement
  */
 public final class CorridorStructureScan {
     private static final boolean TRACE_OVERLAP = Boolean.getBoolean("plaincraft.structureScanOverlap");
+    private static final boolean TRACE_TAIL = Boolean.getBoolean("plaincraft.structureScanTailTrace");
     /** 两级派生缓存共用修订号；候选坐标修正后，旧的漏扫结果不能参与新计划。 */
     public static final String CACHE_REVISION = "v3";
 
@@ -234,15 +235,21 @@ public final class CorridorStructureScan {
             // bounded by one batch instead of one slice.
             int batch = Math.max(1, Math.min(32, candidates.size() / (parallelism * 8) + 1));
             var cursor = new java.util.concurrent.atomic.AtomicInteger();
+            var tailStart = TRACE_TAIL ? new java.util.concurrent.atomic.AtomicLong() : null;
+            int tailThreshold = candidates.size() - Math.max(1, candidates.size() / 100);
             for (int p = 0; p < parallelism; p++) {
                 parts.add(java.util.concurrent.CompletableFuture.runAsync(() -> {
                     List<OwnedBox> collected = new ArrayList<>();
                     while (true) {
-                        int from = cursor.getAndAdd(batch);
+                        int from = cursor.get();
                         if (from >= candidates.size()) break;
-                        int to = Math.min(candidates.size(), from + batch);
+                        int to = from + scanBatchSize(candidates.size() - from, parallelism, batch);
+                        if (!cursor.compareAndSet(from, to)) continue;
                         collected.addAll(resolveBoxesSerial(level, candidates.subList(from, to), impossibleInDimension, count -> {
                             int d = done.addAndGet(count);
+                            if (tailStart != null && d >= tailThreshold && d - count < tailThreshold) {
+                                tailStart.compareAndSet(0L, System.nanoTime());
+                            }
                             if (progress != null) progress.accept(d);
                         }));
                     }
@@ -250,6 +257,10 @@ public final class CorridorStructureScan {
                 }, executor));
             }
             java.util.concurrent.CompletableFuture.allOf(parts.toArray(new java.util.concurrent.CompletableFuture[0])).join();
+            if (tailStart != null && tailStart.get() != 0) {
+                GreatWallMod.LOGGER.info("[GreatWall:结构尾段] 已完成={} 尾段候选={} 等待毫秒={}",
+                        done.get(), candidates.size() - tailThreshold, (System.nanoTime() - tailStart.get()) / 1_000_000L);
+            }
         } finally {
             executor.shutdownNow();
         }
@@ -276,6 +287,12 @@ public final class CorridorStructureScan {
                 .thenComparingInt(box -> box.box().maxY())
                 .thenComparingInt(box -> box.box().maxZ()));
         return List.copyOf(merged);
+    }
+
+    static int scanBatchSize(int remaining, int workers, int batch) {
+        // 搜到末尾时少预领任务，让先完成的线程仍能接到尚未开始的候选。
+        if (remaining <= workers * 4) return 1;
+        return Math.min(batch, remaining <= workers * batch ? 4 : remaining);
     }
 
     /**
@@ -357,15 +374,16 @@ public final class CorridorStructureScan {
         Set<String> seen = new HashSet<>();
         int processed = 0;
         for (Candidate candidate : candidates) {
-            processed++;
             int boxesBefore = result.size();
-            if (sliceProgress != null && (processed % 8) == 0) sliceProgress.accept(8);
             Holder<StructureSet> setHolder = candidate.structureSet();
             StructureSet structureSet = setHolder.value();
             // 候选已用原始区块通过放置规则，这里沿用同一区块；再查一次只会重复排斥区计算。
             ChunkPos pos = candidate.startChunk();
             List<StructureSet.StructureSelectionEntry> entries = structureSet.structures();
-            if (entries.isEmpty()) continue;
+            if (entries.isEmpty()) {
+                if (sliceProgress != null && (++processed % 8) == 0) sliceProgress.accept(8);
+                continue;
+            }
             // 整合包实测命中为零，暂只记账，不改变原生加权选择或跳过任何结构。
             FILTER_TESTED.increment();
             if (impossibleInDimension.contains(setHolder)) FILTER_WOULD_SKIP.increment();
@@ -427,6 +445,8 @@ public final class CorridorStructureScan {
             // a pre-filter's expected yield - the one number that decides whether the 128 s scan can be cut
             // down - and it costs nothing.
             if (result.size() == boxesBefore) EMPTY_CANDIDATES.increment();
+            // 之前在第八个候选刚开始就报八个完成，会把最慢候选从尾段进度里抹掉。
+            if (sliceProgress != null && (++processed % 8) == 0) sliceProgress.accept(8);
         }
         // 分片末尾的余数上报（前面的按 8 批量已上报，这里补最后一段）
         int remainder = processed % 8;

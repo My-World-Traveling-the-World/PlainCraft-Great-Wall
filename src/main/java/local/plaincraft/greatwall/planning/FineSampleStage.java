@@ -18,10 +18,12 @@ final class FineSampleStage {
     private final Executor io;
     private FineSamplePersistence persistence;
     private final Function<SegmentKey, CompletableFuture<SegmentGeometry>> geometryFlight;
+    private final java.util.function.LongFunction<CompletableFuture<SegmentPlan>> startupPlan;
 
     FineSampleStage(PlannerScheduler scheduler, ScheduledThreadPoolExecutor pump,
             PrefixSummaryIndex prefixes, SiteScheduler sites, int laneCount,
-            Function<SegmentKey, CompletableFuture<SegmentGeometry>> geometryFlight, Executor io) {
+            Function<SegmentKey, CompletableFuture<SegmentGeometry>> geometryFlight, Executor io,
+            java.util.function.LongFunction<CompletableFuture<SegmentPlan>> startupPlan) {
         this.scheduler = scheduler;
         this.pump = pump;
         this.prefixes = prefixes;
@@ -29,6 +31,7 @@ final class FineSampleStage {
         this.laneCount = laneCount;
         this.geometryFlight = geometryFlight;
         this.io=io;
+        this.startupPlan=startupPlan;
         this.persistence=new FineSamplePersistence(fineSampleCache,io);
     }
 
@@ -115,7 +118,15 @@ final class FineSampleStage {
     CompletableFuture<Boolean> finishCache(){return persistence.finish();}
 
     /** 生成开头段的截面地形索引供编译，落块期不需要逐方块重采。 */
-    synchronized CompletableFuture<FineHeightIndex> requireFineSamples(Priority priority) {
+    CompletableFuture<FineHeightIndex> requireFineSamplesOrdered(Priority priority) {
+        if (scheduler.landFirstPlanning()) {
+            // 与分段登记共用推进器，保证精采能看到先登记的启动批次。
+            return CompletableFuture.supplyAsync(() -> requireFineSamples(priority), pump).thenCompose(result -> result);
+        }
+        return requireFineSamples(priority);
+    }
+
+    private synchronized CompletableFuture<FineHeightIndex> requireFineSamples(Priority priority) {
         if (scheduler.closed()) return CompletableFuture.failedFuture(scheduler.closedFailure());
         // 启动精采样是单次请求；并发调用共享结果，不能互相覆盖关闭与停滞回调。
         if (activeSample != null) return activeSample;
@@ -291,17 +302,16 @@ final class FineSampleStage {
                 var segmentLease = new FineSampleSegmentLease(() -> leases.remove(index));
                 leases.put(index, segmentLease);
                 if (aggregate.isDone()) { segmentLease.close(); break; }
-                // 缓存几何已经有路线点及弧长，重开不用再做一次山脊搜索。
-                var lease = segmentLease.own(scheduler.requireGeometry(index, priority));
                 // 注册前先计数，即时完成的路径也不能漏记。
                 routesPending.incrementAndGet();
                 // 几何等待超过原时限才请求路线，正常缓存命中直接取样。
                 CompletableFuture<java.util.Optional<RoutePath>> path;
                 if (sites.imported()) {
-                    // 不创建旧超时支线，避免两分钟后又悄悄启动一条未使用的旧路线。
-                    var planLease = segmentLease.own(scheduler.requirePlan(index, priority));
-                    path = planLease.future().thenApply(plan -> ImportedSamplePath.forSampling(plan, scheduler.landFirstPlanning()));
-                } else path = lease.future()
+                    // 精采依赖最终楼址和墙体占地，只消费计划，避免为它额外占一个几何名额。
+                    var plan = startupPlan.apply(index);
+                    if (plan == null) plan = segmentLease.own(scheduler.requirePlan(index, priority)).future();
+                    path = plan.thenApply(value -> ImportedSamplePath.forSampling(value, scheduler.landFirstPlanning()));
+                } else path = segmentLease.own(scheduler.requireGeometry(index, priority)).future()
                         .<RoutePath>thenApply(geometry -> geometry)
                         .completeOnTimeout(null, 120, java.util.concurrent.TimeUnit.SECONDS)
                         .thenComposeAsync(sampled -> {

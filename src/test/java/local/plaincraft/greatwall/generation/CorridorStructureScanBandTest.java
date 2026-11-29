@@ -27,6 +27,21 @@ import org.junit.jupiter.api.Test;
 
 /** 用完整矩形作参考，直接驱动生产枚举；旧夹具只对比了同单位的两个几何函数。 */
 class CorridorStructureScanBandTest {
+    @Test void scansCanShareTheUnclaimedTailWithoutChangingTheCandidateCount() {
+        int total = 24_724;
+        int done = 0;
+        for (int remaining = total; remaining > 0; ) {
+            int claim = CorridorStructureScan.scanBatchSize(remaining, 14, 32);
+            // 收尾每个工作线程只领一个难候选；仍覆盖每个起点一次。
+            if (remaining <= 56) assertEquals(1, claim);
+            assertTrue(claim > 0 && claim <= remaining);
+            done += claim;
+            remaining -= claim;
+        }
+        assertEquals(32, CorridorStructureScan.scanBatchSize(total, 14, 32));
+        assertEquals(total, done);
+    }
+
     @BeforeAll static void bootstrap() {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();

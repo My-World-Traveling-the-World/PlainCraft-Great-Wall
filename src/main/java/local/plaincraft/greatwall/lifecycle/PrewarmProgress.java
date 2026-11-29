@@ -208,7 +208,13 @@ public final class PrewarmProgress {
      * had already moved on while the sampler was still writing.
      */
     public static void setSubProgress(Stage stage, int done, int total) {
-        SUB_BY_STAGE.put(stage, new int[] {Math.max(0, done), Math.max(0, total)});
+        if (stage == Stage.STRUCTURE_SCAN) {
+            // 多个扫描线程会乱序送达，固定分母内只推进已完成数。
+            SUB_BY_STAGE.compute(stage, (key, before) -> before != null && before[1] == total && before[0] > done
+                    ? before : new int[] {Math.max(0, done), Math.max(0, total)});
+        } else {
+            SUB_BY_STAGE.put(stage, new int[] {Math.max(0, done), Math.max(0, total)});
+        }
     }
 
     public static void setSubProgress(int done, int total) {
