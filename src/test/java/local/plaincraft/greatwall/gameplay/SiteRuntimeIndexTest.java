@@ -2,6 +2,7 @@ package local.plaincraft.greatwall.gameplay;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -113,6 +114,34 @@ class SiteRuntimeIndexTest {
 
     private static BlockEntityIntent firepit(Point3i pos, int ordinal, Map<String, String> fields) {
         return new BlockEntityIntent(pos, "minecraft:campfire", BEACON, ordinal, fields);
+    }
+
+    @Test void garrisonSkipsConfirmedSlotsUntilTheirChunkIsReloaded() {
+        var tower = new SiteId("fixture", SiteKind.ENEMY_TOWER, 1);
+        var fort = new SiteId("fixture", SiteKind.FORT, 1);
+        var first = slot(tower, 0, new Point3i(-3, 72, 1));
+        var second = slot(fort, 0, new Point3i(-1, 72, 1));
+        var both = List.of(first, second);
+        try (var index = index()) {
+            loadSlots(index, both);
+            var original = index.pendingSlots();
+            assertEquals(both, original);
+            assertSame(original, index.pendingSlots());
+            var request = new GameplayTypes.SpawnRequest(tower, 0, 0, first.feet(), first.entityType(), 1,
+                    GameplayTypes.GarrisonState.INTACT, 0, UUID.randomUUID());
+            index.markConsumed(request);
+            var pending = index.pendingSlots();
+            assertEquals(List.of(second), pending);
+            assertEquals(both, index.allSlots());
+            index.markConsumed(request);
+            loadSlots(index, both);
+            assertSame(pending, index.pendingSlots());
+            index.unloaded(owner(first.feet()));
+            index.markConsumed(request);
+            assertTrue(index.pendingSlots().isEmpty());
+            loadSlots(index, both);
+            assertEquals(both, index.pendingSlots(), "重载后重新查询持久记录");
+        }
     }
 
     private static SpawnSlot slot(SiteId site, int ordinal, Point3i pos) {

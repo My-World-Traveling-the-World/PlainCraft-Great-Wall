@@ -8,7 +8,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.phys.shapes.Shapes;
 
-/** Read-only natural-spawn veto for certified, still-owned walkway floors. */
+/** 只对仍由长城持有、已核实脚下支撑的马道拦截自然刷怪。 */
 public final class WalkwaySpawnGuard {
     private WalkwaySpawnGuard() {}
 
@@ -25,23 +25,23 @@ public final class WalkwaySpawnGuard {
                 Math.floorDiv(feet.getX(), 16), Math.floorDiv(feet.getZ(), 16));
         if (chunk == null) return false;
         var marker = chunk.getAttached(TerrainMarkers.PRODUCTION);
-        var point = new Point3i(feet.getX(), feet.getY(), feet.getZ());
-        if (marker == null || !marker.complete() || !marker.walkwayFeet().contains(point)) {
-            return false;
-        }
-        var floor = new Point3i(point.x(), point.y() - 1, point.z());
+        if (marker == null || !marker.complete() || marker.walkwayFeet().isEmpty()) return false;
+        // 先用归属集合过滤普通地面，再核对马道脚位列表。
+        var floor = new Point3i(feet.getX(), feet.getY() - 1, feet.getZ());
         var ownership = chunk.getAttached(TerrainMarkers.OWNERSHIP);
         if (ownership == null || ownership.revision() != marker.gateRevision()
                 || !ownership.mask().contains(floor)) {
             return false;
         }
+        var point = new Point3i(feet.getX(), feet.getY(), feet.getZ());
+        if (!marker.walkwayFeet().contains(point)) return false;
         var tombstones = chunk.getAttached(TerrainMarkers.TOMBSTONES);
         if (tombstones != null && (tombstones.contains(floor) || tombstones.contains(point))) {
             return false;
         }
         BlockPos floorPos = feet.below();
         var below = chunk.getBlockState(floorPos).getCollisionShape(chunk, floorPos);
-        // The veto needs floor support, not a second walkway-clearance inspection.
+        // 脚下仍有支撑即可，无需重复检查上方净空。
         return WalkwayCollisionCheck.inspect(Shapes.empty(), Shapes.empty(), below).supported();
     }
 }

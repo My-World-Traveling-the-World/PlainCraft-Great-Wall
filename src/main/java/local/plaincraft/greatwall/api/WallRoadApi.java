@@ -1,7 +1,7 @@
 package local.plaincraft.greatwall.api;
 
 /**
- * 长城对外开放的只读查询门面 —— 唯一稳定的跨 mod 契约（静态门面，不引入实例生命周期）。
+ * 道路模组使用的长城占地查询接口。烽火进度见 {@link WallBeaconApi}。
  *
  * <p>消费方（道路 mod）只需 compileOnly 依赖本类所在的 interop jar，即可类型安全地调用；
  * 运行时若没装长城，调用方必须先用 {@code isModLoaded} 挡住（实现隔离在单独类里）。

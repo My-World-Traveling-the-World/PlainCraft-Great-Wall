@@ -12,11 +12,12 @@ class OwnerCompileCancellationTest {
         var running=new AtomicInteger();var started=new AtomicInteger();var ended=new AtomicInteger();
         var failure=new AtomicReference<Throwable>();var interrupted=new AtomicBoolean();
         Thread owner=new Thread(()->{
-            try(var batch=new OwnerCompileBatch(8,2)){
+            try(var batch=new OwnerCompileBatch<Integer>(8, 2, new CompileCancellation(), ignored -> {})){
                 for(int i=0;i<8;i++)batch.add(()->{
                     started.incrementAndGet();running.incrementAndGet();entered.countDown();
                     try{release.await();}catch(InterruptedException e){Thread.currentThread().interrupt();}
                     finally{running.decrementAndGet();ended.incrementAndGet();}
+                    return 1;
                 });
             }catch(Throwable e){failure.set(e);}finally{interrupted.set(Thread.currentThread().isInterrupted());}
         });
@@ -32,8 +33,8 @@ class OwnerCompileCancellationTest {
 
     @Test void serialInterruptDoesNotRunTheRemainingBatch() {
         var calls=new AtomicInteger();
-        try(var batch=new OwnerCompileBatch(3,1)){
-            batch.add(()->{calls.incrementAndGet();Thread.currentThread().interrupt();});
+        try(var batch=new OwnerCompileBatch<Integer>(3, 1, new CompileCancellation(), ignored -> {})){
+            batch.add(()->{calls.incrementAndGet();Thread.currentThread().interrupt();return 1;});
             batch.add(calls::incrementAndGet);
             assertThrows(CancellationException.class,()->batch.add(calls::incrementAndGet));
             assertTrue(Thread.currentThread().isInterrupted());assertEquals(1,calls.get());
@@ -42,7 +43,7 @@ class OwnerCompileCancellationTest {
 
     @Test void preInterruptedOwnerCannotStartAnyJob() {
         var calls=new AtomicInteger();
-        try(var batch=new OwnerCompileBatch(1,2)){
+        try(var batch=new OwnerCompileBatch<Integer>(1, 2, new CompileCancellation(), ignored -> {})){
             Thread.currentThread().interrupt();
             assertThrows(CancellationException.class,()->batch.add(calls::incrementAndGet));
             assertEquals(0,calls.get());assertTrue(Thread.currentThread().isInterrupted());

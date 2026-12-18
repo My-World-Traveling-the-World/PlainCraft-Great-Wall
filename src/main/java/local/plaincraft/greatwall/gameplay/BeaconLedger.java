@@ -4,6 +4,7 @@ import java.util.Map;
 import java.util.LinkedHashMap;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -47,6 +48,21 @@ public final class BeaconLedger implements AutoCloseable {
     }
 
     public GameplayTypes.BeaconProgress progress() { return progress; }
+
+    /** 读取一次已发布的计数快照，装配中或已关闭的会话不提供进度。 */
+    public OptionalLong creditedCount() {
+        var snapshot = progress;
+        return snapshot.ready() && !closed.get() ? OptionalLong.of(snapshot.credited()) : OptionalLong.empty();
+    }
+
+    /** 冷读只排入历史查询，完成后由下一次轮询的当前团队消费。 */
+    public Optional<Boolean> isCredited(long ordinal) {
+        if (closed.get() || !progress.ready()) return Optional.empty();
+        var id = new BeaconId(wallId, ordinal);
+        var result = known(id);
+        if (result.isEmpty()) requireCredited(id);
+        return result;
+    }
 
     public String pendingError() { return pendingError; }
 

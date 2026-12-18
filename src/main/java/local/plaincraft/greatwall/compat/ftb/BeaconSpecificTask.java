@@ -6,17 +6,12 @@ import dev.ftb.mods.ftbquests.quest.ServerQuestFile;
 import dev.ftb.mods.ftbquests.quest.task.CustomTask;
 import dev.ftb.mods.ftbquests.quest.task.Task;
 import dev.ftb.mods.ftbquests.quest.task.TaskType;
-import local.plaincraft.greatwall.model.WallTypes.BeaconId;
+import local.plaincraft.greatwall.api.WallBeaconApi;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 
-/**
- * FTB quest task bound to one specific beacon ordinal on the current overworld.
- * It resolves the ordinal lazily through the wall ledger so a fresh team, an
- * offline login or a team switch all read the same durable count; a locked
- * prerequisite is not bypassed and the unlock is caught up on the next check.
- */
+/** 指定台的永久记录由主世界共享，FTB 在前置任务解锁后为当前团队补记。 */
 public final class BeaconSpecificTask extends CustomTask {
     private static final long DEFAULT_ORDINAL = 1L;
     private static final long MIN_ORDINAL = 1L;
@@ -96,20 +91,8 @@ public final class BeaconSpecificTask extends CustomTask {
         setCheckTimer(20);
         setMaxProgress(1L);
         setCheck((data, player) -> {
-            var view = FtbIntegration.beaconView(player);
-            if (view.isEmpty()) return;
-            var wallId = view.get().wallId();
-            var ledger = view.get().ledger();
-            var progress = ledger.progress();
-            if (!progress.ready()) return;
-            var id = new BeaconId(wallId, targetOrdinal);
-            var known = ledger.known(id);
-            if (known.isEmpty()) {
-                // 只排异步历史查询；下一次正常检查再更新当前团队，避免回调引用旧任务数据。
-                ledger.requireCredited(id);
-                return;
-            }
-            known.ifPresent(credited -> {
+            if (player == null) return;
+            WallBeaconApi.isCredited(player.getServer(), targetOrdinal).ifPresent(credited -> {
                 long next = credited ? 1L : 0L;
                 if (data.getProgress() != next) data.setProgress(next);
             });

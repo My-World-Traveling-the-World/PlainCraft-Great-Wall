@@ -71,22 +71,18 @@ public final class FtbIntegration {
         else if (task instanceof BeaconSpecificTask specific) specific.configureServerCheck();
     }
 
-    /** Resolves the overworld wall ledger for a player, or empty when absent/inactive. */
+    /** 兼容此前按玩家取得主世界烽火台账的调用。 */
     public static Optional<BeaconLedger> ledger(ServerPlayer player) {
         return beaconView(player).map(BeaconView::ledger);
     }
 
-    /** Resolves the wall id + ledger view for a player, or empty when absent. */
+    /** 墙体身份和烽火台账必须属于同一会话。 */
     public static Optional<BeaconView> beaconView(ServerPlayer player) {
-        if (player == null || player.getServer() == null) return Optional.empty();
+        if (player == null) return Optional.empty();
         var services = WorldServices.find(player.getServer());
         if (services == null) return Optional.empty();
-        // The ledger is world-scoped and resolved only after the gameplay services are active.
-        try {
-            return Optional.of(new BeaconView(services.recipe().wallId(), services.beacons()));
-        } catch (RuntimeException inactive) {
-            return Optional.empty();
-        }
+        var ledger = services.beaconsIfReady();
+        return ledger == null ? Optional.empty() : Optional.of(new BeaconView(services.recipe().wallId(), ledger));
     }
 
     public static void lint(BaseQuestFile file) {

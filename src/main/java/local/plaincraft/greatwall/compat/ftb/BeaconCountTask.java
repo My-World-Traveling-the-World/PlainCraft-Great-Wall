@@ -6,17 +6,12 @@ import dev.ftb.mods.ftbquests.quest.ServerQuestFile;
 import dev.ftb.mods.ftbquests.quest.task.CustomTask;
 import dev.ftb.mods.ftbquests.quest.task.Task;
 import dev.ftb.mods.ftbquests.quest.task.TaskType;
-import local.plaincraft.greatwall.gameplay.BeaconLedger;
+import local.plaincraft.greatwall.api.WallBeaconApi;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 
-/**
- * FTB quest task that mirrors the durable wall beacon-credit count. It never
- * pushes progress on ignition; it only reads {@link BeaconLedger#progress()}
- * on FTB's own 20-tick check, so completed tasks are never un-credited or
- * re-rewarded by a target edit.
- */
+/** FTB 每 20 刻检查一次，按主世界已持久化的烽火台数更新当前团队。 */
 public final class BeaconCountTask extends CustomTask {
     private static final long DEFAULT_TARGET = 10L;
     private static final long MIN_TARGET = 1L;
@@ -87,11 +82,10 @@ public final class BeaconCountTask extends CustomTask {
         setCheckTimer(20);
         setMaxProgress(target);
         setCheck((data, player) -> {
-            var ledger = FtbIntegration.ledger(player).orElse(null);
-            if (ledger == null) return;
-            var progress = ledger.progress();
-            if (!progress.ready()) return;
-            long next = Math.min(progress.credited(), target);
+            if (player == null) return;
+            var count = WallBeaconApi.creditedCount(player.getServer());
+            if (count.isEmpty()) return;
+            long next = Math.min(count.getAsLong(), target);
             if (data.getProgress() != next) data.setProgress(next);
         });
     }

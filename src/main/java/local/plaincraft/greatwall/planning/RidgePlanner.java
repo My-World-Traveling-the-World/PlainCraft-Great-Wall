@@ -93,7 +93,7 @@ public final class RidgePlanner {
         var anchor = c.boundaryIndex == 0 ? c.first : c.last;
         int offset = gentle ? SEAM_OFFSETS[c.seamProbe] : 0;
         Point2q point = anchor.point();
-        if (offset != 0) {
+        if (c.column == null && offset != 0) {
             // 左右段都从同一轴上取缝两侧的高点，各自独立调度也会得到同一个接缝高度。
             long u = anchor.index() * 2048L + offset;
             if (u < 0) {
@@ -108,7 +108,7 @@ public final class RidgePlanner {
                 return;
             }
         }
-        ColumnSample sample = sample(c, point, SampleKind.REFERENCE, offset == 0);
+        ColumnSample sample = c.column == null ? beginSample(c, point, offset == 0) : continueSample(c);
         if (sample == null) return;
         if (offset == 0) {
             c.seamGround = sample.groundTopY();
@@ -157,37 +157,32 @@ public final class RidgePlanner {
         int u = (c.step + c.lookahead) * 16;
         long rawOffset = c.candidateOffset + c.lookahead * DELTAS.get(c.candidate) * 256L;
         if (Math.abs(rawOffset) > 512 * 256L) { rejectCandidate(c); return; }
-        Point2q center;
         try {
-            center = position(c, u * 256, tapered(rawOffset, u));
-            // A structure footprint is a hard obstacle: a candidate whose centre line enters (or
-            // approaches within the margin of) any resolved structure box is rejected outright, so
-            // the ridge jitters around the structure instead of cutting through it. The wall is
-            // "宁断不悬空" — never穿模. This is the only planning-time detour hook; the fine pass
-            // still re-checks the emitted polyline end-to-end.
-            if (obstacles.blocked(center.xQ8(), center.zQ8(),
-                    c.previousHeight - 30, c.previousHeight + 30)) { rejectCandidate(c); return; }
-            Point2q prior = c.lookahead == 0 ? position(c, (c.step - 1) * 16 * 256, c.controls.getLast()) : c.lookaheadPoint;
-            if (!heading(prior, center)) { rejectCandidate(c); return; }
-            // 首截面抽查左右各 10 格；前瞻保留中线探测，控制原生水陆查询次数。
-            int across = c.sampleIndex == 0 ? 0 : c.sampleIndex == 1 ? -10 : 10;
-            var offset = landFirst ? new Point2q(0, across) : OFFSETS.get(c.sampleIndex);
-            long dx = FixedMath.mulDiv(offset.xQ8() * 256, recipe.axis().exQ30(), 1L << 30)
-                    - FixedMath.mulDiv(offset.zQ8() * 256, recipe.axis().ezQ30(), 1L << 30);
-            long dz = FixedMath.mulDiv(offset.xQ8() * 256, recipe.axis().ezQ30(), 1L << 30)
-                    + FixedMath.mulDiv(offset.zQ8() * 256, recipe.axis().exQ30(), 1L << 30);
-            var point = new Point2q(center.xQ8() + dx, center.zQ8() + dz);
-            if (!inside(point)) { rejectCandidate(c); return; }
-            // REFERENCE, not COARSE: the ridge score reads groundTopY (ridge/prominence/slope/climb) and
-            // waterTopY (the wet penalty), and a coarse probe answers neither honestly - it evaluates the
-            // density router only, so its height is quantised to the noise cell height and it carries no
-            // water at all, which silently zeroed the wet term. It is also not cheaper here: this planner
-            // probes nine columns per candidate, not the full fine-sample band.
-            ColumnSample value = sample(c, point, SampleKind.REFERENCE, false);
+            ColumnSample value;
+            if (c.column != null) {
+                value = continueSample(c);
+            } else {
+                // 同一截面的中线、朝向及建筑净距只算一次。侧列和后续采样分片沿用该截面。
+                if (c.sampleIndex == 0) {
+                    var center = position(c, u * 256, tapered(rawOffset, u));
+                    Point2q prior = c.lookahead == 0
+                            ? position(c, (c.step - 1) * 16 * 256, c.controls.getLast()) : c.lookaheadPoint;
+                    if (!heading(prior, center) || obstacles.blocked(center.xQ8(), center.zQ8(),
+                            c.previousHeight - 30, c.previousHeight + 30)) { rejectCandidate(c); return; }
+                    c.sampleCenter = center;
+                }
+                var point = probePoint(c.sampleCenter, c.sampleIndex);
+                if (!inside(point)) { rejectCandidate(c); return; }
+                value = beginSample(c, point, false);
+            }
             if (value == null) return;
             c.samples[c.sampleIndex++] = value;
         } catch (WallFailure failure) {
             if (failure.code() != FailureCode.OUT_OF_BOUNDS) throw failure;
+            if (c.column != null) {
+                c.oracle.abandon(c.column);
+                c.column = null;
+            }
             rejectCandidate(c); return;
         }
         int sampleCount = landFirst ? (c.lookahead == 0 ? 3 : 1) : gentle ? 1 : 9;
@@ -220,7 +215,7 @@ public final class RidgePlanner {
         } else if (!gentle) score += legacySummitScore(c, h, cfg);
         c.candidateScore += score * (c.lookahead == 0 ? 4 : c.lookahead == 1 ? 2 : 1);
         if (c.lookahead == 0) c.candidateFirstHeight = h.groundTopY();
-        c.candidatePreviousHeight = h.groundTopY(); c.lookaheadPoint = center;
+        c.candidatePreviousHeight = h.groundTopY(); c.lookaheadPoint = c.sampleCenter;
         if (++c.lookahead < c.lookaheadLimit) { c.sampleIndex = 0; return; }
         if ((!landFirst || c.candidateWet == c.bestWet) && c.candidateScore > c.bestScore
                 || landFirst && c.candidateWet < c.bestWet) {
@@ -271,20 +266,37 @@ public final class RidgePlanner {
         c.bestWet = Integer.MAX_VALUE;
     }
 
-    private ColumnSample sample(Cursor c, Point2q point, SampleKind kind, boolean boundary) {
-        int x = FixedMath.floorBlock(point.xQ8()), z = FixedMath.floorBlock(point.zQ8());
-        String key = x + ":" + z + ":" + kind;
-        if (c.column == null) {
-            if (boundary) c.boundaryColumns++; else c.searchColumns++;
-            c.logicalColumns++;
-            ColumnSample cached = c.ownerCache.get(key);
-            if (cached != null) return cached;
-            c.column = c.oracle.begin(x, z, kind);
-            return null;
-        }
+    /** 新墙首截面抽查左右各十格，远处仅查中线。旧配方沿用原有侧点。 */
+    private Point2q probePoint(Point2q center, int index) {
+        if (index == 0) return center;
+        var offset = landFirst ? new Point2q(0, index == 1 ? -10 : 10) : OFFSETS.get(index);
+        var axis = recipe.axis();
+        long dx = FixedMath.mulDiv(offset.xQ8() * 256, axis.exQ30(), 1L << 30)
+                - FixedMath.mulDiv(offset.zQ8() * 256, axis.ezQ30(), 1L << 30);
+        long dz = FixedMath.mulDiv(offset.xQ8() * 256, axis.ezQ30(), 1L << 30)
+                + FixedMath.mulDiv(offset.zQ8() * 256, axis.exQ30(), 1L << 30);
+        return new Point2q(center.xQ8() + dx, center.zQ8() + dz);
+    }
+
+    private record ColumnKey(int x, int z) {}
+
+    /** 接缝和路线都需要准确地面和水面，段内同一列共享一次精采。 */
+    private ColumnSample beginSample(Cursor c, Point2q point, boolean boundary) {
+        if (boundary) c.boundaryColumns++; else c.searchColumns++;
+        c.logicalColumns++;
+        var key = new ColumnKey(FixedMath.floorBlock(point.xQ8()), FixedMath.floorBlock(point.zQ8()));
+        ColumnSample cached = c.ownerCache.get(key);
+        if (cached != null) return cached;
+        c.columnKey = key;
+        c.column = c.oracle.begin(key.x(), key.z(), SampleKind.REFERENCE);
+        return null;
+    }
+
+    private ColumnSample continueSample(Cursor c) {
         if (!c.column.done()) { c.oracle.advance(c.column, 1); return null; }
         var result = c.oracle.finish(c.column);
-        c.column = null; c.ownerCache.put(key, result);
+        c.column = null;
+        c.ownerCache.put(c.columnKey, result);
         return result;
     }
 
@@ -423,11 +435,12 @@ public final class RidgePlanner {
         private boolean candidateActive, fallback;
         private Anchor first, last;
         private Boundary start, end;
-        private Point2q lookaheadPoint;
+        private Point2q lookaheadPoint, sampleCenter;
+        private ColumnKey columnKey;
         private NaturalTerrainOracle.ColumnCursor column;
         private final List<Long> controls = new ArrayList<>();
         private final List<Point2q> points = new ArrayList<>();
-        private final Map<String, ColumnSample> ownerCache = new HashMap<>();
+        private final Map<ColumnKey, ColumnSample> ownerCache = new HashMap<>();
         private final Map<Integer, Point2q> carrierCache = new HashMap<>();
         private final ColumnSample[] samples = new ColumnSample[9];
         private long[] tangents;

@@ -201,8 +201,7 @@ public final class PlanningChunkCompiler {
     private CompileReport compileOwnersWindow(List<PlanningOwnerIndex.OwnerWork> owners, String recipeHash, OwnerProgress progress,
             int batchSize, int workers, Consumer<ChunkWritePlan> output, CompileWindowMemory.Window retained, CompileCancellation cancellation) {
         Objects.requireNonNull(output, "output");
-        // 工作线程只写当前批；调用线程同步交付后清表，计划不会留在整窗编译器里。
-        var batchPlans = new java.util.concurrent.ConcurrentHashMap<ChunkKey, ChunkWritePlan>();
+        // PlanningOwnerIndex 已按区块合并同一窗口内的全部构件，每个归属区块只编译一次。
         int ownerCount = owners.size();
         publishProgress(progress, 0, ownerCount);
         var windowBounds = context.bounds();
@@ -226,8 +225,8 @@ public final class PlanningChunkCompiler {
         var failedCounter = new java.util.concurrent.atomic.AtomicInteger();
         var doneCounter = new java.util.concurrent.atomic.AtomicInteger();
         int ownerJobs = 0;
-        int emitted = 0;
-        long outputNanos = 0;
+        int emitted;
+        long outputNanos;
         int peakQueued;
         // 一个窗口共享完整构件的冲突解析，取证和覆盖哈希仍按区块独立计算。
         var windowCompiler = compiler.window();
@@ -236,7 +235,7 @@ public final class PlanningChunkCompiler {
         int reported = 0;
         long started = System.nanoTime();
         ordinal = 0;
-        try (var pending = new OwnerCompileBatch(batchSize, workers,cancellation)) {
+        try (var pending = new OwnerCompileBatch<>(batchSize, workers, cancellation, output)) {
             for (var entry : owners) {
                 cancellation.check();
                 var owner = entry.owner();
@@ -287,28 +286,18 @@ public final class PlanningChunkCompiler {
                 } else {
                     // 快照只交给本区块任务，采集端不再改写，避免再复制一份证据表。
                     ownerJobs++;
-                    boolean drained = pending.add(() -> {
+                    pending.add(() -> {
                         try {
-                            var plan = windowCompiler.compileWithCoverage(owner, recipeHash, cells, before,
+                            return windowCompiler.compileWithCoverage(owner, recipeHash, cells, before,
                                     () -> coverage.forChunk(owner, new PlanWindow(ownerPlans), windowBounds).hash());
-                            if (batchPlans.putIfAbsent(owner, plan) != null) {
-                                local.plaincraft.greatwall.GreatWallMod.LOGGER.error(
-                                        "[GreatWall:S1C] PLANNING_COMPILE_DUPLICATE_OWNER owner=[{},{}]",
-                                        owner.x(), owner.z());
-                            }
                         } catch (Throwable failure) {
                             cancellation.rethrowCancellation(failure);
                             recordFailure(owner, failure, tally, failedCounter);
+                            return null;
                         } finally {
                             doneCounter.incrementAndGet();
                         }
                     });
-                    if (drained) {
-                        long outputStart = System.nanoTime();
-                        cancellation.check();
-                        emitted += emitBatch(batchPlans, output);
-                        outputNanos += System.nanoTime() - outputStart;
-                    }
                 }
                 for (var item : items) {
                     // 最后一次可能使用后即可归还取证列；已入队区块只持构件和自身的施工前状态。
@@ -328,10 +317,8 @@ public final class PlanningChunkCompiler {
             }
             // 尾批可能没凑满，必须显式结案后才能返回完整结果。
             pending.drain();
-            long outputStart = System.nanoTime();
-            cancellation.check();
-                        emitted += emitBatch(batchPlans, output);
-            outputNanos += System.nanoTime() - outputStart;
+            emitted = pending.emitted();
+            outputNanos = pending.outputNanos();
             peakQueued = pending.peak();
         }
         local.plaincraft.greatwall.GreatWallMod.LOGGER.info(
@@ -343,7 +330,9 @@ public final class PlanningChunkCompiler {
         int done = doneCounter.get();
         int failed = failedCounter.get();
         publishProgress(progress, done, ownerCount);
-        long compileNanos = System.nanoTime() - started - outputNanos;
+        // 编译与发布存在重叠，扣除发布后只表示调用线程在发布之外花费的时间。
+        long elapsedNanos = System.nanoTime() - started;
+        long compileNanos = elapsedNanos - outputNanos;
         double seconds = Math.max(0.001, compileNanos / 1_000_000_000.0);
         // 完成数包含失败，计划数单列；避免把所有区块已处理误读为全部成功。
         local.plaincraft.greatwall.GreatWallMod.LOGGER.info(
@@ -361,17 +350,9 @@ public final class PlanningChunkCompiler {
                     tally.summary(FAILURE_SUMMARY_LIMIT));
         }
         local.plaincraft.greatwall.GreatWallMod.LOGGER.info(
-                "[GreatWall:S1C] PLANNING_COMPILE_DONE owners={} plans={} failed={} elapsedMs={}",
-                ownerCount, emitted, failed, Math.round(compileNanos / 1_000_000.0D));
+                "[GreatWall:S1C] PLANNING_COMPILE_DONE owners={} plans={} failed={} elapsedMs={} publishMs={}",
+                ownerCount, emitted, failed, Math.round(elapsedNanos / 1_000_000.0D), Math.round(outputNanos / 1_000_000.0D));
         return new CompileReport(ownerCount, emitted, failed);
-    }
-
-    private static int emitBatch(Map<ChunkKey, ChunkWritePlan> plans, Consumer<ChunkWritePlan> output) {
-        int count = plans.size();
-        // 发布异常交给调用方结案；不能把部分发布悄悄记成编译成功。
-        plans.values().forEach(output);
-        plans.clear();
-        return count;
     }
 
     /** 进度包含失败区块；显示端故障不能阻止其余施工计划结案。 */

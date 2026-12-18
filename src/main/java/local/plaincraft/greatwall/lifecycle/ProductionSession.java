@@ -302,6 +302,10 @@ final class ProductionSession implements AutoCloseable {
     }
     UUID session() { return runtime; }
     BeaconLedger beacons() { return requireGameplay("beacons"); }
+    BeaconLedger beaconsIfReady() {
+        if (!gameplayReady() || rejected() || state.containsKey("closed")) return null;
+        return (BeaconLedger) gameplay.get("beacons");
+    }
     GateLedger gates() { return requireGameplay("gates"); }
     SiteRuntimeIndex sites() { return requireGameplay("sites"); }
     GarrisonController garrison() { return requireGameplay("garrison"); }

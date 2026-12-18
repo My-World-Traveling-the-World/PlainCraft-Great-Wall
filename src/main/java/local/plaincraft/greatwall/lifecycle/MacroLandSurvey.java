@@ -1,7 +1,5 @@
 package local.plaincraft.greatwall.lifecycle;
 
-import java.util.HashMap;
-import java.util.Map;
 import local.plaincraft.greatwall.geometry.FixedMath;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.NaturalTerrainOracle;
@@ -12,8 +10,8 @@ final class MacroLandSurvey {
     private final Point3i center;
     private final DimensionBounds bounds;
     private final int radius, step, cells, firstDistance, lastDistance;
-    private final Map<Long, Cell> samples = new HashMap<>();
-    private int index;
+    private final Cell[] samples;
+    private int index, sampleCount;
     private NaturalTerrainOracle.ColumnCursor column;
     private final MacroRiverWater rivers;
     MacroLandSurvey(Point3i center, DimensionBounds bounds, long length) {
@@ -25,24 +23,22 @@ final class MacroLandSurvey {
     MacroLandSurvey(Point3i center, DimensionBounds bounds, RootAxisWindow window, MacroRiverWater rivers, int outerRing) {
         this.rivers = rivers;
         this.center = center; this.bounds = bounds;
-        if (window.wallLength() > 0) {
-            radius = (int) Math.max(1, window.wallLength()/2);
-            firstDistance = -radius; lastDistance = radius;
-        } else {
-            firstDistance = 0; lastDistance = window.forwardBlocks();
-            // 从候选端口而非出生点出发；外加一格网格的取整余量，窗口末端也有地形证据。
-            int reach = lastDistance + outerRing;
-            radius = reach + Math.max(128, (reach + 22) / 23);
-        }
+        firstDistance = -Math.toIntExact(window.wallLength() / 2);
+        lastDistance = window.wallLength() > 0
+                ? Math.toIntExact(window.wallLength() + firstDistance) : window.forwardBlocks();
+        // 有限墙的中点、无限墙的起点都可能落在出生点外圈。为最远墙端再留一个网格的取整余量。
+        int reach = lastDistance + outerRing;
+        radius = outerRing == 0 ? Math.max(1, reach) : reach + Math.max(128, (reach + 22) / 23);
         // 半径增大时同步放大步长，圆域始终不超过49×49个网格点，避免面积级精采。
         step = Math.max(128, (radius + 23) / 24);
         cells = radius / step;
+        samples = new Cell[gridCells()];
     }
     // 圆外和世界边界外的网格也经过判定，分子与分母统一按网格统计。
     int visitedCells() { return index; }
     int gridCells() { return (2 * cells + 1) * (2 * cells + 1); }
     boolean done() { return index >= gridCells(); }
-    int sampleCount() { return samples.size(); }
+    int sampleCount() { return sampleCount; }
     int radius() { return radius; }
     void advance(NaturalTerrainOracle oracle) {
         if (done()) return;
@@ -57,8 +53,9 @@ final class MacroLandSurvey {
         } else if (!column.done()) oracle.advance(column, 1);
         else {
             var sample = oracle.finish(column);
-            samples.put(key(gx, gz), new Cell(sample.upperCensored() || sample.waterTopY().isPresent()
-                    || waterBiome(sample.biomeKey()) || rivers.wet(center, (int)x, (int)z), sample.groundTopY()));
+            samples[index] = new Cell(sample.upperCensored() || sample.waterTopY().isPresent()
+                    || waterBiome(sample.biomeKey()) || rivers.wet(center, (int)x, (int)z), sample.groundTopY());
+            sampleCount++;
             column = null; index++;
         }
     }
@@ -79,8 +76,8 @@ final class MacroLandSurvey {
         for (int d = firstDistance; ; d = Math.min(lastDistance, d + step)) {
             long x = axis.origin().x() + FixedMath.mulDiv(d, axis.exQ30(), 1L << 30) - center.x();
             long z = axis.origin().z() + FixedMath.mulDiv(d, axis.ezQ30(), 1L << 30) - center.z();
-            var sample = samples.get(key(Math.toIntExact(FixedMath.roundDiv(x, step)),
-                    Math.toIntExact(FixedMath.roundDiv(z, step))));
+            var sample = sample(Math.toIntExact(FixedMath.roundDiv(x, step)),
+                    Math.toIntExact(FixedMath.roundDiv(z, step)));
             total++;
             if (sample == null || sample.wet()) wet++;
             if (sample != null) { min = Math.min(min, sample.height()); max = Math.max(max, sample.height()); }
@@ -89,5 +86,8 @@ final class MacroLandSurvey {
         long relief = min == Integer.MAX_VALUE ? 0 : (long) max - min;
         return -(wet * 1_000_000L / total) * 1_000_000L - relief;
     }
-    private static long key(int x, int z) { return ((long) x << 32) ^ Integer.toUnsignedLong(z); }
+    private Cell sample(int gx, int gz) {
+        if (gx < -cells || gx > cells || gz < -cells || gz > cells) return null;
+        return samples[(gx + cells) * (2 * cells + 1) + gz + cells];
+    }
 }

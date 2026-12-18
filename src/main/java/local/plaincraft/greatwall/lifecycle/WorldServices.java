@@ -453,6 +453,10 @@ public final class WorldServices {
     public CompletableFuture<WorldRecipe> recipeReady() { return requireProductionSession().recipeReady(); }
     public Map<String, Object> productionDiagnostics() { return requireProductionSession().diagnostics(); }
     public BeaconLedger beacons() { return requireProductionSession().beacons(); }
+    /** 任务检查可能早于玩法装配或晚于会话关闭，只向当前存档提供已经恢复的台账。 */
+    public BeaconLedger beaconsIfReady() {
+        return production == null ? null : production.beaconsIfReady();
+    }
     public GateLedger gates() { return requireProductionSession().gates(); }
     public SiteRuntimeIndex sites() { return requireProductionSession().sites(); }
 

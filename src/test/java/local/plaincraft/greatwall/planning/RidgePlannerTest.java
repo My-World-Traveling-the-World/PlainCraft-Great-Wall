@@ -24,6 +24,24 @@ class RidgePlannerTest {
         }
     }
 
+    @Test void landFirstCrossSectionsKeepTheRouteAndProbeBudgetAcrossSlices() {
+        var recipe = AdaptiveSiteSearchTest.recipe();
+        var planner = new RidgePlanner(recipe, new AnchorField(recipe));
+        var key = new SegmentKey(recipe.recipeHash(), recipe.dimension(), 0);
+        for (int slice : new int[]{1, 64, 4096}) {
+            try (var oracle = AnalyticTerrainOracle.ridge(slice > 1)) {
+                var cursor = planner.begin(key, oracle);
+                while (planner.advance(cursor, slice) != WorkState.DONE) { }
+                // dca1c7ed 的同输入结果。分片续算只能省去重复的几何判断，不能漏掉侧列。
+                assertEquals(5034, cursor.logicalColumns());
+                assertEquals(3511, oracle.begun());
+                assertEquals("6707722a0183826f60dfac4983fd332a7273594de7dc082411c8537f8ac65787",
+                        local.plaincraft.greatwall.geometry.DeterministicHash.sha256(
+                                CanonicalCodec.route(planner.finish(cursor))));
+            }
+        }
+    }
+
     @Test void forwardReverseRandomProduceSameBytes() {
         for (long seed : new long[] {0, 1, 9282026, -1}) {
             var expected = new HashMap<Integer, byte[]>();

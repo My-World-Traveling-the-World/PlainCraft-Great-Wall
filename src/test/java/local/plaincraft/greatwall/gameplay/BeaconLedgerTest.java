@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayDeque;
@@ -16,6 +17,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
+import local.plaincraft.greatwall.api.WallBeaconApi;
 import local.plaincraft.greatwall.model.WallTypes.BeaconId;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
 import local.plaincraft.greatwall.persistence.DurableLog;
@@ -191,6 +193,37 @@ class BeaconLedgerTest {
         lateLog.receipts.removeFirst().complete(new DurableLog.Receipt(1, "beacon/" + WALL + "/1", "a".repeat(64)));
         assertEquals(GameplayTypes.CreditStatus.REFUSED_SESSION, result.get(10, TimeUnit.SECONDS).status());
         assertEquals(0, late.progress().credited(), "旧会话的迟到回执不能发布新进度");
+    }
+
+    @Test void publicQuestApiWithoutAnActiveServerKeepsProgressUnknown() {
+        assertTrue(WallBeaconApi.creditedCount(null).isEmpty());
+        assertTrue(WallBeaconApi.isCredited(null, 1).isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> WallBeaconApi.isCredited(null, 0));
+    }
+
+    @Test void questQueriesDistinguishUnavailableFromConfirmedNegative() {
+        var log = new FakeLog();
+        log.deferLookup = true;
+        try (var loading = new BeaconLedger(SESSION, WALL, log, Runnable::run, empty())) {
+            assertTrue(loading.creditedCount().isEmpty());
+            assertTrue(loading.isCredited(1).isEmpty());
+            assertEquals(0, log.lookupCalls);
+        }
+        var ready = new GameplayTypes.BeaconProgress(1L, 0L, 3L, false, true);
+        var ledger = new BeaconLedger(SESSION, WALL, log, Runnable::run, ready);
+        assertEquals(1L, ledger.creditedCount().orElseThrow());
+        assertTrue(ledger.isCredited(1).isEmpty());
+        assertTrue(ledger.isCredited(1).isEmpty());
+        assertEquals(1, log.lookupCalls);
+        log.lookups.removeFirst().complete(Optional.of(record(new BeaconId(WALL, 1))));
+        assertEquals(Optional.of(true), ledger.isCredited(1));
+        assertTrue(ledger.isCredited(2).isEmpty());
+        log.lookups.removeFirst().complete(Optional.empty());
+        assertEquals(Optional.of(false), ledger.isCredited(2));
+        assertEquals(1L, ledger.creditedCount().orElseThrow());
+        ledger.close();
+        assertTrue(ledger.isCredited(1).isEmpty());
+        assertTrue(ledger.creditedCount().isEmpty());
     }
 
     @Test void coldMembershipQueriesShareOneReadAndCancelOnlyTheirOwnView() throws Exception {

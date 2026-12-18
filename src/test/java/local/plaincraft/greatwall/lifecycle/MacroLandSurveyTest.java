@@ -24,6 +24,24 @@ class MacroLandSurveyTest {
             assertTrue(survey.score(axis(0, 1 << 30)) > survey.score(axis(1 << 30, 0)));
         }
     }
+    @Test void finiteAxisIncludesBothTailsEvenWithTheMidpointOnTheOuterRing() {
+        var east = new Axis(new Point3i(2500, 64, 0), 1 << 30, 0);
+        var west = new Axis(new Point3i(-2500, 64, 0), 1 << 30, 0);
+        var north = new Axis(new Point3i(0, 64, -2500), 0, 1 << 30);
+        var survey = new MacroLandSurvey(new Point3i(0, 64, 0), BOUNDS,
+                RootAxisWindow.of(8192, 0), MacroRiverWater.NONE, 2500);
+        try (var oracle = new AnalyticTerrainOracle((x, z) -> new ColumnSample(x < -5000 ? 128 : 64,
+                OptionalInt.empty(), OptionalInt.empty(), x > 5000 ? "minecraft:ocean" : "minecraft:plains",
+                Quality.COARSE, false), true)) {
+            while (!survey.done()) survey.advance(oracle);
+            assertEquals(0, survey.score(north), "外圈平原的远端也有陆地证据");
+            assertEquals(-64, survey.score(west), "另一端的干山坡只计地势起伏");
+            assertTrue(survey.score(west) > survey.score(east), "有山的陆地优先于末端入海的平地");
+            assertTrue(survey.gridCells() <= 2401);
+            assertEquals(survey.sampleCount(), oracle.begun(), "多条候选轴共用一次调查");
+        }
+    }
+
     @Test void unlimitedLooksForwardThroughTheWholeConfiguredWindow() {
         var window=RootAxisWindow.of(0,100000);
         // 海只位于 6 万到 9 万格；双向评分、只查一半以及以 5 万截断都会令东西平手。
