@@ -184,7 +184,7 @@ final class ProductionSession implements AutoCloseable {
                             new GameplayTypes.BeaconProgress(recovery.replayedBeaconCount(), 0L, 10L, false, true));
                     var ignition = new IgnitionService(runtime, sites, beacons);
                     var garrison = new GarrisonController(runtime, level, recipe, journal, sites);
-                    var spawners = new WallSpawnerGuard(garrison, sites);
+                    var spawners = new WallSpawnerGuard(sites);
                     var gates = new GateLedger(journal, server);
                     // 门洞回填只读取墙生成时已持久化的真实写集（build-proof），
                     // 不在缺失时伪造空集；读取走 IO 线程，校验与写入留在 server owner。
@@ -846,6 +846,8 @@ final class ProductionSession implements AutoCloseable {
         snapshot.planner().tick(new SliceBudget(4096, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(25)));
         var garrison = gameplay.get("garrison");
         if (garrison instanceof GarrisonController controller) controller.tick();
+        var beacons = gameplay.get("beacons");
+        if (beacons instanceof BeaconLedger ledger && server.getTickCount() % 20 == 0) ledger.retryPending();
     }
 
     /**

@@ -10,6 +10,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import local.plaincraft.greatwall.GreatWallMod;
+import local.plaincraft.greatwall.diagnostics.WalkwayCollisionCheck;
 import local.plaincraft.greatwall.generation.TerrainMarkers;
 import local.plaincraft.greatwall.model.WallTypes.DecayState;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
@@ -46,9 +48,6 @@ import net.minecraft.world.level.GameRules;
 public final class GarrisonController implements AutoCloseable {
     /** Global live+reserved ceiling across all owned sites. */
     public static final int MAX_LIVE_AND_RESERVED = 64;
-    /** Only these spawn when a tower slot fires; the 2:1 mix is fixed by slot order. */
-    private static final List<String> TOWER_SLOT_TYPES =
-            List.of("minecraft:pillager", "minecraft:pillager", "minecraft:vindicator");
     /**
      * 出生触发窗口：玩家必须在这个距离带内，驻军才会被激活。
      *
@@ -89,6 +88,7 @@ public final class GarrisonController implements AutoCloseable {
             new ConcurrentHashMap<>();
     private int tickCounter;
     private int slotCursor;
+    private volatile boolean closed;
 
     public GarrisonController(UUID session, ServerLevel level, WorldRecipe recipe, DurableLog journal,
             SiteRuntimeIndex sites) {
@@ -97,6 +97,8 @@ public final class GarrisonController implements AutoCloseable {
         this.recipe = Objects.requireNonNull(recipe, "recipe");
         this.journal = Objects.requireNonNull(journal, "journal");
         this.sites = Objects.requireNonNull(sites, "sites");
+        // 玩法可能晚于实体加载事件就绪，先恢复已经在场的持久驻军配额。
+        for (var entity : level.getAllEntities()) loaded(entity);
     }
 
     public int loadedAndReserved() {
@@ -113,38 +115,22 @@ public final class GarrisonController implements AutoCloseable {
      */
     public void tick() {
         if (!level.getServer().isSameThread()) throw new IllegalStateException("tick requires the server owner");
-        if (++tickCounter % 20 != 0) return;
+        if (closed || ++tickCounter % 20 != 0) return;
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(2);
         var slots = sites.allSlots();
         int examined = 0;
+        int visited = 0;
         int reservedThisPass = 0;
-        for (int i = 0; i < slots.size() && examined < 8 && reservedThisPass < 2; i++) {
-            if (System.nanoTime() > deadline) return;
-            int index = (slotCursor + i) % slots.size();
+        while (visited < slots.size() && examined < 8 && reservedThisPass < 2) {
+            if (System.nanoTime() > deadline) break;
+            int index = (slotCursor + visited++) % slots.size();
             SpawnSlot slot = slots.get(index);
             if (slot.site().kind() != SiteKind.ENEMY_TOWER && slot.site().kind() != SiteKind.FORT) continue;
             examined++;
             var state = sites.realized(slot.site()).orElse(DecayState.RUIN);
-            if (state != DecayState.INTACT && state != DecayState.PARTIAL) continue;
             Point3i feet = slot.feet();
-            BlockPos pos = new BlockPos(feet.x(), feet.y(), feet.z());
             if (level.getChunkSource().getChunkNow(feet.x() >> 4, feet.z() >> 4) == null) continue;
-            // Nearest non-spectator player must be within 64 and at least 24 blocks away.
-            ServerPlayer nearest = null;
-            double nearestSq = Double.MAX_VALUE;
-            for (ServerPlayer player : level.players()) {
-                if (player.isSpectator()) continue;
-                double d = player.distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
-                if (d < nearestSq) { nearestSq = d; nearest = player; }
-            }
-            if (nearest == null) continue;
-            // 与 allowed() 共用同一距离带，避免两处字面量再次漂移成矛盾条件。
-            if (nearestSq > SPAWN_MAX_DISTANCE_SQUARED || nearestSq < SPAWN_MIN_DISTANCE_SQUARED) continue;
-            var policy = new GameplayTypes.PolicyInput(
-                    level.getDifficulty() == Difficulty.PEACEFUL,
-                    !level.getGameRules().getBoolean(GameRules.RULE_DOMOBSPAWNING),
-                    true, (long) nearestSq, level.getDayTime(), state);
-            if (!allowed(policy)) continue;
+            if (!allowedAt(feet, state)) continue;
             int ordinal = slotOrdinal(slot);
             if (ordinal < 0) continue;
             var request = new GameplayTypes.SpawnRequest(slot.site(), slot.slot(), ordinal, feet,
@@ -152,7 +138,22 @@ public final class GarrisonController implements AutoCloseable {
             reserve(request);
             reservedThisPass++;
         }
-        slotCursor = (slotCursor + examined) % Math.max(1, slots.size());
+        // 超预算也推进实际看过的下标，不能每次从同一前缀重新开始。
+        slotCursor = (slotCursor + visited) % Math.max(1, slots.size());
+    }
+
+    /** 调度与落地前共用现场触发条件，刷怪规则保持原版的正向语义。 */
+    private boolean allowedAt(Point3i feet, DecayState state) {
+        double nearestSq = Double.MAX_VALUE;
+        for (ServerPlayer player : level.players()) {
+            if (player.isSpectator()) continue;
+            nearestSq = Math.min(nearestSq,
+                    player.distanceToSqr(feet.x() + 0.5, feet.y() + 0.5, feet.z() + 0.5));
+        }
+        if (nearestSq < SPAWN_MIN_DISTANCE_SQUARED || nearestSq > SPAWN_MAX_DISTANCE_SQUARED) return false;
+        return allowed(new GameplayTypes.PolicyInput(level.getDifficulty() == Difficulty.PEACEFUL,
+                level.getGameRules().getBoolean(GameRules.RULE_DOMOBSPAWNING), true,
+                (long) nearestSq, level.getDayTime(), state));
     }
 
     private static int slotOrdinal(SpawnSlot slot) {
@@ -165,21 +166,24 @@ public final class GarrisonController implements AutoCloseable {
     /** Reserves a slot by consuming it durably before any entity exists. */
     public CompletionStage<Optional<GameplayTypes.SpawnPermit>> reserve(GameplayTypes.SpawnRequest request) {
         Objects.requireNonNull(request, "request");
-        if (loadedAndReserved() >= MAX_LIVE_AND_RESERVED) {
+        if (!level.getServer().isSameThread()) throw new IllegalStateException("reserve requires the server owner");
+        if (closed || !request.session().equals(session) || loadedAndReserved() >= MAX_LIVE_AND_RESERVED) {
             return CompletableFuture.completedFuture(Optional.empty());
         }
-        if (request.site().kind() != SiteKind.ENEMY_TOWER && request.site().kind() != SiteKind.FORT) {
+        if (!ownsSite(request.site())) {
             return CompletableFuture.completedFuture(Optional.empty());
         }
         UUID entity = local.plaincraft.greatwall.geometry.DeterministicHash.entityUuid(
                 request.site(), request.ordinal());
+        if (alive.containsKey(entity) || reserved.containsKey(entity)) {
+            return CompletableFuture.completedFuture(Optional.empty());
+        }
         String key = slotKey(request.site(), request.localSlot(), request.ordinal());
         CompletableFuture<Optional<GameplayTypes.SpawnPermit>> fresh = new CompletableFuture<>();
         CompletableFuture<Optional<GameplayTypes.SpawnPermit>> existing = inFlight.putIfAbsent(key, fresh);
         if (existing != null) return existing;
-        HistoryTypes.SlotKey slot;
         try {
-            slot = new HistoryTypes.SlotKey(request.site(), request.localSlot(), 0L);
+            new HistoryTypes.SlotKey(request.site(), request.localSlot(), 0L);
         } catch (IllegalArgumentException unsupported) {
             inFlight.remove(key, fresh);
             return CompletableFuture.completedFuture(Optional.empty());
@@ -188,7 +192,7 @@ public final class GarrisonController implements AutoCloseable {
         journal.lookup(HistoryTypes.Kind.SLOT_CONSUMED.name(),
                         "slot/" + key)
                 .thenComposeAsync(found -> {
-                    if (found.isPresent()) {
+                    if (closed || fresh.isDone() || found.isPresent()) {
                         fresh.complete(Optional.empty());
                         return CompletableFuture.<Void>completedFuture(null);
                     }
@@ -201,18 +205,24 @@ public final class GarrisonController implements AutoCloseable {
                     DurableLog.Entry entry = new DurableLog.Entry("slot/" + key,
                             HistoryTypes.Kind.SLOT_CONSUMED.name(), 1, fields);
                     return journal.append(entry).thenAcceptAsync(receipt -> {
+                        if (closed || fresh.isDone()) return;
                         var permit = new GameplayTypes.SpawnPermit(request.site(), request.localSlot(),
                                 request.ordinal(), request.feet(), request.entityType(), entity,
                                 receipt.sequence(), request.session());
                         reserved.put(entity, permit);
-                        fresh.complete(Optional.of(permit));
-                        // Durable consume is done; add the entity on this same owner
-                        // step so the birth completes while the slot is still fresh.
-                        spawn(permit);
-                    });
+                        // 持久回执返回后仍交回服务端，完成出生后才对调用方发布结果。
+                        try {
+                            fresh.complete(spawn(permit) ? Optional.of(permit) : Optional.empty());
+                        } finally {
+                            reserved.remove(entity, permit);
+                        }
+                    }, level.getServer());
                 }, level.getServer())
                 .exceptionally(failure -> {
+                    reserved.remove(entity);
                     fresh.complete(Optional.empty());
+                    if (!closed) GreatWallMod.LOGGER.warn("[GreatWall:驻军] 槽位处理失败，保留永久消费记录 site={} slot={}",
+                            request.site(), request.localSlot(), failure);
                     return null;
                 })
                 .whenComplete((ignored, failure) -> inFlight.remove(key, fresh));
@@ -223,8 +233,12 @@ public final class GarrisonController implements AutoCloseable {
     public boolean spawn(GameplayTypes.SpawnPermit permit) {
         Objects.requireNonNull(permit, "permit");
         if (!level.getServer().isSameThread()) throw new IllegalStateException("spawn requires the server owner");
-        if (!permit.session().equals(session)) return false;
+        if (closed || !permit.session().equals(session)) return false;
         if (!reserved.containsKey(permit.entity())) return false;
+        if (alive.size() >= MAX_LIVE_AND_RESERVED || !canStandAt(permit)) {
+            release(permit, HistoryTypes.SpawnResult.REFUSED);
+            return false;
+        }
         EntityType<?> type = EntityType.byString(permit.entityType()).orElse(null);
         if (type == null) {
             release(permit, HistoryTypes.SpawnResult.REFUSED);
@@ -251,24 +265,65 @@ public final class GarrisonController implements AutoCloseable {
         }
         if (mob instanceof Raider raider) raider.setCanJoinRaid(false);
         if (mob instanceof PatrollingMonster patroller) patroller.setPatrolLeader(false);
-        reserved.remove(permit.entity());
-        alive.put(permit.entity(), new GameplayTypes.OwnedMob(permit.site(), permit.ordinal(),
-                permit.entity(), permit.sequence()));
-        mob.setAttached(TerrainMarkers.OWNED_MOB, new GameplayTypes.OwnedMob(permit.site(),
-                permit.ordinal(), permit.entity(), permit.sequence()));
-        // addFreshEntity can still refuse; the slot is not refunded either way.
-        boolean added = level.addFreshEntity(mob);
-        appendResult(permit, added ? HistoryTypes.SpawnResult.ADDED : HistoryTypes.SpawnResult.REFUSED);
-        if (!added) alive.remove(permit.entity());
-        return added;
+        var owned = new GameplayTypes.OwnedMob(permit.site(), permit.ordinal(), permit.entity(), permit.sequence());
+        mob.setAttached(TerrainMarkers.OWNED_MOB, owned);
+        try {
+            boolean added = level.addFreshEntity(mob);
+            if (added) alive.put(permit.entity(), owned);
+            else alive.remove(permit.entity(), owned);
+            appendResult(permit, added ? HistoryTypes.SpawnResult.ADDED : HistoryTypes.SpawnResult.REFUSED);
+            return added;
+        } catch (RuntimeException | Error failure) {
+            // 实体加载事件可能先于其他模组的异常发生，配额必须与已经落地的实体一致。
+            if (level.getEntity(permit.entity()) == mob) alive.put(permit.entity(), owned);
+            else alive.remove(permit.entity(), owned);
+            throw failure;
+        } finally {
+            reserved.remove(permit.entity(), permit);
+        }
     }
 
     public void loaded(Entity entity) {
-        if (entity == null) return;
-        var owned = alive.get(entity.getUUID());
-        if (owned == null) return; // a player-summoned or vanilla mob is not ours
-        // Conservative: a re-loaded owned mob keeps occupying quota.
+        if (closed || !(entity instanceof Mob) || entity.level() != level) return;
+        var owned = entity.getAttached(TerrainMarkers.OWNED_MOB);
+        if (owned == null || !ownsSite(owned.site()) || !owned.entity().equals(entity.getUUID())
+                || !local.plaincraft.greatwall.geometry.DeterministicHash.entityUuid(owned.site(), owned.ordinal())
+                        .equals(entity.getUUID())) return;
+        // 重载恢复真实存量；超过上限只暂停新增，不删除已有实体。
         alive.putIfAbsent(entity.getUUID(), owned);
+    }
+
+    /** 持久消费与真正出生之间可能隔着磁盘等待，所有现场读取只使用已加载完整区块。 */
+    private boolean canStandAt(GameplayTypes.SpawnPermit permit) {
+        var feet = permit.feet();
+        if (!ownsSite(permit.site()) || feet.y() <= level.getMinBuildHeight()
+                || feet.y() + 1 >= level.getMaxBuildHeight()) return false;
+        var chunk = level.getChunkSource().getChunkNow(feet.x() >> 4, feet.z() >> 4);
+        if (chunk == null) return false;
+        var marker = chunk.getAttached(TerrainMarkers.PRODUCTION);
+        if (marker == null || !marker.complete() || !recipe.recipeHash().equals(marker.recipe())
+                || marker.spawnSlots().stream().noneMatch(slot -> slot.site().equals(permit.site())
+                        && slot.slot() == permit.localSlot() && slot.feet().equals(feet)
+                        && slot.entityType().equals(permit.entityType()))) return false;
+        var floor = new Point3i(feet.x(), feet.y() - 1, feet.z());
+        var ownership = chunk.getAttached(TerrainMarkers.OWNERSHIP);
+        if (ownership == null || ownership.revision() != marker.gateRevision()
+                || !ownership.mask().contains(floor)) return false;
+        var tombstones = chunk.getAttached(TerrainMarkers.TOMBSTONES);
+        if (tombstones != null && (tombstones.contains(floor) || tombstones.contains(feet))) return false;
+        var pos = new BlockPos(feet.x(), feet.y(), feet.z());
+        var atFeet = chunk.getBlockState(pos);
+        var head = chunk.getBlockState(pos.above());
+        if (!atFeet.getFluidState().isEmpty() || !head.getFluidState().isEmpty()) return false;
+        return WalkwayCollisionCheck.inspect(atFeet.getCollisionShape(chunk, pos),
+                head.getCollisionShape(chunk, pos.above()),
+                chunk.getBlockState(pos.below()).getCollisionShape(chunk, pos.below())).valid()
+                && allowedAt(feet, marker.realizedStates().getOrDefault(permit.site(), DecayState.RUIN));
+    }
+
+    private boolean ownsSite(SiteId site) {
+        return recipe.wallId().equals(site.wallId())
+                && (site.kind() == SiteKind.ENEMY_TOWER || site.kind() == SiteKind.FORT);
     }
 
     public void unloaded(Entity entity) {
@@ -303,6 +358,7 @@ public final class GarrisonController implements AutoCloseable {
     public int liveOwned() { return alive.size(); }
 
     public void close() {
+        closed = true;
         for (var pending : inFlight.values()) pending.complete(Optional.empty());
         inFlight.clear();
         reserved.clear();
@@ -310,6 +366,7 @@ public final class GarrisonController implements AutoCloseable {
     }
 
     private void appendResult(GameplayTypes.SpawnPermit permit, HistoryTypes.SpawnResult result) {
+        if (closed) return;
         var fields = new java.util.LinkedHashMap<String, String>();
         fields.put("entity", permit.entity().toString());
         fields.put("result", result.name());
@@ -317,14 +374,21 @@ public final class GarrisonController implements AutoCloseable {
         DurableLog.Entry entry = new DurableLog.Entry(
                 "spawn/" + permit.entity() + "/" + result.name(),
                 HistoryTypes.Kind.MOB_SPAWN_RESULT.name(), 1, fields);
-        journal.append(entry);
+        try {
+            journal.append(entry).whenComplete((receipt, failure) -> {
+                if (failure != null) GreatWallMod.LOGGER.warn("[GreatWall:驻军] 出生结果未写入，槽位消费仍保留 entity={}",
+                        permit.entity(), failure);
+            });
+        } catch (RuntimeException failure) {
+            // 结果日志失败不撤销已经生成的实体，也不能留下不存在的活体配额。
+            GreatWallMod.LOGGER.warn("[GreatWall:驻军] 出生结果未入队，槽位消费仍保留 entity={}",
+                    permit.entity(), failure);
+        }
     }
 
     private static String slotKey(SiteId site, int slot, int ordinal) {
         return site.wallId() + "/" + site.kind().name() + "/" + site.ordinal() + "/" + slot + "/" + ordinal;
     }
-
-    static List<String> towerSlotTypes() { return TOWER_SLOT_TYPES; }
 
     static boolean isOwnedType(Entity entity) {
         return entity instanceof Pillager || entity instanceof Vindicator;

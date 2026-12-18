@@ -9,6 +9,10 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
 import local.plaincraft.greatwall.model.WallFailure;
+import local.plaincraft.greatwall.gameplay.BeaconLedger;
+import local.plaincraft.greatwall.gameplay.GameplayTypes;
+import local.plaincraft.greatwall.model.WallTypes.BeaconId;
+import local.plaincraft.greatwall.model.WallTypes.Point3i;
 import local.plaincraft.greatwall.model.WallTypes.FailureCode;
 import local.plaincraft.greatwall.persistence.DurableLog.Entry;
 import local.plaincraft.greatwall.persistence.DurableLog.Record;
@@ -68,6 +72,63 @@ class HistoryJournalTest {
         assertFalse(recovery.replayedBeyondHead(), "a fully checkpointed history has nothing left to replay");
         assertEquals(recovery.head().beaconCount(), recovery.replayedBeaconCount());
         assertEquals(1, recovery.replayedBeaconCount());
+    }
+
+    @Test void reopenedBeaconLedgerResolvesSpecificCreditFromRealHistoryWithoutRecounting() throws Exception {
+        var running = open(temp);
+        var ledger = new BeaconLedger(new UUID(1, 2), HASH, running.journal(), Runnable::run,
+                new GameplayTypes.BeaconProgress(0, 0, 10, false, true));
+        var id = new BeaconId(HASH, 1);
+        var result = await(ledger.credit(new GameplayTypes.VerifiedIgnition(id, new UUID(3, 4), 100,
+                new Point3i(10, 64, 20), true, false, true, "FLINT_AND_STEEL")));
+        assertEquals(GameplayTypes.CreditStatus.COMMITTED, result.status());
+        ledger.close();
+        awaitClose(running);
+
+        var restarted = open(temp);
+        var recovered = new BeaconLedger(new UUID(5, 6), HASH, restarted.journal(), Runnable::run,
+                new GameplayTypes.BeaconProgress(restarted.journal().state().beaconCount(), 0, 10, false, true));
+        assertEquals(1, recovered.progress().credited());
+        assertTrue(recovered.known(id).isEmpty(), "重开时热表为空，不能把未知直接当作未点燃");
+        assertTrue(await(recovered.requireCredited(id)), "异步读取已落盘事件");
+        assertEquals(Optional.of(true), recovered.known(id), "下一次FTB检查可从热表补记已点燃台");
+        assertEquals(1, recovered.progress().credited(), "补查历史不重复累计");
+        recovered.close();
+    }
+
+    @Test void beaconCreditRetriesAfterTheRealJournalQueueDrains() throws Exception {
+        var running = open(temp);
+        var ledger = new BeaconLedger(new UUID(1, 2), HASH, running.journal(), Runnable::run,
+                new GameplayTypes.BeaconProgress(0, 0, 10, false, true));
+        var id = new BeaconId(HASH, 1);
+        assertFalse(await(ledger.requireCredited(id)));
+        var blocked = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        running.io().execute(() -> {
+            blocked.countDown();
+            try { release.await(); }
+            catch (InterruptedException error) { Thread.currentThread().interrupt(); }
+        });
+        assertTrue(blocked.await(10, TimeUnit.SECONDS));
+        var queued = new ArrayList<CompletionStage<DurableLog.Receipt>>();
+        try {
+            for (int i = 0; i < 128; i++) queued.add(running.journal().append(new Entry(
+                    "spawn/fixture/" + i, Kind.MOB_SPAWN_RESULT.name(), 1, Map.of())));
+            var result = await(ledger.credit(new GameplayTypes.VerifiedIgnition(id, new UUID(3, 4),
+                    100, new Point3i(10, 64, 20), true, false, true, "FLINT_AND_STEEL")));
+            assertEquals(GameplayTypes.CreditStatus.DEFERRED_IO, result.status());
+            assertEquals(Health.READY, running.journal().state().health(), "队列拒绝没有破坏持久日志");
+            assertEquals(0, ledger.progress().credited());
+        } finally { release.countDown(); }
+        for (var accepted : queued) await(accepted);
+        ledger.retryPending();
+        await(running.journal().flush());
+        assertEquals(1, ledger.progress().credited(), "真实队列恢复后补记原事件");
+        assertEquals(1, running.journal().state().beaconCount());
+        ledger.retryPending();
+        await(running.journal().flush());
+        assertEquals(129, running.journal().state().sequence(), "只写入128条占位和1条点火记录");
+        ledger.close();
     }
 
     private Running open(Path root) throws Exception {

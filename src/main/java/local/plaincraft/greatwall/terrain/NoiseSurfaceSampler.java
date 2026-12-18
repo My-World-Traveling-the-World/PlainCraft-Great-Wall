@@ -137,22 +137,16 @@ final class NoiseSurfaceSampler {
         return result.value();
     }
 
-    /** Room left above the density estimate on the first pass; a cell that outruns it is redone. */
+    /** 首次扫描在粗估地表上方预留32格，起点落入实体时再从维度上沿重扫。 */
     private static final int SHORT_MARGIN = 32;
 
     private Heights sweep(int cellX, int cellZ) {
-        // Short margin first, and a retry that can actually tell it started too low.
-        //
-        // The estimate is a density bisection; in mountains and tall old-growth it can sit well below the
-        // real surface (measured: 80 where the native column says 86, 112 where it says 116). The old fast
-        // path could not notice, because the sweep still found *a* surface - just a lower one - so the
-        // retry never ran, and raising the short margin only moved the error to the next tall column.
-        // sweepCell now reports that case explicitly: if the first solid block it meets sits on the very
-        // first row it examines, the start was already inside the ground, so the cell is redone at full
-        // margin. Ordinary terrain never pays for the retry.
+        // 粗估密度与最终密度可能不同，首行已经是实体便说明扫描可能错过真正的顶部。
+        // 这种情况必须退到维度上沿。旧退避量依赖海平面，海平面等于维度下界时仍为32格，
+        // 会原地重扫并漏掉三层悬空屋顶的最高一层。普通地形继续使用短扫描。
         Heights fast = sweepCell(cellX, cellZ, SHORT_MARGIN);
         if (fast.complete) return fast;
-        return sweepCell(cellX, cellZ, generatorSettings.seaLevel() - noiseSettings.minY() + 32);
+        return sweepCell(cellX, cellZ, noiseSettings.height());
     }
 
     private Heights sweepCell(int cellX, int cellZ, int airSkipMargin) {

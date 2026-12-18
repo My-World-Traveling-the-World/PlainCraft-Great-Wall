@@ -104,12 +104,17 @@ public final class IgnitionService {
         Objects.requireNonNull(context, "context");
         if (!(context.getPlayer() instanceof ServerPlayer player)) return Optional.empty();
         if (!(context.getLevel() instanceof ServerLevel level)) return Optional.empty();
+        if (!level.dimension().equals(Level.OVERWORLD)
+                || !sites.inDimension(level.dimension().location().toString())) return Optional.empty();
         if (!context.getItemInHand().is(Items.TORCH)) return Optional.empty();
         BlockPos pos = context.getClickedPos();
-        if (sites.firepit(new Point3i(pos.getX(), pos.getY(), pos.getZ())).isEmpty()) return Optional.empty();
+        var chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
+        if (chunk == null) return Optional.empty();
+        var point = new Point3i(pos.getX(), pos.getY(), pos.getZ());
+        // 火把自定义点燃与普通点火采用同一归属口径，替换过的营火不再参与烽火玩法。
+        if (OwnershipMutations.wasChanged(chunk, point) || sites.firepit(point).isEmpty()) return Optional.empty();
         if (player.isSpectator()) return Optional.empty();
         if (!level.mayInteract(player, pos)) return Optional.empty();
-        if (level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) == null) return Optional.empty();
         var state = level.getBlockState(pos);
         if (!state.is(Blocks.CAMPFIRE)) return Optional.empty();
         if (state.getValue(CampfireBlock.LIT) || state.getValue(CampfireBlock.WATERLOGGED)) return Optional.empty();

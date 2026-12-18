@@ -103,8 +103,14 @@ public final class BeaconSpecificTask extends CustomTask {
             var progress = ledger.progress();
             if (!progress.ready()) return;
             var id = new BeaconId(wallId, targetOrdinal);
-            ledger.known(id).ifPresent(known -> {
-                long next = known ? 1L : 0L;
+            var known = ledger.known(id);
+            if (known.isEmpty()) {
+                // 只排异步历史查询；下一次正常检查再更新当前团队，避免回调引用旧任务数据。
+                ledger.requireCredited(id);
+                return;
+            }
+            known.ifPresent(credited -> {
+                long next = credited ? 1L : 0L;
                 if (data.getProgress() != next) data.setProgress(next);
             });
         });

@@ -1,47 +1,44 @@
 package local.plaincraft.greatwall.gameplay;
 
 import java.util.Objects;
+import local.plaincraft.greatwall.generation.TerrainMarkers;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
 import local.plaincraft.greatwall.model.WallTypes.SiteKind;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.BaseSpawner;
+import net.minecraft.world.level.block.entity.SpawnerBlockEntity;
 
 /**
- * Vanilla-spawner adapter for certified wall cages. The wall emits no real
- * {@code mob_spawner} block entity; its certified birth source is the
- * {@code SpawnSlot} table recorded in the chunk marker, and
- * {@link GarrisonController#tick()} is the real birth loop. This guard only
- * suppresses a vanilla spawner block that happens to sit on an owned tower/fort
- * slot so the garrison loop owns the birth and vanilla never double-spawns.
- * Every other cage keeps its original behaviour untouched.
+ * 仅接管施工记录明确归属长城的刷怪笼，驻军仍由独立槽位调度。
+ * 当前模板不生成真实刷怪笼，附近有驻军点不能证明普通笼属于长城。
  */
 public final class WallSpawnerGuard {
-    private final GarrisonController garrison;
     private final SiteRuntimeIndex sites;
 
-    public WallSpawnerGuard(GarrisonController garrison, SiteRuntimeIndex sites) {
-        this.garrison = Objects.requireNonNull(garrison, "garrison");
+    public WallSpawnerGuard(SiteRuntimeIndex sites) {
         this.sites = Objects.requireNonNull(sites, "sites");
     }
 
-    /**
-     * Returns {@code true} when this mod has already handled the tick and the
-     * vanilla {@code serverTick} must not run. A spawner is "owned" only when a
-     * certified ENEMY_TOWER or FORT spawn slot exists at its position; owned
-     * slots suppress vanilla regardless of decay, exactly per the certified-cage
-     * contract.
-     */
+    /** 核对当前维度、精确实体身份和实际归属，玩家替换后由墓碑撤销接管。 */
     public boolean tickOwned(BaseSpawner spawner, ServerLevel level, BlockPos pos) {
         Objects.requireNonNull(spawner, "spawner");
         Objects.requireNonNull(level, "level");
         Objects.requireNonNull(pos, "pos");
-        var owned = sites.nearbySlots(new Point3i(pos.getX(), pos.getY(), pos.getZ()), 4);
-        for (var slot : owned) {
-            if (slot.site().kind() == SiteKind.ENEMY_TOWER || slot.site().kind() == SiteKind.FORT) {
-                return true;
-            }
-        }
-        return false; // ordinary cage: keep vanilla behaviour
+        if (!sites.inDimension(level.dimension().location().toString())) return false;
+        var point = new Point3i(pos.getX(), pos.getY(), pos.getZ());
+        var intent = sites.spawner(point).orElse(null);
+        if (intent == null || intent.site().kind() != SiteKind.ENEMY_TOWER
+                && intent.site().kind() != SiteKind.FORT) return false;
+        var chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
+        if (chunk == null || !(chunk.getBlockEntity(pos) instanceof SpawnerBlockEntity block)
+                || block.getSpawner() != spawner) return false;
+        var marker = chunk.getAttached(TerrainMarkers.PRODUCTION);
+        var ownership = chunk.getAttached(TerrainMarkers.OWNERSHIP);
+        var tombstones = chunk.getAttached(TerrainMarkers.TOMBSTONES);
+        return marker != null && marker.complete() && marker.gameplay().contains(intent)
+                && ownership != null && ownership.revision() == marker.gateRevision()
+                && ownership.mask().contains(point)
+                && (tombstones == null || !tombstones.contains(point));
     }
 }

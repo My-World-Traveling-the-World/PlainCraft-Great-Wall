@@ -40,6 +40,7 @@ public final class OracleGameTests implements FabricGameTest {
         int min=base.generatorSettings().value().noiseSettings().minY();
         int max=min+base.generatorSettings().value().noiseSettings().height();
         var y=DensityFunctions.yClampedGradient(min,max,min,max);
+        // 海平面取维度下界，保证重试不能依靠海平面补足高度而掩盖扫描起点过低。
         var roof=input(helper,withDensity(base,DensityFunctions.rangeChoice(y,62,65,
                 DensityFunctions.constant(1),DensityFunctions.constant(-1)),min),1);
         var catalog=new BlockCatalog(helper.getLevel().registryAccess());
@@ -47,7 +48,8 @@ public final class OracleGameTests implements FabricGameTest {
             var cursor=oracle.begin(0,0,SampleKind.REFERENCE);
             while(!cursor.done())oracle.advance(cursor,64);
             var column=oracle.finish(cursor);
-            require(column.groundTopY()==65,"the physical three-layer roof witness must remain exact");
+            require(column.groundTopY()==65,"the physical three-layer roof witness must remain exact, actual="
+                    +column.groundTopY());
             var legacy=oracle.supportEvidence(cursor);
             require(legacy.size()==3&&legacy.get(2).id().equals("minecraft:air"),
                     "the original extra-read view includes h-4, preserving the rejected counterexample");

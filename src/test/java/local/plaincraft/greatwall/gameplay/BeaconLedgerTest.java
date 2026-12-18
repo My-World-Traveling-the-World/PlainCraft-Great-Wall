@@ -3,6 +3,7 @@ package local.plaincraft.greatwall.gameplay;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayDeque;
@@ -100,6 +101,174 @@ class BeaconLedgerTest {
                 "a failed append must never increment the count");
         assertTrue(ledger.pendingError() != null && ledger.pendingError().contains("disk full"),
                 "the failure must be recorded rather than swallowed: " + ledger.pendingError());
+    }
+
+    @Test void failedAppendIsRetriedWithTheOriginalEventAndCountsOnlyOnce() throws Exception {
+        var log = new FakeLog();
+        log.failure = new java.io.IOException("暂时无法写盘");
+        var ledger = new BeaconLedger(SESSION, WALL, log, Runnable::run, empty());
+        assertEquals(GameplayTypes.CreditStatus.DEFERRED_IO,
+                ledger.credit(lit(1)).toCompletableFuture().get(10, TimeUnit.SECONDS).status());
+        var original = log.entries.getFirst();
+
+        log.failure = null;
+        ledger.retryPending();
+        assertEquals(2, log.entries.size(), "恢复后真实补写一次");
+        assertEquals(original, log.entries.getLast(), "同键重试沿用首次点火的时间、玩家和火坑");
+        assertEquals(1, ledger.progress().credited());
+        assertNull(ledger.pendingError());
+        ledger.retryPending();
+        assertEquals(2, log.entries.size(), "成功后不能再次提交重试");
+        assertEquals(GameplayTypes.CreditStatus.ALREADY_COMMITTED,
+                ledger.credit(lit(1)).toCompletableFuture().get(10, TimeUnit.SECONDS).status());
+        assertEquals(1, ledger.progress().credited());
+    }
+
+    @Test void failedEventsRotateSoOneBadAttemptDoesNotStarveAnotherBeacon() throws Exception {
+        var log = new FakeLog();
+        log.failure = new java.io.IOException("暂时无法写盘");
+        var ledger = new BeaconLedger(SESSION, WALL, log, Runnable::run, empty());
+        ledger.credit(lit(1)).toCompletableFuture().get(10, TimeUnit.SECONDS);
+        ledger.credit(lit(2)).toCompletableFuture().get(10, TimeUnit.SECONDS);
+        ledger.retryPending();
+        assertEquals("beacon/" + WALL + "/1", log.entries.getLast().eventKey());
+        log.failure = null;
+        ledger.retryPending();
+        assertEquals("beacon/" + WALL + "/2", log.entries.getLast().eventKey());
+        ledger.retryPending();
+        assertEquals("beacon/" + WALL + "/1", log.entries.getLast().eventKey());
+        assertEquals(2, ledger.progress().credited());
+    }
+
+    @Test void retryInFlightStillWaitsForItsReceiptAndCannotBeSubmittedTwice() throws Exception {
+        var log = new FakeLog();
+        log.failure = new java.io.IOException("暂时无法写盘");
+        var ledger = new BeaconLedger(SESSION, WALL, log, Runnable::run, empty());
+        ledger.credit(lit(1)).toCompletableFuture().get(10, TimeUnit.SECONDS);
+        log.failure = null;
+        log.defer = true;
+        ledger.retryPending();
+        ledger.retryPending();
+        assertEquals(2, log.entries.size(), "补记在途时不能再提交");
+        assertEquals(0, ledger.progress().credited(), "补记同样要等持久回执");
+        assertEquals(GameplayTypes.CreditStatus.ALREADY_PENDING,
+                ledger.credit(lit(1)).toCompletableFuture().get(10, TimeUnit.SECONDS).status());
+        log.receipts.removeFirst().complete(new DurableLog.Receipt(1, "beacon/" + WALL + "/1", "a".repeat(64)));
+        assertEquals(1, ledger.progress().credited());
+        ledger.retryPending();
+        assertEquals(2, log.entries.size());
+    }
+
+    @Test void anotherIgnitionBeforeRetryCannotReplaceTheFailedEventPayload() throws Exception {
+        var log = new FakeLog();
+        log.failure = new java.io.IOException("暂时无法写盘");
+        var ledger = new BeaconLedger(SESSION, WALL, log, Runnable::run, empty());
+        ledger.credit(lit(1)).toCompletableFuture().get(10, TimeUnit.SECONDS);
+        var original = log.entries.getFirst();
+        var relit = new GameplayTypes.VerifiedIgnition(new BeaconId(WALL, 1), new UUID(5, 6), 200,
+                new Point3i(11, 64, 20), true, false, true, "TORCH");
+        log.failure = null;
+        ledger.credit(relit).toCompletableFuture().get(10, TimeUnit.SECONDS);
+        assertEquals(original, log.entries.getLast());
+        assertEquals(1, ledger.progress().credited());
+    }
+
+    @Test void closingDropsRetriesAndLateAppendReceiptCannotChangeTheClosedLedger() throws Exception {
+        var failedLog = new FakeLog();
+        failedLog.failure = new java.io.IOException("暂时无法写盘");
+        var failed = new BeaconLedger(SESSION, WALL, failedLog, Runnable::run, empty());
+        failed.credit(lit(1)).toCompletableFuture().get(10, TimeUnit.SECONDS);
+        failed.close();
+        failedLog.failure = null;
+        failed.retryPending();
+        assertEquals(1, failedLog.entries.size(), "关闭后不提交补记");
+
+        var lateLog = new FakeLog();
+        lateLog.defer = true;
+        var late = new BeaconLedger(SESSION, WALL, lateLog, Runnable::run, empty());
+        var result = late.credit(lit(1)).toCompletableFuture();
+        late.close();
+        lateLog.receipts.removeFirst().complete(new DurableLog.Receipt(1, "beacon/" + WALL + "/1", "a".repeat(64)));
+        assertEquals(GameplayTypes.CreditStatus.REFUSED_SESSION, result.get(10, TimeUnit.SECONDS).status());
+        assertEquals(0, late.progress().credited(), "旧会话的迟到回执不能发布新进度");
+    }
+
+    @Test void coldMembershipQueriesShareOneReadAndCancelOnlyTheirOwnView() throws Exception {
+        var log = new FakeLog();
+        log.deferLookup = true;
+        var ledger = new BeaconLedger(SESSION, WALL, log, Runnable::run, empty());
+        var id = new BeaconId(WALL, 1);
+        var first = ledger.requireCredited(id).toCompletableFuture();
+        var other = ledger.requireCredited(id).toCompletableFuture();
+        assertEquals(1, log.lookupCalls, "多人检查同台时只读取一次历史");
+        assertTrue(ledger.known(id).isEmpty());
+        first.cancel(true);
+        assertFalse(other.isDone(), "取消一个任务视图不能终止共享查询");
+        log.lookups.removeFirst().complete(Optional.of(record(id)));
+        assertTrue(other.get(10, TimeUnit.SECONDS));
+        assertEquals(Optional.of(true), ledger.known(id), "后续正常FTB检查读取已补齐热表");
+        assertEquals(0, ledger.progress().credited(), "查询历史不能再次增加总数");
+    }
+
+    @Test void closingDuringColdMembershipReadDoesNotFillTheOldSession() {
+        var log = new FakeLog();
+        log.deferLookup = true;
+        var ledger = new BeaconLedger(SESSION, WALL, log, Runnable::run, empty());
+        var id = new BeaconId(WALL, 1);
+        var read = ledger.requireCredited(id).toCompletableFuture();
+        ledger.close();
+        log.lookups.removeFirst().complete(Optional.of(record(id)));
+        assertTrue(read.isCompletedExceptionally());
+        assertTrue(ledger.known(id).isEmpty(), "关闭后迟到读取不能回填旧台账");
+    }
+
+    @Test void failedMembershipReadReleasesSharedQueryForTheNextCheck() throws Exception {
+        var log = new FakeLog();
+        log.deferLookup = true;
+        var ledger = new BeaconLedger(SESSION, WALL, log, Runnable::run, empty());
+        var id = new BeaconId(WALL, 1);
+        var failed = ledger.requireCredited(id).toCompletableFuture();
+        log.lookups.removeFirst().completeExceptionally(new java.io.IOException("暂时无法读取历史"));
+        assertTrue(failed.isCompletedExceptionally());
+        assertTrue(ledger.known(id).isEmpty(), "读取失败继续保持未知");
+        var retry = ledger.requireCredited(id).toCompletableFuture();
+        assertEquals(2, log.lookupCalls);
+        log.lookups.removeFirst().complete(Optional.of(record(id)));
+        assertTrue(retry.get(10, TimeUnit.SECONDS));
+        assertEquals(Optional.of(true), ledger.known(id));
+    }
+
+    @Test void membershipCapacityStillAllowsLaterBeaconsToBecomeKnown() throws Exception {
+        var log = new FakeLog();
+        var ledger = new BeaconLedger(SESSION, WALL, log, Runnable::run, empty());
+        for (int ordinal = 1; ordinal <= 4097; ordinal++) {
+            var id = new BeaconId(WALL, ordinal);
+            log.lookupResult = Optional.of(record(id));
+            assertTrue(ledger.requireCredited(id).toCompletableFuture().get(10, TimeUnit.SECONDS));
+        }
+        assertEquals(Optional.of(true), ledger.known(new BeaconId(WALL, 4097)),
+                "旧热表满后仍能缓存新台，下一次FTB检查才能完成指定任务");
+        assertEquals(0, ledger.progress().credited());
+    }
+
+    @Test void membershipEvictionKeepsAnUnsettledCreditUntilItsRetryReceipt() throws Exception {
+        var log = new FakeLog();
+        var ledger = new BeaconLedger(SESSION, WALL, log, Runnable::run, empty());
+        for (int ordinal = 1; ordinal <= 4096; ordinal++)
+            assertFalse(ledger.requireCredited(new BeaconId(WALL, ordinal)).toCompletableFuture().get(10, TimeUnit.SECONDS));
+        log.failure = new java.io.IOException("暂时无法写盘");
+        ledger.credit(lit(1)).toCompletableFuture().get(10, TimeUnit.SECONDS);
+        assertFalse(ledger.requireCredited(new BeaconId(WALL, 4097)).toCompletableFuture().get(10, TimeUnit.SECONDS));
+        assertEquals(Optional.of(false), ledger.known(new BeaconId(WALL, 1)), "待补记原事件不能被挤走");
+        log.failure = null;
+        ledger.retryPending();
+        assertEquals(1, ledger.progress().credited());
+        assertEquals(2, log.entries.size());
+    }
+
+    private static DurableLog.Record record(BeaconId id) {
+        return new DurableLog.Record(1, new DurableLog.Entry("beacon/" + id.wallId() + "/" + id.ordinal(),
+                HistoryTypes.Kind.BEACON_CREDIT.name(), 1, java.util.Map.of()), "a".repeat(64));
     }
 
     @Test void theSameBeaconIsNeverCreditedTwice() throws Exception {
@@ -206,6 +375,10 @@ class BeaconLedgerTest {
         final Deque<CompletableFuture<Receipt>> receipts = new ArrayDeque<>();
         boolean defer;
         Throwable failure;
+        boolean deferLookup;
+        int lookupCalls;
+        Optional<Record> lookupResult = Optional.empty();
+        final Deque<CompletableFuture<Optional<Record>>> lookups = new ArrayDeque<>();
 
         @Override public CompletionStage<Receipt> append(Entry entry) {
             entries.add(entry);
@@ -220,7 +393,13 @@ class BeaconLedgerTest {
         }
 
         @Override public CompletionStage<Optional<Record>> lookup(String type, String key) {
-            return CompletableFuture.completedFuture(Optional.empty());
+            lookupCalls++;
+            if (deferLookup) {
+                var lookup = new CompletableFuture<Optional<Record>>();
+                lookups.addLast(lookup);
+                return lookup;
+            }
+            return CompletableFuture.completedFuture(lookupResult);
         }
 
         @Override public CompletionStage<HistoryTypes.BlobRef> storeBlob(String kind, byte[] bytes) {

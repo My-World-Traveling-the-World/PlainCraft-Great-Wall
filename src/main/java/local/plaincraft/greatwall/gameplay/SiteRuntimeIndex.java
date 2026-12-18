@@ -36,11 +36,15 @@ public final class SiteRuntimeIndex implements AutoCloseable {
 
     public void loaded(LevelChunk chunk, TerrainMarkers.Marker marker) {
         Objects.requireNonNull(chunk, "chunk");
+        loaded(new ChunkKey(recipe.dimension(), chunk.getPos().x, chunk.getPos().z), marker);
+    }
+
+    /** 区块身份与不可变标记共用同一登记正文，离线核对无需构造世界对象。 */
+    void loaded(ChunkKey key, TerrainMarkers.Marker marker) {
         Objects.requireNonNull(marker, "marker");
         ensureOpen();
         if (marker.recipe() == null || !marker.recipe().equals(recipe.recipeHash())) return;
         if (!marker.complete()) return;
-        ChunkKey key = new ChunkKey(recipe.dimension(), chunk.getPos().x, chunk.getPos().z);
         // Same hash is idempotent: a reload must not duplicate the bucket.
         loaded.putIfAbsent(key, List.copyOf(marker.gameplay()));
         slotBuckets.putIfAbsent(key, List.copyOf(marker.spawnSlots()));
@@ -56,22 +60,20 @@ public final class SiteRuntimeIndex implements AutoCloseable {
     public Optional<GameplayTypes.Firepit> firepit(Point3i pos) {
         Objects.requireNonNull(pos, "pos");
         ensureOpen();
-        for (List<BlockEntityIntent> bucket : loaded.values()) {
-            for (BlockEntityIntent intent : bucket) {
-                if (!intent.pos().equals(pos)) continue;
-                if (!"minecraft:campfire".equals(intent.type())) return Optional.empty();
-                // 新模板里门楼也有装饰营火，只有挂了烽火身份的营火才参与点火接力。
-                if (intent.fields().containsKey(local.plaincraft.greatwall.component.ImportedWallTemplate.DECORATION)
-                        && !intent.fields().containsKey("beaconWall")) return Optional.empty();
-                int ordinal = Integer.parseInt(intent.fields().getOrDefault("firepitOrdinal", Integer.toString(intent.localId())));
-                BeaconId beacon = new BeaconId(intent.site().wallId(), intent.site().ordinal());
-                boolean lit = Boolean.parseBoolean(intent.fields().getOrDefault("lit", "false"));
-                boolean waterlogged = Boolean.parseBoolean(
-                        intent.fields().getOrDefault("waterlogged", "false"));
-                boolean credited = Boolean.parseBoolean(intent.fields().getOrDefault("credited", "false"));
-                return Optional.of(new GameplayTypes.Firepit(beacon, intent.site(), ordinal, pos,
-                        lit, waterlogged, credited));
-            }
+        for (BlockEntityIntent intent : loaded.getOrDefault(owner(pos), List.of())) {
+            if (!intent.pos().equals(pos)) continue;
+            if (!"minecraft:campfire".equals(intent.type())) return Optional.empty();
+            // 新模板里门楼也有装饰营火，只有挂了烽火身份的营火才参与点火接力。
+            if (intent.fields().containsKey(local.plaincraft.greatwall.component.ImportedWallTemplate.DECORATION)
+                    && !intent.fields().containsKey("beaconWall")) return Optional.empty();
+            int ordinal = Integer.parseInt(intent.fields().getOrDefault("firepitOrdinal", Integer.toString(intent.localId())));
+            BeaconId beacon = new BeaconId(intent.site().wallId(), intent.site().ordinal());
+            boolean lit = Boolean.parseBoolean(intent.fields().getOrDefault("lit", "false"));
+            boolean waterlogged = Boolean.parseBoolean(
+                    intent.fields().getOrDefault("waterlogged", "false"));
+            boolean credited = Boolean.parseBoolean(intent.fields().getOrDefault("credited", "false"));
+            return Optional.of(new GameplayTypes.Firepit(beacon, intent.site(), ordinal, pos,
+                    lit, waterlogged, credited));
         }
         return Optional.empty();
     }
@@ -79,15 +81,13 @@ public final class SiteRuntimeIndex implements AutoCloseable {
     public Optional<BlockEntityIntent> spawner(Point3i pos) {
         Objects.requireNonNull(pos, "pos");
         ensureOpen();
-        for (List<BlockEntityIntent> bucket : loaded.values()) {
-            for (BlockEntityIntent intent : bucket) {
-                if (!intent.pos().equals(pos)) continue;
-                if (!"SPAWNER".equals(intent.type())) return Optional.empty();
-                if (Boolean.parseBoolean(intent.fields().getOrDefault("tombstoned", "false"))) {
-                    return Optional.empty();
-                }
-                return Optional.of(intent);
+        for (BlockEntityIntent intent : loaded.getOrDefault(owner(pos), List.of())) {
+            if (!intent.pos().equals(pos)) continue;
+            if (!"minecraft:mob_spawner".equals(intent.type())) return Optional.empty();
+            if (Boolean.parseBoolean(intent.fields().getOrDefault("tombstoned", "false"))) {
+                return Optional.empty();
             }
+            return Optional.of(intent);
         }
         return Optional.empty();
     }
@@ -98,11 +98,19 @@ public final class SiteRuntimeIndex implements AutoCloseable {
         ensureOpen();
         long limit = (long) radius * radius;
         List<SpawnSlot> result = new ArrayList<>();
-        for (List<SpawnSlot> bucket : slotBuckets.values()) {
-            for (SpawnSlot slot : bucket) {
-                long dx = (long) slot.feet().x() - pos.x();
-                long dz = (long) slot.feet().z() - pos.z();
-                if (dx * dx + dz * dz <= limit) result.add(slot);
+        // 半径是格数；先用长整型求边界，避免负坐标及整数端点相加时越界。
+        int minX = (int) Math.floorDiv((long) pos.x() - radius, 16);
+        int maxX = (int) Math.floorDiv((long) pos.x() + radius, 16);
+        int minZ = (int) Math.floorDiv((long) pos.z() - radius, 16);
+        int maxZ = (int) Math.floorDiv((long) pos.z() + radius, 16);
+        for (int chunkX = minX; chunkX <= maxX; chunkX++) {
+            for (int chunkZ = minZ; chunkZ <= maxZ; chunkZ++) {
+                var bucket = slotBuckets.getOrDefault(new ChunkKey(recipe.dimension(), chunkX, chunkZ), List.of());
+                for (SpawnSlot slot : bucket) {
+                    long dx = (long) slot.feet().x() - pos.x();
+                    long dz = (long) slot.feet().z() - pos.z();
+                    if (dx * dx + dz * dz <= limit) result.add(slot);
+                }
             }
         }
         result.sort(Comparator.comparing((SpawnSlot slot) -> slot.site().kind().name())
@@ -123,13 +131,11 @@ public final class SiteRuntimeIndex implements AutoCloseable {
         Objects.requireNonNull(pos, "pos");
         Objects.requireNonNull(proofHash, "proofHash");
         ensureOpen();
-        for (List<BlockEntityIntent> bucket : loaded.values()) {
-            for (BlockEntityIntent intent : bucket) {
-                if (!intent.pos().equals(pos)) continue;
-                if (Boolean.parseBoolean(intent.fields().getOrDefault("tombstoned", "false"))) return false;
-                String recorded = intent.fields().get("proof");
-                return proofHash.equals(recorded);
-            }
+        for (BlockEntityIntent intent : loaded.getOrDefault(owner(pos), List.of())) {
+            if (!intent.pos().equals(pos)) continue;
+            if (Boolean.parseBoolean(intent.fields().getOrDefault("tombstoned", "false"))) return false;
+            String recorded = intent.fields().get("proof");
+            return proofHash.equals(recorded);
         }
         return false;
     }
@@ -168,23 +174,11 @@ public final class SiteRuntimeIndex implements AutoCloseable {
         realizedStates.clear();
     }
 
-    private static int parseInt(String raw) {
-        if (raw == null) return 0;
-        try {
-            return Integer.parseInt(raw);
-        } catch (NumberFormatException malformed) {
-            return 0;
-        }
+    private ChunkKey owner(Point3i pos) {
+        return new ChunkKey(recipe.dimension(), Math.floorDiv(pos.x(), 16), Math.floorDiv(pos.z(), 16));
     }
 
-    private static long parseLong(String raw) {
-        if (raw == null) return 0L;
-        try {
-            return Long.parseLong(raw);
-        } catch (NumberFormatException malformed) {
-            return 0L;
-        }
-    }
+    boolean inDimension(String dimension) { return recipe.dimension().equals(dimension); }
 
     static SiteId siteOf(BlockEntityIntent intent) { return intent.site(); }
 }
