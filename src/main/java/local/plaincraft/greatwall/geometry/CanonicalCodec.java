@@ -13,7 +13,7 @@ import local.plaincraft.greatwall.diagnostics.CodecIO;
 import local.plaincraft.greatwall.diagnostics.CodecMemory;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/** Version-one semantic bytes. Only the root object's self hash is omitted. */
+/** 生成确定顺序的编码时跳过根对象自己的摘要，保留内层对象的摘要。 */
 public final class CanonicalCodec {
     private static final int MIB = 1024 * 1024;
     // 高维度整列地基同时保存方块和前后凭证；扩大单计划上限，保留原编码和归属检查。
@@ -44,7 +44,7 @@ public final class CanonicalCodec {
 
     public static byte[] plan(SegmentPlan value) {
         return CodecIO.encode(4 * MIB, out -> {
-            out.writeInt(2); // schema 2: station tables carry biome keys
+            out.writeInt(2); // 第二版站表含群系标识。
             geometryBody(out, value.geometry()); string(out, value.geometry().hash());
             prefixBody(out, value.prefix());
             stationsBody(out, value.stations()); string(out, value.stations().hash());
@@ -81,10 +81,9 @@ public final class CanonicalCodec {
             var c = value.config();
             out.writeInt(c.algorithmVersion()); out.writeInt(c.templateVersion()); out.writeInt(c.segmentBlocks());
             out.writeInt(c.stationBlocks()); out.writeInt(c.columnBudget()); out.writeInt(c.carrierAmplitude());
-            out.writeInt(c.corridorHalfWidth()); out.writeInt(c.maxGeometryInflight());
+            out.writeInt(c.corridorHalfWidth());
             out.writeLong(c.segmentBytes()); out.writeLong(c.terrainBytes()); out.writeLong(c.compiledBytes());
-            // The parameter digest is part of the canonical recipe: it is what makes the recipe hash of a
-            // world built with different tuning a different value, which is the point of storing it.
+            // 选线参数变化时，冻结配方的摘要也要随之改变。
             string(out, c.parametersHash());
             string(out, value.terrainHash()); string(out, value.paletteHash()); string(out, value.templatesHash());
         });
@@ -173,7 +172,7 @@ public final class CanonicalCodec {
             }
     }
 
-    /** Same list/map/position checks as decoding, without constructing a duplicate plan. */
+    /** 复用解码时的集合与位置检查，直接校验现有计划。 */
     public static void validateWritePlan(ChunkWritePlan value) throws IOException {
         validatePositions(value, null);
         int max = 8 * MIB / 12;

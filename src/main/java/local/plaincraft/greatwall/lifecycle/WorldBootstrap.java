@@ -11,8 +11,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.function.BiPredicate;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import local.plaincraft.greatwall.GreatWallMod;
+import local.plaincraft.greatwall.config.GreatWallConfig;
 import local.plaincraft.greatwall.geometry.CanonicalCodec;
 import local.plaincraft.greatwall.geometry.DeterministicHash;
 import local.plaincraft.greatwall.model.WallFailure;
@@ -25,7 +27,7 @@ import local.plaincraft.greatwall.terrain.OracleLane;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 
-/** Creation, root search and durable recipe are explicit asynchronous stages, never tick dependencies. */
+/** 管理建档授权、主轴选址与配方落盘。各阶段由异步任务驱动，开服前也能完成。 */
 public final class WorldBootstrap implements AutoCloseable {
     public record Frozen(DimensionBounds bounds, String terrainHash, String paletteHash, String templatesHash,
             Supplier<NaturalTerrainOracle> factory,
@@ -62,7 +64,8 @@ public final class WorldBootstrap implements AutoCloseable {
     private final WorldManifest manifest;
     private final Executor io;
     private final long seed;
-    private final RootAxisWindow rootWindow = RootAxisWindow.current();
+    private final GreatWallConfig.WorldSettings settings;
+    private final RootAxisWindow rootWindow;
     private final boolean originallyInitialized;
     private final Thread eventOwner = Thread.currentThread();
     private final SpawnDomain earlyDomain = new SpawnDomain();
@@ -82,66 +85,45 @@ public final class WorldBootstrap implements AutoCloseable {
 
     public WorldBootstrap(MinecraftServer server, WorldManifest manifest, Executor io) {
         this(server, manifest, io, server.getWorldData().worldGenOptions().seed(),
-                server.getWorldData().overworldData().isInitialized(), ProductionRecipeVersions::newWorld, List.of());
+                server.getWorldData().overworldData().isInitialized(), ProductionRecipeVersions::newWorld);
     }
 
     WorldBootstrap(WorldManifest manifest, Executor io, long seed, boolean originallyInitialized) {
-        this(null, manifest, io, seed, originallyInitialized, WorldBootstrap::defaultConfig, List.of());
+        this(null, manifest, io, seed, originallyInitialized, parameters ->
+                ProductionRecipeVersions.config(1, 1, parameters.digest()));
     }
 
     WorldBootstrap(MinecraftServer server, WorldManifest manifest, Executor io, long seed, boolean originallyInitialized,
-            Supplier<GenerationConfig> newWorld, List<GenerationConfig> readable) {
+            Function<GreatWallConfig.Semantic, GenerationConfig> newWorld) {
         this.server = server; this.manifest = Objects.requireNonNull(manifest);
         this.io = Objects.requireNonNull(io); this.seed = seed; this.originallyInitialized = originallyInitialized;
+        // 会话启动时在属主线程取一次参数，授权排队期间切换世界也不会串用新配置。
+        settings = GreatWallConfig.freezeParameters();
+        rootWindow = RootAxisWindow.of(settings.parameters().wallLengthBlocks(), settings.unlimitedPrewarmBlocks());
+        var config = newWorld.apply(settings.parameters());
         rootPump = new ScheduledThreadPoolExecutor(1, task -> {
             var thread = new Thread(task, "pgw-root-pump-" + UUID.randomUUID());
             thread.setDaemon(true); return thread;
         });
         rootPump.setRemoveOnCancelPolicy(true);
-        // One shared timer for every bounded beforeRecipe wait: a per-chunk timer
-        // would allocate a scheduled task per chunk load, and there can be tens of
-        // thousands of those.
+        // 同一世界的区块等待共用一个计时线程。
         recipeTimeoutTimer = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(task -> {
             var thread = new Thread(task, "pgw-recipe-timeout-" + UUID.randomUUID());
             thread.setDaemon(true); return thread;
         });
         // 授权后沿用所选配置，避免发布配方和读写根缓存各自重新取默认值。
-        authorized = io(() -> WorldRecipeSelection.open(manifest, originallyInitialized, seed, newWorld.get(), readable));
+        authorized = io(() -> WorldRecipeSelection.open(manifest, originallyInitialized, seed, config));
         authorized.whenComplete((value, error) -> {
             if (error != null) fail(error); else requestStart();
         });
     }
 
-    /**
-     * The frozen {@link GenerationConfig} every world of this session is built with.
-     *
-     * <p>The final component is the digest of the generation parameters in effect. Reading
-     * {@code GreatWallConfig.parameters()} here is what freezes them: this method is called first at
-     * authorization time, before any planner runs, so a config edit made later cannot reach
-     * generation. An edit made before the world loads changes the digest, and the world's creation
-     * token then refuses with a parameter-identity mismatch rather than generating a different wall.
-     */
+    /** 离线基础夹具使用第一版配方，正式世界由 ProductionRecipeVersions 选择版本。 */
     public static GenerationConfig defaultConfig() {
-        // Measured on real terrain: loadCell() captures every owner of a cell
-        // into one shared arena, and each successful capture keeps its pin
-        // (finishCapture only closes retained pins on failure) while also
-        // holding a 24 MiB scratch reservation. The 64 MiB terrain budget was
-        // consumed to ~99% at roughly 130 owners per cell, so it is raised to
-        // 256 MiB to cover a full 2048-block cell. The compiled budget is
-        // raised for the same reason: componentBytes charges 256 bytes per
-        // voxel and one chunk owner retains many cells. Segment stays at 64 MiB.
-        //
-        // Geometry in-flight is derived from the hardware instead of being the constant
-        // four it used to be. That constant was the real limit on a startup prewarm: a
-        // measured sixteen-core session ran sixteen native lanes but could never have
-        // more than four geometries in flight, so twelve lanes sat idle while four
-        // segments took twenty-two minutes. The byte budgets above remain the gate that
-        // prevents over-commitment - this number only decides how much may be attempted.
-        return new GenerationConfig(1, 1, 2048, 4, 150000, 384, 512,
-                local.plaincraft.greatwall.terrain.ConcurrencyPlan.startupGeometryInflight(),
-                64L << 20, 256L << 20, 256L << 20,
-                local.plaincraft.greatwall.config.GreatWallConfig.parameters().digest());
+        return ProductionRecipeVersions.config(1, 1, GreatWallConfig.parameters().digest());
     }
+
+    GreatWallConfig.Semantic parameters() { return settings.parameters(); }
 
     public void authorizeSpawnProbe(ChunkKey candidate, int nativeDependencyRadius) {
         owner(); active();
@@ -151,53 +133,22 @@ public final class WorldBootstrap implements AutoCloseable {
     }
 
     public boolean mayPassBeforeRecipe(ChunkKey requested) {
-        // A predicate on the chunk pipeline must never throw. This is called from the feature stage of
-        // every chunk in the early domain, so a failed session used to fail those chunks outright:
-        // measured after ROOT_UNAVAILABLE, "Error upgrading chunk [-3,3] to minecraft:features" followed
-        // by "Failed to load chunk -3,3". A wall that is absent is a reason to let the chunk through.
+        // 长城停用后放行普通区块，避免树木生成继续等待。
         if (state.containsKey("closed") || state.containsKey("failed")) return true;
         active();
         return !originallyInitialized && requested.dimension().equals("minecraft:overworld")
                 && earlyDomain.contains(requested);
     }
 
-    /**
-     * Upper bound on how long an ordinary chunk may wait for the recipe.
-     *
-     * <h2>Why this exists</h2>
-     * A real session showed the whole world's chunk generation stopping for
-     * seven minutes and forty-seven seconds while the root search sampled
-     * foundations on a single lane. Every overworld chunk's FEATURES and
-     * INITIALIZE_LIGHT step is gated on {@link #ready}, so an unbounded wait
-     * here does not merely delay the wall — it stalls the world, and it turns
-     * every unrelated mod (Chunky, RoadWeaver, Streams) into a victim of this
-     * one stage.
-     *
-     * <p>The wall is an optional structure, not a correctness prerequisite for
-     * terrain. Once this budget expires the chunk is released unprotected and
-     * the wall simply is absent from it; the alternative — holding the entire
-     * world hostage to one planner stage — is strictly worse.
-     *
-     * <p>Measured cost of the alternative: a normal root search completes in
-     * seconds. A stall past this budget means something is wrong, and the
-     * session records {@code PRE_RECIPE_TIMEOUT} so the cause is diagnosable
-     * instead of presenting as an unexplained freeze.
-     */
+    /** 出生点探测范围外的区块最多等待指定时长，超时只放行当前区块。 */
     private static final long PRE_RECIPE_TIMEOUT_SECONDS =
             Math.max(5L, Long.getLong("greatwall.beforeRecipe.timeoutSeconds", 90L));
     private final java.util.concurrent.ScheduledExecutorService recipeTimeoutTimer;
     private final java.util.concurrent.atomic.AtomicLong preRecipeTimeouts = new java.util.concurrent.atomic.AtomicLong();
 
-    /**
-     * Authorization is checked BEFORE deciding to await ready, avoiding an early-spawn dependency cycle.
-     *
-     * <p>The wait is bounded. See {@link #PRE_RECIPE_TIMEOUT_SECONDS} for why an
-     * unbounded wait here is a whole-world outage rather than a local delay.
-     */
+    /** 先完成建档授权，再决定是否等待配方，避免原版出生点探测与选址互相等待。 */
     public CompletableFuture<Void> beforeRecipe(ChunkKey requested) {
         if (!requested.dimension().equals("minecraft:overworld")) return CompletableFuture.completedFuture(null);
-        // Same rule as mayPassBeforeRecipe: a session that already failed must release the chunk rather
-        // than complete this future exceptionally, because the future sits on the worldgen path.
         if (state.containsKey("closed") || state.containsKey("failed")) {
             return CompletableFuture.completedFuture(null);
         }
@@ -205,8 +156,7 @@ public final class WorldBootstrap implements AutoCloseable {
             active();
             if (mayPassBeforeRecipe(requested)) return CompletableFuture.completedFuture(null);
             var gate = new CompletableFuture<Void>();
-            // Whichever arrives first wins: the recipe, or the budget. `ready` is
-            // shared, so this must not be completed by cancelling it.
+            // 每个区块单独结束等待，超时不取消共享配方。
             ready.whenComplete((recipe, error) -> {
                 if (error != null) gate.completeExceptionally(error); else gate.complete(null);
             });
@@ -214,8 +164,7 @@ public final class WorldBootstrap implements AutoCloseable {
                 recipeTimeoutTimer.schedule(() -> {
                     if (gate.complete(null)) {
                         long total = preRecipeTimeouts.incrementAndGet();
-                        // Log the first occurrence and then powers of two, so a
-                        // sustained stall is visible without flooding the log.
+                        // 只在超时累计到 2 的整数次幂时记录日志。
                         if (total == 1L || (total & (total - 1L)) == 0L) {
                             GreatWallMod.LOGGER.warn("[GreatWall:S1C] PRE_RECIPE_TIMEOUT no={} budget={}s "
                                             + "chunk={},{} — releasing the chunk unprotected; the wall will be "
@@ -225,15 +174,14 @@ public final class WorldBootstrap implements AutoCloseable {
                     }
                 }, PRE_RECIPE_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS);
             } catch (java.util.concurrent.RejectedExecutionException stopping) {
-                // Session closing: fall back to the unbounded wait so a shutdown
-                // cannot silently mark chunks as passed.
+                // 关闭中的计时器不再接收任务，由配方的终态结束等待。
                 return ready.thenApply(recipe -> (Void) null);
             }
             return gate;
         }).copy();
     }
 
-    /** Chunks released by the bounded wait instead of by a ready recipe. */
+    /** 因超时提前放行的区块数。 */
     public long preRecipeTimeoutCount() { return preRecipeTimeouts.get(); }
 
     public void spawnChosen(ServerLevel level, Point3i chosen) {
@@ -251,7 +199,7 @@ public final class WorldBootstrap implements AutoCloseable {
         requestStart();
     }
 
-    /** WorldServices freezes actual finalized registries and adapters before calling this method. */
+    /** 在服务端准备世界时冻结原版注册表和跨模组输入。 */
     public void prepareLevelsEntered(ServerLevel level) {
         try { prepareLevelsEntered(level, ProductionInputs.freeze(level, configuration().join().templateVersion()).bootstrap()); }
         catch (IOException error) { throw new WallFailure(FailureCode.IO_FAILED, "production input freeze failed", error); }
@@ -274,7 +222,7 @@ public final class WorldBootstrap implements AutoCloseable {
     }
 
     public CompletableFuture<WorldRecipe> ready() { return ready.copy(); }
-    /** 只等待凭证文件的版本选择，不依赖根选址；冻结资源时就必须使用该版本。 */
+    /** 先等凭证校验，再用本世界的模板版本冻结资源。 */
     public CompletableFuture<GenerationConfig> configuration() { return authorized.thenApply(WorldRecipeSelection::config); }
     public CompletableFuture<Void> drain() { return drained.copy(); }
     public Map<String, RootSearch.Progress> progress() { return Map.copyOf(progress); }
@@ -282,7 +230,7 @@ public final class WorldBootstrap implements AutoCloseable {
     public List<ChunkKey> earlyChunks() { return earlyDomain.snapshot(); }
     public Map<String, Boolean> diagnostics() { return Map.copyOf(state); }
 
-    /** Owns neither oracle nor cursor; successful construction hands the original lane handles to planning. */
+    /** 规划器接手选址阶段创建的采样通道，关闭责任随之转移。 */
     public PlannerScheduler transferToPlanner(SegmentCacheStore cache, Executor plannerIo) {
         active();
         var recipe = recipes.get("ready");
@@ -290,7 +238,7 @@ public final class WorldBootstrap implements AutoCloseable {
         transferred.compute("planner", (key, previous) -> {
             active();
             if (previous != null) throw new IllegalStateException("bootstrap lanes already transferred");
-            return new PlannerScheduler(recipe, laneSnapshot.get("lanes"), cache, plannerIo);
+            return new PlannerScheduler(recipe, laneSnapshot.get("lanes"), cache, plannerIo, settings);
         });
         if (state.containsKey("closed")) transferred.get("planner").close();
         return transferred.get("planner");
@@ -305,28 +253,14 @@ public final class WorldBootstrap implements AutoCloseable {
                 var inputs = frozen.get("inputs");
                 if (inputs == null || authorization.saved().isEmpty() && !spawn.containsKey("chosen")) return;
                 if (state.putIfAbsent("root-started", true) != null) return;
-                // The root search is the wall's first visible stage: from here until the
-                // first segment is planned it has no count to show, so the loading card
-                // reports "choosing the root position" with an elapsed time rather than
-                // disappearing for minutes and looking like a hang.
+                // 规划段数尚未确定时先显示选址进度。
                 local.plaincraft.greatwall.lifecycle.PrewarmProgress.beginRootSearch(
                         local.plaincraft.greatwall.terrain.LanePolicy.resolve().startupLaneCount());
                 try {
                     var lanes = laneSnapshot.compute("lanes", (key, previous) -> {
                         active();
                         if (previous != null) throw new IllegalStateException("bootstrap lane group already created");
-                        // Root search always runs on lane 0 and stays serial; the remaining lanes
-                        // only widen route/geometry parallelism once planning begins.
-                        //
-                        // Constructed serially, and that is not the bottleneck: construction only
-                        // allocates the lane's bookkeeping. The expensive part is the native
-                        // oracle, which OracleLane builds inside start() - and start() asserts it
-                        // runs on that lane's own dedicated thread, so it cannot be parallelised
-                        // from here at all. An earlier revision started these constructors on
-                        // sixteen threads expecting to save the ~232s the initialization costs;
-                        // it saved nothing, because the work is not in the constructor. Admission
-                        // of start() is what controls that cost, and PlannerScheduler already
-                        // bounds it with LanePolicy.MAX_CONCURRENT_INITIALIZATIONS.
+                        // 此处仅分配通道，实际地形采样器由各自的专用线程创建。
                         int count = local.plaincraft.greatwall.terrain.LanePolicy.resolve().startupLaneCount();
                         var built = new java.util.ArrayList<OracleLane>(count);
                         for (int index = 0; index < count; index++) {
@@ -342,10 +276,9 @@ public final class WorldBootstrap implements AutoCloseable {
                         publish(recipe);
                     } else {
                         if(server!=null&&inputs.structures()==null)throw new IllegalStateException("native bootstrap requires a structure screen");
-                        // A world that has already been searched keeps its axis on disk.
-                        // Reusing it skips the whole search: a measured session spent about
-                        // thirteen of its twenty-two prewarm minutes here, and a session that
-                        // failed later in construction paid that cost again on every retry.
+                        // 已有创建凭证但配方尚未落盘。原版重开会跳过探测，仅补选址保护，仍需等待配方。
+                        if (originallyInitialized) earlyDomain.recover(spawn.get("chosen"));
+                        // 若上次在选轴后、配方写入前中断，可直接复用已核对的主轴。
                         var cachedAxis = readCachedAxis(authorization.config(), inputs);
                         if (cachedAxis.isPresent()) {
                             rootCacheHits.incrementAndGet();
@@ -362,7 +295,7 @@ public final class WorldBootstrap implements AutoCloseable {
                             var search = new RootSearch(spawn.get("chosen"), inputs.bounds(), earlyDomain.snapshot(),
                                     inputs.foundation(), inputs.structures() != null, inputs.sanctuaryAvoidance(),
                                     local.plaincraft.greatwall.model.WallRecipeRules.landFirst(authorization.config()),
-                                    rootWindow, inputs.riverWater());
+                                    rootWindow, inputs.riverWater(), parameters().obstacleMarginBlocks());
                             rootSearchStartedAt = System.nanoTime();
                             advance(search, lanes.getFirst(), authorization, inputs);
                         }
@@ -374,32 +307,7 @@ public final class WorldBootstrap implements AutoCloseable {
         }
     }
 
-    /**
-     * Distributes the footprint's remaining column samples across the idle lanes.
-     *
-     * <h2>Why this is the fix and not an optimisation</h2>
-     * A real session showed the root search sampling foundations for seven minutes
-     * and forty-seven seconds on a single lane while fifteen sat idle. During that
-     * window every chunk in the overworld waits on the recipe, so the search's
-     * wall-clock time is a whole-world outage. Parallelising it is therefore the
-     * difference between "the wall takes a while to appear" and "the world does not
-     * generate".
-     *
-     * <h2>Why the result is unchanged</h2>
-     * Only phase 1 is enumerated, and only its coordinates — the accept/reject
-     * decision, the candidate order and the axis choice all still run on lane 0 in
-     * the same sequence. Each lane builds its oracle from the same frozen inputs and
-     * verifies the same terrain fingerprint, so a column's sample is a pure
-     * function of its coordinates. Lane 0 consumes the cached value if it is there
-     * and samples it itself if it is not, which means a prefetch that loses the
-     * race costs nothing and one that arrives late is simply dropped.
-     *
-     * <h2>Bounded by construction</h2>
-     * Work is handed out in chunks so a rejected candidate does not leave fifteen
-     * lanes sampling thousands of columns nobody will read. Failures here are
-     * swallowed on purpose: prefetching is best-effort acceleration, and lane 0
-     * remains fully able to finish the search alone.
-     */
+    /** 空闲通道只预取地形列。候选顺序和主轴选择始终由首个通道决定，缺列时由它补采。 */
     private void schedulePrefetch(RootSearch search, OracleLane primary) {
         List<OracleLane> lanes;
         try {
@@ -410,21 +318,14 @@ public final class WorldBootstrap implements AutoCloseable {
         if (lanes == null || lanes.size() < 2) return;
         List<RootSearch.ColumnKey> pending;
         try {
-            // Coarse phase 0 is the longest serial stretch: 144 candidates each sampling an
-            // 81-point grid on lane 0 alone. Its coordinates are pure arithmetic too, so widen
-            // it across the idle lanes exactly like the footprint phase. Either call returns
-            // an empty list for the phases it does not own.
+            // 粗采与地基复核都能提前枚举待采坐标。
             pending = search.pendingCoarseReads();
             if (pending.isEmpty()) pending = search.pendingFootprintReads();
         } catch (RuntimeException notOwnerOrWrongPhase) {
             return;
         }
         if (pending.isEmpty()) return;
-        // One chunk per idle lane keeps a rejected candidate from wasting a full
-        // sweep, and keeps the queue shallow when lane 0 is already ahead. The
-        // per-lane slice is sized by the idle lanes only (lane 0 stays serial), so a
-        // small pending window (81 points per coarse candidate) spreads across every
-        // idle lane instead of piling 64 points on one lane and starving the rest.
+        // 每个空闲通道一次只分一片，候选被淘汰后少做无用采样。
         int idleLanes = Math.max(1, lanes.size() - 1);
         int perLane = Math.max(4, (pending.size() + idleLanes - 1) / idleLanes);
         int cursor = 0;
@@ -434,10 +335,7 @@ public final class WorldBootstrap implements AutoCloseable {
             int end = Math.min(pending.size(), cursor + perLane);
             var slice = List.copyOf(pending.subList(cursor, end));
             cursor = end;
-            // Claim what this lane will sample before handing it over. The pending list is rebuilt from
-            // arithmetic on every advance, so without a claim the same column went to several lanes in
-            // several rounds and was sampled repeatedly - only the last put survived, and the measured
-            // session's search spent its twelve lanes to gain well under half of their throughput.
+            // 下一轮会重新枚举待采坐标，先登记占用以免多条通道重复采样。
             var mine = new java.util.ArrayList<RootSearch.ColumnKey>(slice.size());
             for (var key : slice) {
                 if (search.claimPrefetch(key)) mine.add(key);
@@ -451,7 +349,7 @@ public final class WorldBootstrap implements AutoCloseable {
                             search.prefetch(key, oracle);
                         }
                     } finally {
-                        // Whatever was not reached goes back to the pool of claimable columns.
+                        // 提前结束时归还尚未处理的坐标。
                         search.releasePrefetch(mine);
                     }
                     return null;
@@ -459,14 +357,12 @@ public final class WorldBootstrap implements AutoCloseable {
                 if (accepted != null) {
                     accepted.whenComplete((ignored, failure) -> {
                         if (failure == null) return;
-                        // A saturated lane answers with a failed future instead of a throw, which is why the
-                        // refusal counter used to stay at zero: the catch below only ever saw closed lanes.
+                        // 通道饱和时也可能通过异步结果报告拒绝。
                         prefetchLaneRefusals.incrementAndGet();
                         search.releasePrefetch(mine);
                     });
                 }
             } catch (RuntimeException laneRefused) {
-                // A closed lane just does not help this round.
                 prefetchLaneRefusals.incrementAndGet();
                 search.releasePrefetch(mine);
             }
@@ -475,64 +371,30 @@ public final class WorldBootstrap implements AutoCloseable {
         prefetchLastSize = pending.size();
     }
 
-    /** Best-effort prefetch counters; they never gate the search itself. */
+    /** 仅计入确有预取候选的批次。 */
     private final java.util.concurrent.atomic.AtomicLong prefetchBatches = new java.util.concurrent.atomic.AtomicLong();
-    /**
-     * Real drive-loop rounds: one per {@code advance} entry, whether or not a prefetch was scheduled.
-     *
-     * <p>{@code prefetch-batches} only counts rounds whose pending list was non-empty, so it is a lower
-     * bound on rounds and {@code wall / rounds} derived from it is an upper bound on per-round cost.
-     * This one is the true count; the two together separate round-trip overhead from batch work.
-     * Diagnostics only: nothing reads it.
-     */
+    /** 所有选址推进轮次，包含无需预取的轮次。 */
     private final java.util.concurrent.atomic.AtomicLong roundTrips = new java.util.concurrent.atomic.AtomicLong();
     private final java.util.concurrent.atomic.AtomicLong sumSchedulePrefetchNanos = new java.util.concurrent.atomic.AtomicLong();
     private final java.util.concurrent.atomic.AtomicLong sumSubmitToStartNanos = new java.util.concurrent.atomic.AtomicLong();
-    /**
-     * How many {@code RootSearch.advance} batches one lane submission drives before the chain returns
-     * to the root pump.
-     *
-     * <p>Each round trip costs a measured ~75 ms that is neither batch work nor scheduling
-     * (lane finished -> pump callback -> next submit), and at 1,440 rounds that was 108 s of a 275 s
-     * root search. Driving N batches per submission amortises that fixed cost by N while keeping
-     * every batch on lane 0, which is what {@code RootSearch.claimOwner()} requires. Only the progress
-     * card notices: it refreshes once per submission instead of once per batch.
-     *
-     * <p>1 is the exact previous behaviour - the loop below is skipped entirely - and is the fallback.
-     */
+    /** 同一次提交可以连续处理多批，减少采样线程和选址调度线程之间的切换。 */
     private static final int BATCHES_PER_SUBMIT = Math.max(1, Math.min(64,
             Integer.getInteger("greatwall.batchesPerSubmit", 8)));
-    /**
-     * Wall-clock cap on one lane submission, so a run of slow batches cannot hold lane 0 forever.
-     *
-     * <p>Eight nominal batches are ~890 ms; the cap only matters when individual batches overshoot
-     * (measured maxBatchMs 675), and it keeps the worst case bounded at 2 s instead of 8 x 675 ms.
-     */
+    /** 每次追加批次前检查时间预算，单个批次由采样通道自行完成。 */
     private static final long LANE_BUDGET_NANOS = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(
             Math.max(100L, Long.getLong("greatwall.laneBudgetMillis", 2_000L)));
-    /**
-     * The part of a round that no other timer covered: lane work finished -&gt; the whenCompleteAsync
-     * callback actually entered. That hop runs on rootPump, whose queue also carries the io
-     * completions and the screen retries, so this is where a stalled pump or a busy queue shows up.
-     * Diagnostics only.
-     */
+    /** 从采样任务结束到选址线程开始处理结果的排队时间。 */
     private final java.util.concurrent.atomic.AtomicLong sumPumpHopNanos = new java.util.concurrent.atomic.AtomicLong();
-    /** Callback body itself: progress/audit publication and the two card atomics, excluding the hop. */
+    /** 处理结果本身的耗时。 */
     private final java.util.concurrent.atomic.AtomicLong sumCallbackNanos = new java.util.concurrent.atomic.AtomicLong();
     private final java.util.concurrent.atomic.AtomicLong prefetchLaneRefusals = new java.util.concurrent.atomic.AtomicLong();
     private volatile int prefetchLastSize;
-    /** Set when a cached root axis was reused, so a session that skipped the search says so. */
     private final java.util.concurrent.atomic.AtomicLong rootCacheHits = new java.util.concurrent.atomic.AtomicLong();
-    /** Last logged root candidate; logging only on advance keeps the log bounded. */
+    // 阶段变化时立即打印，其余按候选进度限频。
     private final java.util.concurrent.atomic.AtomicLong lastLoggedCandidate = new java.util.concurrent.atomic.AtomicLong(-1L);
-    /** Last root-search phase a progress line was printed for, so a phase change always logs. */
     private volatile int lastLoggedPhase = -1;
 
-    /**
-     * The save directory, or null when this bootstrap has no server (tests and the
-     * analytic fixtures). A null result disables the root-search cache rather than
-     * failing, because the cache is an optimisation and must never gate a session.
-     */
+    /** 离线夹具或无法读取世界目录时，直接执行选址。 */
     private java.nio.file.Path worldDirectory() {
         if (server == null) return null;
         try {
@@ -542,36 +404,17 @@ public final class WorldBootstrap implements AutoCloseable {
         }
     }
 
-    /** Root-search cache activity, for diagnostics. */
     public Map<String, Long> rootCacheDiagnostics() {
         return Map.of("root-cache-hits", rootCacheHits.get());
     }
 
-    /** Prefetch activity, for diagnostics and for measuring the parallel speedup. */
     public Map<String, Long> prefetchDiagnostics() {
         return Map.of("prefetch-batches", prefetchBatches.get(),
                 "prefetch-lane-refusals", prefetchLaneRefusals.get(),
                 "prefetch-last-size", (long) prefetchLastSize);
     }
 
-    /**
-     * Applies the structure votes on a lane, retrying a refused submit.
-     *
-     * <p>The structure-screen path previously called {@code lane.submit} bare inside a
-     * {@code thenCompose}: a saturated lane throws {@link java.util.concurrent.RejectedExecutionException},
-     * which became a failed future and hit {@code fail(...)}, ending the whole bootstrap on a
-     * transient condition. The main advance chain already retries; this mirrors that so the
-     * vote application is equally resilient.
-     */
-    /**
-     * Screens one batch of candidates and applies its votes, trying the next batch when this one is
-     * entirely blocked.
-     *
-     * <p>{@link RootSearch#acceptStructureVotes} throws when everything it screened conflicts, and
-     * that must stay - it is the rule that stops the wall being sited through a village. What can
-     * change is how many candidates are screened before giving up, so a blocked batch moves on to the
-     * next one while any remain.
-     */
+    /** 依次核对候选与原版结构的冲突，当前批次全部受阻时再核对下一批。 */
     private CompletableFuture<Void> screenThenVote(RootSearch search, OracleLane lane,
             Frozen inputs, List<RootStructureScreen.Candidate> candidates) {
         CompletableFuture<List<RootStructureScreen.Vote>> inspected = candidates.isEmpty()
@@ -622,10 +465,7 @@ public final class WorldBootstrap implements AutoCloseable {
     private void advance(RootSearch search, OracleLane lane, WorldRecipeSelection selection, Frozen inputs) {
         active();
         roundTrips.incrementAndGet();
-        // Widen the search across the idle lanes before asking lane 0 to continue.
-        // The root search itself is a serial state machine and stays on lane 0; what
-        // parallelises is the column sampling, which is a pure function of the
-        // coordinates and therefore produces identical values on every lane.
+        // 先分派预取，再交给首个通道继续选址。
         long scheduleStarted = System.nanoTime();
         try {
             schedulePrefetch(search, lane);
@@ -634,16 +474,14 @@ public final class WorldBootstrap implements AutoCloseable {
         }
         final CompletableFuture<RootBatch> submitted;
         final long submittedAt = System.nanoTime();
-        // Stamped as the very last thing the lane task does, so the callback can measure the hop.
+        // 由采样任务在退出前填写，回调据此计算排队时长。
         final long[] laneDoneAt = {0L};
         try {
             submitted = lane.submit(oracle -> {
                 sumSubmitToStartNanos.addAndGet(System.nanoTime() - submittedAt);
                 try {
                     var status = search.advance(oracle, 256);
-                    // Only two things can end the drive: the search finished (DONE) or it needs the
-                    // structure screen (phase 4), which must run on the pump. WorkState has no third
-                    // value, so there is nothing else to break on.
+                    // 一旦需要结构核对就交回调度线程，待投票完成后再继续采样。
                     if (BATCHES_PER_SUBMIT > 1) {
                         int batches = 1;
                         long laneDeadline = System.nanoTime() + LANE_BUDGET_NANOS;
@@ -663,13 +501,7 @@ public final class WorldBootstrap implements AutoCloseable {
                 }
             });
         } catch (RuntimeException rejected) {
-            // The serial advance chain is the search's only driver: if this submit is
-            // refused and the exception is allowed to propagate, the recursive
-            // whenCompleteAsync below never runs and the chain stops for good. A
-            // measured session did exactly that - the root pump and oracle threads both
-            // went idle with no queued work, the prewarm never began, and the road mod
-            // waited on it forever. Re-queue on the pump instead of dying: a saturated
-            // lane is a transient condition, and retrying keeps the search alive.
+            // 本次提交被拒时还没有后续回调，需由调度线程重新排队。
             if (state.containsKey("closed") || state.containsKey("failed")) return;
             rootPump.execute(() -> advance(search, lane, selection, inputs));
             return;
@@ -688,23 +520,12 @@ public final class WorldBootstrap implements AutoCloseable {
                 fail(error);
                 return;
             }
-            // A measured session died exactly here: a getter called below threw
-            // IllegalStateException, the exception landed in the future this whenCompleteAsync
-            // returns - which nobody holds - and the publish chain stopped with an empty log.
-            // Everything from this point runs inside the try so a continuation failure is
-            // reported and reaches the session's own failure channel instead of vanishing.
-            // The body keeps its original indentation on purpose: wrapping it must not move a
-            // single byte of the logic that publishes the recipe.
+            // 异步回调抛出的异常必须传给配方等待者。
             try {
             progress.put("root", batch.progress());
-            // Publish the candidate index to the loading card, so the root search shows a
-            // moving number rather than an indeterminate "searching" that reads as frozen.
             var now = batch.progress();
             // 主进度和详情使用同一批次的单位；粗采按已判网格，复核按占地和轴向。
             PrewarmProgress.setRootDisplay(now.phase(), now.workDone(), now.workTotal());
-            // One line per 25 candidates, plus every phase change. The ring is RADIUS_COUNT x 36 = 324
-            // candidates, and a line per candidate produced 200 lines that carried nothing a reader could
-            // act on - they buried the lines that do matter. Only the sampling changed, not the numbers.
             long lastCandidate = lastLoggedCandidate.get();
             boolean newPhase = now.phase() != lastLoggedPhase;
             if (newPhase || now.candidate() - lastCandidate >= 25) {
@@ -730,11 +551,7 @@ public final class WorldBootstrap implements AutoCloseable {
                 return;
             }
             if (batch.selected().isEmpty()) {
-                // Same reasoning as the submit guard above: advance() is the search's
-                // only driver, and any throw here - from active(), schedulePrefetch or
-                // an unexpected runtime failure - would run inside rootPump's task,
-                // whose exception is swallowed with the queue, so the search would stop
-                // with no log and no future work. Re-queueing on failure keeps it alive.
+                // 当前批次没有选定主轴，继续驱动下一轮。
                 try {
                     advance(search, lane, selection, inputs);
                 } catch (RuntimeException failure) {
@@ -750,16 +567,12 @@ public final class WorldBootstrap implements AutoCloseable {
             writeCachedAxis(selection.config(), inputs, root);
             publishRecipeFor(root, selection, inputs);
             } catch (Throwable continuationFailure) {
-                // Reported, not swallowed. fail(...) is this session's existing failure channel:
-                // it sets the failed state, completes ready() exceptionally and closes the
-                // bootstrap, so whoever waits on ready() learns that the recipe will not publish.
                 GreatWallMod.LOGGER.error("[PGW-ROOT-CONTINUATION] root continuation failed, "
                         + "recipe will not publish thread={} state={}",
                         Thread.currentThread().getName(), Map.copyOf(state), continuationFailure);
                 try {
                     fail(continuationFailure);
                 } catch (Throwable reportingFailed) {
-                    // Never lose the original evidence to a secondary failure in reporting it.
                     GreatWallMod.LOGGER.error("[PGW-ROOT-CONTINUATION] reporting the continuation "
                             + "failure failed too", reportingFailed);
                 }
@@ -769,50 +582,13 @@ public final class WorldBootstrap implements AutoCloseable {
         }, rootPump);
     }
 
-    /** Wall-clock of the root search, for the cost line's parallelism ratio. */
     private volatile long rootSearchStartedAt;
 
-    /**
-     * Reports where the root search's terrain work actually went.
-     *
-     * <p>Two sessions' worth of analysis had to reconstruct this from the wall clock and a two-equation
-     * model, because the search reported its <em>progress</em> and never its <em>cost</em> - while the oracle
-     * lanes have carried a per-lane cost model all along. Every number below is a sum over the lanes, so
-     * dividing the slice/block totals by the search's own wall clock yields the effective parallelism, which
-     * is the one measurement that says whether the prefetch lanes are earning their keep.
-     */
+    /** 汇总实际取样来源，以及提交、执行和回调耗时。 */
     private void logRootSearchDone(RootSearch search, RootSearch.Progress progress) {
         long elapsedNanos = rootSearchStartedAt == 0L ? 0L : System.nanoTime() - rootSearchStartedAt;
-        long sliceMs = 0L, blockMs = 0L, cellMs = 0L, biomeMs = 0L, constructMs = 0L, surfaceMs = 0L;
-        long hits = 0L, misses = 0L, walkedBlocks = 0L, leadRetries = 0L;
-        List<local.plaincraft.greatwall.terrain.OracleLane> lanes;
-        try {
-            lanes = laneSnapshot.get("lanes");
-        } catch (RuntimeException unavailable) {
-            lanes = null;
-        }
-        if (lanes != null) {
-            for (var lane : lanes) {
-                if (lane == null) continue;
-                Map<String, Long> diagnostic = lane.diagnostics();
-                sliceMs += count(diagnostic, "slice-ms");
-                blockMs += count(diagnostic, "block-ms");
-                cellMs += count(diagnostic, "cell-ms");
-                biomeMs += count(diagnostic, "biome-ms");
-                constructMs += count(diagnostic, "construct-ms");
-                surfaceMs += count(diagnostic, "surface-ms");
-                hits += count(diagnostic, "chunk-cache-hits");
-                misses += count(diagnostic, "chunk-cache-misses");
-                walkedBlocks += count(diagnostic, "walked-blocks");
-                leadRetries += count(diagnostic, "lead-retries");
-            }
-        }
         double elapsedMs = Math.max(1.0D, elapsedNanos / 1_000_000.0D);
-        // The eight timers this line used to print were deleted with the walk that fed them, so
-        // sliceMs/blockMs/cellMs/biomeMs/constructMs/surfaceMs/walkedBlocks/leadRetries were always
-        // zero and effectiveParallelism was always 0.00 - a metric derived from them, and the reason a
-        // measured session's scan looked idle while the lanes were answering 92% of its columns from
-        // cache. What replaces them is measured: how much of the sampling did not happen on the pump.
+        // 只统计实际用到的预取列，排除淘汰候选时丢弃的结果。
         long hitsNow = search.prefetchHitCount();
         long inlineNow = search.inlineSampleCount();
         double offThreadPct = hitsNow + inlineNow == 0 ? 0.0
@@ -836,18 +612,7 @@ public final class WorldBootstrap implements AutoCloseable {
                 new java.util.TreeMap<>(prefetchDiagnostics()));
     }
 
-    private static long count(Map<String, Long> diagnostics, String key) {
-        Long value = diagnostics.get(key);
-        return value == null ? 0L : value;
-    }
-
-    /**
-     * Turns a selection into a frozen recipe and publishes it.
-     *
-     * <p>Shared by the searched and the cached paths so a cached axis produces exactly
-     * the same recipe hash as a searched one — the recipe is derived from the axis, so
-     * there is no second code path that could disagree.
-     */
+    /** 实时选址与缓存复用共用同一套配方摘要，写盘成功后才通知规划器。 */
     private void publishRecipeFor(RootSearch.Selection selection, WorldRecipeSelection authorization, Frozen inputs) {
         GreatWallMod.LOGGER.info("[GreatWall:DIAG] publishRecipeFor ENTER thread={} state={}", Thread.currentThread().getName(), Map.copyOf(state));
         var instance = authorization.creation().instance();
@@ -886,13 +651,7 @@ public final class WorldBootstrap implements AutoCloseable {
         GreatWallMod.LOGGER.info("[GreatWall:DIAG] publishRecipeFor EXIT thread={}", Thread.currentThread().getName());
     }
 
-    /**
-     * Reads the cached axis when it still matches this world's inputs.
-     *
-     * <p>Returns empty for every failure mode — absent file, unreadable file, identity
-     * mismatch — so the caller simply searches instead. The cache shortens a launch; it
-     * never decides whether one happens.
-     */
+    /** 缓存缺失、损坏或输入改变时重新选址。 */
     private Optional<RootSearchCache.Entry> readCachedAxis(GenerationConfig config, Frozen inputs) {
         var directory = worldDirectory();
         if (directory == null) return Optional.empty();
@@ -920,7 +679,7 @@ public final class WorldBootstrap implements AutoCloseable {
         return inputs.riverWater().rootCacheKey(ProductionRecipeVersions.rootAxisParameters(config, rootWindow));
     }
 
-    /** Records the searched axis for the next launch of this world. */
+    /** 先保存选址结果，供建档中断后重开时复查。 */
     private void writeCachedAxis(GenerationConfig config, Frozen inputs, RootSearch.Selection selection) {
         var directory = worldDirectory();
         if (directory == null) return;
@@ -936,14 +695,12 @@ public final class WorldBootstrap implements AutoCloseable {
                             + "axisIndex={}",
                     selection.axis(), selection.radiusIndex(), selection.angleIndex(), selection.axisIndex());
         } catch (RuntimeException unwritable) {
-            // A cache write failure costs time on the next launch, never correctness now.
+            // 主轴缓存写入失败只影响重开耗时，正式配方仍由清单持久化。
         }
     }
 
     private void validateSaved(WorldRecipe recipe, Frozen inputs, GenerationConfig current) {
-        // Reported before the generic comparison because this is the one a player can trigger from the
-        // config screen, and "generation parameters changed" is actionable in a way that a field-by-field
-        // recipe diff is not. Both digests are printed so the log alone identifies which knob moved.
+        // 单独记录参数差异，便于恢复配置后重开。
         if (!recipe.config().parametersHash().equals(current.parametersHash())) {
             GreatWallMod.LOGGER.error("[GreatWall:S1C] parameter identity drifted saved={} current={}",
                     recipe.config().parametersHash(), current.parametersHash());
@@ -1040,8 +797,7 @@ public final class WorldBootstrap implements AutoCloseable {
         ready.completeExceptionally(new WallFailure(FailureCode.CLOSED, "bootstrap closed"));
         var planner = transferred.computeIfPresent("planner", (key, value) -> { value.close(); return value; });
         rootPump.shutdown();
-        // Closing the session releases every bounded beforeRecipe wait through the
-        // shared `ready` future above, so no chunk is left parked on the timer.
+        // 共享配方已结束等待，计时线程可以退出。
         recipeTimeoutTimer.shutdown();
         var inputs=frozen.get("inputs");
         if(inputs!=null&&inputs.structures()!=null)inputs.structures().close();

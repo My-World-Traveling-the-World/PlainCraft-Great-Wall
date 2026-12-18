@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.util.Locale;
 import java.util.TreeMap;
 import local.plaincraft.greatwall.component.ImportedWallTemplate.Asset;
+import local.plaincraft.greatwall.config.GreatWallConfig;
 import local.plaincraft.greatwall.geometry.DeterministicHash;
 import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.GenerationConfig;
@@ -15,23 +16,24 @@ final class ProductionRecipeVersions {
     private ProductionRecipeVersions() {}
 
     static GenerationConfig newWorld() {
-        return withVersions(WallRecipeRules.LAND_FIRST_PLANNING, WallRecipeRules.INTACT);
+        return newWorld(GreatWallConfig.get().semantic());
     }
 
-    private static GenerationConfig withVersions(int algorithm, int version) {
-        var old = WorldBootstrap.defaultConfig();
-        return new GenerationConfig(algorithm, version, old.segmentBlocks(), old.stationBlocks(), old.columnBudget(),
-                old.carrierAmplitude(), old.corridorHalfWidth(), old.maxGeometryInflight(), old.segmentBytes(),
-                old.terrainBytes(), old.compiledBytes(),
-                local.plaincraft.greatwall.config.GreatWallConfig.parameters().landFirstDigest());
+    static GenerationConfig newWorld(GreatWallConfig.Semantic parameters) {
+        return config(WallRecipeRules.LAND_FIRST_PLANNING, WallRecipeRules.INTACT, parameters.landFirstDigest());
     }
 
-    /** 保留历史查找键；同一套模板升级规划后不能捡到旧主轴。 */
+    static GenerationConfig config(int algorithm, int version, String parametersHash) {
+        // 地形与成品各保留一整段的工作空间，几何并发由本次运行的调度器决定。
+        return new GenerationConfig(algorithm, version, 2048, 4, 150000, 384, 512,
+                64L << 20, 256L << 20, 256L << 20, parametersHash);
+    }
+
+    /** 主轴查询范围随墙长和无限预热窗口变化。 */
     static String rootAxisParameters(GenerationConfig config, RootAxisWindow window) {
-        return config.algorithmVersion() == 1 ? config.parametersHash()
-                : DeterministicHash.sha256(("root-axis-endpoint-v5:" + config.algorithmVersion() + ":" + config.parametersHash()
-                        + ":length=" + window.wallLength() + ":forward=" + window.forwardBlocks())
-                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        String key = "root-axis-endpoint-v6:" + config.algorithmVersion() + ":" + config.parametersHash()
+                + ":length=" + window.wallLength() + ":forward=" + window.forwardBlocks();
+        return DeterministicHash.sha256(key.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
     static String templatesHash(int version) throws IOException {

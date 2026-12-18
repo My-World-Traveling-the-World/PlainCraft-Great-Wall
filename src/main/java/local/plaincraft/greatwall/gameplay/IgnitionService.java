@@ -4,6 +4,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import local.plaincraft.greatwall.generation.OwnershipMutations;
+import local.plaincraft.greatwall.generation.TerrainMarkers;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
 import local.plaincraft.greatwall.persistence.HistoryTypes;
 import net.minecraft.core.BlockPos;
@@ -19,33 +20,24 @@ import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CampfireBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.phys.BlockHitResult;
 
-/**
- * Observes campfire ignition on wall-owned beacon fire pits. {@code beforeUse}
- * captures an immutable snapshot before the vanilla interaction mutates the
- * world; {@code afterUse} promotes that snapshot to a durable beacon credit
- * only when the pit actually transitioned from unlit to lit and the action was
- * consumed. The torch path is a v2.0-preserved custom behaviour surfaced from
- * inside {@code ItemStack.useOn} after the adventure CanPlaceOn check already
- * passed; it never claims to be vanilla torch behaviour.
- */
+/** 观察玩家点火前后的真实状态，按台号登记。重开时也可从仍归属长城的已点燃营火补记。 */
 public final class IgnitionService {
-    private final UUID session;
+    private static final UUID UNKNOWN_PLAYER = new UUID(0L, 0L);
     private final SiteRuntimeIndex sites;
     private final BeaconLedger beacons;
 
     public IgnitionService(UUID session, SiteRuntimeIndex sites, BeaconLedger beacons) {
-        this.session = Objects.requireNonNull(session, "session");
+        Objects.requireNonNull(session, "session");
         this.sites = Objects.requireNonNull(sites, "sites");
         this.beacons = Objects.requireNonNull(beacons, "beacons");
     }
 
-    /**
-     * Snapshot-only observation. Runs on the server owner before the vanilla
-     * {@code useItemOn} mutates anything; never consumes, ignites, or counts.
-     */
+    /** 原版交互前只记录点火前状态，接受交互且实际点燃后才提交。 */
     public Optional<GameplayTypes.BeforeUse> beforeUse(ServerPlayer player, Level level, ItemStack stack,
             InteractionHand hand, BlockHitResult hit) {
         Objects.requireNonNull(player, "player");
@@ -72,7 +64,7 @@ public final class IgnitionService {
                 pit.feet(), tool, level.getServer().getTickCount()));
     }
 
-    /** Promotes a valid consumed ignition to a durable credit; fire-and-forget on the owner. */
+    /** 确认仍是同一台的同一处火坑。 */
     public void afterUse(GameplayTypes.BeforeUse token, ServerPlayer player, InteractionResult result) {
         Objects.requireNonNull(token, "token");
         Objects.requireNonNull(player, "player");
@@ -86,20 +78,35 @@ public final class IgnitionService {
         var chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
         if (chunk == null || OwnershipMutations.wasChanged(chunk, pit)) return;
         var state = level.getBlockState(pos);
-        if (!state.is(Blocks.CAMPFIRE)) return;
-        if (!state.getValue(CampfireBlock.LIT) || state.getValue(CampfireBlock.WATERLOGGED)) return;
+        if (!litAndDry(state)) return;
         GameplayTypes.Firepit current = sites.firepit(pit).orElse(null);
         if (current == null || !current.beacon().equals(token.beacon())) return;
         beacons.credit(new GameplayTypes.VerifiedIgnition(token.beacon(), player.getUUID(), token.gameTime(),
                 pit, true, false, true, token.tool()));
     }
 
-    /**
-     * Custom torch ignition from inside {@code ItemStack.useOn}, after the
-     * CanPlaceOn adventure check. Returns a result to replace the vanilla call
-     * only when the target is a legal unlit wall fire pit; never consumes the
-     * torch and never places a torch.
-     */
+    /** 营火可能已保存而点火日志仍在排队。补记只认由灭到燃的原址火坑，多个火坑共享台号。 */
+    void recoverLit(LevelChunk chunk, TerrainMarkers.Marker marker) {
+        if (marker.gameplay().isEmpty()) return;
+        var ownership = chunk.getAttached(TerrainMarkers.OWNERSHIP);
+        if (ownership == null || ownership.revision() != marker.gateRevision()) return;
+        for (var point : ownership.firepits()) {
+            var pit = sites.firepit(point).orElse(null);
+            if (pit == null || pit.lit() || OwnershipMutations.wasChanged(chunk, point)) continue;
+            var pos = new BlockPos(point.x(), point.y(), point.z());
+            if (!litAndDry(chunk.getBlockState(pos))) continue;
+            // 存档只证明营火状态，零值表示原玩家及点火时刻未知。
+            beacons.credit(new GameplayTypes.VerifiedIgnition(pit.beacon(), UNKNOWN_PLAYER, 0L,
+                    point, true, false, true, HistoryTypes.Tool.RECOVERED.name()));
+        }
+    }
+
+    private static boolean litAndDry(BlockState state) {
+        return state.is(Blocks.CAMPFIRE) && state.getValue(CampfireBlock.LIT)
+                && !state.getValue(CampfireBlock.WATERLOGGED);
+    }
+
+    /** 冒险模式放置权限已由原版核对。火把只点燃合法火坑，保留手中物品。 */
     public Optional<InteractionResult> useTorchAfterPermission(UseOnContext context) {
         Objects.requireNonNull(context, "context");
         if (!(context.getPlayer() instanceof ServerPlayer player)) return Optional.empty();

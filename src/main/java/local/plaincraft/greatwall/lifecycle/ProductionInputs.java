@@ -1,6 +1,5 @@
 package local.plaincraft.greatwall.lifecycle;
 
-import com.google.gson.JsonElement;
 import com.google.gson.JsonPrimitive;
 import java.io.IOException;
 import java.util.TreeMap;
@@ -11,11 +10,12 @@ import local.plaincraft.greatwall.terrain.CpuTerrainOracle;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.server.level.ServerLevel;
 
-/** Completed LOAD callbacks are a prerequisite. Only immutable adapters/factories are published. */
+/** 世界载入后在服务端线程冻结数据包、地形和河网。 */
 public record ProductionInputs(WorldBootstrap.Frozen bootstrap, BlockCatalog blocks, TreeBoundsCatalog trees) implements AutoCloseable {
     @Override public void close() {
-        // 工厂生命周期跟随本会话，停止时唤醒等待者并释放所有lane共用的结果。
-        if(bootstrap.factory() instanceof CpuTerrainOracle.SharedOracleFactory factory)factory.close();
+        // 重载对比也会临时创建结构筛选器和共享采样工厂。
+        if (bootstrap.structures() != null) bootstrap.structures().close();
+        if (bootstrap.factory() instanceof CpuTerrainOracle.SharedOracleFactory factory) factory.close();
     }
 
     public static ProductionInputs freeze(ServerLevel level) throws IOException {
@@ -29,17 +29,18 @@ public record ProductionInputs(WorldBootstrap.Frozen bootstrap, BlockCatalog blo
         var inputs = new TreeMap<>(GenerationResourceFingerprint.captureProduction(level, level.getServer().getResourceManager()));
         inputs.put("block-classification-sha256", new JsonPrimitive(blocks.hash()));
         inputs.put("tree-bounds-sha256", new JsonPrimitive(trees.hash()));
-        String terrainHash = WorldRecipeGuard.fingerprint(inputs);
         // 在服务端属主线程取得本世界的河流会话；真正查询仅发生在选轴线程的有限宏观格上。
         var riverWater = MacroRiverWater.freeze(level, net.fabricmc.loader.api.FabricLoader.getInstance()
                 .isModLoaded("streamsreflowing"));
+        // 预热半径只约束主轴查询域。永久配方识别实际水文规则，重载时也要核对。
+        inputs.put("river-water-rules", new JsonPrimitive(riverWater.identity()));
+        String terrainHash = WorldRecipeGuard.fingerprint(inputs);
         var frozen = CpuTerrainOracle.freeze(level, terrainHash);
         var catalog = local.plaincraft.greatwall.decay.PaletteResolver.load(level.getServer().getResourceManager());
         new local.plaincraft.greatwall.decay.PaletteResolver(0, catalog);
         var biomeSnapshot = local.plaincraft.greatwall.decay.BiomePaletteIndex.freeze(level.registryAccess(), catalog);
         String paletteHash = local.plaincraft.greatwall.geometry.DeterministicHash.sha256(
                 (catalog.hash() + ":" + biomeSnapshot.hash()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        // 按创建凭证选择摘要，重开旧档不能用当前新世界的模板版本代替。
         String templatesHash = ProductionRecipeVersions.templatesHash(templateVersion);
         var root = new WorldBootstrap.Frozen(frozen.bounds(), terrainHash, paletteHash, templatesHash, frozen.sharedFactory(),
                 (oracle, cursor) -> {

@@ -8,15 +8,7 @@ import local.plaincraft.greatwall.model.WallTypes.ChunkKey;
 import local.plaincraft.greatwall.model.WallTypes.ChunkWritePlan;
 import net.minecraft.server.level.ServerLevel;
 
-/**
- * Session-scoped cache of immutable wall write plans, mirroring RoadWeaver's
- * {@code RoadWorldgenPlanCache}: the planning phase compiles each chunk's {@link ChunkWritePlan}
- * once, and the generation phase only reads the cached plan — no chunk access, no neighbour reads,
- * no futures on the hot path.
- *
- * <p>Separate LRU budgets keep Chunky's huge number of grazing (empty) chunks from evicting the few
- * chunks that actually carry wall. Access-order eviction keeps hot plans resident.
- */
+/** 按世界缓存已编译的区块计划。空块与墙体块分别按访问顺序淘汰，避免边缘空块挤掉待施工计划。 */
 public final class WallWorldgenPlanCache {
     private static final int MAX_NON_EMPTY_PER_LEVEL = 4096;
     private static final int MAX_EMPTY_PER_LEVEL = 16384;
@@ -46,12 +38,13 @@ public final class WallWorldgenPlanCache {
         return current==null?net.shiroha233.roadweaver.api.outgoing.WorldgenPreviewApi.Chunk.unavailable():current.preview(key);
     }
 
+    /** 拒绝重载后世界仍在运行，保留关闭标记，防止迟到的读写在旧世界重新建缓存。 */
     public static void invalidate(ServerLevel level) {
-        if (level == null) return;
-        SESSIONS.remove(level);
+        if (level != null) session(level).retire();
     }
 
     public static void clearAll() {
+        SESSIONS.values().forEach(Session::retire);
         SESSIONS.clear();
     }
 
@@ -74,6 +67,7 @@ public final class WallWorldgenPlanCache {
 
     static final class Session {
         private final Object lock = new Object();
+        private boolean retired;
         private record Projection(ChunkWritePlan source,net.shiroha233.roadweaver.api.outgoing.WorldgenPreviewApi.Chunk value) {}
         private final LinkedHashMap<ChunkKey,Projection> previews=new LinkedHashMap<>(32,.75f,true);
         private final Map<ChunkKey, ReadTicket> reads = new HashMap<>();
@@ -91,6 +85,16 @@ public final class WallWorldgenPlanCache {
                         return empty.size() > MAX_EMPTY_PER_LEVEL;
                     }
                 };
+
+        void retire() {
+            synchronized (lock) {
+                retired = true;
+                reads.clear();
+                previews.clear();
+                nonEmpty.clear();
+                empty.clear();
+            }
+        }
 
         ChunkWritePlan get(ChunkKey key) {
             synchronized (lock) {
@@ -120,6 +124,7 @@ public final class WallWorldgenPlanCache {
         void put(ChunkKey key, ChunkWritePlan plan) {
             boolean isEmpty = plan.voxels().isEmpty();
             synchronized (lock) {
+                if (retired) return;
                 var read = reads.get(key);
                 if (read != null) read.superseded = true;
                 store(key, plan, isEmpty);
@@ -128,7 +133,7 @@ public final class WallWorldgenPlanCache {
 
         ReadTicket beginRead(ChunkKey key) {
             synchronized (lock) {
-                if (reads.containsKey(key) || nonEmpty.containsKey(key) || empty.containsKey(key)) return null;
+                if (retired || reads.containsKey(key) || nonEmpty.containsKey(key) || empty.containsKey(key)) return null;
                 var ticket = new ReadTicket();
                 reads.put(key, ticket);
                 return ticket;

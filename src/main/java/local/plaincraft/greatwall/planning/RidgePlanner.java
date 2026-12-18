@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import local.plaincraft.greatwall.config.GreatWallConfig;
 import local.plaincraft.greatwall.geometry.ArcLength;
 import local.plaincraft.greatwall.geometry.CanonicalCodec;
 import local.plaincraft.greatwall.geometry.DeterministicHash;
@@ -15,7 +16,7 @@ import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.NaturalTerrainOracle;
 
-/** Deterministic owner-local continuation. Time controls yielding, never geometric decisions. */
+/** 每段独立沿冻结主轴定缝和选线，分片只控制让出执行权的时机。 */
 public final class RidgePlanner {
     private static final List<Integer> DELTAS = List.of(-12, -8, -4, 0, 4, 8, 12);
     private static final List<Point2q> OFFSETS = List.of(new Point2q(0, 0), new Point2q(48, 0),
@@ -24,22 +25,20 @@ public final class RidgePlanner {
     private static final String ZERO = "0".repeat(64);
     private static final int[] SEAM_OFFSETS = {0, -16, 16, -32, 32, -64, 64};
     private final WorldRecipe recipe;
+    private final GreatWallConfig.Semantic parameters;
     private final AnchorField anchors;
     private final boolean gentle;
     private final boolean landFirst;
-    /**
-     * Resolved structure footprints along the corridor, injected after the planning-time scan
-     * completes. Empty until then, so the ridge behaves exactly as before the refactor when no
-     * scan has run. Replaced wholesale (not mutated) so the detour stage always observes one
-     * immutable index.
-     */
-    private volatile StructureObstacleIndex obstacles = StructureObstacleIndex.empty(OBSTACLE_MARGIN_BLOCKS);
-    /** Wall half-width plus safety margin; a structure is a hard obstacle when the centre line
-     *  approaches within this many blocks of its footprint. */
-    private static final int OBSTACLE_MARGIN_BLOCKS = 8;
+    private volatile StructureObstacleIndex obstacles;
 
     public RidgePlanner(WorldRecipe recipe, AnchorField anchors) {
+        this(recipe, anchors, GreatWallConfig.parameters());
+    }
+
+    public RidgePlanner(WorldRecipe recipe, AnchorField anchors, GreatWallConfig.Semantic parameters) {
         this.recipe = Objects.requireNonNull(recipe, "recipe");
+        this.parameters = Objects.requireNonNull(parameters, "parameters");
+        this.obstacles = StructureObstacleIndex.empty(parameters.obstacleMarginBlocks());
         this.anchors = Objects.requireNonNull(anchors, "anchors");
         this.gentle = recipe.config().templateVersion() >= WallRecipeRules.INTACT;
         this.landFirst = WallRecipeRules.landFirst(recipe.config());
@@ -48,8 +47,7 @@ public final class RidgePlanner {
         }
     }
 
-    /** Publishes the resolved obstacle index once the corridor scan settles; must precede the
-     *  bulk prewarm so the detour stage observes the final value. */
+    /** 整体发布走廊结构扫描结果，段内复用同一份索引。 */
     public void setObstacles(StructureObstacleIndex index) {
         this.obstacles = Objects.requireNonNull(index, "index");
     }
@@ -61,7 +59,7 @@ public final class RidgePlanner {
         if (!oracle.fingerprint().equals(recipe.terrainHash())) {
             throw new WallFailure(FailureCode.RECIPE_MISMATCH, "oracle fingerprint differs from recipe");
         }
-        var cursor = new Cursor(key, oracle);
+        var cursor = new Cursor(key, oracle, obstacles);
         cursor.first = anchors.at(key.index()); cursor.last = anchors.at(Math.addExact(key.index(), 1));
         cursor.controls.add(0L);
         return cursor;
@@ -74,7 +72,7 @@ public final class RidgePlanner {
             if (Thread.currentThread().isInterrupted()) throw new WallFailure(FailureCode.CLOSED, "route interrupted");
             switch (c.phase) {
                 case 0 -> boundaryStep(c);
-                case 1 -> searchStep(c);
+                case 1 -> { if (landFirst) landStep(c); else searchStep(c); }
                 case 2 -> prepareCurve(c);
                 case 3 -> emitPoint(c);
                 case 4 -> publish(c);
@@ -91,6 +89,10 @@ public final class RidgePlanner {
 
     private void boundaryStep(Cursor c) {
         var anchor = c.boundaryIndex == 0 ? c.first : c.last;
+        if (landFirst && anchor.index() > 0 && c.seamProbe == 0 && !c.seamChosen) {
+            chooseSeam(c, anchor);
+            return;
+        }
         int offset = gentle ? SEAM_OFFSETS[c.seamProbe] : 0;
         Point2q point = anchor.point();
         if (c.column == null && offset != 0) {
@@ -101,7 +103,7 @@ public final class RidgePlanner {
                 return;
             }
             try {
-                point = anchors.carrier(u / 2048, (int) (u % 2048) * 256);
+                point = shift(anchors.carrier(u / 2048, (int) (u % 2048) * 256), c.seamOffset * 256L);
             } catch (WallFailure outside) {
                 if (outside.code() != FailureCode.OUT_OF_BOUNDS) throw outside;
                 if (++c.seamProbe == SEAM_OFFSETS.length) finishBoundary(c, anchor);
@@ -126,10 +128,65 @@ public final class RidgePlanner {
                 + ":" + anchor.point().xQ8() + ":" + anchor.point().zQ8() + ":" + y).getBytes(StandardCharsets.UTF_8));
         var boundary = new Boundary(anchor.index(), anchor.point(), y, identity);
         c.seamProbe = 0;
-        if (c.boundaryIndex++ == 0) { c.start = boundary; c.previousHeight = c.seamGround; }
-        else { c.end = boundary; c.phase = 1; c.step = 1; }
+        if (c.boundaryIndex++ == 0) {
+            c.start = boundary;
+            c.previousHeight = c.seamGround;
+            c.startOffset = c.seamOffset;
+            c.seamOffset = 0;
+            c.seamChosen = false;
+        } else {
+            c.end = boundary;
+            if (landFirst) c.corridor = new LandCorridor(parameters, c.startOffset, c.seamOffset);
+            c.phase = 1;
+            c.step = 1;
+        }
     }
 
+    private void chooseSeam(Cursor c, Anchor anchor) {
+        if (c.seam == null) c.seam = new LandSeam();
+        long u = anchor.index() * 2048 + c.seam.along();
+        var point = AnchorField.onAxis(recipe.axis(), u * 256, c.seam.across() * 256L);
+        boolean blocked = !inside(point);
+        boolean wet = false;
+        if (!blocked) {
+            var sample = c.column == null ? beginSample(c, point, false) : continueSample(c);
+            if (sample == null) return;
+            blocked = blocked(c, point, sample.groundTopY());
+            wet = wet(sample);
+        }
+        if (!c.seam.accept(blocked, wet)) return;
+        c.seamOffset = c.seam.result();
+        var chosen = new Anchor(anchor.index(), shift(anchor.point(), c.seamOffset * 256L), c.seamOffset * 256L, 0);
+        if (c.boundaryIndex == 0) c.first = chosen;
+        else c.last = chosen;
+        c.seam = null;
+        c.seamChosen = true;
+    }
+
+    private void landStep(Cursor c) {
+        if (c.column == null) c.sampleCenter = position(c, c.corridor.along() * 256, c.corridor.across() * 256L);
+        var point = c.sampleCenter;
+        if (!inside(point)) {
+            if (c.corridor.accept(0, true, true)) c.phase = 3;
+            return;
+        }
+        var sample = c.column == null ? beginSample(c, point, false) : continueSample(c);
+        if (sample == null) return;
+        int height = sample.groundTopY();
+        if (c.corridor.accept(height, blocked(c, point, height), wet(sample))) {
+            c.phase = 3;
+        }
+    }
+
+    private static boolean wet(ColumnSample sample) {
+        return sample.waterTopY().isPresent() || sample.upperCensored() || sample.quality() != Quality.REFERENCE;
+    }
+
+    private static boolean blocked(Cursor c, Point2q point, int height) {
+        return c.obstacles.blocked(point.xQ8(), point.zQ8(), height - 30, height + 30);
+    }
+
+    /** 逐截面比较山脊走向，随剩余预算缩短前瞻。 */
     private void searchStep(Cursor c) {
         if (c.step > 128) { c.phase = 2; return; }
         if (c.searchColumns >= 120000 && c.column == null) {
@@ -141,7 +198,7 @@ public final class RidgePlanner {
             if (c.searchColumns >= 100000 && Math.abs(delta) > 4 || Math.abs(delta * 256L - c.previousDeltaQ8) > 8 * 256L) {
                 c.candidate++; return;
             }
-            // 新墙不奖励顶峰，用省下的侧点采样看远一点，给山腰和岸线绕行留空间。
+            // 单列截面成本较低，可向前多比较三个截面。
             c.lookaheadLimit = c.searchColumns < 60000 ? (gentle ? 6 : 3) : 1;
             c.degradation = Math.max(c.degradation, c.searchColumns < 60000 ? 0 : c.searchColumns < 100000 ? 1 : 2);
             c.lookaheadLimit = Math.min(c.lookaheadLimit, 129 - c.step);
@@ -151,7 +208,6 @@ public final class RidgePlanner {
                     || Math.abs(delta) > (129 - c.step) * 8) { c.candidate++; return; }
             c.lookahead = 0; c.sampleIndex = 0; c.candidateScore = 0; c.candidatePreviousHeight = c.previousHeight;
             c.candidateClimb = 0;
-            c.candidateWet = 0;
             c.candidateActive = true;
         }
         int u = (c.step + c.lookahead) * 16;
@@ -167,8 +223,7 @@ public final class RidgePlanner {
                     var center = position(c, u * 256, tapered(rawOffset, u));
                     Point2q prior = c.lookahead == 0
                             ? position(c, (c.step - 1) * 16 * 256, c.controls.getLast()) : c.lookaheadPoint;
-                    if (!heading(prior, center) || obstacles.blocked(center.xQ8(), center.zQ8(),
-                            c.previousHeight - 30, c.previousHeight + 30)) { rejectCandidate(c); return; }
+                    if (!heading(prior, center) || blocked(c, center, c.previousHeight)) { rejectCandidate(c); return; }
                     c.sampleCenter = center;
                 }
                 var point = probePoint(c.sampleCenter, c.sampleIndex);
@@ -185,67 +240,48 @@ public final class RidgePlanner {
             }
             rejectCandidate(c); return;
         }
-        int sampleCount = landFirst ? (c.lookahead == 0 ? 3 : 1) : gentle ? 1 : 9;
+        int sampleCount = gentle ? 1 : 9;
         if (c.sampleIndex != sampleCount) return;
         var h = c.samples[0];
         long slope = Math.min(1024, Math.abs((long) h.groundTopY() - c.candidatePreviousHeight) * 256 / 16);
-        // 累计爬升（0.1.0 补上实现）：只累加上坡，下坡不得奖励，刻度与 slope 一致（每格 16）。
-        // slope 罚的是「任何单步高差」，这一项罚的是「一直往上爬」——同样爬 5 格，
-        // 一步一歇与连爬五步在 slope 项上完全一样，靠这一项才分得开。
-        // 与其余山脊权重一样读冻结快照：世界打开后改配置不得让后半段换一套评分。
+        // 前瞻累计爬升只计上坡，单步高差同时计入上坡和下坡。
         long climbDelta = h.groundTopY() - c.candidatePreviousHeight;
         if (climbDelta > 0) c.candidateClimb += climbDelta * 256 / 16;
         long turn = Math.abs(DELTAS.get(c.candidate) * 256L - c.previousDeltaQ8) / 16;
         long wet = h.waterTopY().isPresent() || h.upperCensored() ? 256 : 0;
         long departure = Math.abs(rawOffset) / 512;
-        var cfg = local.plaincraft.greatwall.config.GreatWallConfig.parameters();
+        var cfg = parameters;
         long score = cfg.ridgeSlopeWeight() * slope
                 + cfg.ridgeAccumulatedSlopeWeight() * c.candidateClimb
                 + cfg.ridgeTurnWeight() * turn
-                + (landFirst ? 0 : cfg.ridgeWetWeight() * wet * (gentle ? 2 : 1))
+                + cfg.ridgeWetWeight() * wet * (gentle ? 2 : 1)
                 + cfg.ridgeDepartureWeight() * departure;
-        // 先比干地，再比转弯和坡度。不能把无水证据的截断列记成干地。
-        if (landFirst) {
-            for (int i = 0; i < sampleCount; i++) {
-                var value = c.samples[i];
-                if (value.waterTopY().isPresent() || value.upperCensored() || value.quality() != Quality.REFERENCE) {
-                    c.candidateWet++;
-                }
-            }
-        } else if (!gentle) score += legacySummitScore(c, h, cfg);
+        if (!gentle) score += legacySummitScore(c, h, cfg);
         c.candidateScore += score * (c.lookahead == 0 ? 4 : c.lookahead == 1 ? 2 : 1);
         if (c.lookahead == 0) c.candidateFirstHeight = h.groundTopY();
         c.candidatePreviousHeight = h.groundTopY(); c.lookaheadPoint = c.sampleCenter;
         if (++c.lookahead < c.lookaheadLimit) { c.sampleIndex = 0; return; }
-        if ((!landFirst || c.candidateWet == c.bestWet) && c.candidateScore > c.bestScore
-                || landFirst && c.candidateWet < c.bestWet) {
+        if (c.candidateScore > c.bestScore) {
             c.bestScore = c.candidateScore; c.bestCandidate = c.candidate;
-            c.bestWet = c.candidateWet;
             c.bestHeight = c.candidateFirstHeight; c.bestOffset = c.candidateOffset;
         }
         rejectCandidate(c);
     }
 
-    /** 离线历史夹具保留登顶权重；新配方不会为这些权重额外读八列。 */
+    /** 以两侧落差衡量山顶宽度，以周边八点均高衡量中心突出度。 */
     private static long legacySummitScore(Cursor c, ColumnSample h,
             local.plaincraft.greatwall.config.GreatWallConfig.Semantic cfg) {
         long ridge = Math.clamp(Math.floorDiv((2L * h.groundTopY() - c.samples[3].groundTopY() - c.samples[4].groundTopY()) * 256, 96), -256, 256);
         long sum = 0; for (int i = 1; i < 9; i++) sum += c.samples[i].groundTopY();
         long prominence = Math.clamp(Math.floorDiv((8L * h.groundTopY() - sum) * 256, 8 * 48), -256, 256);
-        // 0.1.0 山顶宽度分界平衡：中心凸起量按「平坦山顶 / 窄刀锋」区分奖惩。
-        // 凸起（prominence）是中心相对 8 个周边的突出度；ridge 是中心相对两侧（samples[3/4]）的高度。
-        // 平坦山顶（凸起小）→ 奖励；窄刀锋（凸起大）→ 惩罚。
-        // 读冻结快照而不是当前配置：世界打开后改配置不得让后半段路线按另一套山脊权重重算
-        // （两半接缝处的路线会跳变）。摘要已随世界冻结，改了配置的世界会拒绝打开而不是生成一半。
         int flatThreshold = cfg.summitFlatThreshold();
-        long centreLift = Math.abs(ridge); // 中心相对两侧的抬升，作为「山顶宽度」的代理
+        long centreLift = Math.abs(ridge);
         long knifePart;
         if (centreLift <= flatThreshold) {
-            knifePart = cfg.summitFlatReward() * centreLift;       // 平坦山顶：奖励，能走就走
+            knifePart = cfg.summitFlatReward() * centreLift;
         } else {
-            knifePart = cfg.knifeRidgePenalty() * centreLift;      // 窄刀锋：惩罚，避开
+            knifePart = cfg.knifeRidgePenalty() * centreLift;
         }
-        // 对称性：中心两侧（samples[3] vs samples[4]）落差 = 斜坡，惩罚不对称。
         long asymmetry = Math.abs(c.samples[3].groundTopY() - c.samples[4].groundTopY());
         return cfg.ridgeWeight() * ridge
                 + cfg.ridgeProminenceWeight() * prominence
@@ -263,13 +299,11 @@ public final class RidgePlanner {
         }
         c.controls.add(tapered(c.previousOffsetQ8, c.step * 16));
         c.step++; c.candidate = 0; c.bestCandidate = -1; c.bestScore = Long.MIN_VALUE;
-        c.bestWet = Integer.MAX_VALUE;
     }
 
-    /** 新墙首截面抽查左右各十格，远处仅查中线。旧配方沿用原有侧点。 */
     private Point2q probePoint(Point2q center, int index) {
         if (index == 0) return center;
-        var offset = landFirst ? new Point2q(0, index == 1 ? -10 : 10) : OFFSETS.get(index);
+        var offset = OFFSETS.get(index);
         var axis = recipe.axis();
         long dx = FixedMath.mulDiv(offset.xQ8() * 256, axis.exQ30(), 1L << 30)
                 - FixedMath.mulDiv(offset.zQ8() * 256, axis.ezQ30(), 1L << 30);
@@ -308,6 +342,11 @@ public final class RidgePlanner {
 
     private Point2q position(Cursor c, int uQ8, long residual) {
         var p = c.carrierCache.computeIfAbsent(uQ8, u -> anchors.carrier(c.key.index(), u));
+        return shift(p, residual);
+    }
+
+    private Point2q shift(Point2q p, long residual) {
+        if (residual == 0) return p;
         return new Point2q(p.xQ8() - FixedMath.mulDiv(residual, recipe.axis().ezQ30(), 1L << 30),
                 p.zQ8() + FixedMath.mulDiv(residual, recipe.axis().exQ30(), 1L << 30));
     }
@@ -325,7 +364,7 @@ public final class RidgePlanner {
     }
 
     private void prepareCurve(Cursor c) {
-        // Tangents are displacement over one 16-block cell, not per-world-block slopes.
+        // 切线按一个 16 格区间的横向位移表示。
         if (c.curveIndex == 0) {
             c.tangents = new long[129];
             for (int i = 1; i < 128; i++) c.tangents[i] = FixedMath.roundDiv(c.controls.get(i + 1) - c.controls.get(i - 1), 2);
@@ -339,7 +378,7 @@ public final class RidgePlanner {
             c.tangents[i] = 0; c.tangents[i + 1] = 0;
         }
         if (++c.curveIndex == 128) {
-            // Recheck all cells after shared tangent limiting.
+            // 相邻区间共享切线，全部限幅后再复查朝向。
             for (int e = 0; e < 128; e++) {
                 if (!analyticHeading(c, e)) { c.fallback = true; c.degradation = 3; break; }
             }
@@ -380,7 +419,8 @@ public final class RidgePlanner {
     private void emitPoint(Cursor c) {
         int u = c.points.size();
         long residual = 0;
-        if (!c.fallback && u > 0 && u < 2048) {
+        if (landFirst) residual = c.corridor.offsetQ8(u);
+        else if (!c.fallback && u > 0 && u < 2048) {
             int edge = u / 16, t = u % 16;
             long t2 = (long) t * t, t3 = t2 * t;
             residual = FixedMath.roundDiv((2 * t3 - 48 * t2 + 4096) * c.controls.get(edge)
@@ -388,23 +428,21 @@ public final class RidgePlanner {
                     + (-2 * t3 + 48 * t2) * c.controls.get(edge + 1)
                     + (t3 - 16 * t2) * c.tangents[edge + 1], 4096);
         }
-        if (Math.abs(residual) > 512L * 256) {
+        if (!landFirst && Math.abs(residual) > 512L * 256) {
             c.fallback = true; c.degradation = 3; c.points.clear(); return;
         }
         Point2q point = position(c, u * 256, residual);
         if (!inside(point)) throw new WallFailure(FailureCode.OUT_OF_BOUNDS, "route leaves frozen bounds");
-        if (!c.fallback && obstacles.blocked(point.xQ8(), point.zQ8(),
-                c.previousHeight - 30, c.previousHeight + 30)) {
-            // A Hermite-interpolated point can graze a structure margin even when every control
-            // point cleared it (the control-point rejection in searchStep only fires once per 16
-            // blocks). Falling back to the straight carrier chord re-runs without interpolation;
-            // the chord is the minimal-deviation path and is the last resort. Skip the check while
-            // falling back so the chord cannot loop; a structure straddling the exact chord is
-            // deferred to the break-interval pass rather than failing the whole route.
-            c.fallback = true; c.degradation = 3; c.points.clear(); return;
+        int ground = landFirst ? c.corridor.groundAt(u) : c.previousHeight;
+        if (!c.fallback && blocked(c, point, ground)) {
+            // 控制点间仍可能擦到建筑。已挑出的最少冲突路线保留接缝，交给落地阶段逐格裁决。
+            if (landFirst) c.degradation = 1;
+            else {
+                c.fallback = true; c.degradation = 3; c.points.clear(); return;
+            }
         }
         if (!c.points.isEmpty() && !heading(c.points.getLast(), point)) {
-            if (c.fallback) throw new WallFailure(FailureCode.INVALID_RESOURCE, "carrier chord violates heading");
+            if (landFirst || c.fallback) throw new WallFailure(FailureCode.INVALID_RESOURCE, "carrier chord violates heading");
             c.fallback = true; c.degradation = 3; c.points.clear(); return;
         }
         c.points.add(point);
@@ -423,14 +461,18 @@ public final class RidgePlanner {
     public static final class Cursor {
         private final SegmentKey key;
         private final NaturalTerrainOracle oracle;
+        private final StructureObstacleIndex obstacles;
+        private LandSeam seam;
+        private LandCorridor corridor;
+        private int startOffset, seamOffset;
+        private boolean seamChosen;
         private Thread owner;
         private int phase, step, candidate, lookahead, sampleIndex, logicalColumns, searchColumns, boundaryColumns;
         private int boundaryIndex, seamProbe, seamGround, seamWalkY;
         private int degradation, lookaheadLimit, bestCandidate = -1, previousHeight, candidatePreviousHeight;
         private int candidateFirstHeight, bestHeight, curveIndex;
-        private int candidateWet, bestWet = Integer.MAX_VALUE;
         private long previousOffsetQ8, previousDeltaQ8, bestScore = Long.MIN_VALUE, candidateScore, candidateOffset, bestOffset;
-        /** 当前候选在自己那段前瞻里的累计爬升（只算上坡，刻度同 slope：每格 16）。 */
+        /** 当前候选前瞻范围内的累计爬升，每格计 16。 */
         private long candidateClimb;
         private boolean candidateActive, fallback;
         private Anchor first, last;
@@ -446,7 +488,11 @@ public final class RidgePlanner {
         private long[] tangents;
         private RouteShape completed;
 
-        private Cursor(SegmentKey key, NaturalTerrainOracle oracle) { this.key = key; this.oracle = Objects.requireNonNull(oracle); }
+        private Cursor(SegmentKey key, NaturalTerrainOracle oracle, StructureObstacleIndex obstacles) {
+            this.key = key;
+            this.oracle = Objects.requireNonNull(oracle);
+            this.obstacles = obstacles;
+        }
         private void claimOwner() {
             if (owner == null) owner = Thread.currentThread();
             else if (owner != Thread.currentThread()) throw new IllegalStateException("route cursor has a different owner");

@@ -26,16 +26,9 @@ import local.plaincraft.greatwall.geometry.DeterministicHash;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/** Permanent new-world identity, not a reconstructible cache. All calls belong on the bounded IO lane. */
+/** 在受限的读写线程上保存新世界建档凭证与冻结配方。 */
 public final class WorldManifest {
-    /**
-     * Permanent identity of a world.
-     *
-     * <p>{@code configHash} covers the structural generation config; {@code parametersHash} covers the
-     * tuned generation parameters. They are stored separately rather than merged into one hash so the
-     * refusal can name which of the two moved — a player who edited the ridge weights needs a different
-     * sentence from one whose block budgets changed.
-     */
+    /** 分别保存结构配置与选线参数的摘要，重开时可定位哪一项发生了变化。 */
     public record Creation(UUID instance, long seed, String configHash, String parametersHash,
             boolean vanillaWasInitialized) {
         public Creation {
@@ -56,14 +49,7 @@ public final class WorldManifest {
     }
 
     public Creation authorize(boolean vanillaInitialized, long seed, String configHash, String parametersHash) throws IOException {
-        return authorize(vanillaInitialized, seed, configHash, Set.of(), parametersHash);
-    }
-
-    public Creation authorize(boolean vanillaInitialized, long seed, String newConfigHash,
-            Set<String> readableConfigHashes, String parametersHash) throws IOException {
-        requireHash(newConfigHash);
-        var readable = Set.copyOf(readableConfigHashes);
-        readable.forEach(local.plaincraft.greatwall.model.WallTypes::requireHash);
+        requireHash(configHash);
         requireHash(parametersHash);
         return locked(() -> {
             var creation = readCreation();
@@ -74,16 +60,12 @@ public final class WorldManifest {
             }
             if (creation.isPresent()) {
                 Creation value = creation.get();
-                // Parameters are compared before the creation token so this reports the cause a player can
-                // act on. The frozen recipe is immutable, so a world whose parameters drifted cannot be
-                // migrated in place: its planned segments came from the old ridge choice.
+                // 先核对界面参数，便于在建档中断后提示具体的不匹配原因。
                 if (!value.parametersHash().equals(parametersHash)) {
                     throw new WallFailure(FailureCode.RECIPE_MISMATCH,
                             "generation parameters changed; create a new world");
                 }
-                // 旧创建凭证即使还没有 world.json 也已选定配方，重开不能补写成新版。
-                if (value.seed() != seed || (!value.configHash().equals(newConfigHash)
-                        && !readable.contains(value.configHash()))) {
+                if (value.seed() != seed || !value.configHash().equals(configHash)) {
                     throw new WallFailure(FailureCode.RECIPE_MISMATCH, "new-world creation seed/config changed");
                 }
                 return value;
@@ -91,7 +73,7 @@ public final class WorldManifest {
             if (vanillaInitialized) {
                 throw new WallFailure(FailureCode.EXISTING_WORLD, "initialized world has no Great Wall creation token");
             }
-            var value = new Creation(UUID.randomUUID(), seed, newConfigHash, parametersHash, false);
+            var value = new Creation(UUID.randomUUID(), seed, configHash, parametersHash, false);
             atomicCreate(root.resolve("creation.json"), envelope("creation", JSON.toJsonTree(value).getAsJsonObject()));
             return value;
         });
@@ -99,7 +81,7 @@ public final class WorldManifest {
 
     public Optional<WorldRecipe> read() throws IOException {
         return locked(() -> {
-            var creation = readCreation(); // Corrupt tokens also fail when world.json has not been written yet.
+            var creation = readCreation(); // 配方尚未写入时也要核对建档凭证。
             var world = readWorld();
             if (world.isPresent()) {
                 if (creation.isEmpty()) throw corrupt("frozen world is missing its permanent creation token", null);
@@ -128,7 +110,7 @@ public final class WorldManifest {
         });
     }
 
-    /** Versioned semantic GenerationConfig hash; creation and final recipe use this same definition. */
+    /** 建档凭证和最终配方使用同一版本的结构配置摘要。 */
     public static String configHash(GenerationConfig config) {
         Objects.requireNonNull(config);
         try {
@@ -137,7 +119,7 @@ public final class WorldManifest {
                 out.writeInt(SCHEMA);
                 out.writeInt(config.algorithmVersion()); out.writeInt(config.templateVersion());
                 out.writeInt(config.segmentBlocks()); out.writeInt(config.stationBlocks()); out.writeInt(config.columnBudget());
-                out.writeInt(config.carrierAmplitude()); out.writeInt(config.corridorHalfWidth()); out.writeInt(config.maxGeometryInflight());
+                out.writeInt(config.carrierAmplitude()); out.writeInt(config.corridorHalfWidth());
                 out.writeLong(config.segmentBytes()); out.writeLong(config.terrainBytes()); out.writeLong(config.compiledBytes());
             }
             return DeterministicHash.sha256(bytes.toByteArray());
@@ -149,9 +131,7 @@ public final class WorldManifest {
         if (payload.isEmpty()) return Optional.empty();
         try {
             var json = payload.get();
-            // Refused before the generic key check so the message names the cause. A token without a
-            // parameter identity cannot be compared, and guessing "same parameters" would silently keep
-            // generating a world whose frozen plans came from a different tuning.
+            // 先报告缺失的参数摘要，便于定位无法核对建档条件的原因。
             if (!json.has("parametersHash")) throw new WallFailure(FailureCode.RECIPE_MISMATCH,
                     "saved world predates parameter identity; create a new world");
             keys(json, "instance", "seed", "configHash", "parametersHash", "vanillaWasInitialized");
@@ -182,10 +162,10 @@ public final class WorldManifest {
             if (!config.has("parametersHash")) throw new WallFailure(FailureCode.RECIPE_MISMATCH,
                     "saved world predates parameter identity; create a new world");
             keys(config, "algorithmVersion", "templateVersion", "segmentBlocks", "stationBlocks", "columnBudget",
-                    "carrierAmplitude", "corridorHalfWidth", "maxGeometryInflight", "segmentBytes", "terrainBytes", "compiledBytes",
+                    "carrierAmplitude", "corridorHalfWidth", "segmentBytes", "terrainBytes", "compiledBytes",
                     "parametersHash");
             ints(config, "algorithmVersion", "templateVersion", "segmentBlocks", "stationBlocks", "columnBudget",
-                    "carrierAmplitude", "corridorHalfWidth", "maxGeometryInflight");
+                    "carrierAmplitude", "corridorHalfWidth");
             for (String name : new String[] {"segmentBytes", "terrainBytes", "compiledBytes"}) {
                 config.get(name).getAsBigDecimal().longValueExact();
             }

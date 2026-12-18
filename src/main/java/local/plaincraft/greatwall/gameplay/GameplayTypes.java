@@ -9,7 +9,7 @@ import local.plaincraft.greatwall.model.WallTypes.BeaconId;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
 import local.plaincraft.greatwall.model.WallTypes.SiteId;
 
-/** Pure model for S3 gameplay. No world handles, no entity references. */
+/** 站点、点火和驻军的值对象，只保存身份和现场快照。 */
 public final class GameplayTypes {
     private GameplayTypes() {}
 
@@ -131,12 +131,12 @@ public final class GameplayTypes {
         }
     }
 
-    /** Frozen inputs for the pure garrison spawn policy. */
+    /** 采用实际距离平方，避免小数截断把 64 格外的玩家算入激活范围。 */
     public record PolicyInput(boolean peaceful, boolean mobSpawning, boolean playerNear,
-            long nearestPlayerDistanceSquared, long dayTime, local.plaincraft.greatwall.model.WallTypes.DecayState decay) {
+            double nearestPlayerDistanceSquared, long dayTime, local.plaincraft.greatwall.model.WallTypes.DecayState decay) {
         public PolicyInput {
             Objects.requireNonNull(decay, "decay");
-            if (nearestPlayerDistanceSquared < 0) {
+            if (!Double.isFinite(nearestPlayerDistanceSquared) || nearestPlayerDistanceSquared < 0) {
                 throw new IllegalArgumentException("distanceSquared >= 0 required");
             }
         }
@@ -173,7 +173,7 @@ public final class GameplayTypes {
         public static Approval allow(UUID entity) { return new Approval(true, "ok", Optional.of(entity)); }
     }
 
-    /** Frozen loot-table choice for a single container; the seed is derived, never a random UUID. */
+    /** 容器战利品表及按站点身份确定的种子。 */
     public record LootAssignment(SiteId site, int container, Point3i pos, String table, long seed, String inputHash) {
         public LootAssignment {
             Objects.requireNonNull(site, "site");

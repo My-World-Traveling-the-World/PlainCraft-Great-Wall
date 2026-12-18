@@ -3,8 +3,9 @@ package local.plaincraft.greatwall.lifecycle;
 import local.plaincraft.greatwall.geometry.FixedMath;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.NaturalTerrainOracle;
+import local.plaincraft.greatwall.terrain.WaterBiome;
 
-/** 用有界稀疏圆域比较整条主轴，两端一起算；只为选线，不把粗列交给施工。 */
+/** 在出生点周围共享稀疏网格，按整条有限墙或无限墙的预热窗口比较候选方向。 */
 final class MacroLandSurvey {
     private record Cell(boolean wet, int height) {}
     private final Point3i center;
@@ -48,7 +49,7 @@ final class MacroLandSurvey {
         if ((long) dx * dx + (long) dz * dz > (long) radius * radius
                 || Math.abs(x) > bounds.horizontalLimit() || Math.abs(z) > bounds.horizontalLimit()) { index++; return; }
         if (column == null) {
-            // COARSE 已带冻结的原始群系；再次查同一列既重复，也可能读到不同的来源。
+            // 粗采结果已含冻结的原始群系，后续评分直接复用。
             column = oracle.begin((int) x, (int) z, SampleKind.COARSE);
         } else if (!column.done()) oracle.advance(column, 1);
         else {
@@ -59,20 +60,15 @@ final class MacroLandSurvey {
             column = null; index++;
         }
     }
-    /** 河湖是选线水面，不是触发海洋收口的条件。仅按资源路径识别，避免命名空间误判。 */
+    /** 选线时河湖与海洋都计入水面。 */
     static boolean waterBiome(String key) {
-        if (key == null) return false;
-        String path = key.substring(key.indexOf(':') + 1);
-        for (String word : path.split("[/_]"))
-            if (word.equals("river") || word.equals("lake") || word.equals("ocean") || word.equals("sea")
-                    || word.equals("rivers") || word.equals("lakes") || word.equals("seas")) return true;
-        return false;
+        return WaterBiome.from(key) != WaterBiome.LAND;
     }
     long score(Axis axis) {
         if (!done()) throw new IllegalStateException("宏观选线尚未完成");
         // 每个方向在入围时评分一次，排序直接读候选中保存的分数。
         int wet = 0, total = 0, min = Integer.MAX_VALUE, max = Integer.MIN_VALUE;
-        // 仅查已完成圆域网格，不为每个候选重新读地形；未知区域记入代价，不能伪装陆地。
+        // 网格外或未取证的区域按湿地计入代价。
         for (int d = firstDistance; ; d = Math.min(lastDistance, d + step)) {
             long x = axis.origin().x() + FixedMath.mulDiv(d, axis.exQ30(), 1L << 30) - center.x();
             long z = axis.origin().z() + FixedMath.mulDiv(d, axis.ezQ30(), 1L << 30) - center.z();

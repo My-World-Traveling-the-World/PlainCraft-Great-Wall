@@ -267,17 +267,7 @@ public final class WallTypes {
         }
     }
 
-    /**
-     * The polyline a fine sample walks: the centre-line points and the arc length at each of them.
-     *
-     * <p>Both the ridge route and the segment geometry carry exactly the same two lists - the geometry
-     * is built from the route and persists them through the world cache - so a sampler that only needs
-     * the centre line can accept either. That is what lets a second entry into the same world sample
-     * from the cached geometry (a few milliseconds) instead of recomputing the ridge search behind the
-     * route: a measured entry spent 66 s in that future while the loading card read
-     * {@code expected=1}. The route stays the producer of the polyline; it is simply no longer the only
-     * object allowed to hand it to the sampler.
-     */
+    /** 选线结果和缓存几何均可提供中心线及累计弧长。重开世界时精采直接读取缓存几何。 */
     public interface RoutePath {
         SegmentKey key();
         List<Point2q> points();
@@ -509,7 +499,7 @@ public final class WallTypes {
             local.plaincraft.greatwall.component.GroundEntranceContract.Evidence entranceEvidence,
             Map<Long, Integer> foundationFloor,
             List<local.plaincraft.greatwall.planning.WallFoundationPlanner.ColumnFoundation> foundations) {
-        /** Analytic fixture compatibility; production supplies its actual immutable column evidence. */
+        /** 解析地形夹具从支撑列推导入口，生产选址传入实采证据。 */
         public ComponentInput(SiteRecord site,List<Station> stations,Map<Point3i,ProbeResult> supports,
                 DecaySample decay,PaletteFamily family,boolean redSandstone,List<WaterEvidence> waters,
                 List<local.plaincraft.greatwall.decay.PaletteTypes.BiomeStation> materials) {
@@ -517,14 +507,14 @@ public final class WallTypes {
                     local.plaincraft.greatwall.component.GroundEntranceContract.Evidence.analytic(supports),
                     Map.of(), List.of());
         }
-        /** Existing production callers that do not have a foundation map keep the old bounds. */
+        /** 只有入口证据时，按断面默认边界计算地基。 */
         public ComponentInput(SiteRecord site,List<Station> stations,Map<Point3i,ProbeResult> supports,
                 DecaySample decay,PaletteFamily family,boolean redSandstone,List<WaterEvidence> waters,
                 List<local.plaincraft.greatwall.decay.PaletteTypes.BiomeStation> materials,
                 local.plaincraft.greatwall.component.GroundEntranceContract.Evidence entranceEvidence) {
             this(site,stations,supports,decay,family,redSandstone,waters,materials,entranceEvidence,Map.of(),List.of());
         }
-        /** Wall-section path: foundation floor is real production input, not just diagnostics. */
+        /** 墙段按逐列地基底高确定落地范围。 */
         public ComponentInput(SiteRecord site,List<Station> stations,Map<Point3i,ProbeResult> supports,
                 DecaySample decay,PaletteFamily family,boolean redSandstone,List<WaterEvidence> waters,
                 List<local.plaincraft.greatwall.decay.PaletteTypes.BiomeStation> materials,
@@ -637,29 +627,15 @@ public final class WallTypes {
         }
     }
 
-    /**
-     * The frozen numbers that decide what a world generates, plus the identity of the parameters
-     * those numbers were produced with.
-     *
-     * <h2>Why the parameter digest lives here and not in {@link WorldRecipe}</h2>
-     * The recipe's three hashes describe inputs (terrain, palette, templates); this record describes
-     * the algorithm and the choices it was run with. Putting the digest with the config means every
-     * record that already carries a {@code GenerationConfig} — the frozen recipe, the canonical recipe
-     * hash, the creation token — carries the parameter identity too, without a new mechanism and
-     * without a second place that could forget to include it. It is a digest of the
-     * <em>parameters</em> rather than the values themselves so that adding a knob later cannot
-     * silently escape the guard: the digest changes, or {@code GreatWallConfig.Semantic.SCHEMA} is
-     * bumped on purpose.
-     */
+    /** 建档与配方共用这组生成参数。影响几何的调参须计入参数摘要或更新其格式版本。 */
     public record GenerationConfig(int algorithmVersion, int templateVersion,
             int segmentBlocks, int stationBlocks, int columnBudget,
-            int carrierAmplitude, int corridorHalfWidth, int maxGeometryInflight,
+            int carrierAmplitude, int corridorHalfWidth,
             long segmentBytes, long terrainBytes, long compiledBytes, String parametersHash) {
         public GenerationConfig {
             if (algorithmVersion <= 0 || templateVersion <= 0) throw new IllegalArgumentException("version>0 required");
             if (segmentBlocks <= 0 || stationBlocks <= 0 || columnBudget <= 0) throw new IllegalArgumentException("block/count>0 required");
             if (carrierAmplitude < 0 || corridorHalfWidth <= 0) throw new IllegalArgumentException("amplitude/corridor invalid");
-            if (maxGeometryInflight <= 0) throw new IllegalArgumentException("maxGeometryInflight>0 required");
             if (segmentBytes <= 0 || terrainBytes <= 0 || compiledBytes <= 0) throw new IllegalArgumentException("bytes>0 required");
             requireHash(parametersHash);
         }
@@ -691,13 +667,7 @@ public final class WallTypes {
         }
     }
 
-    /**
-     * The namespace:path shape, compiled once.
-     *
-     * <p>{@code String.matches} compiles its pattern on every call, and this runs once per emitted voxel -
-     * measured at 671 ns and 1656 bytes per call, a fresh Pattern object graph for each of the ~25k voxels
-     * one owner holds. A static Pattern is the identical check with no per-call allocation.
-     */
+    /** 每个体素写入前都要核对资源名，复用同一份已编译表达式。 */
     private static final java.util.regex.Pattern RESOURCE_KEY =
             java.util.regex.Pattern.compile("[a-z0-9_.-]+:[a-z0-9/._-]+");
 

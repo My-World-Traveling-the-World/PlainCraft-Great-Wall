@@ -6,12 +6,25 @@ import java.util.concurrent.ConcurrentHashMap;
 import local.plaincraft.greatwall.geometry.Projection;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
+import net.minecraft.world.level.chunk.status.ChunkPyramid;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 
-/** Recorded native spawn dependencies only; no global bootstrap exemption. */
+/** 记录选址要避让的出生区。新建时由原版探测填充，中断恢复时由已存出生点重建。 */
 public final class SpawnDomain {
     private static final int MAX_CHUNKS = 4096;
+    private static final int INITIAL_SEARCH_RADIUS = 5;
     private final ConcurrentHashMap<ChunkKey, Boolean> chunks = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Boolean> state = new ConcurrentHashMap<>();
+
+    public static int nativeDependencyRadius() {
+        return ChunkPyramid.GENERATION_PYRAMID.getStepTo(ChunkStatus.FULL).accumulatedDependencies().getRadius();
+    }
+
+    void recover(Point3i spawn) {
+        // 原版以候选中心向四周各查 5 块。仅知道最终出生点时，最远一次探测可能在对面 10 块外。
+        var center = new ChunkKey("minecraft:overworld", spawn.x() >> 4, spawn.z() >> 4);
+        authorize(center, nativeDependencyRadius() + 2 * INITIAL_SEARCH_RADIUS);
+    }
 
     public void authorize(ChunkKey candidate, int nativeDependencyRadius) {
         active();
@@ -39,7 +52,7 @@ public final class SpawnDomain {
                 .thenComparingInt(ChunkKey::x).thenComparingInt(ChunkKey::z)).toList();
     }
 
-    /** Route centers have nonnegative u. Template reach 96 + vegetation 32 + rounding 2, then gap 16. */
+    /** 路线只向轴的正向延伸。模板外伸 96 格、植被 32 格、取整余量 2 格，另留 16 格间隔。 */
     public static boolean disjointFuture(Axis axis, List<ChunkKey> early) {
         if (early.isEmpty()) return false;
         long permittedMaxU = -(96L + 32 + 2 + 16) * 256;

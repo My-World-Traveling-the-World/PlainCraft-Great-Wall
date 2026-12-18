@@ -334,6 +334,8 @@
                <also-trust value="c29f7f382b08d2e4382fe82ab4fab1ea57fd6fbe2ce1f37ed535a4e2a129f0d1"/>
                <!-- 已核对官方映射输入；解压内容与2026-11-29构建缓存逐字一致。 -->
                <also-trust value="552869cd141f773a43760c40445221476592cacb85db3f1c952d6af843a8a7a2"/>
+               <!-- 2026-12-18 重新封装，官方输入和唯一映射载荷与前次核验一致。 -->
+               <also-trust value="006b08bbdc68cfd546055f7c9b63245ffa7d2b64e40c953e148f3fbc88c13c1b"/>
             </sha256>
          </artifact>
          <artifact name="mappings-layered+hash.2198.pom">

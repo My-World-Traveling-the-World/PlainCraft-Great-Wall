@@ -12,7 +12,7 @@ import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.FailureCode;
 import local.plaincraft.greatwall.persistence.HistoryTypes.*;
 
-/** One bounded IO writer, a forced binary WAL, and two immutable streaming indexes. */
+/** 由单个写入线程按顺序刷盘预写日志，并维护两份只读索引。 */
 public final class HistoryJournal implements DurableLog {
     private static final int MAX_PENDING = 128, MAX_TAIL = 1024, MAX_BLOB_BYTES = 16 << 20;
     private static final long TASK_BYTES = 512, MAX_TAIL_BYTES = 8L << 20;
@@ -72,7 +72,7 @@ public final class HistoryJournal implements DurableLog {
 
     public CompletionStage<Recovery> open() { return submit(this::openOnOwner, 0, Health.CORRUPT); }
 
-    /** Source compatibility only: legacy placeholder roots/identity are never trusted. */
+    /** 调用方给出预期检查点时，先恢复磁盘日志，再核对完整的 HEAD。 */
     public CompletionStage<Recovery> open(Head expected) {
         Objects.requireNonNull(expected, "expected");
         return open().thenApply(recovery -> {
@@ -83,8 +83,7 @@ public final class HistoryJournal implements DurableLog {
     }
 
     private Recovery openOnOwner() throws IOException {
-        // Already open: the replayed counters are still current, so report them rather than falling
-        // back to the checkpoint values and reintroducing the undercount on a second open.
+        // 重复打开仍要返回重放后的台数，检查点可能落后于最后一次点火。
         if (opened && state().health() == Health.READY) {
             return new Recovery(head, tailBySequence, false, lastSequence, beaconCount);
         }
@@ -127,12 +126,7 @@ public final class HistoryJournal implements DurableLog {
         wal.position(wal.size());
         if (missingHead) replaceHead(HistoryCodec.head(head));
         opened = true; publish(Health.READY);
-        // The replayed WAL may hold beacon records that are not yet checkpointed, and the local
-        // beaconCount was advanced for each of them. Reporting only the durable HEAD here would make
-        // every derived service (starting with BeaconLedger) come up short of what was actually
-        // replayed. The durable head is therefore still the authoritative checkpoint, and the replayed
-        // counters are exposed alongside it rather than folded into it: a Head whose roots do not
-        // match its sequence would fail validateHead.
+        // 重放可以推进序号和烽火计数。磁盘 HEAD 必须和它原有的索引根一起返回。
         return new Recovery(head, tailBySequence, archived, lastSequence, beaconCount);
     }
 
@@ -459,7 +453,7 @@ public final class HistoryJournal implements DurableLog {
         return admit(new Task<>(action, new CompletableFuture<T>(), bytes, failureHealth, null), null, false);
     }
     private <T> CompletionStage<T> admit(Task<T> task, Entry entry, boolean close) {
-        // The decision holder is caller-local. No IO, completion, or callback runs under compute.
+        // 计算期间只记录本次决策，退出映射锁后再做读写和完成通知。
         var decisions = new ArrayList<Decision>(1);
         admission.compute(SNAPSHOT, (key, previous) -> {
             if (previous.closing()) {
@@ -490,7 +484,7 @@ public final class HistoryJournal implements DurableLog {
     }
     @SuppressWarnings("unchecked")
     private static CompletableFuture<Receipt> receiptPromise(CompletableFuture<?> result) {
-        return (CompletableFuture<Receipt>) result; // Only append tasks have a key/Entry.
+        return (CompletableFuture<Receipt>) result; // 只有追加任务持有记录键，完成时返回写入回执。
     }
     @SuppressWarnings("unchecked")
     private static <T> CompletionStage<T> callerView(CompletableFuture<?> result) {
@@ -549,41 +543,40 @@ public final class HistoryJournal implements DurableLog {
 
     @Override public void close() { closeAsync(); }
 
-    /**
-     * 可等待的关闭：把 force/关通道/IO 线程收尾排入队列，并返回完成 stage。
-     *
-     * <p>2026-10-06 修正：原 {@code close()} 只是把收尾任务 {@code admit} 进队列就返回
-     * {@code void}，调用方（{@code ProductionSession.close()}）随即发布 {@code drained}，
-     * 于是 WAL force 与 channel close 可能尚未完成就被报告为已排空——尾写丢失、
-     * 文件锁竞争、下一 session 读到未完成状态。现在由需要排空保证的调用方等待本
-     * stage，{@link #close()} 仍保留为即发即忘的 AutoCloseable 兼容入口。</p>
-     */
+    /** 收尾排在已接收的写入之后。每个调用者只拿副本，取消等待不会取消关档。 */
     public CompletionStage<Void> closeAsync() {
         if (!closeRequested.compareAndSet(false, true)) return closeCompletion.copy();
-        var completion = new CompletableFuture<Void>();
         try {
-            CompletionStage<Void> stage = admit(new Task<>(() -> {
-                try { if (wal != null) hooks.force(wal); }
-                finally {
-                    try { releaseChannels(); }
-                    finally {
-                        opened = false; index.clear(); tailByKey.clear(); tailBySequence.clear(); tailBytes = 0;
-                        mark(Health.CLOSED);
-                    }
-                }
-                return null;
-            }, completion, 0, Health.DEGRADED, null), null, true);
-            // 队列本身可能拒绝（已关闭/CAPACITY）；两种结果都要让等待者看到终态。
-            stage.whenComplete((value, error) -> {
-                if (error != null) completion.completeExceptionally(error);
-                else completion.complete(null);
-                ioOwner.shutdown();
-            });
+            admit(new Task<>(this::closeOnOwner, new CompletableFuture<>(), 0, Health.DEGRADED, null), null, true)
+                    .whenComplete((ignored, error) -> finishClose(error));
         } catch (Throwable failure) {
-            completion.completeExceptionally(failure);
-            ioOwner.shutdown();
+            finishClose(failure);
         }
         return closeCompletion.copy();
+    }
+
+    private Void closeOnOwner() throws IOException {
+        try {
+            if (wal != null) hooks.force(wal);
+        } finally {
+            try {
+                releaseChannels();
+            } finally {
+                opened = false;
+                index.clear();
+                tailByKey.clear();
+                tailBySequence.clear();
+                tailBytes = 0;
+                mark(Health.CLOSED);
+            }
+        }
+        return null;
+    }
+
+    private void finishClose(Throwable error) {
+        ioOwner.shutdown();
+        if (error == null) closeCompletion.complete(null);
+        else closeCompletion.completeExceptionally(error);
     }
     private void releaseChannels() throws IOException {
         IOException failure = null;

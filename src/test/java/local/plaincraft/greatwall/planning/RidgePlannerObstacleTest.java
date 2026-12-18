@@ -57,6 +57,22 @@ class RidgePlannerObstacleTest {
         }
     }
 
+    @Test void landCorridorAvoidsAStructureAndReportsAnUnavoidableOne() {
+        var recipe = AdaptiveSiteSearchTest.recipe();
+        var village = new OwnedBox("minecraft:village", 0L,
+                new BoundingBox(1400, 0, -32, 1600, 256, 32));
+        var index = StructureObstacleIndex.of(List.of(village), 8);
+        var route = routeWith(recipe, index, 64);
+        assertEquals(0, route.degradation());
+        for (var point : route.points()) assertFalse(index.blocked(point.xQ8(), point.zQ8()));
+
+        var barrier = new OwnedBox("minecraft:village", 0L,
+                new BoundingBox(1400, 0, -600, 1600, 256, 600));
+        var blocked = routeWith(recipe, StructureObstacleIndex.of(List.of(barrier), 8), 64);
+        assertEquals(1, blocked.degradation(), "两侧都被挡住时向施工阶段报告冲突");
+        assertEquals(route.end(), blocked.end());
+    }
+
     @Test void fullBlockedCorridorDegradesInsteadOfCuttingThrough() {
         // Synthetic stress: a box far wider than any real structure (20000 blocks) forces every
         // candidate rejection, proving the obstacle rejection actually fires and the ridge degrades.

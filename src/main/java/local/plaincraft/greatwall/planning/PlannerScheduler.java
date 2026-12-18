@@ -22,6 +22,7 @@ import local.plaincraft.greatwall.model.PlanLease;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.persistence.SegmentCacheStore;
+import local.plaincraft.greatwall.terrain.ConcurrencyPlan;
 import local.plaincraft.greatwall.terrain.HydrologyClassifier;
 import local.plaincraft.greatwall.terrain.LanePolicy;
 import local.plaincraft.greatwall.terrain.NaturalTerrainOracle;
@@ -53,6 +54,7 @@ public final class PlannerScheduler implements AutoCloseable {
     /** 单段水文需要设操作上限，避免极端水面阻塞整个启动；保留已认证的证据。 */
     private static final long HYDROLOGY_OPERATION_CEILING = 4_000_000L;
     private final StartupWallRange startupRange;
+    private final int maxGeometryInflight;
     private final long configuredWallLength;
     private final boolean usesLocalWaterBreaks;
     /** 通过线程名前缀识别执行资源，防止任务阻塞等待自身。 */
@@ -78,16 +80,21 @@ public final class PlannerScheduler implements AutoCloseable {
     private long deadline, sequence, background;
     private ScheduledFuture<?> startupTimer;
     public PlannerScheduler(WorldRecipe recipe, Supplier<NaturalTerrainOracle> oracleFactory, SegmentCacheStore cache, Executor io) {
-        this(recipe, Objects.requireNonNull(oracleFactory), null, cache, io);
+        this(recipe, Objects.requireNonNull(oracleFactory), null, cache, io, GreatWallConfig.settings());
     }
 
-    /** 构造成功后调度器接管启动通道，负责释放和排空。 */
     public PlannerScheduler(WorldRecipe recipe, List<OracleLane> bootstrapLanes, SegmentCacheStore cache, Executor io) {
-        this(recipe, null, List.copyOf(bootstrapLanes), cache, io);
+        this(recipe, bootstrapLanes, cache, io, GreatWallConfig.settings());
+    }
+
+    /** 接管启动通道和选轴时的参数，重开时按本机环境重新分配并发。 */
+    public PlannerScheduler(WorldRecipe recipe, List<OracleLane> bootstrapLanes, SegmentCacheStore cache, Executor io,
+            GreatWallConfig.WorldSettings settings) {
+        this(recipe, null, List.copyOf(bootstrapLanes), cache, io, settings);
     }
 
     private PlannerScheduler(WorldRecipe recipe, Supplier<NaturalTerrainOracle> oracleFactory,
-            List<OracleLane> bootstrapLanes, SegmentCacheStore cache, Executor io) {
+            List<OracleLane> bootstrapLanes, SegmentCacheStore cache, Executor io, GreatWallConfig.WorldSettings settings) {
         this.recipe = Objects.requireNonNull(recipe);
         Objects.requireNonNull(cache); Objects.requireNonNull(io);
         if (!"minecraft:overworld".equals(recipe.dimension())) {
@@ -110,18 +117,20 @@ public final class PlannerScheduler implements AutoCloseable {
                 }
             }
         }
-        long wallLength = GreatWallConfig.parameters().wallLengthBlocks();
+        this.maxGeometryInflight = ConcurrencyPlan.startupGeometryInflight();
+        long wallLength = settings.parameters().wallLengthBlocks();
         this.configuredWallLength = wallLength;
         this.hydrology = new HydrologyClassifier(landFirstPlanning()
-                ? GreatWallConfig.parameters().oceanBreakLengthBlocks() : 0);
+                ? settings.parameters().oceanBreakLengthBlocks() : 0);
         this.usesLocalWaterBreaks = recipe.config().templateVersion()
                 >= local.plaincraft.greatwall.model.WallRecipeRules.INTACT;
         long configuredSegments = GreatWallConfig.segmentsFor(wallLength);
-        this.startupRange = StartupWallRange.resolve(wallLength, GreatWallConfig.get().unlimitedPrewarmBlocks(),
+        this.startupRange = StartupWallRange.resolve(wallLength, settings.unlimitedPrewarmBlocks(),
                 segment -> StartupWallRange.segmentFits(recipe, configuredSegments, segment));
         // 后台从预热窗口尾部继续，不让扩大或缩小窗口造成错段重排。
         this.background = startupRange.segments();
-        this.anchors = new AnchorField(recipe); this.ridge = new RidgePlanner(recipe, anchors);
+        this.anchors = new AnchorField(recipe);
+        this.ridge = new RidgePlanner(recipe, anchors, settings.parameters());
         this.heights = new HeightContractPlanner(recipe); this.sites = new SiteScheduler(recipe);
         this.pump = new PlannerPump(factory("pgw-planner-" + recipe.instance()));
         pump.setRemoveOnCancelPolicy(true);
@@ -132,7 +141,7 @@ public final class PlannerScheduler implements AutoCloseable {
                 this::closedFailure, PlannerScheduler::retainedBytes);
         this.cacheIo = new PlannerCacheIo(pump, io, cache, state, this::failCacheIo);
         this.prefixes = new PrefixSummaryIndex(i -> requireGeometry(i, Priority.PLAYER_PREFETCH), pump, cache, cacheIo::execute);
-        this.bulkPrewarm = new BulkPrewarmStage(this, pump, state, laneState.size(), recipe.config().maxGeometryInflight());
+        this.bulkPrewarm = new BulkPrewarmStage(this, pump, state, laneState.size(), maxGeometryInflight);
         this.fineSamples = new FineSampleStage(this, pump, prefixes, sites, laneState.size(), geometryFlights::get, io,
                 bulkPrewarm::scheduledPlan);
     }
@@ -409,6 +418,7 @@ public final class PlannerScheduler implements AutoCloseable {
     public Map<String, FailureEvidence> failures() { return Map.copyOf(failures); }
     public Map<String, Long> diagnostics() {
         var result = new HashMap<>(state);
+        result.put("max-geometry-inflight", (long) maxGeometryInflight);
         for (var lane : lanes) lane.diagnostics().forEach((key, value) -> result.put("lane-" + lane.index() + "-" + key, value));
         return Map.copyOf(result);
     }
@@ -480,7 +490,7 @@ public final class PlannerScheduler implements AutoCloseable {
     }
 
     private void drainGeometry() {
-        while (!closed() && activeGeometry < recipe.config().maxGeometryInflight()) {
+        while (!closed() && activeGeometry < maxGeometryInflight) {
             Runnable next;
             // 持锁出队后才执行，避免几何计算堵住调用线程。
             synchronized (geometryLock) { next = geometryQueue.pollFirst(); }

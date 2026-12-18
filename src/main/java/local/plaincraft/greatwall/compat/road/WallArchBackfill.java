@@ -12,7 +12,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
-import java.util.function.Function;
 import local.plaincraft.greatwall.generation.OwnershipGuard;
 import local.plaincraft.greatwall.model.WallTypes.BlockProof;
 import local.plaincraft.greatwall.model.WallTypes.ChunkKey;
@@ -27,23 +26,12 @@ import local.plaincraft.greatwall.model.WallTypes.WriteMode;
 import local.plaincraft.greatwall.persistence.GateLedger;
 import net.minecraft.server.level.ServerLevel;
 
-/**
- * Loaded-owner arch backfill for a frozen gate.
- *
- * <p>The write set is never synthesised here: it is taken from the durable
- * build-proof that the wall already persisted when the owner chunk was
- * generated ({@code ChunkEvidenceStore.persistPlan}). Only the voxels owned by
- * this gate's own component are extracted, and every one of them is re-verified
- * against the live before-state and the ownership guard before a single block
- * is written. A durable ACK is only ever published for chunks that were
- * actually loaded and verified: an unloaded owner stays PENDING, and the load
- * callback re-queues it instead of pretending it completed.</p>
- */
-public final class WallArchBackfill {
-    /** Maximum writes performed by a single applyLoaded call. */
+/** 用已持久化的长城施工凭证补建门洞。只有已加载、归属和现状均相符的区块才能确认。 */
+public final class WallArchBackfill implements AutoCloseable {
+    /** 每次补建最多写入的方块数。 */
     public static final int MAX_BLOCKS_PER_CALL = 512;
 
-    /** Durable plan source. Called off the server owner; must not touch world state. */
+    /** 只读已持久化的计划。后台读取时严禁访问世界。 */
     @FunctionalInterface
     public interface DurablePlans {
         Optional<ChunkWritePlan> read(ChunkKey owner) throws Exception;
@@ -54,13 +42,11 @@ public final class WallArchBackfill {
     private final Executor io;
     private final DurablePlans durable;
     private final ConcurrentHashMap<GateId, List<ChunkWritePlan>> prepared = new ConcurrentHashMap<>();
-    /** Chunks whose owner plan could not be read yet; they stay PENDING, never ACKed. */
+    /** 缺少门洞凭据或尚未加载的区块，等待下轮复核。 */
     private final ConcurrentHashMap<GateId, List<ChunkKey>> pending = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<GateId, Integer> cursors = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<GateId, Long> ackedRevision = new ConcurrentHashMap<>();
     private volatile boolean closed;
-    /** Why the loaded-owner write path is unavailable; reported once, never thrown per tick. */
-    private static volatile String gateBackfillUnsupported;
 
     public WallArchBackfill(ServerLevel level, GateLedger gates) {
         this(level, gates, Runnable::run, owner -> Optional.empty());
@@ -73,13 +59,7 @@ public final class WallArchBackfill {
         this.durable = Objects.requireNonNull(durable, "durable");
     }
 
-    /**
-     * Reads the durable owner proofs off the server thread, then verifies every
-     * loaded affected chunk before publishing any plan. A conflict aborts the
-     * whole gate before a single block is removed, so the wall is never left
-     * half-cut; a missing proof leaves that chunk PENDING rather than failing
-     * the gate, because the owner may legitimately not be generated yet.
-     */
+    /** 先读各区块的施工证据，再由服务端线程核验。任一列发生冲突时整门中止。 */
     public CompletionStage<Void> prepare(RoadTypes.GateRecord frozen) {
         Objects.requireNonNull(frozen, "frozen");
         if (closed) return CompletableFuture.failedFuture(new IllegalStateException("backfill is closed"));
@@ -89,33 +69,24 @@ public final class WallArchBackfill {
         }
         var contract = frozen.contract();
         var affected = sortedAffected(contract.affected());
-        // 1. Durable IO stays off the server owner.
         return CompletableFuture.supplyAsync(() -> {
             var plans = new LinkedHashMap<ChunkKey, ChunkWritePlan>();
-            var missing = new ArrayList<ChunkKey>();
             for (ChunkKey owner : affected) {
                 try {
-                    var plan = durable.read(owner);
-                    if (plan.isEmpty()) missing.add(owner);
-                    else plans.put(owner, plan.get());
+                    durable.read(owner).ifPresent(plan -> plans.put(owner, plan));
                 } catch (Exception failure) {
                     throw new java.util.concurrent.CompletionException(failure);
                 }
             }
-            return new ReadResult(plans, missing);
+            return plans;
         }, io).thenComposeAsync(read -> {
-            // 2. Owner-side verification happens on the server thread.
-            //
-            // The continuation must run on the injected executor, not on the default one. An
-            // executor-less thenComposeAsync hops to ForkJoinPool.commonPool(), which both breaks the
-            // single-owner threading contract this class documents and makes the result of a rejected
-            // turn arrive after the caller has already inspected it.
+            // 只有服务端线程能核验方块与方块实体，执行器拒绝请求时把失败交回调用方。
             var result = new CompletableFuture<Void>();
             var server = level.getServer();
             Runnable verifyOnOwner = () -> {
                 try {
                     if (closed) throw new IllegalStateException("backfill is closed");
-                    buildPlans(frozen, read);
+                    buildPlans(frozen, affected, read);
                     result.complete(null);
                 } catch (Throwable failure) {
                     result.completeExceptionally(failure);
@@ -131,24 +102,21 @@ public final class WallArchBackfill {
         }, io);
     }
 
-    private record ReadResult(Map<ChunkKey, ChunkWritePlan> plans, List<ChunkKey> missing) {}
-
-    private void buildPlans(RoadTypes.GateRecord frozen, ReadResult read) {
+    private void buildPlans(RoadTypes.GateRecord frozen, List<ChunkKey> affected,
+                            Map<ChunkKey, ChunkWritePlan> read) {
         var id = frozen.contract().id();
         var siteId = gateSite(id);
         List<ChunkWritePlan> plans = new ArrayList<>();
         List<ChunkKey> stillPending = new ArrayList<>();
-        for (ChunkKey owner : sortedAffected(frozen.contract().affected())) {
-            var durablePlan = read.plans().get(owner);
+        for (ChunkKey owner : affected) {
+            var durablePlan = read.get(owner);
             if (durablePlan == null) {
-                // No durable proof yet: the owner has not been generated. Stay PENDING.
                 stillPending.add(owner);
                 continue;
             }
             var arch = extractArch(durablePlan, siteId, frozen.contract().hash(), frozen.revision());
             if (arch == null) {
-                // The persisted proof carries no voxel for this gate component; the
-                // owner did not include this gate, so there is nothing to backfill.
+                // 没有属于本门的写入证据，保留待确认状态。
                 stillPending.add(owner);
                 continue;
             }
@@ -157,7 +125,6 @@ public final class WallArchBackfill {
                 stillPending.add(owner);
                 continue;
             }
-            // Full before-state / block-entity / tombstone check before any write.
             var context = new OwnershipGuard.Context(
                     new local.plaincraft.greatwall.model.WallTypes.DimensionBounds(
                             level.getMinBuildHeight(), level.getMaxBuildHeight(), 29_999_000),
@@ -178,13 +145,11 @@ public final class WallArchBackfill {
             plans.add(arch);
         }
         if (plans.isEmpty() && stillPending.isEmpty()) {
-            // Every owner was read and none carried this gate: nothing to do.
             prepared.remove(id);
             pending.remove(id);
             return;
         }
         if (plans.isEmpty()) {
-            // Nothing writable yet; keep the gate PENDING and publish no plan.
             prepared.remove(id);
             pending.put(id, List.copyOf(stillPending));
             return;
@@ -192,16 +157,10 @@ public final class WallArchBackfill {
         prepared.put(id, List.copyOf(plans));
         pending.put(id, List.copyOf(stillPending));
         cursors.putIfAbsent(id, 0);
-        // A durable ACK is only published for the chunks we actually verified, and
-        // only after the plans exist. Unloaded owners are never ACKed.
         ackVerified(id, frozen, plans);
     }
 
-    /**
-     * Extracts this gate's own voxels from a durable owner proof. Returns null
-     * when the proof contains no voxel owned by the gate component (so the caller
-     * keeps the owner PENDING instead of fabricating an empty write set).
-     */
+    /** 按门洞构件标识提取原计划，缺少本门证据时返回空值。 */
     private ChunkWritePlan extractArch(ChunkWritePlan durable, SiteId gate, String coverageHash, long revision) {
         List<VoxelIntent> voxels = new ArrayList<>();
         for (VoxelIntent voxel : durable.voxels()) {
@@ -227,7 +186,7 @@ public final class WallArchBackfill {
         var metadata = new WriteMetadata(coverageHash, revision, List.of(), Map.of());
         var plan = new ChunkWritePlan(durable.owner(), durable.recipeHash(), durable.inputHash(),
                 voxels, proofs, List.of(), List.of(), List.of(), List.of(), metadata, "0".repeat(64));
-        // Re-use the canonical plan hash so the durable identity matches the store's copy.
+        // 沿用存储端的规范摘要。
         String hash = local.plaincraft.greatwall.geometry.CanonicalCodec.writePlanHash(plan);
         return new ChunkWritePlan(plan.owner(), plan.recipeHash(), plan.inputHash(), plan.voxels(),
                 plan.proofs(), plan.blockEntities(), plan.postprocess(), plan.fluidTicks(),
@@ -237,7 +196,7 @@ public final class WallArchBackfill {
     private void ackVerified(GateId id, RoadTypes.GateRecord frozen, List<ChunkWritePlan> verified) {
         Long already = ackedRevision.get(id);
         if (already != null && already == frozen.revision()) return;
-        // ACK one verified owner at a time; the ledger validates the revision itself.
+        // 当前预检只向台账报告首个已核验区块，施工进度见 applyLoaded 的返回值。
         ChunkKey first = verified.getFirst().owner();
         gates.ack(id, first, frozen.revision(), 0, frozen.contract().hash(), List.of());
         ackedRevision.put(id, frozen.revision());
@@ -253,9 +212,10 @@ public final class WallArchBackfill {
         return sorted;
     }
 
-    /** Writes at most {@code blockBudget} blocks across loaded affected chunks. */
+    /** 在已加载区块内按方块预算补建。 */
     public RoadTypes.BackfillResult applyLoaded(GateId id, int blockBudget) {
         Objects.requireNonNull(id, "id");
+        if (closed) return new RoadTypes.BackfillResult(id, 0, 0, List.of(), false);
         if (blockBudget < 1 || blockBudget > MAX_BLOCKS_PER_CALL) {
             throw new IllegalArgumentException("blockBudget 1.." + MAX_BLOCKS_PER_CALL + " required");
         }
@@ -271,28 +231,22 @@ public final class WallArchBackfill {
         int written = 0;
         int pendingChunks = 0;
         List<Point3i> conflicts = new ArrayList<>();
-        // Rotate the cursor so an unloaded head never starves later chunks.
-        for (int step = 0; step < plans.size() && written < blockBudget; step++) {
+        // 预算用完后换一个区块起步，避免队首独占施工时段。
+        for (int step = 0; step < plans.size(); step++) {
             ChunkWritePlan plan = plans.get((cursor + step) % plans.size());
             var chunk = level.getChunkSource().getChunkNow(plan.owner().x(), plan.owner().z());
             if (chunk == null) {
                 pendingChunks++;
                 continue;
             }
-            // A loaded chunk cannot go through ChunkWallWriter: that writer owns the proto-chunk path
-            // and refuses anything past INITIAL ("initial write cannot mutate a FULL chunk"). An arch
-            // is exactly the opposite case - the chunk exists, the road is already there, and the gate
-            // has to be opened underneath it - so the voxels are written the way the wall body has been
-            // written into loaded chunks all along: level.setBlock, flag 2, with the ownership decision
-            // re-taken here because the world may have changed since prepare().
-            var proofsByPos = new java.util.HashMap<Point3i, BlockProof>();
+            // 已加载区块直接更新。预核后现场仍可能变化，写前再次确认方块归属。
+            var proofsByPos = new HashMap<Point3i, BlockProof>();
             for (BlockProof proof : plan.proofs()) proofsByPos.put(proof.pos(), proof);
             var context = new OwnershipGuard.Context(
                     new local.plaincraft.greatwall.model.WallTypes.DimensionBounds(
                             level.getMinBuildHeight(), level.getMaxBuildHeight(), 29_999_000),
                     true, true, true, true);
             for (VoxelIntent voxel : plan.voxels()) {
-                if (written >= blockBudget) break;
                 if (voxel.kind() == local.plaincraft.greatwall.model.WallTypes.IntentKind.KEEP) continue;
                 Point3i p = voxel.pos();
                 if (Math.floorDiv(p.x(), 16) != plan.owner().x() || Math.floorDiv(p.z(), 16) != plan.owner().z()) continue;
@@ -301,6 +255,13 @@ public final class WallArchBackfill {
                     var target = local.plaincraft.greatwall.terrain.BlockCatalog.resolveState(voxel.state());
                     var current = chunk.getBlockState(pos);
                     if (current == target) continue;
+                    // 余下方块可能早已就位。只有碰到实际待写的方块才延期，避免把半座门洞报成完工。
+                    if (written >= blockBudget) {
+                        cursors.put(id, (cursor + step + 1) % plans.size());
+                        pendingChunks += plans.size() - step;
+                        pendingChunks += pending.getOrDefault(id, List.of()).size();
+                        return new RoadTypes.BackfillResult(id, written, pendingChunks, conflicts, false);
+                    }
                     BlockProof proof = proofsByPos.get(p);
                     if (proof == null) { conflicts.add(p); continue; }
                     var decision = OwnershipGuard.decide(WriteMode.GATE_BACKFILL, plan.owner(), p,
@@ -312,35 +273,28 @@ public final class WallArchBackfill {
                         conflicts.add(p);
                         continue;
                     }
-                    // Flag 2: clients are notified, neighbours are not cascaded. An arch is a few hundred
-                    // writes inside one tick, and eight thousand cascades every half second is a stutter.
-                    level.setBlock(pos, target, 2);
-                    local.plaincraft.greatwall.compat.road.WallRoadGuard.markColumn(pos.getX(), pos.getZ());
+                    // 同步客户端，避免整座门洞连锁触发邻居更新。
+                    if (!level.setBlock(pos, target, 2) && chunk.getBlockState(pos) != target) {
+                        conflicts.add(p);
+                        continue;
+                    }
+                    WallRoadGuard.markColumn(pos.getX(), pos.getZ());
                     written++;
                 } catch (RuntimeException unresolvable) {
-                    // A palette naming a block the registry no longer has must not pin this chunk: the
-                    // voxel is skipped and the gate still completes.
+                    // 调色板无法解析时记为冲突。
                     conflicts.add(p);
                 }
-            }
-            if (written >= blockBudget) {
-                cursors.put(id, (cursor + step + 1) % plans.size());
-                break;
-            }
-            if (written >= blockBudget) {
-                cursors.put(id, (cursor + step + 1) % plans.size());
-                break;
             }
         }
         pendingChunks += pending.getOrDefault(id, List.of()).size();
         boolean complete = pendingChunks == 0 && conflicts.isEmpty();
-        return new RoadTypes.BackfillResult(id, written, pendingChunks, List.copyOf(conflicts), complete);
+        return new RoadTypes.BackfillResult(id, written, pendingChunks, conflicts, complete);
     }
 
     public void onChunkLoaded(ChunkKey chunk) {
         Objects.requireNonNull(chunk, "chunk");
         if (closed) return;
-        // Queue only the gates that touch this chunk; never scan the whole table.
+        // 只为涉及该区块的门洞初始化游标。
         for (Map.Entry<GateId, List<ChunkKey>> entry : pending.entrySet()) {
             if (entry.getValue().contains(chunk)) {
                 cursors.putIfAbsent(entry.getKey(), 0);
@@ -356,7 +310,7 @@ public final class WallArchBackfill {
         }
     }
 
-    public void close() {
+    @Override public void close() {
         closed = true;
         prepared.clear();
         pending.clear();

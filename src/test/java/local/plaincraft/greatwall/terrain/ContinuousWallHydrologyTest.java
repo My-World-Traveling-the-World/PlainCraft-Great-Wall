@@ -29,6 +29,9 @@ class ContinuousWallHydrologyTest {
     @Test void riversAndLakesRemainContinuousBeyondTheOldFiftyBlockLimit() {
         assertEquals(WaterClass.NARROW, classify(0, 600, "minecraft:river", 512).classification());
         assertEquals(WaterClass.NARROW, classify(0, 600, "example:lake", 512).classification());
+        assertEquals(WaterClass.NARROW, classify(0, 600, "oceanmod:lake", 512).classification());
+        assertEquals(WaterClass.NARROW, classify(0, 600, "pack:seasonal_lake", 512).classification());
+        assertEquals(WaterClass.WIDE, classify(0, 600, "pack:deep_sea", 512).classification());
     }
     @Test void oceanThresholdIncludesEqualityAndReadsTheConfiguredValue() {
         assertEquals(WaterClass.NARROW, classify(0, 511, "minecraft:ocean", 512).classification());

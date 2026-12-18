@@ -6,7 +6,9 @@ import java.util.Set;
 import java.util.UUID;
 import local.plaincraft.greatwall.gameplay.BeaconLedger;
 import local.plaincraft.greatwall.gameplay.GameplayTypes;
+import local.plaincraft.greatwall.gameplay.GarrisonController;
 import local.plaincraft.greatwall.gameplay.IgnitionService;
+import local.plaincraft.greatwall.gameplay.LoadedSiteChunks;
 import local.plaincraft.greatwall.gameplay.SiteRuntimeIndex;
 import local.plaincraft.greatwall.generation.TerrainMarkers;
 import local.plaincraft.greatwall.model.WallTypes.*;
@@ -35,6 +37,40 @@ import net.minecraft.world.phys.Vec3;
 /** 用真实营火、玩家和区块归属核对火把自定义点火，保持外层冒险权限检查顺序。 */
 public final class IgnitionGameTests implements FabricGameTest {
     private static final String HASH = "a".repeat(64);
+
+    @GameTest(template = EMPTY_STRUCTURE, batch = "beacon-cold-recovery")
+    public void loadingBeforeAssemblyCreditsAnAlreadyLitPitOnceAcrossReopens(GameTestHelper helper) {
+        try (var fixture = new Fixture(helper, helper.getLevel())) {
+            fixture.ignition.useTorchAfterPermission(fixture.context()).orElseThrow();
+            helper.assertTrue(fixture.lit() && fixture.ledger.progress().credited() == 0, "模拟点燃后、记账前中断");
+            var early = new LoadedSiteChunks();
+            early.beforeActivation(fixture.chunk);
+            early.beforeActivation(fixture.chunk);
+            fixture.reopen(helper, early, true, 1);
+            early.beforeActivation(fixture.chunk);
+            fixture.reopen(helper, early, true, 1);
+            helper.assertTrue(fixture.log.sequence == 1, "同一台跨重开只写一条点火记录");
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, batch = "beacon-early-unload")
+    public void unloadingBeforeAssemblyDropsThePendingChunkAndRejectsReplacement(GameTestHelper helper) {
+        try (var fixture = new Fixture(helper, helper.getLevel())) {
+            fixture.ignition.useTorchAfterPermission(fixture.context()).orElseThrow();
+            var early = new LoadedSiteChunks();
+            early.beforeActivation(fixture.chunk);
+            early.unloaded(fixture.chunk, null);
+            fixture.reopen(helper, early, false, 0);
+            var lit = fixture.chunk.getBlockState(fixture.pos);
+            fixture.chunk.setBlockState(fixture.pos, Blocks.AIR.defaultBlockState(), false);
+            fixture.chunk.setBlockState(fixture.pos, lit, false);
+            early.beforeActivation(fixture.chunk);
+            fixture.reopen(helper, early, true, 0);
+            helper.assertTrue(fixture.log.sequence == 0, "已替换营火即便点燃也不参与补记");
+        }
+        helper.succeed();
+    }
 
     @GameTest(template = EMPTY_STRUCTURE, batch = "beacon-torch-ignition")
     public void torchLightsTheOwnedBeaconAndCreditsOnlyAfterTheAcceptedInteraction(GameTestHelper helper) {
@@ -90,6 +126,8 @@ public final class IgnitionGameTests implements FabricGameTest {
         final BlockPos pos;
         final LevelChunk chunk;
         final ServerPlayer player;
+        final WorldRecipe recipe;
+        final ImmediateLog log = new ImmediateLog();
         final SiteRuntimeIndex sites;
         final BeaconLedger ledger;
         final IgnitionService ignition;
@@ -115,9 +153,9 @@ public final class IgnitionGameTests implements FabricGameTest {
                     .setValue(CampfireBlock.LIT, false), false);
             var session = UUID.randomUUID();
             var site = new SiteId("torch-" + session, SiteKind.BEACON, 1);
-            var recipe = new WorldRecipe(session, site.wallId(), 0, Level.OVERWORLD.location().toString(),
+            recipe = new WorldRecipe(session, site.wallId(), 0, Level.OVERWORLD.location().toString(),
                     point(), new Axis(point(), 1 << 30, 0), new DimensionBounds(-64, 320, 29_999_000),
-                    new GenerationConfig(1, 1, 2048, 4, 150000, 256, 512, 8,
+                    new GenerationConfig(1, 1, 2048, 4, 150000, 256, 512,
                             64L << 20, 64L << 20, 32L << 20, HASH), HASH, HASH, HASH, HASH);
             var intent = new BlockEntityIntent(point(), "minecraft:campfire", site, 0, Map.of());
             var marker = new TerrainMarkers.Marker(HASH, HASH, HASH, 1, true,
@@ -127,7 +165,7 @@ public final class IgnitionGameTests implements FabricGameTest {
                     new TerrainMarkers.Ownership(1, Set.of(point()), Set.of(point())));
             sites = new SiteRuntimeIndex(recipe);
             sites.loaded(chunk, marker);
-            ledger = new BeaconLedger(session, site.wallId(), new ImmediateLog(), Runnable::run,
+            ledger = new BeaconLedger(session, site.wallId(), log, Runnable::run,
                     new GameplayTypes.BeaconProgress(0, 0, 10, false, true));
             ignition = new IgnitionService(session, sites, ledger);
             player = helper.makeMockServerPlayerInLevel();
@@ -140,6 +178,24 @@ public final class IgnitionGameTests implements FabricGameTest {
             return new UseOnContext(level, player, InteractionHand.MAIN_HAND, player.getMainHandItem(), hit()) {};
         }
         boolean lit() { return chunk.getBlockState(pos).getValue(CampfireBlock.LIT); }
+
+        void reopen(GameTestHelper helper, LoadedSiteChunks early, boolean indexed, long expectedCount) {
+            var session = UUID.randomUUID();
+            try (var restored = new SiteRuntimeIndex(recipe);
+                    var beacons = new BeaconLedger(session, recipe.wallId(), log, Runnable::run,
+                            new GameplayTypes.BeaconProgress(log.sequence, 0, 10, false, true));
+                    var garrison = new GarrisonController(session, level, recipe, log, restored)) {
+                var ignition = new IgnitionService(session, restored, beacons);
+                early.activate(level, restored, ignition, garrison);
+                helper.assertTrue(restored.firepit(point()).isPresent() == indexed, "装配时仅恢复仍在场的区块");
+                helper.assertTrue(beacons.creditedCount().orElseThrow() == expectedCount, "按台号恢复累计进度");
+                if (expectedCount > 0) {
+                    helper.assertTrue(beacons.isCredited(1).orElseThrow(), "指定台与累计进度一致");
+                    LoadedSiteChunks.loaded(chunk, restored, ignition, garrison);
+                    helper.assertTrue(beacons.creditedCount().orElseThrow() == expectedCount, "重复完工通知幂等");
+                }
+            }
+        }
 
         @Override public void close() {
             ledger.close();
@@ -159,13 +215,15 @@ public final class IgnitionGameTests implements FabricGameTest {
     /** 交互用例只控制持久回执，真实日志的重开与重试由HistoryJournalTest覆盖。 */
     private static final class ImmediateLog implements DurableLog {
         private long sequence;
+        private final Map<String, Record> events = new java.util.HashMap<>();
         @Override public java.util.concurrent.CompletionStage<Receipt> append(Entry entry) {
+            events.put(entry.eventKey(), new Record(++sequence, entry, HASH));
             return java.util.concurrent.CompletableFuture.completedFuture(
-                    new Receipt(++sequence, entry.eventKey(), HASH));
+                    new Receipt(sequence, entry.eventKey(), HASH));
         }
         @Override public java.util.concurrent.CompletionStage<java.util.Optional<Record>> lookup(
                 String type, String eventKey) {
-            return java.util.concurrent.CompletableFuture.completedFuture(java.util.Optional.empty());
+            return java.util.concurrent.CompletableFuture.completedFuture(java.util.Optional.ofNullable(events.get(eventKey)));
         }
         @Override public java.util.concurrent.CompletionStage<HistoryTypes.BlobRef> storeBlob(String kind, byte[] bytes) {
             return java.util.concurrent.CompletableFuture.failedFuture(new UnsupportedOperationException());

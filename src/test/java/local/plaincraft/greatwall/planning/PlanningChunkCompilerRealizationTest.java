@@ -289,7 +289,7 @@ class PlanningChunkCompilerRealizationTest {
         var spawn = new Point3i(SEAM - 128, 64, 0);
         var recipe = new WorldRecipe(new UUID(0, 1), "fixture", 3, DIM, spawn, new Axis(spawn, 1 << 30, 0),
                 new DimensionBounds(0, 128, 29_999_000),
-                new GenerationConfig(1, 1, 2048, 4, 150000, 256, 512, 8, 64L << 20, 64L << 20, 32L << 20, HASH),
+                new GenerationConfig(1, 1, 2048, 4, 150000, 256, 512, 64L << 20, 64L << 20, 32L << 20, HASH),
                 HASH, HASH, HASH, HASH);
         // 使用真实墙体模板、取证、构件冲突解析和编码，只有世界地形是离线夹具。
         return new RealizationPlanner(recipe, new SurfaceProbe(), S1TemplateSet.create(recipe.seed()));

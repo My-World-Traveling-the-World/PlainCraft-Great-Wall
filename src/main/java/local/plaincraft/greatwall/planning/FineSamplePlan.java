@@ -1,3 +1,4 @@
+/* 文件职责：安排单个墙体截面的实测顺序，并为未探测的侧翼列生成保守地形值。 */
 package local.plaincraft.greatwall.planning;
 
 import java.util.ArrayDeque;
@@ -5,67 +6,17 @@ import java.util.OptionalInt;
 import local.plaincraft.greatwall.model.WallTypes.ColumnSample;
 import local.plaincraft.greatwall.model.WallTypes.Quality;
 
-/**
- * Decides which columns of one wall cross-section the accurate probe must visit, and what the
- * remaining columns are filled with.
- *
- * <h2>Why this exists</h2>
- * A cross-section is {@code 2 * LATERAL + 1} columns per route point, and the corridor is
- * millions of blocks long, so the fine sample's cost is essentially the number of columns it probes.
- * This plan probes a sparse base set, then spends extra probes only where the terrain demands them.
- *
- * <h2>The three phases</h2>
- * <ol>
- *   <li><b>Sparse base</b> - slots {@code 0, step, 2*step, ...} plus the last slot, so a
- *       cross-section always has both edges resolved.</li>
- *   <li><b>Refinement</b> - for adjacent probed slots {@code (a, b)} with {@code b - a > 1} whose
- *       heights differ by at least {@code steepThreshold}, probe the midpoint and repeat. A step in
- *       the terrain is exactly where a wall foundation changes level, so those columns are never
- *       guessed.</li>
- *   <li><b>Conservative fill</b> - every remaining slot takes the <em>maximum</em> of its two nearest
- *       probed neighbours.</li>
- * </ol>
- *
- * <h2>Red lines</h2>
- * <b>Never shave the mountain.</b> A filled column is never below either neighbour, so a foundation
- * may end up a little high over a dip - it fills dirt instead of cutting rock. Heights on the edges of
- * the cross-section are always real probes, and a fill always has a probed neighbour on both sides
- * (slot 0 and the last slot are in the base set).
- *
- * <p><b>Water is never filled.</b> Height can be bounded conservatively from neighbours; water cannot
- * be guessed at all. Filling a water column as land makes the wall run through a river; filling land as
- * water makes the assembly skip those blocks ({@code ComponentAssembly} skips {@code Part.WATER}) and
- * leaves holes in the wall. So any water seen while probing escalates the whole cross-section to
- * full resolution, and the escalation carries to the next route point so a water body cannot end
- * between two points.
- *
- * <p><b>Determinism.</b> The schedule is a pure function of the probed values: the base set is fixed,
- * refinement is driven only by heights already probed, and escalation is driven only by water already
- * seen. Probe order cannot change the outcome, which is what keeps a published recipe valid.
- *
- * <p>Not thread safe; one plan per cross-section, owned by the cursor walking it.
- */
+/** 每个截面由一个游标独占。先测核心与边缘，再按实测高差或水况补齐缺列。 */
 final class FineSamplePlan {
 
-    /** How aggressively the plan may thin the base set. */
     enum Mode {
-        /** Probe every column: the behaviour before thinning existed. */
+        /** 逐槽实测。 */
         FULL,
-        /** Sparse base + refinement + conservative fill. */
+        /** 侧翼按步长抽样，遇到高差或水体再加密。 */
         AUTO
     }
 
-    /**
-     * Plan inputs. A record so a test can pin them without touching the config file.
-     *
-     * @param coreHalfWidth slots within this distance of the cross-section centre are always probed at
-     *                      stride 1, however coarse {@code step} is. Thinning is only ever allowed to
-     *                      reach the flanks, because the centre band is the wall body itself and because
-     *                      the fill rule cannot see a feature narrower than the stride: a one-block
-     *                      spike or pond between two probed columns is invisible to both the refinement
-     *                      rule (heights match) and the water rule. Keeping the core exact bounds that
-     *                      blind spot to the flanks, where the wall is only approaches and stairs.
-     */
+    /** 侧翼的抽样间隙可能藏有窄峰或小水面，墙身所在的核心带始终逐槽实测。 */
     record Rules(Mode mode, int step, int steepThreshold, boolean refineWater, int coreHalfWidth) {
         Rules {
             if (step < 1) throw new IllegalArgumentException("step must be >= 1");
@@ -75,22 +26,11 @@ final class FineSamplePlan {
 
         static Rules full() { return new Rules(Mode.FULL, 1, 1, true, Integer.MAX_VALUE); }
 
-        /**
-         * Current user settings.
-         *
-         * <p>{@code fineStep = 1} means {@link Mode#FULL}: the staging switch and the "no thinning at
-         * all" switch are the same knob, which keeps the config to four numbers and makes "behave
-         * exactly like before" reachable without a second flag.
-         */
+        /** 从世界的冻结参数读取规则，步长为 1 时测量全部槽位。 */
         static Rules fromConfig() {
-            // Frozen snapshot, not the live config: these four numbers decide which columns of a
-            // cross-section are probed and how the gaps are filled, so a mid-world edit would change the
-            // terrain the second half of the wall is built on.
             var conf = local.plaincraft.greatwall.config.GreatWallConfig.parameters();
             int step = conf.fineStep();
-            // The grid thins the section before this plan ever sees it (see WallFinePlanner), so core
-            // width has to be counted in grid slots to keep meaning "the wall body, plus/minus eight
-            // blocks": at a grid step of four, slot 2 is block 8.
+            // 上游已经按网格抽取目标列，核心半宽需从方块数换算为槽位数。
             int gridStep = conf.fineSampleGridStep();
             int coreSlots = gridStep <= 1 ? conf.coreHalfWidth() : conf.coreHalfWidth() / gridStep;
             return new Rules(step <= 1 ? Mode.FULL : Mode.AUTO, step,
@@ -108,26 +48,12 @@ final class FineSamplePlan {
 
     FineSamplePlan(int size, Rules rules) { this(size, rules, false); }
 
-    /**
-     * @param carryWater true when the previous route point escalated because of water. One block along
-     *                   the route is not enough for a water body to end, so the escalation has to carry
-     *                   to the next cross-section; otherwise a river could be filled as land exactly at
-     *                   the point where its last visible column sat on the previous cross-section.
-     */
+    /** 启用遇水加密时，沿用上一个已处理截面的全采状态。 */
     FineSamplePlan(int size, Rules rules, boolean carryWater) {
         this(size, rules, carryWater, size / 2);
     }
 
-    /**
-     * Same, with the slot that is the cross-section centre.
-     *
-     * <p>The centre used to be {@code size / 2}, which is the centre only while the section is the whole
-     * {@code -halfWidth..+halfWidth} band. The session-wide claim set drops the columns another slice
-     * already owns, so {@code size} shrinks and its midpoint slides away from the real centre line: the
-     * core band - the columns that are always probed instead of filled - then starts somewhere else and
-     * the columns that matter most fall into the throttled flank. The caller knows the true centre, so it
-     * passes it.
-     */
+    /** 跨切片去重后两侧可能不对称，由调用方传入最靠近墙体中线的剩余槽位。 */
     FineSamplePlan(int size, Rules rules, boolean carryWater, int centreSlot) {
         if (size < 1) throw new IllegalArgumentException("cross-section must be non-empty");
         this.size = size;
@@ -144,7 +70,7 @@ final class FineSamplePlan {
         }
         int centre = Math.max(0, Math.min(size - 1, centreSlot));
         for (int slot = 0; slot < size; slot++) {
-            // Stride on the flanks, every column in the core, both edges always probed.
+            // 两端为填充提供实测边界，核心带内的每一列都入队。
             if (slot % rules.step() == 0 || Math.abs(slot - centre) <= rules.coreHalfWidth()) {
                 queue.add(slot);
             }
@@ -153,21 +79,19 @@ final class FineSamplePlan {
         if (!queue.contains(0)) queue.add(0);
     }
 
-    /** The next slot to probe, or {@code -1} when probing is finished. */
+    /** 返回下一个待测槽位。队列耗尽并完成高差复查后返回 -1。 */
     int nextSlot() {
-        // Repeated until a sweep adds nothing: refining a pair can expose a new stepped pair, so one
-        // sweep is not enough. The sweep is a pure function of the probed values, so repeating it
-        // cannot make the schedule depend on anything but the terrain.
+        // 新样本会改变相邻列之间的高差，每批实测结束后重新核对。
         if (queue.isEmpty() && rules.mode() == Mode.AUTO && !escalating) refine();
         Integer slot = queue.poll();
         return slot == null ? -1 : slot;
     }
 
-    /** Records a finished probe. Water escalates, a step schedules refinement. */
+    /** 启用遇水加密时，一旦测到水面，立即将本截面所有未测列改为实测。 */
     void record(int slot, ColumnSample sample) {
         if (slot < 0 || slot >= size) throw new IllegalArgumentException("slot out of range");
         if (sample == null) throw new NullPointerException("sample");
-        if (probed[slot] != null) return;   // idempotent: a repeat must not restart a sweep
+        if (probed[slot] != null) return;
         probed[slot] = sample;
         if (rules.mode() != Mode.AUTO) return;
         if (rules.refineWater() && sample.waterTopY().isPresent() && !escalating) {
@@ -179,19 +103,15 @@ final class FineSamplePlan {
         }
     }
 
-    /** True once every slot is either probed or unconditionally filled. */
+    /** 当前队列已空，是否仍需高差补测由 nextSlot 判定。 */
     boolean probingDone() { return queue.isEmpty(); }
 
-    /** Whether this cross-section had to escalate to full resolution because of water. */
+    /** 本截面是否因水况或上游传递而转为全采。 */
     boolean escalated() { return escalating; }
 
-    /** The number of slots this plan still expects to probe. */
     int pendingProbes() { return queue.size(); }
 
-    /**
-     * The column to emit for a slot: the real probe when there is one, otherwise the conservative
-     * fill. Fills are emitted in slot order after probing finishes.
-     */
+    /** 优先返回实测值。游标取完全部待测槽位后才按顺序填充空缺。 */
     ColumnSample column(int slot) {
         if (slot < 0 || slot >= size) throw new IllegalArgumentException("slot out of range");
         ColumnSample real = probed[slot];
@@ -204,16 +124,14 @@ final class FineSamplePlan {
         int left = nearestProbed(slot, -1);
         int right = nearestProbed(slot, +1);
         if (left < 0 || right < 0) {
-            // Cannot happen by construction (both edges are always probed), but a fill must never be
-            // invented from one side: say so instead of guessing a height.
+            // 两端应有实测值，缺任一侧都无法确定填充高度。
             throw new IllegalStateException("fill without a probed neighbour on both sides");
         }
         ColumnSample l = probed[left];
         ColumnSample r = probed[right];
-        // Maximum, never an average or an interpolation: a foundation may sit high over a dip, but it
-        // must never cut into the higher of its neighbours.
+        // 取两侧较高地面，避免按平均高度把地基压进相邻山体。
         int ground = Math.max(l.groundTopY(), r.groundTopY());
-        // Dry, with the left neighbour's biome: water is never synthesised (see the class doc).
+        // 填充列沿用左侧群系，水面和河床都只认实测。
         return new ColumnSample(ground, OptionalInt.empty(), OptionalInt.empty(),
                 l.biomeKey(), Quality.REFERENCE, false);
     }
@@ -225,7 +143,7 @@ final class FineSamplePlan {
         return -1;
     }
 
-    /** Queues the midpoints of every adjacent probed pair whose heights step by the threshold. */
+    /** 相邻实测列高差达到阈值时，将两列之间的所有缺列排入补测队列。 */
     private void refine() {
         for (int slot = 0; slot < size; slot++) {
             if (probed[slot] == null) continue;
@@ -242,7 +160,7 @@ final class FineSamplePlan {
         }
     }
 
-    /** Marks the plan as fully emitted so a caller can assert one emission per slot. */
+    /** 每次调用推进一次输出计数，超过截面宽度后返回 false。 */
     boolean emitNext() { return ++emitted <= size; }
 
     int emitted() { return emitted; }

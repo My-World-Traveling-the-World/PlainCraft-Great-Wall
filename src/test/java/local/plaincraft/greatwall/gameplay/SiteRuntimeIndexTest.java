@@ -74,6 +74,7 @@ class SiteRuntimeIndexTest {
             load(index, owner(decoration), entities, List.of());
             assertTrue(index.firepit(decoration).isEmpty());
             assertTrue(index.firepit(beacon).isPresent());
+            assertTrue(index.firepit(removed).isEmpty());
             assertFalse(index.generatedAndUntouched(removed, "proof"));
         }
     }
@@ -127,20 +128,49 @@ class SiteRuntimeIndexTest {
             var original = index.pendingSlots();
             assertEquals(both, original);
             assertSame(original, index.pendingSlots());
-            var request = new GameplayTypes.SpawnRequest(tower, 0, 0, first.feet(), first.entityType(), 1,
-                    GameplayTypes.GarrisonState.INTACT, 0, UUID.randomUUID());
-            index.markConsumed(request);
+            index.markConsumed(first);
             var pending = index.pendingSlots();
             assertEquals(List.of(second), pending);
             assertEquals(both, index.allSlots());
-            index.markConsumed(request);
+            index.markConsumed(first);
             loadSlots(index, both);
             assertSame(pending, index.pendingSlots());
             index.unloaded(owner(first.feet()));
-            index.markConsumed(request);
+            index.markConsumed(first);
             assertTrue(index.pendingSlots().isEmpty());
             loadSlots(index, both);
             assertEquals(both, index.pendingSlots(), "重载后重新查询持久记录");
+        }
+    }
+
+    @Test void splitSiteUsesTheCurrentOwnerAndReplacementResetsOnlyThatChunk() {
+        var tower = new SiteId("fixture", SiteKind.ENEMY_TOWER, 1);
+        var left = slot(tower, 0, new Point3i(-1, 70, 0));
+        var right = slot(tower, 1, new Point3i(0, 70, 0));
+        var moved = slot(tower, 1, new Point3i(1, 70, 0));
+        var first = new TerrainMarkers.Marker(H, H, H, 1L, true, List.of(), List.of(),
+                List.of(left), Map.of(tower, DecayState.INTACT));
+        var second = new TerrainMarkers.Marker(H, H, H, 1L, true, List.of(), List.of(),
+                List.of(right), Map.of(tower, DecayState.INTACT));
+        var replacement = new TerrainMarkers.Marker(H, H, H, 2L, true, List.of(), List.of(),
+                List.of(moved), Map.of(tower, DecayState.PARTIAL));
+        try (var index = index()) {
+            assertFalse(index.loaded(new ChunkKey("minecraft:the_nether", 0, 0), second));
+            assertTrue(index.loaded(owner(left.feet()), first));
+            assertTrue(index.loaded(owner(right.feet()), second));
+            assertFalse(index.loaded(owner(right.feet()), second), "重复完成通知不重建索引");
+            index.markConsumed(left);
+            index.markConsumed(right);
+            assertTrue(index.loaded(owner(right.feet()), replacement));
+            assertFalse(index.pending(right));
+            assertEquals(List.of(moved), index.pendingSlots());
+            assertEquals(DecayState.PARTIAL, index.realized(moved));
+            assertEquals(DecayState.INTACT, index.realized(left));
+            index.unloaded(owner(left.feet()));
+            assertEquals(DecayState.PARTIAL, index.realized(tower).orElseThrow());
+            index.unloaded(owner(right.feet()));
+            assertTrue(index.realized(tower).isEmpty());
+            assertTrue(index.pendingSlots().isEmpty());
         }
     }
 
@@ -166,7 +196,7 @@ class SiteRuntimeIndexTest {
     private static SiteRuntimeIndex index() {
         var recipe = new WorldRecipe(new UUID(0, 1), "fixture", 0L, DIMENSION, new Point3i(0, 64, 0),
                 new Axis(new Point3i(0, 64, 0), 1 << 30, 0), new DimensionBounds(-64, 320, 29_999_000),
-                new GenerationConfig(1, 1, 2048, 4, 150000, 256, 512, 8, 64L << 20, 64L << 20,
+                new GenerationConfig(1, 1, 2048, 4, 150000, 256, 512, 64L << 20, 64L << 20,
                         32L << 20, H), H, H, H, H);
         return new SiteRuntimeIndex(recipe);
     }

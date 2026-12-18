@@ -9,9 +9,4 @@ record RootAxisWindow(long wallLength, int forwardBlocks) {
         return new RootAxisWindow(length, length > 0 ? 0 : Math.toIntExact(
                 GreatWallConfig.startupSegments(0, requested) * GreatWallConfig.SEGMENT_BLOCKS));
     }
-
-    static RootAxisWindow current() {
-        var settings = GreatWallConfig.get();
-        return of(settings.wallLengthBlocks(), settings.unlimitedPrewarmBlocks());
-    }
 }

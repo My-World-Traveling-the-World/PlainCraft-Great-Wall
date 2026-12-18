@@ -396,7 +396,7 @@ class PlannerSchedulerTest {
             assertFalse(pinned.isEmpty());
             assertEquals((long) pinned.size(), scheduler.diagnostics().get("prewarm-requested-segments"));
             for (int i = 0; i < pinned.size(); i++) {
-                var plan = pinned.get(i).future().get(1, TimeUnit.SECONDS);
+                var plan = pinned.get(i).future().resultNow();
                 assertEquals(i, plan.geometry().key().index());
             }
             assertEquals(1, hookCalls.get());

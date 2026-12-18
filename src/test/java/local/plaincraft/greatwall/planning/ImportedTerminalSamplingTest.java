@@ -84,7 +84,7 @@ class ImportedTerminalSamplingTest {
         var old = PlanningFixtures.recipe(0, 1 << 30, 0, 7000);
         var c = old.config();
         var config = new GenerationConfig(c.algorithmVersion(), 2, c.segmentBlocks(), c.stationBlocks(),
-                c.columnBudget(), c.carrierAmplitude(), c.corridorHalfWidth(), c.maxGeometryInflight(),
+                c.columnBudget(), c.carrierAmplitude(), c.corridorHalfWidth(),
                 c.segmentBytes(), c.terrainBytes(), c.compiledBytes(), c.parametersHash());
         var draft = new WorldRecipe(old.instance(), old.wallId(), old.seed(), old.dimension(),
                 old.frozenSpawn(), old.axis(), old.bounds(), config, old.terrainHash(),

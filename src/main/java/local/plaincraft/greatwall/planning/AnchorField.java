@@ -8,7 +8,7 @@ import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/** Stateless Hermite carrier. Shared boundary values depend on the boundary index only. */
+/** 按段号还原主轴和接缝基准点。实际绕岸偏移由走廊选线决定。 */
 public final class AnchorField {
     private static final long LENGTH = 2048L * 256;
     private static final long Q30 = 1L << 30;
@@ -25,7 +25,7 @@ public final class AnchorField {
     public long lateral(long boundaryIndex) {
         if (boundaryIndex < -1) throw new IllegalArgumentException("only -1 is a virtual boundary");
         Math.multiplyExact(Math.addExact(boundaryIndex, 1), LENGTH);
-        // 新墙由真实地形驱动转向，不再随机移动段缝；这样出生点中轴不会先被偏移几百格。
+        // 固定主轴上的基准点，实际横移由两侧共享的接缝选线决定。
         if (recipe.config().templateVersion() >= WallRecipeRules.INTACT) return 0;
         return boundaryIndex == 0 ? 0 : 256L * (DeterministicHash.bounded(
                 DeterministicHash.fields(recipe.seed(), "anchor", boundaryIndex), 769) - 384);
@@ -70,17 +70,22 @@ public final class AnchorField {
         return FixedMath.roundDiv(Math.multiplyExact(lateral(Math.addExact(index, 1)) - lateral(index - 1), 1L << 24), 2 * LENGTH);
     }
 
-    private Point2q world(long u, long b) {
-        var axis = recipe.axis();
+    /** 宏观复核和分段选线共用 Q8 定位，斜轴上的纵向和横向分别取整。 */
+    public static Point2q onAxis(Axis axis, long u, long b) {
         long x = Math.subtractExact(Math.addExact(axis.origin().x() * 256L, FixedMath.mulDiv(u, axis.exQ30(), Q30)),
                 FixedMath.mulDiv(b, axis.ezQ30(), Q30));
         long z = Math.addExact(Math.addExact(axis.origin().z() * 256L, FixedMath.mulDiv(u, axis.ezQ30(), Q30)),
                 FixedMath.mulDiv(b, axis.exQ30(), Q30));
+        return new Point2q(x, z);
+    }
+
+    private Point2q world(long u, long b) {
+        var point = onAxis(recipe.axis(), u, b);
         long limit = recipe.bounds().horizontalLimit() * 256L;
-        if (x < -limit || x > limit || z < -limit || z > limit) {
+        if (point.xQ8() < -limit || point.xQ8() > limit || point.zQ8() < -limit || point.zQ8() > limit) {
             throw new WallFailure(FailureCode.OUT_OF_BOUNDS, "anchor outside frozen horizontal bounds");
         }
-        return new Point2q(x, z);
+        return point;
     }
 
     private static void checkEnvelope(long b0, long b1, long m0Q24, long m1Q24) {

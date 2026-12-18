@@ -70,6 +70,24 @@ class WallWorldgenPlanCacheTest {
         assertTrue(newSession.finishRead(key, fresh, plan(key, false)));
     }
 
+    @Test void retiredSessionDropsCachedPlansAndRefusesLateDiskAndCompilerResults() {
+        var cached = new ChunkKey("minecraft:overworld", 0, 1);
+        var reading = new ChunkKey("minecraft:overworld", 0, 2);
+        var session = new WallWorldgenPlanCache.Session();
+        session.put(cached, plan(cached, false));
+        var ticket = session.beginRead(reading);
+        assertNotNull(ticket);
+        session.retire();
+        session.retire();
+        assertNull(session.get(cached));
+        assertFalse(session.finishRead(reading, ticket, plan(reading, false)));
+        session.put(reading, plan(reading, false));
+        assertNull(session.get(reading));
+        assertNull(session.beginRead(reading));
+        var next = new WallWorldgenPlanCache.Session();
+        assertNotNull(next.beginRead(reading));
+    }
+
     @Test void nullInputsAreNoOps() {
         WallWorldgenPlanCache.put(null, null);
         WallWorldgenPlanCache.invalidate(null);

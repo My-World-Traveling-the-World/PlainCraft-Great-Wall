@@ -1,14 +1,17 @@
 package local.plaincraft.greatwall.lifecycle;
 
 import static org.junit.jupiter.api.Assertions.*;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import local.plaincraft.greatwall.config.GreatWallConfig;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.persistence.SegmentCacheStore;
 import local.plaincraft.greatwall.persistence.WorldManifest;
 import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
+import local.plaincraft.greatwall.terrain.ConcurrencyPlan;
 import local.plaincraft.greatwall.terrain.LanePolicy;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -125,6 +128,98 @@ final class WorldBootstrapTest {
         }
     }
 
+    @Test void initializedCreationResumesWithSpawnProtectionAndReopensAtDifferentConcurrency() throws Exception {
+        net.minecraft.SharedConstants.tryDetectVersion();
+        net.minecraft.server.Bootstrap.bootStrap();
+        var config = GreatWallConfig.get();
+        var original = config.copy();
+        String concurrency = System.getProperty(ConcurrencyPlan.GEOMETRY_PROPERTY);
+        var manifest = new WorldManifest(directory);
+        try (var io = Executors.newSingleThreadExecutor()) {
+            config.setWallLengthBlocks(0);
+            config.setUnlimitedPrewarmBlocks(2048);
+            System.setProperty(ConcurrencyPlan.GEOMETRY_PROPERTY, "4");
+            var settings = ProductionRecipeVersions.newWorld();
+            var creation = manifest.authorize(false, 17, WorldManifest.configHash(settings), settings.parametersHash());
+            var token = Files.readAllBytes(directory.resolve("creation.json"));
+            assertTrue(manifest.read().isEmpty());
+            WorldRecipe recipe;
+            var resume = new WorldBootstrap(null, manifest, io, 17, true, ProductionRecipeVersions::newWorld);
+            try {
+                resume.spawnChosen(new Point3i(-1000, 64, -1000));
+                var wait = resume.beforeRecipe(EARLY);
+                resume.prepareFrozen(frozen(new AtomicInteger()));
+                recipe = resume.ready().get(30, TimeUnit.SECONDS);
+                wait.get(5, TimeUnit.SECONDS);
+                assertEquals(creation.instance(), recipe.instance());
+                assertArrayEquals(token, Files.readAllBytes(directory.resolve("creation.json")));
+                assertTrue(resume.earlyChunks().contains(EARLY));
+                int edge = 10 + SpawnDomain.nativeDependencyRadius() + 2;
+                assertTrue(resume.earlyChunks().contains(new ChunkKey(EARLY.dimension(), EARLY.x() - edge, EARLY.z() + edge)));
+                assertTrue(SpawnDomain.disjointFuture(recipe.axis(), resume.earlyChunks()));
+                assertFalse(resume.mayPassBeforeRecipe(EARLY), "恢复选址保护不授予已初始化世界提前通行权");
+                config.setUnlimitedPrewarmBlocks(4096);
+                var planner = resume.transferToPlanner(new SegmentCacheStore(directory.resolve("cache"), recipe), io);
+                assertEquals(1, planner.startupRange().segments());
+                assertEquals(4L, planner.diagnostics().get("max-geometry-inflight"));
+            } finally {
+                resume.close();
+                resume.drain().get(10, TimeUnit.SECONDS);
+            }
+            byte[] saved = Files.readAllBytes(directory.resolve("world.json"));
+            System.setProperty(ConcurrencyPlan.GEOMETRY_PROPERTY, "8");
+            var reopen = new WorldBootstrap(null, manifest, io, 17, true, ProductionRecipeVersions::newWorld);
+            try {
+                reopen.prepareFrozen(frozen(new AtomicInteger()));
+                assertEquals(recipe, reopen.ready().get(10, TimeUnit.SECONDS));
+                assertTrue(reopen.earlyChunks().isEmpty());
+                var planner = reopen.transferToPlanner(new SegmentCacheStore(directory.resolve("cache"), recipe), io);
+                assertEquals(2, planner.startupRange().segments());
+                assertEquals(8L, planner.diagnostics().get("max-geometry-inflight"));
+                assertArrayEquals(saved, Files.readAllBytes(directory.resolve("world.json")));
+            } finally {
+                reopen.close();
+                reopen.drain().get(10, TimeUnit.SECONDS);
+            }
+        } finally {
+            if (concurrency == null) System.clearProperty(ConcurrencyPlan.GEOMETRY_PROPERTY);
+            else System.setProperty(ConcurrencyPlan.GEOMETRY_PROPERTY, concurrency);
+            config.applyFrom(original);
+            GreatWallConfig.freezeParameters();
+        }
+    }
+
+    @Test void changingWorldWhileAuthorizationIsQueuedUsesEachWorldsOwnParameters() throws Exception {
+        var config = GreatWallConfig.get();
+        var original = config.copy();
+        var queue = new ConcurrentLinkedQueue<Runnable>();
+        try {
+            config.setWallLengthBlocks(2048);
+            var first = new WorldBootstrap(null, new WorldManifest(directory.resolve("a")), queue::add,
+                    17, false, ProductionRecipeVersions::newWorld);
+            config.setWallLengthBlocks(6144);
+            var second = new WorldBootstrap(null, new WorldManifest(directory.resolve("b")), queue::add,
+                    17, false, ProductionRecipeVersions::newWorld);
+            try {
+                config.setWallLengthBlocks(8192);
+                queue.remove().run();
+                queue.remove().run();
+                assertEquals(2048, first.parameters().wallLengthBlocks());
+                assertEquals(6144, second.parameters().wallLengthBlocks());
+                assertEquals(first.parameters().landFirstDigest(), first.configuration().join().parametersHash());
+                assertEquals(second.parameters().landFirstDigest(), second.configuration().join().parametersHash());
+                assertNotEquals(first.configuration().join(), second.configuration().join());
+            } finally {
+                first.close();
+                second.close();
+                CompletableFuture.allOf(first.drain(), second.drain()).get(5, TimeUnit.SECONDS);
+            }
+        } finally {
+            config.applyFrom(original);
+            GreatWallConfig.freezeParameters();
+        }
+    }
+
     @Test void initializedUnmarkedWorldFailsInsteadOfBackfill() throws Exception {
         try (var io = Executors.newSingleThreadExecutor()) {
             var bootstrap = new WorldBootstrap(new WorldManifest(directory.resolve("manifest")), io, 1, true);
@@ -135,44 +230,21 @@ final class WorldBootstrapTest {
         }
     }
 
-    @Test void aNewDefaultDoesNotUpgradeAnInterruptedCreationOrAnExistingRecipe() throws Exception {
-        var legacy = WorldBootstrap.defaultConfig();
-        var next = new GenerationConfig(legacy.algorithmVersion(), 2, legacy.segmentBlocks(), legacy.stationBlocks(),
-                legacy.columnBudget(), legacy.carrierAmplitude(), legacy.corridorHalfWidth(), legacy.maxGeometryInflight(),
-                legacy.segmentBytes(), legacy.terrainBytes(), legacy.compiledBytes(), legacy.parametersHash());
-        var oldPath = directory.resolve("old");
-        var old = new WorldManifest(oldPath);
-        var creation = old.authorize(false, 17, WorldManifest.configHash(legacy), legacy.parametersHash());
-        byte[] token = java.nio.file.Files.readAllBytes(oldPath.resolve("creation.json"));
-        assertTrue(old.read().isEmpty(), "夹具必须只有创建凭证，没有已经选好的配方");
-        var interrupted = WorldRecipeSelection.open(old, true, 17, next, java.util.List.of(legacy));
-        assertEquals(legacy, interrupted.config());
-        assertEquals(creation, interrupted.creation());
-        assertTrue(interrupted.saved().isEmpty());
-        try (var io = Executors.newSingleThreadExecutor()) {
-            WorldRecipe first;
-            // 原版尚未标为初始化时会重新探测出生点，给选址器真实的依赖域。
-            var resume = new WorldBootstrap(null, old, io, 17, false, () -> next, java.util.List.of(legacy));
-            try {
-                resume.authorizeSpawnProbe(EARLY, 11);
-                resume.spawnChosen(new Point3i(-1000, 64, -1000));
-                resume.prepareFrozen(frozen(new AtomicInteger()));
-                first = resume.ready().get(30, TimeUnit.SECONDS);
-                assertEquals(legacy, first.config());
-                assertEquals(creation.instance(), first.instance());
-                assertArrayEquals(token, java.nio.file.Files.readAllBytes(oldPath.resolve("creation.json")));
-            } finally { resume.close(); resume.drain().get(10, TimeUnit.SECONDS); }
-            var reopen = new WorldBootstrap(null, old, io, 17, true, () -> next, java.util.List.of(legacy));
-            try {
-                reopen.prepareFrozen(frozen(new AtomicInteger()));
-                assertEquals(first, reopen.ready().get(10, TimeUnit.SECONDS));
-            } finally { reopen.close(); reopen.drain().get(10, TimeUnit.SECONDS); }
-        }
-        var fresh = new WorldManifest(directory.resolve("fresh"));
-        var selected = WorldRecipeSelection.open(fresh, false, 17, next, java.util.List.of(legacy));
-        // 兼容白名单只用于读取；全新创建仍应写入调用者选择的新版摘要。
-        assertEquals(next, selected.config());
-        assertEquals(WorldManifest.configHash(next), selected.creation().configHash());
+    @Test void changingLengthCannotRewriteInterruptedCreation() throws Exception {
+        var config = GreatWallConfig.get().copy();
+        config.setWallLengthBlocks(2048);
+        var original = ProductionRecipeVersions.newWorld(config.semantic());
+        var manifest = new WorldManifest(directory);
+        var started = WorldRecipeSelection.open(manifest, false, 17, original);
+        byte[] token = Files.readAllBytes(directory.resolve("creation.json"));
+        config.setWallLengthBlocks(4096);
+        var changed = ProductionRecipeVersions.newWorld(config.semantic());
+        var error = assertThrows(WallFailure.class,
+                () -> WorldRecipeSelection.open(manifest, true, 17, changed));
+        assertEquals(FailureCode.RECIPE_MISMATCH, error.code());
+        assertTrue(manifest.read().isEmpty());
+        assertArrayEquals(token, Files.readAllBytes(directory.resolve("creation.json")));
+        assertEquals(started, WorldRecipeSelection.open(manifest, true, 17, original));
     }
 
     @Test void canceledReadyViewCannotCancelRootProducer() throws Exception {

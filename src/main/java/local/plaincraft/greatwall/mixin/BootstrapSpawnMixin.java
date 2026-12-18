@@ -16,7 +16,7 @@ public abstract class BootstrapSpawnMixin {
     private static void greatwall$afterSpawn(ServerLevel level, ServerLevelData data,
             boolean bonusChest, boolean debug, CallbackInfo callback) {
         var services = WorldServices.find(level.getServer());
-        if (services == null || !services.productionFixture()) return;
+        if (services == null || !services.productionFixture() || services.recipeRejected()) return;
         var spawn = level.getSharedSpawnPos();
         services.bootstrap().spawnChosen(level, new Point3i(spawn.getX(), spawn.getY(), spawn.getZ()));
     }

@@ -19,6 +19,7 @@ import local.plaincraft.greatwall.diagnostics.DebugService;
 import local.plaincraft.greatwall.gameplay.BeaconLedger;
 import local.plaincraft.greatwall.gameplay.GarrisonController;
 import local.plaincraft.greatwall.gameplay.IgnitionService;
+import local.plaincraft.greatwall.gameplay.LoadedSiteChunks;
 import local.plaincraft.greatwall.gameplay.SiteRuntimeIndex;
 import local.plaincraft.greatwall.gameplay.WallSpawnerGuard;
 import local.plaincraft.greatwall.generation.WallStageCoordinator;
@@ -46,28 +47,20 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.storage.LevelResource;
 
-/** The mode is fixed per server: S0 laboratory or separately authorized S1C fixture, never public production. */
+/** 每台服务端持有独立的长城会话，默认运行生产流程，显式探针模式用于验证启动时序。 */
 public final class WorldServices {
 
     private static final ConcurrentHashMap<MinecraftServer, WorldServices> SESSIONS = new ConcurrentHashMap<>();
-    /**
-     * Whether the rivers reported ready, retained across the session lifecycle.
-     *
-     * <h2>Why a retained flag</h2>
-     * The river patch signals readiness the moment the rivers finish, which can race the
-     * wall's own session registration. If the signal arrives before {@code SESSIONS.put},
-     * dispatching only to current sessions would drop it, and the prewarm would never start -
-     * the exact failure a real session showed. This flag remembers the signal and replays it
-     * to a session the moment it registers, so the wall starts whether the rivers finished
-     * before or after it came up.
-     */
+    /** 河流可能先于会话登记完成，保留并在登记时补发就绪信号。 */
     private static final RetainedRiverSignal<MinecraftServer> RIVERS_READY = new RetainedRiverSignal<>();
-    /** Flat workshops whose completion check waits for the two anchor chunks to load. */
+    /** 展台等待两个检测区块加载的起始时刻。 */
     private static final java.util.concurrent.ConcurrentHashMap<ServerLevel, Long> SHOWCASE_PENDING_CHECK =
             new java.util.concurrent.ConcurrentHashMap<>();
     private final WallRiverStartupGate riverStartup = new WallRiverStartupGate();
+    private final LoadedSiteChunks siteChunks = new LoadedSiteChunks();
     private final ProbePlanner planner;
     private final ProductionSession production;
     private final MinecraftServer server;
@@ -91,7 +84,7 @@ public final class WorldServices {
         planner = new ProbePlanner(server.getWorldData().worldGenOptions().seed(),
                 Duration.ofMillis(Long.getLong("greatwall.s0.delayMs", 1)),
                 ProbePlanner.Outcome.valueOf(System.getProperty("greatwall.s0.outcome", "SUCCESS")));
-        // Explicit pre-tick pump: not END_SERVER_TICK, and no blocking sleep/join.
+        // 探针在首刻前显式推进计划。
         for (int i = 0; i < 4; i++) planner.require(new ProbePlanner.Key("minecraft:overworld", i));
         planner.monitorStop(() -> {
             if (Files.exists(FabricLoader.getInstance().getGameDir().resolve("greatwall-cancel-startup"))) {
@@ -110,14 +103,8 @@ public final class WorldServices {
         ServerLifecycleEvents.SERVER_STARTING.register(server -> {
             // 河流信号在停止时清理，启动时只清长城进度，否则会抹掉早于会话注册的真实通知。
             PrewarmProgress.clear();
-            // Arm the gate now, before any peer can ask. The latch alone is not enough: a peer that
-            // asks while nothing has been requested is told "ready", which is how a road started
-            // laying while the wall had not sampled a column.
+            // 提前登记预热请求，避免道路在首段采样前误判为已就绪。
             PrewarmProgress.request();
-            // Production. No JVM flag and no marker file: the wall is installed, so it runs. The old
-            // shape required -Dgreatwall.s1c.productionFixture plus two marker files in the game
-            // directory and threw outright when -Dgreatwall.production was set, so a shipped jar
-            // could not run as itself. -Dgreatwall.s0.probe still selects the S0 laboratory below.
             WorldServices services = new WorldServices(server);
             SESSIONS.put(server, services);
             // 回调只捕获这个世界的生产会话；早到信号与注册交接由同一把锁保证。
@@ -126,57 +113,43 @@ public final class WorldServices {
             }
         });
         ServerWorldEvents.LOAD.register((server, level) -> {
-            // Install the plan reader before any chunk loads, and seed the queue from the plans on
-            // disk the way the road seeds its construction backfill from its ledger. Waiting for
-            // CHUNK_LOAD alone is not enough: a save whose corridor was generated before this
-            // session has no load event left to fire, so a measured run installed the reader and
-            // still queued zero chunks.
-            var greatWallRoot = server.getWorldPath(LevelResource.ROOT).resolve("greatwall");
-            local.plaincraft.greatwall.generation.WallBodyBackfill.installIfAbsent(greatWallRoot);
-            local.plaincraft.greatwall.generation.WallBodyBackfill.seedFromDisk(level, greatWallRoot);
-            // The wonder-wall sample: the real wall's proportions, generated procedurally so the
-            // player can walk up to it and judge the look before the whole line is built.
+            // 每个世界只在载入时登记施工队列。授权提前失败后不再重新挂接上次的计划。
+            var services = find(server);
+            if (services != null && !services.recipeRejected()) {
+                var greatWallRoot = server.getWorldPath(LevelResource.ROOT).resolve("greatwall");
+                WallBodyBackfill.installIfAbsent(greatWallRoot);
+                WallBodyBackfill.seedFromDisk(level, greatWallRoot);
+                services.openDimension(level);
+            }
+            // 超平坦世界展示实物模板，供玩家进场查看和修改。
             if (level.dimension() == net.minecraft.world.level.Level.OVERWORLD
                     && Boolean.parseBoolean(System.getProperty("greatwall.wonderSample", "true"))
                     && level.getChunkSource().getGenerator()
                             instanceof net.minecraft.world.level.levelgen.FlatLevelSource) {
                 var spawn = level.getSharedSpawnPos();
                 if (local.plaincraft.greatwall.generation.ShowcaseMarker.alreadyComplete(level, spawn)) {
-                    // The workshop is a one-shot template. Re-entering the save must not stamp a
-                    // second copy on top of the player's edits.
+                    // 已完成的展台保留玩家修改。
                     GreatWallMod.LOGGER.info("[GreatWall:wonder] SHOWCASE_SKIPPED marker=complete");
                 } else {
-                    // Do not decide yet: at ServerWorldEvents.LOAD the spawn chunks may not be
-                    // readable, and a false detector answer would stamp a second copy. The tick
-                    // loop waits for the two anchor chunks before starting or adopting.
+                    // 此时出生点区块可能尚未加载，稍后再检查现有展台。
                     SHOWCASE_PENDING_CHECK.put(level, System.nanoTime());
                     GreatWallMod.LOGGER.info("[GreatWall:wonder] SHOWCASE_START_DEFERRED awaiting anchor chunks");
                 }
-            }            var services = find(server);
-            if (services != null) services.openDimension(level);
+            }
         });
         ServerChunkEvents.CHUNK_LOAD.register((level, chunk) -> {
             var service = find(level.getServer());
             if (service != null && service.barrier(level) != null) service.barrier(level).verifyLoaded(chunk);
-            // A chunk generated before the plan existed still has to carry the wall, and a chunk
-            // load is the only moment it becomes writable without requesting it.
-            local.plaincraft.greatwall.generation.WallBodyBackfill.onChunkLoaded(level,
+            if (service == null || service.recipeRejected()) return;
+            // 先于计划生成的区块在自然加载时补建，已经完工的区块直接登记玩法。
+            WallBodyBackfill.onChunkLoaded(level,
                     new ChunkKey(level.dimension().location().toString(), chunk.getPos().x, chunk.getPos().z));
-            var productionService = find(level.getServer());
-            if (productionService != null && productionService.production != null) {
-                var sites = productionService.production.sitesIfReady();
-                if (sites != null) {
-                    var marker = chunk.getAttached(local.plaincraft.greatwall.generation.TerrainMarkers.PRODUCTION);
-                    if (marker != null) sites.loaded(chunk, marker);
-                }
-            }
+            if (service.production != null) service.loadSiteChunk(chunk);
         });
         ServerChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> {
             var service = find(level.getServer());
             if (service == null || service.production == null) return;
-            var sites = service.production.sitesIfReady();
-            if (sites != null) sites.unloaded(new ChunkKey(level.dimension().location().toString(),
-                    chunk.getPos().x, chunk.getPos().z));
+            service.siteChunks.unloaded(chunk, service.production.sitesIfReady());
         });
         ServerEntityEvents.ENTITY_LOAD.register((entity, level) -> {
             var service = find(level.getServer());
@@ -209,18 +182,10 @@ public final class WorldServices {
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             var services = find(server);
             if (services != null && services.production != null) services.production.tick();
-            // 等待候选时节流；已经加载的大区块跨 tick 落块，避免堵住游戏线程。
-            // A reloaded save has no production session, so install the reader here before draining:
-
-            // otherwise every loaded chunk drains against an empty plan cache and the world stays bare.
-
-            local.plaincraft.greatwall.generation.WallBodyBackfill.installIfAbsent(
-
-                    server.getWorldPath(LevelResource.ROOT).resolve("greatwall"));
-
             var overworld = server.overworld();
             maybeStartFlatShowcase(overworld);
-            local.plaincraft.greatwall.generation.WallBodyBackfill.drain(overworld);
+            // 计划读取器在世界加载时安装，拒绝重载后停止消费施工队列。
+            if (services != null && !services.recipeRejected()) WallBodyBackfill.drain(overworld);
             local.plaincraft.greatwall.generation.GateStamp.tick(overworld);
             local.plaincraft.greatwall.generation.WallStamp.tick(overworld);
             local.plaincraft.greatwall.generation.StairStamp.tick(overworld);
@@ -266,8 +231,7 @@ public final class WorldServices {
             }
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
-            // The stamps and their force-load tickets are static. Release them while the level is
-            // still open, or a second world in the same JVM can inherit a ticket/write task.
+            // 世界关闭前释放展台任务和区块票，防止下次开档沿用。
             var overworld = server.overworld();
             SHOWCASE_PENDING_CHECK.remove(overworld);
             local.plaincraft.greatwall.generation.ShowcaseStamp.resetAll(overworld);
@@ -289,7 +253,7 @@ public final class WorldServices {
                 }
                 services.planner.close();
                 services.barriers.values().forEach(WallStageCoordinator::close);
-                // Vanilla can fail while saving errored generation; preserve proof before that call.
+                // 出错的世界生成可能导致保存失败，先记录验证结果。
                 services.writeEvidence("STOPPING");
             }
         });
@@ -307,20 +271,11 @@ public final class WorldServices {
                     services.writeEvidence("STOPPED");
                 }
             }
-            // Cross-session reset: the SERVER_STARTING reset covers the next world, but doing
-            // it here too means a world that stops without starting another does not leave a
-            // spent latch or a stale rivers-ready flag in the shared statics either.
+            // 清理跨会话的河流信号和启动进度。
             RIVERS_READY.clear();
             PrewarmProgress.clear();
-            // Arm the gate now, before any peer can ask. The latch alone is not enough: a peer that
-            // asks while nothing has been requested is told "ready", which is how a road started
-            // laying while the wall had not sampled a column.
             PrewarmProgress.request();
-            // The landing cache is keyed by ServerLevel, so it holds a strong reference into a world
-            // that has just been closed. Leaving it behind pinned that level - and its LRU of up to
-            // 4096 + 16384 compiled plans - for the rest of the JVM's life, which made every world a
-            // single-player session had entered stay reachable. Nothing in production ever called
-            // invalidate/clearAll, so this is the one place that has to.
+            // 计划缓存以世界为键，停服时一并释放世界引用。
             local.plaincraft.greatwall.generation.WallWorldgenPlanCache.clearAll();
         });
         CommandRegistrationCallback.EVENT.register((dispatcher, access, selection) ->
@@ -347,7 +302,7 @@ public final class WorldServices {
         }
     }
 
-    /** Starts the flat workshop only after its two detection chunks are readable. */
+    /** 等检测区块可读或等待超时后再启动展台。 */
     private static void maybeStartFlatShowcase(ServerLevel level) {
         Long since = SHOWCASE_PENDING_CHECK.get(level);
         if (since == null) return;
@@ -367,8 +322,7 @@ public final class WorldServices {
         if (!inspectable && !timedOut) return;
         SHOWCASE_PENDING_CHECK.remove(level);
         if (inspectable && local.plaincraft.greatwall.generation.ShowcaseMarker.detectExisting(level, spawn)) {
-            // Adopt saves created before the marker existed: the gate/palace is present, so write
-            // the marker now and leave every existing block untouched.
+            // 已有展台只补完成标记。
             local.plaincraft.greatwall.generation.ShowcaseMarker.markComplete(level, spawn, "adopted");
             GreatWallMod.LOGGER.info("[GreatWall:wonder] SHOWCASE_SKIPPED marker=adopted-existing");
             return;
@@ -386,12 +340,7 @@ public final class WorldServices {
         // 单独留一区做「门楼 + 左墙 + 右墙」拼接验收，不覆盖上面的独立墙/门楼展台。
         int joinedX = spawn.getX() + 256;
         int joinedZ = spawn.getZ();
-        // Gate and wall are separate pieces: keep the whole 145-wide gate template and attach one
-        // current 48-block wall_module to each open end. 0.7.91 起两者都「直接落地」：模板最底层
-        // 坐在 footprint 的地表中位数上（GateStamp / DiagonalWallShowcase / WallStamp 同一口径），
-        // 门楼端面 z14..24 的墙接口与墙的 depth 0..17 逐格对齐，不再有任何 heightOffset。
-        // Straight display uses the same wall_module path generator as the curved display,
-        // only with bend=false. The gatehouse is stamped by that generator as well.
+        // 直线与斜向演示共用拼接方式。直线演示在完整门楼两端各接一段墙体。
         local.plaincraft.greatwall.generation.DiagonalWallShowcase.start(
                 level, joinedX, joinedZ, false);
         GreatWallMod.LOGGER.info("[GreatWall:wonder] SHOWCASE_JOINED gate={} leftWall={} rightWall={} phases=47/3",
@@ -415,15 +364,7 @@ public final class WorldServices {
         local.plaincraft.greatwall.generation.ShowcaseStamp.start("kitset.csv", 784, 34, 421, 392, 210, spawn.getX() + 900, spawn.getZ() + 400);
     }
 
-    /**
-     * Looks up the wall services for a server, tolerating a null server.
-     *
-     * <p>A null server is the normal case on a client: an integrated-server mixin target can also run
-     * in the client process, where {@code Level.getServer()} returns null until a world is hosted.
-     * {@link ConcurrentHashMap#get} throws {@link NullPointerException} for a null key, so callers
-     * that pass an unguarded {@code level.getServer()} would crash the client. Returning null here
-     * keeps every call site on the existing "no services, do nothing" path.
-     */
+    /** 客户端尚未托管世界时，服务端及本世界服务都可能为空。 */
     public static WorldServices find(MinecraftServer server) {
         if (server == null) return null;
         return SESSIONS.get(server);
@@ -433,7 +374,7 @@ public final class WorldServices {
                 && value.production.runtime().equals(session) && !value.production.rejected()).findFirst();
     }
     public boolean productionFixture() { return production != null; }
-    /** The durable runtime identity used by optional integrations for this world session. */
+    /** 供联动模块识别当前服务端会话。 */
     public UUID runtimeSession() { return requireProductionSession().runtime(); }
     public ServerLevel overworld() { assertActiveSession(); return server.overworld(); }
     public java.util.concurrent.Executor serverOwner() { return server; }
@@ -445,32 +386,44 @@ public final class WorldServices {
     public local.plaincraft.greatwall.generation.StructurePlacementGuard structures() {
         return requireProductionSession().structures();
     }
-    /** Dedicated biome runtime, or null when the biome identity mode is off for this run. */
+    /** 关闭群系身份功能时返回空值。 */
     public local.plaincraft.greatwall.compat.biome.GreatWallBiomeRuntime biomeRuntime() {
         return requireProductionSession().biomeRuntime();
     }
     public TreeBoundsCatalog trees() { return requireProductionSession().trees(); }
     public CompletableFuture<WorldRecipe> recipeReady() { return requireProductionSession().recipeReady(); }
     public Map<String, Object> productionDiagnostics() { return requireProductionSession().diagnostics(); }
-    public BeaconLedger beacons() { return requireProductionSession().beacons(); }
+    public BeaconLedger beacons() { return requireProductionSession().requireGameplay().beacons(); }
+    private GameplayServices gameplayIfReady() {
+        return production == null ? null : production.gameplayIfReady();
+    }
     /** 任务检查可能早于玩法装配或晚于会话关闭，只向当前存档提供已经恢复的台账。 */
     public BeaconLedger beaconsIfReady() {
-        return production == null ? null : production.beaconsIfReady();
+        var current = gameplayIfReady();
+        return current == null ? null : current.beacons();
     }
-    public GateLedger gates() { return requireProductionSession().gates(); }
-    public SiteRuntimeIndex sites() { return requireProductionSession().sites(); }
+    public GateLedger gates() { return requireProductionSession().requireGameplay().gates(); }
+    public SiteRuntimeIndex sites() { return requireProductionSession().requireGameplay().sites(); }
 
-    /**
-     * A wall plan has landed in a chunk. Publish its persistent gameplay index and restore the
-     * guard columns even when this plan was read back from disk. No chunk loading is requested.
-     */
+    void activateSites(ServerLevel level, SiteRuntimeIndex sites, IgnitionService ignition, GarrisonController garrison) {
+        siteChunks.activate(level, sites, ignition, garrison);
+    }
+
+    private void loadSiteChunk(LevelChunk chunk) {
+        var gameplay = production.gameplayIfReady();
+        if (gameplay == null) siteChunks.beforeActivation(chunk);
+        else LoadedSiteChunks.loaded(chunk, gameplay.sites(), gameplay.ignition(), gameplay.garrison());
+    }
+
+    /** 施工完成或复用旧完成章时，按实际落块恢复保护和站点。 */
     public static void onWallChunkReady(ServerLevel level,
                                         net.minecraft.world.level.chunk.ChunkAccess chunk,
                                         local.plaincraft.greatwall.model.WallTypes.ChunkWritePlan plan) {
         if (level == null || chunk == null || plan == null) return;
+        var services = find(level.getServer());
+        if (services != null && services.recipeRejected()) return;
         // 仅真实施工结案才通知远景刷新，不能把计划发布当成已落块。
         net.shiroha233.roadweaver.api.outgoing.WorldgenPreviewApi.completed(level,plan.owner().x(),plan.owner().z());
-        var services = find(level.getServer());
         // 区块从磁盘恢复也复用实际体素占地，不能只恢复道路保护而漏掉结构保护。
         local.plaincraft.greatwall.generation.WallPlanSupport.publishPlannedColumns(plan,
                 services == null || services.production == null ? null : services.structures());
@@ -485,36 +438,41 @@ public final class WorldServices {
                 level.getChunkSource().chunkMap.resendBiomesForChunks(java.util.List.of(chunk));
             }
         }
-        var sites = services.production.sitesIfReady();
-        if (sites == null) return;
-        if (!(chunk instanceof net.minecraft.world.level.chunk.LevelChunk loadedChunk)) return;
-        var marker = chunk.getAttached(local.plaincraft.greatwall.generation.TerrainMarkers.PRODUCTION);
-        if (marker != null) sites.loaded(loadedChunk, marker);
+        if (!(chunk instanceof LevelChunk loadedChunk)) return;
+        if (level.getServer().isSameThread()) services.loadSiteChunk(loadedChunk);
+        else level.getServer().execute(() -> {
+            // 异步完工通知到达时，原区块可能已经卸载，或世界已经切换。
+            if (find(level.getServer()) == services && !services.recipeRejected()
+                    && level.getChunkSource().getChunkNow(plan.owner().x(), plan.owner().z()) == loadedChunk) {
+                services.loadSiteChunk(loadedChunk);
+            }
+        });
     }
 
-    public GarrisonController garrison() { return requireProductionSession().garrison(); }
-    public IgnitionService ignition() { return requireProductionSession().ignition(); }
-    /** Ignition service for interaction paths, or null before gameplay assembly completes. */
+    public GarrisonController garrison() { return requireProductionSession().requireGameplay().garrison(); }
+    public IgnitionService ignition() { return requireProductionSession().requireGameplay().ignition(); }
+    /** 装配前或关闭后交还原版点火流程。 */
     public IgnitionService ignitionIfReady() {
-        var session = find(server);
-        return session == null || session.production == null ? null : session.production.ignitionIfReady();
+        var current = gameplayIfReady();
+        return current == null ? null : current.ignition();
     }
-    public WallSpawnerGuard spawners() { return requireProductionSession().spawners(); }
-    /** Spawner guard for hot-path callers, or null before gameplay assembly completes. */
+    public WallSpawnerGuard spawners() { return requireProductionSession().requireGameplay().spawners(); }
+    /** 装配前或关闭后交还原版刷怪流程。 */
     public WallSpawnerGuard spawnersIfReady() {
-        var session = find(server);
-        return session == null || session.production == null ? null : session.production.spawnersIfReady();
+        var current = gameplayIfReady();
+        return current == null ? null : current.spawners();
     }
-    public HistoryJournal history() { return requireProductionSession().history(); }
-    public NegotiatedGateService negotiated() { return requireProductionSession().negotiated(); }
-    /** Arch backfill for the explicit repair path, or null before gameplay assembly completes. */
+    public HistoryJournal history() { return requireProductionSession().requireGameplay().history(); }
+    public NegotiatedGateService negotiated() { return requireProductionSession().requireGameplay().negotiated(); }
+    /** 门洞回填只对当前已就绪会话开放。 */
     public local.plaincraft.greatwall.compat.road.WallArchBackfill backfillIfReady() {
-        return requireProductionSession().backfillIfReady();
+        var current = gameplayIfReady();
+        return current == null ? null : current.backfill();
     }
-    public DebugService debug() { return requireProductionSession().debug(); }
-    public DiagnosticExporter diagnosticExporter() { return requireProductionSession().diagnosticExporter(); }
+    public DebugService debug() { return requireProductionSession().requireGameplay().debug(); }
+    public DiagnosticExporter diagnosticExporter() { return requireProductionSession().requireGameplay().diagnosticExporter(); }
     public UUID session() { return requireProductionSession().session(); }
-    public WallWorldState worldState() { return requireProductionSession().worldState(); }
+    public WallWorldState worldState() { return requireProductionSession().requireGameplay().worldState(); }
     public WallStageCoordinator barrier(ServerLevel level) {
         return barriers.get(level);
     }
@@ -548,20 +506,15 @@ public final class WorldServices {
     }
 
     private static void warming(MinecraftServer server) {
-        // A flat test world carries no ridge, no noise generator and no sampling worth doing: the
-        // production oracle refuses a non-noise generator outright, and the crash would take the whole
-        // world down before the wonder sample ever ran. Skip the wall's warm-up there entirely.
+        // 超平坦展台没有山脊采样所需的噪声地形。
         if (server != null && server.overworld().getChunkSource().getGenerator()
                 instanceof net.minecraft.world.level.levelgen.FlatLevelSource) {
             GreatWallMod.LOGGER.info("[GreatWall:S1C] WALL_SKIPPED flat=true reason=wonder-sample-world");
             return;
         }
-        var services = find(server);        if (services != null) {
-            // Mark the prewarm as coming before anything can ask whether one is coming. A peer that polls
-            // the gate between world load and the first segment was told "no prewarm has been requested",
-            // and awaitCompletion answers that with an immediate true - which is how a road can start
-            // laying while the wall has not sampled a column. Every exit from here (published, failed,
-            // timed out) calls finish(), which releases the gate for real.
+        var services = find(server);
+        if (services != null) {
+            // 在发起采样前登记本轮预热。
             local.plaincraft.greatwall.lifecycle.PrewarmProgress.request();
             if (services.production != null) { services.production.warming(); return; }
             services.planner.transition(BootstrapState.RECIPE_READY, BootstrapState.WARMING);
@@ -569,117 +522,40 @@ public final class WorldServices {
         }
     }
 
-    /**
-     * Called from {@code prepareLevels} TAIL. Any blocking startup peer that runs at that method's
-     * HEAD has necessarily returned by now, so this is the sound point to release the wall's bulk
-     * prewarm without racing the peer for the same native lanes.
-     */
+    /** 在准备世界的末尾复查启动时序，补发生产会话尚未收到的通知。 */
     public static void afterRoadReached(MinecraftServer server) {
         try {
             var services = find(server);
             if (services != null && services.production != null && !services.production.rejected())
                 services.production.afterRoadReached();
         } catch (Throwable t) {
-            // A mixin at the TAIL of prepareLevels: anything thrown here ends the server tick and takes
-            // the game down with it. Every failure inside the session is already logged and handled -
-            // the wall is what gets skipped, never the world. A measured session crashed exactly here,
-            // minutes after a planning job had closed its planner.
+            // 此处仍在原版加载流程内，长城会话自行处理失败。
             GreatWallMod.LOGGER.error("[GreatWall:S0-02] ROAD_REACHED_HOOK_FAILED; the wall is skipped, "
                     + "the world continues", t);
         }
     }
 
-    /**
-     * 由河流模组经标准就绪API触发；道路只是契约宿主，不代表河流发布完成。
-     *
-     * <h2>Where this sits in the startup order</h2>
-     * <pre>
-     *   rivers -> wall prewarm (here) -> roads
-     * </pre>
-     * The wall's bulk prewarm used to be released at {@code prepareLevels} TAIL,
-     * which is after RoadWeaver has finished generating roads. That ordering made
-     * the wall the last stage to start even though its own prerequisites — the
-     * frozen recipe and the native lanes — are ready far earlier. Releasing it as
-     * soon as the rivers are in place is both earlier and safer: Streams has
-     * stopped competing for the terrain samplers by then, and the roads have not
-     * started yet, so the wall prewarm overlaps neither.
-     *
-     * <p>RoadWeaver is optional, so this is a best-effort early release. The
-     * {@code prepareLevels} TAIL path still calls
-     * {@link #afterRoadReached(MinecraftServer)} and remains the fallback for a
-     * session without RoadWeaver; {@code ProductionSession.afterRoadReached} is
-     * idempotent, so at most one of the two actually starts the prewarm.
-     */
+    /** 河流模组发布就绪后触发长城预热，道路随后等待长城发布占地。 */
     public static void riversPrewarmed() {
         // 同步保留与分发，防止通知落在构造器检查之后、SESSIONS入表之前而永久丢失。
         PrewarmProgress.request();
         RIVERS_READY.publish();
     }
 
-    /**
-     * Waits until the wall can paint, for a startup peer to call.
-     *
-     * <h2>Why a peer calls this</h2>
-     * Rivers, then the wall, then roads is the intended order. RoadWeaver owns the last
-     * two, so it asks here between them rather than beginning road generation while the
-     * wall is still planning. Running the two together was measured to hurt both: the
-     * wall's scheduler recorded 257 watchdog rescues, meaning the server thread stopped
-     * delivering ticks for three seconds at a time while the other stage held it.
-     *
-     * <h2>What "ready" means here</h2>
-     * The whole wall startup, not just the bulk prewarm: the chunk compile and its publication
-     * are part of the wall's own stage and are what makes a newly generated chunk actually carry
-     * the wall. A measured session released the roads in the same second the prewarm's segments
-     * completed, while the compile had not run yet and then silently failed - the player got a
-     * road network and no wall. See {@link PrewarmProgress#awaitWorldgenReady}.
-     *
-     * <h2>Contract</h2>
-     * Returns immediately when no wall session exists, when no prewarm has started, or when
-     * one has already finished, so a session without wall generation is not delayed at all.
-     * On timeout it returns false and the caller is expected to proceed: a stage that never
-     * reports must not turn a slow startup into a hang.
-     *
-     * @return 仅严格发布门已开且模板盖章不再等待时为true；失败、超时和未启动为false
-     */
+    /** 等待长城计划与占地完成发布。未启动、失败、超时或展台仍待盖章时返回 false。 */
     public static boolean awaitPrewarm(long timeout, java.util.concurrent.TimeUnit unit) {
-        // The gate must not consult SESSIONS. That map is only populated when the S0 probe or the
-        // S1C production fixture is enabled, so in an ordinary world it is empty and this method
-        // answered "ready" to every peer before the wall had sampled a column. Measured: the road
-        // began its initial generation at 16:33:20, the same second the prewarm completed, on every
-        // session that was ever run - the gate had never once held it.
-        //
-        // The latch is the contract: clear() closes it at server start, request() arms the session,
-        // and finish(true) opens it. A peer waits until then.
         if (!PrewarmProgress.awaitWorldgenReadyStrict(timeout, unit)) return false;
         // 模板世界：盖章还没铺完时，道路必须继续等，否则它会在墙列被标记之前就把路铺过去。
         return !local.plaincraft.greatwall.generation.ShowcaseGate.pending();
     }
 
     /**
-     * Owns the server thread for the wall's stage, pumping both event loops until the prewarm
-     * settles.
-     *
-     * <h2>Why the wall, not the roads, owns this</h2>
-     * "To whomever owns the stage, the main thread" - each stage must hold the main thread only
-     * for itself. The wall used to hand the main thread straight back after warming(), leaving
-     * the road side to block-and-pump for it, which is a responsibility inversion: the roads
-     * were parking the server thread waiting for a stage they do not own. The wall now pumps
-     * here and returns only once its prewarm is done, so the roads enter and pass the gate in
-     * zero milliseconds.
-     *
-     * <h2>Why a managedBlock with a chunk-queue drain, not a bare poll loop</h2>
-     * managedBlock raises the in-managed-block depth, which makes {@code MinecraftServer.pollTask}
-     * skip its {@code shouldRun()} filter - the filter that, with {@code haveTime()} false during
-     * startup, rejects every {@code server.execute()} task the wall posts to install its recipe.
-     * The condition body additionally drains every level's chunk queue: vanilla ChunkMap posts
-     * its completion callbacks to that world-local queue, and a bare managedBlock never drains it,
-     * so the wall's structure-screen chunk requests would stall. Both queues must move.
+     * 服务端在预热、编译和占地恢复期间同时推进两类任务。
+     * 原版 managedBlock 处理服务端回调，区块源的就绪回调还需逐世界轮询。
      */
     public static void blockAndPumpUntilPrewarmSettled(MinecraftServer server) {
         if (server == null) return;
-        // A flat test world exists to look at the wonder sample, nothing else: the ridge search would
-        // find no ridge, the sample would wait behind it, and the player would watch a loading screen
-        // for a wall the flat world cannot carry. Skip the whole pipeline and open the road gate.
+        // 超平坦世界只需展示模板。
         if (server.overworld().getChunkSource().getGenerator()
                 instanceof net.minecraft.world.level.levelgen.FlatLevelSource) {
             GreatWallMod.LOGGER.info("[GreatWall:S1C] WALL_SKIPPED flat=true reason=wonder-sample-world");
@@ -691,41 +567,21 @@ public final class WorldServices {
             }
             PrewarmProgress.finish(true);
             return;
-        }        // No test-mode guard. It used to return here unless the S1C fixture or the S0 probe was
-        // enabled, which is why the wall never owned the server thread in a real world: the road
-        // ran its own prepareLevels hook with the thread free, its initial generation began at once,
-        // and the wall was left sampling beside it. The ownership handover below is the whole design -
-        // wall first (priority 950), then the road (priority 1000).
+        }
         long timeoutMinutes = Math.max(1L, Long.getLong("greatwall.prewarmTimeoutMinutes", 30L));
         var stall = new StartupStallClock(System.nanoTime(), java.util.concurrent.TimeUnit.MINUTES.toNanos(timeoutMinutes));
-        // The compile runs once, on this thread, the moment the segments settle. Doing it here rather
-        // than from the server tick loop is what makes "the wall is finished before the roads start"
-        // true rather than aspirational: this thread holds the stage, the tick loop cannot run while
-        // it is parked in managedBlock, and the road gate now waits for the compile to publish.
+        // 在当前启动阶段完成编译和发布，供后续道路规划读取。
         final boolean[] compiled = {false};
-        // One extra compile attempt once the fine sample lands, taken on this thread rather than as a
-        // queued task. One shot: if it cannot run, the queued triggerDeferredCompile path still tries.
+        // 细采样完成后可直接重试一次，减少等待服务端队列的时间。
         final boolean[] retriedDeferred = {false};
         server.managedBlock(() -> {
-            // ── 终态失败必须立刻放行（2026-11-03 实测 bug）───────────────────────────────────
-            // 一个已经 finish(false) 的会话不会再有任何进展：目前两个来源是 bootstrap 拒绝
-            // （RECIPE_REJECTED：存档是用另一套墙体语义生成的，重试一万次也不会匹配）和预热看门狗超时。
-            // 缺少这道守卫时，下面的 compileWhileBlocked 会一直返回 false，
-            // managedBlock 于是无限重试 → 服务器线程永不释放 → 加载界面死锁在 0%，
-            // 同时每轮刷一条 PRODUCTION_STARTUP_COMPILE ran=false。
-            // 实测（新世界存档 + 0.7.107）：4 分钟刷了 137,892 行、日志 50 KB/s 涨到 15.8 MB。
+            // 已终止的会话不会再发布计划，继续重试会阻塞世界加载。
             if (PrewarmProgress.isFinished() && PrewarmProgress.isFailed()) {
                 // 此返回值只解除世界加载等待，道路另按长城失败状态关闭初始规划。
                 GreatWallMod.LOGGER.warn("[GreatWall:S1C] PREWARM_TERMINAL_ABORT - 墙体启动阶段已终态失败"
                         + "，结束世界加载等待。初始道路仍受长城保护联动限制，失败详情见上方日志");
                 return true;
             }
-            // A compile that deferred for want of the fine sample is normally queued with
-            // server.execute() by triggerDeferredCompile, but this thread is parked in managedBlock and
-            // that queue is only polled between drain rounds - a measured session waited 17.1 s there
-            // after the sample published. Notice the settled sample here, before the drain, and compile on
-            // this thread instead. activate() guards the compile with an atomic "compile-started" key, so
-            // this cannot run it twice, and compileRetryPending() goes false the moment it starts.
             var startupOwner = SESSIONS.get(server);
             if (startupOwner != null && startupOwner.production != null) {
                 startupOwner.production.logCompileRetryProbe();
@@ -735,11 +591,10 @@ public final class WorldServices {
                 retriedDeferred[0] = true;
                 compiled[0] = compileWhileBlocked(server) || compiled[0];
             }
-            // Drain every world-local chunk queue: ChunkMap posts its completion callbacks here
-            // and they must run for the structure screen's chunk requests to finish.
+            // 逐世界推进区块就绪回调，供结构筛查读取。
             for (var level : server.getAllLevels()) {
                 while (level.getChunkSource().pollTask()) {
-                    // keep draining until the local queue is empty
+                    // 取完本世界当前可执行的任务。
                 }
             }
             if (stall.stalled(System.nanoTime(), () -> PrewarmProgress.snapshot().workSignature())) {
@@ -749,16 +604,10 @@ public final class WorldServices {
                 abortStartup(startupOwner);
                 return true;
             }
-            // Wait on the segment latch, never on the peer gate: that one only opens once the
-            // compile below has published, so waiting on it here would wait on ourselves.
+            // 当前阶段等待分段采样，后续编译发布才会通知道路。
             if (!PrewarmProgress.awaitCompletion(0, java.util.concurrent.TimeUnit.NANOSECONDS)) return false;
             if (!compiled[0]) {
-                // Try the compile, and keep the stage if it could not run yet: at this point the segments
-                // have settled but the fine sample may still be running, and compileAtStartup answers
-                // false for that. The old shape recorded "compiled" before trying, so a compile that was
-                // not ready yet released the server thread: SERVER_STARTED fired, the road's structure
-                // discovery began while the wall was still sampling at 76 %, and the loading card stayed
-                // up for another three minutes with the road already running beside it.
+                // 细采样可能仍在运行，实际开始编译后才标记已提交。
                 compiled[0] = compileWhileBlocked(server);
             }
             if (!compiled[0]) return false;
@@ -770,13 +619,7 @@ public final class WorldServices {
         });
     }
 
-    /**
-     * Runs the wall's planning compile on the thread that owns the wall's startup stage.
-     *
-     * <p>Never throws: startup must not fail because the wall could not compile. The compile itself
-     * reports its own failure loudly (see {@code ProductionSession.PLANNING_COMPILE_FAILED}) and
-     * opens the road gate either way, so a broken wall costs a warning instead of a hung server.
-     */
+    /** 启动线程提交编译。出现异常时终止本会话并解除世界加载等待。 */
     private static boolean compileWhileBlocked(MinecraftServer server) {
         var services = SESSIONS.get(server);
         if (services == null || services.production == null) return true;
@@ -797,7 +640,7 @@ public final class WorldServices {
         PrewarmProgress.finish(false);
     }
 
-    /** The wall's current prewarm progress, for diagnostics and for a progress display. */
+    /** 供诊断和加载界面读取预热进度。 */
     public static PrewarmProgress.Snapshot prewarmSnapshot() {
         return PrewarmProgress.snapshot();
     }
@@ -810,7 +653,7 @@ public final class WorldServices {
             throw new CancellationException("Closed or stale world session");
         }
     }
-    /** {@return true when this session is the S0 laboratory rather than a production build} */
+    /** 当前会话是否只运行启动探针。 */
     public boolean probeOnly() { return production == null; }
 
     public CompletableFuture<ProbePlanner.Plan> require(String dimension, int x, int z, String stage) {
@@ -825,7 +668,7 @@ public final class WorldServices {
             GreatWallMod.LOGGER.info("[GreatWall:S0-02] WAIT_PLAN_NO_LOCK session={} chunk={},{} stage={}",
                     planner.session(), x, z, stage);
         }
-        // A diagnostic axis only, not the S1 route or its PrefixSummaryIndex.
+        // 探针按诊断轴分段。
         var result = planner.require(new ProbePlanner.Key(dimension, Math.floorDiv(x, 128)));
         return result.whenComplete((plan, error) -> {
             if (error == null) trace("PLAN_READY", dimension, x, z, stage, "none");
@@ -860,11 +703,7 @@ public final class WorldServices {
         boolean startup = current == BootstrapState.BOOTSTRAP || current == BootstrapState.RECIPE_READY
                 || current == BootstrapState.WARMING;
         trace(startup ? "BOOTSTRAP_FAILED" : "REQUIRED_PLAN_FAILED", "*", 0, 0, "required-plan", "none");
-        // The same two survivable conditions the production path already honours - "this world has no
-        // site the wall accepts" and "this world was generated with different semantics" - are not a
-        // broken installation here either. Without this, an existing world whose stored recipe no
-        // longer matches (a semantic knob edited, the digest schema bumped, a datapack moved the
-        // terrain) took the running server down through this path instead of loading without a wall.
+        // 探针沿用生产会话对无可用选址和配方不匹配的处理。
         String survivable = ProductionSession.survivableReason(cause);
         if (survivable != null) {
             GreatWallMod.LOGGER.error("[GreatWall:S0-02] {} the wall is skipped for this session and the "
@@ -872,9 +711,7 @@ public final class WorldServices {
             planner.close();
             return;
         }
-        // C2ME reports transaction errors without completing the spawn-search future.
-        // The same MARK_BROKEN path can strand new requests after a rejected reload.
-        // Vanilla checks this channel both before startup ticks and in the active loop.
+        // C2ME 事务失败可能使出生点搜索一直挂起，通过原版异常通道通知加载和运行循环。
         MinecraftServer.setFatalException(new IllegalStateException("GreatWall required planning dependency failed", cause));
         planner.close();
     }

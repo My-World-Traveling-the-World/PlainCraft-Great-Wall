@@ -1,0 +1,122 @@
+package local.plaincraft.greatwall.planning;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.function.BiFunction;
+import local.plaincraft.greatwall.geometry.FixedMath;
+import local.plaincraft.greatwall.model.WallTypes.*;
+import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
+import local.plaincraft.greatwall.terrain.HydrologyClassifier;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+/** 从分段选线一直检查到水文超覆盖，避免只测控制点漏掉两站之间的水面。 */
+class LandCorridorTest {
+    private static final WorldRecipe RECIPE = AdaptiveSiteSearchTest.recipe();
+    private static final ColumnSample PLAINS = AnalyticTerrainOracle.dry(64);
+    private static final ColumnSample WATER = AnalyticTerrainOracle.water(63, 30);
+
+    @ParameterizedTest
+    @ValueSource(ints = {1800, 1801, 1806, 1812})
+    void avoidsTenWetBlocksEvenBetweenTwoOldControlPoints(int first) {
+        BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) ->
+                x >= first && x < first + 10 && Math.abs(z) < 4 ? WATER : PLAINS;
+        var route = plan(0, terrain, 1);
+        assertEquals(route, plan(0, terrain, 4096));
+        assertDry(route, terrain);
+        assertTrue(route.localSQ8().getLast() < 2060L * 256, "窄水坑应在近岸绕行");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {-1, 1})
+    void beginsTurningBeforeAWideLakeAndTakesTheOnlyDryBank(int side) {
+        BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) ->
+                x >= 1650 && x < 2020 && side * z < 160 ? WATER : PLAINS;
+        var route = plan(0, terrain, 64);
+        assertDry(route, terrain);
+        assertTrue(side * route.points().get(650).zQ8() >= 160L * 256);
+        assertTrue(route.localSQ8().getLast() < 2150L * 256);
+    }
+
+    @Test void aWetSeamUsesTheSameDryOffsetWhenSegmentsArePlannedInReverseOrder() {
+        BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) -> {
+            if (x >= 3037 && x < 3057 && Math.abs(z) < 4) return WATER;
+            return z == 0 ? PLAINS : AnalyticTerrainOracle.dry(84);
+        };
+        var right = plan(1, terrain, 64);
+        var left = plan(0, terrain, 1);
+        assertEquals(left.end(), right.start());
+        assertEquals(104, left.end().walkY(), "接缝高度必须来自实际岸边的地表");
+        assertEquals(left.end().point(), left.points().getLast());
+        assertEquals(right.start().point(), right.points().getFirst());
+        for (int i = 0; i <= 16; i++) {
+            assertEquals(left.end().point().zQ8(), left.points().get(2048 - i).zQ8());
+            assertEquals(left.end().point().zQ8(), right.points().get(i).zQ8());
+        }
+        assertDry(left, terrain);
+        assertDry(right, terrain);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"-35,4", "20,4", "-139,64", "137,64"})
+    void aDrySeamStillAllowsRoomToTurnPastNearbyWater(int offset, int halfWidth) {
+        int first = 3048 + offset;
+        BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) ->
+                x >= first && x < first + 10 && Math.abs(z) < halfWidth ? WATER : PLAINS;
+        var left = plan(0, terrain, 64);
+        var right = plan(1, terrain, 1);
+        assertEquals(left.end(), right.start());
+        assertDry(left, terrain);
+        assertDry(right, terrain);
+    }
+
+    @Test void flatPlainsAndAnUnavoidableSeaBothStayStraightWithinBudget() {
+        var sea = new ColumnSample(30, OptionalInt.of(63), OptionalInt.of(30),
+                "pack:deep_sea", Quality.REFERENCE, false);
+        for (var column : List.of(PLAINS, sea)) {
+            var route = plan(0, (x, z) -> column, 64);
+            assertEquals(2048L * 256, route.localSQ8().getLast());
+            assertTrue(route.searchColumns() < 13_000);
+        }
+    }
+
+    @Test void aTruncatedProbeCannotBeatTheCertifiedDryBank() {
+        var unknown = new ColumnSample(64, OptionalInt.empty(), OptionalInt.empty(),
+                "minecraft:plains", Quality.CENSORED, true);
+        var route = plan(0, (x, z) -> x >= 1800 && x < 1850 && z < 20 ? unknown : PLAINS, 64);
+        assertTrue(route.points().get(820).zQ8() >= 20L * 256);
+    }
+
+    private static RouteShape plan(int segment, BiFunction<Integer, Integer, ColumnSample> terrain, int slice) {
+        var planner = new RidgePlanner(RECIPE, new AnchorField(RECIPE));
+        var key = new SegmentKey(RECIPE.recipeHash(), RECIPE.dimension(), segment);
+        try (var oracle = new AnalyticTerrainOracle(terrain, slice > 1)) {
+            var cursor = planner.begin(key, oracle);
+            while (planner.advance(cursor, slice) != WorkState.DONE) {}
+            var route = planner.finish(cursor);
+            assertEquals(0, route.degradation());
+            assertEquals(2049, route.points().size());
+            assertTrue(oracle.begun() < 12_000);
+            return route;
+        }
+    }
+
+    private static void assertDry(RouteShape route, BiFunction<Integer, Integer, ColumnSample> terrain) {
+        for (var point : route.points()) {
+            int x = FixedMath.floorBlock(point.xQ8()), z = FixedMath.floorBlock(point.zQ8());
+            assertTrue(terrain.apply(x, z).waterTopY().isEmpty(), () -> "中线入水 " + point);
+        }
+        var hydro = new HydrologyClassifier(512);
+        try (var oracle = new AnalyticTerrainOracle(terrain, true)) {
+            var cursor = hydro.begin(new RouteNeighborhood(route, Optional.empty(), Optional.empty()),
+                    oracle, 96_000, true);
+            while (!cursor.done()) hydro.advance(cursor, 64);
+            assertEquals(List.of(), hydro.finish(cursor));
+        }
+    }
+}

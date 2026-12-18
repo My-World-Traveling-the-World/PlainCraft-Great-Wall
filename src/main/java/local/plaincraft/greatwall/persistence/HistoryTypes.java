@@ -8,7 +8,7 @@ import java.util.UUID;
 import local.plaincraft.greatwall.model.WallTypes.BeaconId;
 import local.plaincraft.greatwall.model.WallTypes.SiteId;
 
-/** Pure model for permanent wall history. No Minecraft types, no mutable cursors. */
+/** 长城永久台账的事件与恢复快照。 */
 public final class HistoryTypes {
     private HistoryTypes() {}
 
@@ -17,7 +17,7 @@ public final class HistoryTypes {
     public enum Kind { GATE_PROPOSED, GATE_FROZEN, GATE_BEGIN, GATE_ACK, GATE_CONFLICT,
         BEACON_CREDIT, SLOT_CONSUMED, MOB_SPAWN_RESULT, MOB_RETIRED, LOOT_ASSIGNED }
 
-    public enum Tool { FLINT_AND_STEEL, FIRE_CHARGE, TORCH }
+    public enum Tool { FLINT_AND_STEEL, FIRE_CHARGE, TORCH, RECOVERED }
 
     public enum SpawnResult { ADDED, REFUSED, LOST_BEFORE_ADD, REMOVED_BY_CAP }
 
@@ -143,15 +143,7 @@ public final class HistoryTypes {
         }
     }
 
-    /**
-     * The outcome of opening a journal.
-     *
-     * <p>{@code head} is the durable checkpoint and remains authoritative for the on-disk roots; its
-     * {@code sequence}/{@code beaconCount} describe only what was checkpointed. A replayed WAL tail
-     * can contain additional beacon records, so {@code replayedSequence} and {@code replayedBeaconCount}
-     * carry the post-replay totals. Derived services must use the replayed values — reading only
-     * {@code head.beaconCount()} silently undercounts beacons that exist in the verified log.
-     */
+    /** 磁盘索引根以检查点为准。玩法使用日志尾部回放后的总序号和烽火累计数。 */
     public record Recovery(Head head, List<DurableLog.Record> tail, boolean archivedPartialTail,
                            long replayedSequence, long replayedBeaconCount) {
         public Recovery {
@@ -166,7 +158,7 @@ public final class HistoryTypes {
             }
         }
 
-        /** True when the WAL tail carried records beyond the checkpoint. */
+        /** 日志尾部是否包含检查点之后的记录。 */
         public boolean replayedBeyondHead() {
             return replayedSequence != head.sequence() || replayedBeaconCount != head.beaconCount();
         }

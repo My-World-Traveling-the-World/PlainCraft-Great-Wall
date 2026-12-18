@@ -11,8 +11,11 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
+import local.plaincraft.greatwall.gameplay.BeaconLedger;
 import local.plaincraft.greatwall.gameplay.GameplayTypes;
 import local.plaincraft.greatwall.gameplay.GarrisonController;
+import local.plaincraft.greatwall.gameplay.IgnitionService;
+import local.plaincraft.greatwall.gameplay.LoadedSiteChunks;
 import local.plaincraft.greatwall.gameplay.SiteRuntimeIndex;
 import local.plaincraft.greatwall.generation.TerrainMarkers;
 import local.plaincraft.greatwall.geometry.DeterministicHash;
@@ -52,8 +55,11 @@ public final class GarrisonBirthGameTests implements FabricGameTest {
             helper.assertTrue(fixture.controller.liveOwned() == 1
                             && fixture.controller.loadedAndReserved() == 1,
                     "出生后仅保留一个活体配额，不能泄漏预留");
-            helper.assertTrue(fixture.log.results == 1 && fixture.log.resultsOnOwner,
-                    "出生结果必须在服务端线程记录");
+            helper.assertTrue(fixture.log.appends == 1 && fixture.log.appendsOnOwner,
+                    "入世后由服务端提交一次永久消费");
+            var owned = fixture.level.getEntity(fixture.entityId()).getAttached(TerrainMarkers.OWNED_MOB);
+            helper.assertTrue(owned.sequence() == 1L && !fixture.chunk.hasAttached(TerrainMarkers.LANDED_GARRISON),
+                    "持久回执更新实体序号并清除原区块临时凭据");
         });
     }
 
@@ -78,42 +84,120 @@ public final class GarrisonBirthGameTests implements FabricGameTest {
     }
 
     @GameTest(template = EMPTY_STRUCTURE, batch = "garrison-close-receipt", timeoutTicks = 200)
-    public void closingBeforeAnIoReceiptPreventsLateBirthAndResultWrites(GameTestHelper helper) {
+    public void closingAfterBirthPreventsLateReceiptMutations(GameTestHelper helper) {
         var fixture = new Fixture(helper);
         var result = fixture.controller.reserve(fixture.request()).toCompletableFuture();
         completeReceipt(helper, fixture, fixture.controller::close, () -> {
             helper.assertTrue(result.isDone() && result.join().isEmpty(), "关闭结束未完成请求");
-            helper.assertTrue(fixture.level.getEntity(fixture.entityId()) == null,
-                    "已消费槽位的晚到回执不能在关闭后出生");
-            helper.assertTrue(fixture.log.appends == 1 && fixture.log.results == 0,
-                    "仅允许已经在途的消费记录完成，不追加出生结果");
-            helper.assertTrue(fixture.controller.loadedAndReserved() == 0, "关闭后的配额保持为空");
+            var mob = fixture.level.getEntity(fixture.entityId());
+            helper.assertTrue(mob instanceof Pillager && mob.getAttached(TerrainMarkers.OWNED_MOB).sequence() == 0L,
+                    "实体在提交消费前已落地，迟到回执不再改动原实体");
+            helper.assertTrue(fixture.chunk.getAttached(TerrainMarkers.LANDED_GARRISON).contains(fixture.entityId()),
+                    "原区块保留落地凭据供重开核对");
+            helper.assertTrue(fixture.log.appends == 1 && fixture.controller.loadedAndReserved() == 0,
+                    "关档后不再追加写入或占用配额");
         });
     }
 
     @GameTest(template = EMPTY_STRUCTURE, batch = "garrison-blocked", timeoutTicks = 200)
-    public void aBlockedColumnAfterTheAppendRefusesBirthWithoutRefundingTheSlot(GameTestHelper helper) {
+    public void blockedHeadroomCanRetryWhenClear(GameTestHelper helper) {
         var fixture = new Fixture(helper);
-        var result = fixture.controller.reserve(fixture.request()).toCompletableFuture();
-        completeReceipt(helper, fixture, () -> fixture.chunk.setBlockState(
-                fixture.feet, Blocks.STONE.defaultBlockState(), false), () -> {
-            helper.assertTrue(result.isDone() && result.join().isEmpty(), "现场堵住后返回拒绝");
-            helper.assertTrue(fixture.level.getEntity(fixture.entityId()) == null, "不能把驻军生成进墙内");
-            helper.assertTrue(fixture.log.results == 1 && fixture.log.refused == 1,
-                    "永久槽位保留消费，并记录现场拒绝");
-            helper.assertTrue(fixture.controller.loadedAndReserved() == 0, "拒绝释放预留");
-        });
+        var head = fixture.feet.above();
+        retryAfterChange(helper, fixture,
+                () -> fixture.chunk.setBlockState(head, Blocks.STONE.defaultBlockState(), false),
+                () -> fixture.chunk.setBlockState(head, Blocks.AIR.defaultBlockState(), false));
     }
 
     @GameTest(template = EMPTY_STRUCTURE, batch = "garrison-rule-change", timeoutTicks = 200)
-    public void disablingSpawningWhileTheReceiptIsPendingRefusesBirth(GameTestHelper helper) {
+    public void disabledSpawningCanRetryWhenEnabled(GameTestHelper helper) {
         var fixture = new Fixture(helper);
+        retryAfterChange(helper, fixture, () -> fixture.spawning(false), () -> fixture.spawning(true));
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, batch = "garrison-dawn", timeoutTicks = 200)
+    public void sunriseDuringLookupKeepsTheSlotForTheNextNight(GameTestHelper helper) {
+        var fixture = new Fixture(helper);
+        retryAfterChange(helper, fixture, () -> fixture.level.setDayTime(6_000), () -> fixture.level.setDayTime(18_000));
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, batch = "garrison-distance", timeoutTicks = 200)
+    public void distantPlayerCanReturnToTriggerTheSameSlot(GameTestHelper helper) {
+        var fixture = new Fixture(helper);
+        retryAfterChange(helper, fixture, () -> fixture.movePlayer(80), () -> fixture.movePlayer(32));
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, batch = "garrison-unload", timeoutTicks = 200)
+    public void unloadedSlotCanRetryAfterRegistration(GameTestHelper helper) {
+        var fixture = new Fixture(helper);
+        retryAfterChange(helper, fixture, () -> fixture.sites.unloaded(fixture.key()), fixture::reloadSite);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, batch = "garrison-tombstone", timeoutTicks = 200)
+    public void replacingTheFloorPreventsBirthAndConsumption(GameTestHelper helper) {
+        var fixture = new Fixture(helper);
+        var floor = fixture.feet.below();
+        fixture.chunk.setBlockState(floor, Blocks.STONE.defaultBlockState(), false);
         var result = fixture.controller.reserve(fixture.request()).toCompletableFuture();
-        completeReceipt(helper, fixture, () -> fixture.spawning(false), () -> {
-            helper.assertTrue(result.isDone() && result.join().isEmpty(), "回执后重新读取刷怪规则");
-            helper.assertTrue(fixture.level.getEntity(fixture.entityId()) == null && fixture.log.refused == 1,
-                    "规则失效后不出生，已消费槽位按拒绝结算");
-            helper.assertTrue(fixture.controller.loadedAndReserved() == 0, "规则拒绝释放预留");
+        helper.succeedWhen(() -> {
+            helper.assertTrue(result.isDone(), "等待查账及现场复核");
+            try {
+                helper.assertTrue(result.join().isEmpty() && fixture.log.appends == 0, "替换地板撤销所有权");
+                helper.assertTrue(fixture.level.getEntity(fixture.entityId()) == null
+                        && fixture.controller.loadedAndReserved() == 0, "墓碑拒绝释放预约");
+            } finally { fixture.close(); }
+        });
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, batch = "garrison-interrupted", timeoutTicks = 200)
+    public void savedLandingRepairsTheJournalAfterTheMobIsGone(GameTestHelper helper) {
+        var fixture = new Fixture(helper);
+        fixture.chunk.setAttached(TerrainMarkers.LANDED_GARRISON, Set.of(fixture.entityId()));
+        fixture.reloadSite();
+        completeReceipt(helper, fixture, () -> {}, () -> {
+            helper.assertTrue(fixture.log.appends == 1 && fixture.log.lookups == 0, "原区块凭据直接补记一次消费");
+            var retry = fixture.controller.reserve(fixture.request()).toCompletableFuture();
+            helper.assertTrue(retry.isDone() && retry.join().isEmpty(),
+                    "补账期间和结案后均不再授予该槽位");
+            helper.assertTrue(fixture.level.getEntity(fixture.entityId()) == null
+                    && !fixture.chunk.hasAttached(TerrainMarkers.LANDED_GARRISON), "已消失的驻军不会重生");
+        });
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, batch = "garrison-entity-evidence", timeoutTicks = 200)
+    public void loadedEntityRepairsTheJournalBeforeTheSpawnChunkReturns(GameTestHelper helper) {
+        var fixture = new Fixture(helper);
+        fixture.sites.unloaded(fixture.key());
+        var mob = fixture.addOwned(0, 0L);
+        fixture.controller.loaded(mob);
+        completeReceipt(helper, fixture, () -> {}, () -> {
+            helper.assertTrue(mob.getAttached(TerrainMarkers.OWNED_MOB).sequence() == 1L,
+                    "实体凭据可独立补记");
+            helper.assertTrue(fixture.log.appends == 1 && fixture.controller.loadedAndReserved() == 1,
+                    "重复加载仅占用一次实体配额");
+        });
+    }
+
+    /** 让查询先离开服务端，在返回前改变现场，恢复条件后同一槽位可以再次申请。 */
+    private static void retryAfterChange(GameTestHelper helper, Fixture fixture, Runnable change, Runnable restore) {
+        var lookup = new CompletableFuture<Optional<DurableLog.Record>>();
+        fixture.log.deferredLookup = lookup;
+        var first = fixture.controller.reserve(fixture.request()).toCompletableFuture();
+        helper.assertTrue(!first.isDone() && fixture.controller.loadedAndReserved() == 1, "等待查账时只占一个预约");
+        change.run();
+        fixture.log.deferredLookup = null;
+        CompletableFuture.runAsync(() -> lookup.complete(Optional.empty()));
+        var retry = new AtomicReference<CompletableFuture<Optional<GameplayTypes.SpawnPermit>>>();
+        helper.onEachTick(() -> {
+            if (retry.get() != null || !first.isDone()) return;
+            helper.assertTrue(first.join().isEmpty() && fixture.log.appends == 0, "条件失效时释放预约并保留槽位");
+            helper.assertTrue(fixture.controller.loadedAndReserved() == 0
+                    && fixture.level.getEntity(fixture.entityId()) == null, "没有泄漏的实体或预约");
+            restore.run();
+            retry.set(fixture.controller.reserve(fixture.request()).toCompletableFuture());
+        });
+        completeReceipt(helper, fixture, () -> {}, () -> {
+            helper.assertTrue(retry.get().isDone() && retry.get().join().isPresent(), "恢复后可重试并永久消费");
+            helper.assertTrue(fixture.log.appends == 1 && fixture.controller.liveOwned() == 1, "只落地一次");
         });
     }
 
@@ -182,6 +266,7 @@ public final class GarrisonBirthGameTests implements FabricGameTest {
         final TerrainMarkers.Marker previousMarker;
         final TerrainMarkers.Ownership previousOwnership;
         final Set<Point3i> previousTombstones;
+        final Set<UUID> previousLanded;
         final List<BlockState> previousBlocks;
         final boolean previousSpawning;
         final long previousTime;
@@ -197,6 +282,7 @@ public final class GarrisonBirthGameTests implements FabricGameTest {
             previousMarker = chunk.getAttached(TerrainMarkers.PRODUCTION);
             previousOwnership = chunk.getAttached(TerrainMarkers.OWNERSHIP);
             previousTombstones = chunk.getAttached(TerrainMarkers.TOMBSTONES);
+            previousLanded = chunk.removeAttached(TerrainMarkers.LANDED_GARRISON);
             previousBlocks = List.of(chunk.getBlockState(feet.below()), chunk.getBlockState(feet),
                     chunk.getBlockState(feet.above()));
             previousSpawning = level.getGameRules().getBoolean(GameRules.RULE_DOMOBSPAWNING);
@@ -208,7 +294,7 @@ public final class GarrisonBirthGameTests implements FabricGameTest {
             site = new SiteId("garrison-" + session, SiteKind.ENEMY_TOWER, 0);
             recipe = new WorldRecipe(session, site.wallId(), 0, level.dimension().location().toString(),
                     point(), new Axis(point(), 1 << 30, 0), new DimensionBounds(-64, 320, 29_999_000),
-                    new GenerationConfig(1, 1, 2048, 4, 150000, 256, 512, 8,
+                    new GenerationConfig(1, 1, 2048, 4, 150000, 256, 512,
                             64L << 20, 64L << 20, 32L << 20, HASH), HASH, HASH, HASH, HASH);
             chunk.removeAttached(TerrainMarkers.OWNERSHIP);
             chunk.setBlockState(feet.below(), Blocks.STONE_BRICKS.defaultBlockState(), false);
@@ -228,7 +314,24 @@ public final class GarrisonBirthGameTests implements FabricGameTest {
             controller = new GarrisonController(session, level, recipe, log, sites);
             player = helper.makeMockServerPlayerInLevel();
             player.setNoGravity(true);
-            player.moveTo(feet.getX() + 32.5, feet.getY() + .5, feet.getZ() + .5, 0, 0);
+            movePlayer(32);
+        }
+
+        void movePlayer(int distance) {
+            player.moveTo(feet.getX() + distance + .5, feet.getY() + .5, feet.getZ() + .5, 0, 0);
+        }
+
+        ChunkKey key() { return new ChunkKey(recipe.dimension(), chunk.getPos().x, chunk.getPos().z); }
+
+        void reloadSite() {
+            sites.unloaded(key());
+            var early = new LoadedSiteChunks();
+            early.beforeActivation(chunk);
+            early.beforeActivation(chunk);
+            try (var ledger = new BeaconLedger(session, site.wallId(), log, Runnable::run,
+                    new GameplayTypes.BeaconProgress(0, 0, 10, false, true))) {
+                early.activate(level, sites, new IgnitionService(session, sites, ledger), controller);
+            }
         }
 
         Point3i point() { return new Point3i(feet.getX(), feet.getY(), feet.getZ()); }
@@ -240,14 +343,15 @@ public final class GarrisonBirthGameTests implements FabricGameTest {
             return new GameplayTypes.SpawnRequest(site, 0, 0, point(), "minecraft:pillager",
                     1, GameplayTypes.GarrisonState.INTACT, 0, session);
         }
-        Entity addOwned(int ordinal) {
+        Entity addOwned(int ordinal) { return addOwned(ordinal, ordinal + 1L); }
+        Entity addOwned(int ordinal, long sequence) {
             var mob = EntityType.PILLAGER.create(level);
             if (mob == null) throw new AssertionError("测试驻军可创建");
             var id = DeterministicHash.entityUuid(site, ordinal);
             mob.setUUID(id);
             mob.moveTo(feet.getX() + .5, feet.getY(), feet.getZ() + .5, 0, 0);
             mob.setNoAi(true);
-            mob.setAttached(TerrainMarkers.OWNED_MOB, new GameplayTypes.OwnedMob(site, ordinal, id, ordinal + 1));
+            mob.setAttached(TerrainMarkers.OWNED_MOB, new GameplayTypes.OwnedMob(site, ordinal, id, sequence));
             if (!level.addFreshEntity(mob)) throw new AssertionError("测试驻军加入失败");
             added.add(mob);
             controller.loaded(mob);
@@ -272,6 +376,8 @@ public final class GarrisonBirthGameTests implements FabricGameTest {
             else chunk.setAttached(TerrainMarkers.OWNERSHIP, previousOwnership);
             if (previousTombstones == null) chunk.removeAttached(TerrainMarkers.TOMBSTONES);
             else chunk.setAttached(TerrainMarkers.TOMBSTONES, previousTombstones);
+            if (previousLanded == null) chunk.removeAttached(TerrainMarkers.LANDED_GARRISON);
+            else chunk.setAttached(TerrainMarkers.LANDED_GARRISON, previousLanded);
             spawning(previousSpawning);
             level.setDayTime(previousTime);
             level.getServer().setDifficulty(previousDifficulty, true);
@@ -286,22 +392,17 @@ public final class GarrisonBirthGameTests implements FabricGameTest {
         CompletableFuture<Optional<Record>> deferredLookup;
         int lookups;
         int appends;
-        int results;
-        int refused;
-        boolean resultsOnOwner = true;
+        boolean appendsOnOwner = true;
 
         TestLog(ServerLevel level) { this.level = level; }
         @Override public CompletionStage<Receipt> append(Entry entry) {
-            long sequence = ++appends;
-            if (entry.type().equals(HistoryTypes.Kind.SLOT_CONSUMED.name())) {
-                var receipt = new CompletableFuture<Receipt>();
-                receipts.addLast(new Pending(entry, sequence, receipt));
-                return receipt;
+            if (!entry.type().equals(HistoryTypes.Kind.SLOT_CONSUMED.name())) {
+                throw new AssertionError("意外日志类型 " + entry.type());
             }
-            results++;
-            resultsOnOwner &= level.getServer().isSameThread();
-            if ("REFUSED".equals(entry.fields().get("result"))) refused++;
-            return CompletableFuture.completedFuture(new Receipt(sequence, entry.eventKey(), HASH));
+            appendsOnOwner &= level.getServer().isSameThread();
+            var receipt = new CompletableFuture<Receipt>();
+            receipts.addLast(new Pending(entry, ++appends, receipt));
+            return receipt;
         }
         CompletableFuture<Void> completeReceipt() {
             var pending = receipts.removeFirst();

@@ -15,22 +15,18 @@ import local.plaincraft.greatwall.model.WallTypes.ChunkKey;
 import local.plaincraft.greatwall.model.WallTypes.DecayState;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
 import local.plaincraft.greatwall.model.WallTypes.SiteId;
+import local.plaincraft.greatwall.model.WallTypes.SiteKind;
 import local.plaincraft.greatwall.model.WallTypes.SpawnSlot;
 import local.plaincraft.greatwall.model.WallTypes.WorldRecipe;
 import net.minecraft.world.level.chunk.LevelChunk;
 
-/**
- * Loaded-site snapshot index. It answers only from chunks the server has
- * already loaded; a missing entry is an empty result, never a reason to
- * plan or load a chunk. Permanent history is never deleted here.
- */
+/** 只索引当前已加载区块的完成章。区块卸载时移除本地快照，永久进度由台账持有。 */
 public final class SiteRuntimeIndex implements AutoCloseable {
     private final WorldRecipe recipe;
-    private final ConcurrentHashMap<ChunkKey, List<BlockEntityIntent>> loaded = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<ChunkKey, TerrainMarkers.Marker> loaded = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<ChunkKey, List<SpawnSlot>> slotBuckets = new ConcurrentHashMap<>();
     private final HashSet<SpawnSlot> consumed = new HashSet<>();
     private List<SpawnSlot> pendingSlots = List.of();
-    private final ConcurrentHashMap<SiteId, DecayState> realizedStates = new ConcurrentHashMap<>();
     private final AtomicBoolean closed = new AtomicBoolean();
 
     public SiteRuntimeIndex(WorldRecipe recipe) {
@@ -42,18 +38,23 @@ public final class SiteRuntimeIndex implements AutoCloseable {
         loaded(new ChunkKey(recipe.dimension(), chunk.getPos().x, chunk.getPos().z), marker);
     }
 
-    /** 区块身份与不可变标记共用同一登记正文，离线核对无需构造世界对象。 */
-    synchronized void loaded(ChunkKey key, TerrainMarkers.Marker marker) {
+    /** 同一区块的加载与施工完成通知可能重复，只有首次登记或计划更新才核对落地和点火凭据。 */
+    synchronized boolean loaded(ChunkKey key, TerrainMarkers.Marker marker) {
         Objects.requireNonNull(marker, "marker");
         ensureOpen();
-        if (marker.recipe() == null || !marker.recipe().equals(recipe.recipeHash())) return;
-        if (!marker.complete()) return;
-        // Same hash is idempotent: a reload must not duplicate the bucket.
-        loaded.putIfAbsent(key, List.copyOf(marker.gameplay()));
-        if (!marker.spawnSlots().isEmpty() && slotBuckets.putIfAbsent(key, marker.spawnSlots()) == null) {
+        if (!inDimension(key.dimension()) || !marker.complete() || !recipe.recipeHash().equals(marker.recipe())) {
+            return false;
+        }
+        var previous = loaded.get(key);
+        if (previous != null && previous.planHash().equals(marker.planHash())
+                && previous.gateRevision() == marker.gateRevision()) return false;
+        if (previous != null) unloaded(key);
+        loaded.put(key, marker);
+        if (!marker.spawnSlots().isEmpty()) {
+            slotBuckets.put(key, marker.spawnSlots());
             pendingSlots = null;
         }
-        marker.realizedStates().forEach(realizedStates::putIfAbsent);
+        return true;
     }
 
     public synchronized void unloaded(ChunkKey chunk) {
@@ -66,13 +67,20 @@ public final class SiteRuntimeIndex implements AutoCloseable {
         }
     }
 
+    private List<BlockEntityIntent> gameplayAt(Point3i pos) {
+        var marker = loaded.get(owner(pos));
+        return marker == null ? List.of() : marker.gameplay();
+    }
+
     public Optional<GameplayTypes.Firepit> firepit(Point3i pos) {
         Objects.requireNonNull(pos, "pos");
         ensureOpen();
-        for (BlockEntityIntent intent : loaded.getOrDefault(owner(pos), List.of())) {
+        for (BlockEntityIntent intent : gameplayAt(pos)) {
             if (!intent.pos().equals(pos)) continue;
-            if (!"minecraft:campfire".equals(intent.type())) return Optional.empty();
-            // 新模板里门楼也有装饰营火，只有挂了烽火身份的营火才参与点火接力。
+            if (!"minecraft:campfire".equals(intent.type()) || intent.site().kind() != SiteKind.BEACON
+                    || !recipe.wallId().equals(intent.site().wallId()) || intent.site().ordinal() < 1
+                    || Boolean.parseBoolean(intent.fields().get("tombstoned"))) return Optional.empty();
+            // 门楼也有装饰营火，只有明确归属烽火台的营火才计入台账。
             if (intent.fields().containsKey(local.plaincraft.greatwall.component.ImportedWallTemplate.DECORATION)
                     && !intent.fields().containsKey("beaconWall")) return Optional.empty();
             int ordinal = Integer.parseInt(intent.fields().getOrDefault("firepitOrdinal", Integer.toString(intent.localId())));
@@ -90,7 +98,7 @@ public final class SiteRuntimeIndex implements AutoCloseable {
     public Optional<BlockEntityIntent> spawner(Point3i pos) {
         Objects.requireNonNull(pos, "pos");
         ensureOpen();
-        for (BlockEntityIntent intent : loaded.getOrDefault(owner(pos), List.of())) {
+        for (BlockEntityIntent intent : gameplayAt(pos)) {
             if (!intent.pos().equals(pos)) continue;
             if (!"minecraft:mob_spawner".equals(intent.type())) return Optional.empty();
             if (Boolean.parseBoolean(intent.fields().getOrDefault("tombstoned", "false"))) {
@@ -131,16 +139,12 @@ public final class SiteRuntimeIndex implements AutoCloseable {
         return List.copyOf(result);
     }
 
-    /**
-     * True only when the recorded proof matches and the block was not
-     * tombstoned. A campfire whose LIT toggled keeps its identity; replacing
-     * or moving the block revokes it permanently.
-     */
+    /** 营火点灭保留原始归属，移动或替换会留下墓碑。 */
     public boolean generatedAndUntouched(Point3i pos, String proofHash) {
         Objects.requireNonNull(pos, "pos");
         Objects.requireNonNull(proofHash, "proofHash");
         ensureOpen();
-        for (BlockEntityIntent intent : loaded.getOrDefault(owner(pos), List.of())) {
+        for (BlockEntityIntent intent : gameplayAt(pos)) {
             if (!intent.pos().equals(pos)) continue;
             if (Boolean.parseBoolean(intent.fields().getOrDefault("tombstoned", "false"))) return false;
             String recorded = intent.fields().get("proof");
@@ -149,11 +153,21 @@ public final class SiteRuntimeIndex implements AutoCloseable {
         return false;
     }
 
-    /** The recorded realized decay state for a site, or empty when not loaded. */
+    /** 同一楼体可跨区块，卸载其中一块不影响其他已加载区块的记录。 */
     public Optional<DecayState> realized(SiteId site) {
         Objects.requireNonNull(site, "site");
         ensureOpen();
-        return Optional.ofNullable(realizedStates.get(site));
+        for (var marker : loaded.values()) {
+            var state = marker.realizedStates().get(site);
+            if (state != null) return Optional.of(state);
+        }
+        return Optional.empty();
+    }
+
+    /** 驻军轮询有脚点，直接取所属区块的实际楼况。 */
+    DecayState realized(SpawnSlot slot) {
+        var marker = loaded.get(owner(slot.feet()));
+        return marker == null ? DecayState.RUIN : marker.realizedStates().getOrDefault(slot.site(), DecayState.RUIN);
     }
 
     /** 已加载的全部槽位，包含已经消费的记录，供外部检查使用。 */
@@ -174,18 +188,20 @@ public final class SiteRuntimeIndex implements AutoCloseable {
         return pendingSlots;
     }
 
-    /** 仅接受永久历史的肯定答复。卸载后丢弃本地记录，重载再由永久历史裁定。 */
-    synchronized void markConsumed(GameplayTypes.SpawnRequest request) {
-        if (closed.get() || request.ordinal() != request.localSlot()) return;
-        for (var slot : slotBuckets.getOrDefault(owner(request.feet()), List.of())) {
-            if (slot.site().equals(request.site()) && slot.slot() == request.localSlot()
-                    && slot.feet().equals(request.feet()) && consumed.add(slot)) {
-                pendingSlots = null;
-            }
+    synchronized boolean pending(SpawnSlot slot) {
+        return !closed.get() && !consumed.contains(slot)
+                && slotBuckets.getOrDefault(owner(slot.feet()), List.of()).contains(slot);
+    }
+
+    /** 只有永久历史或实际入世的证据才能移出候选。重载时重新核对该区块的凭据。 */
+    synchronized void markConsumed(SpawnSlot slot) {
+        if (pending(slot)) {
+            consumed.add(slot);
+            pendingSlots = null;
         }
     }
 
-    /** Snapshot of every loaded site bucket, for diagnostics. */
+    /** 当前登记了完成章的区块数。 */
     public int loadedChunks() {
         ensureOpen();
         return loaded.size();
@@ -193,7 +209,7 @@ public final class SiteRuntimeIndex implements AutoCloseable {
 
     private void ensureOpen() {
         if (closed.get()) {
-            throw new IllegalStateException("STALE_SESSION: site index belongs to a closed session");
+            throw new IllegalStateException("STALE_SESSION: 站点索引所属会话已关闭");
         }
     }
 
@@ -203,7 +219,6 @@ public final class SiteRuntimeIndex implements AutoCloseable {
         slotBuckets.clear();
         consumed.clear();
         pendingSlots = List.of();
-        realizedStates.clear();
     }
 
     private ChunkKey owner(Point3i pos) {
@@ -212,5 +227,4 @@ public final class SiteRuntimeIndex implements AutoCloseable {
 
     boolean inDimension(String dimension) { return recipe.dimension().equals(dimension); }
 
-    static SiteId siteOf(BlockEntityIntent intent) { return intent.site(); }
 }

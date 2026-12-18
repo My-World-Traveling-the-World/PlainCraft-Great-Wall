@@ -20,7 +20,7 @@ class ImportedSiteScheduleTest {
         var c = old.config();
         return new WorldRecipe(old.instance(), old.wallId(), old.seed(), old.dimension(), old.frozenSpawn(), old.axis(), old.bounds(),
                 new GenerationConfig(c.algorithmVersion(), version, c.segmentBlocks(), c.stationBlocks(), c.columnBudget(),
-                        c.carrierAmplitude(), c.corridorHalfWidth(), c.maxGeometryInflight(), c.segmentBytes(), c.terrainBytes(), c.compiledBytes(),
+                        c.carrierAmplitude(), c.corridorHalfWidth(), c.segmentBytes(), c.terrainBytes(), c.compiledBytes(),
                         c.parametersHash()), old.terrainHash(), old.paletteHash(), old.templatesHash(), old.recipeHash());
     }
 

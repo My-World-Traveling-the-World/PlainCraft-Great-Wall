@@ -19,7 +19,7 @@ class AdaptiveSiteSearchTest {
         var c = r.config();
         return new WorldRecipe(r.instance(), r.wallId(), r.seed(), r.dimension(), r.frozenSpawn(), r.axis(), r.bounds(),
                 new GenerationConfig(2, c.templateVersion(), c.segmentBlocks(), c.stationBlocks(), c.columnBudget(),
-                        c.carrierAmplitude(), c.corridorHalfWidth(), c.maxGeometryInflight(), c.segmentBytes(),
+                        c.carrierAmplitude(), c.corridorHalfWidth(), c.segmentBytes(),
                         c.terrainBytes(), c.compiledBytes(), c.parametersHash()), r.terrainHash(), r.paletteHash(),
                 r.templatesHash(), r.recipeHash());
     }

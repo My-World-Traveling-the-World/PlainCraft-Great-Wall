@@ -15,7 +15,7 @@ import net.fabricmc.fabric.api.attachment.v1.AttachmentRegistry;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
 import net.minecraft.resources.ResourceLocation;
 
-/** Native chunk attachments must survive ProtoChunk promotion and serialization. */
+/** 长城施工、归属和玩法凭据随原版区块晋升与存档一起保留。 */
 public final class TerrainMarkers {
     // 只为新模板容器保存初始化身份，已拿走物资的箱子与尚未初始化的空箱不能混为一谈。
     static final ResourceLocation TEMPLATE_LOOT_RECEIPT_ID =
@@ -96,10 +96,14 @@ public final class TerrainMarkers {
             Codec.LONG.fieldOf("sequence").forGetter(GameplayTypes.OwnedMob::sequence)).apply(i,GameplayTypes.OwnedMob::new));
     public static final AttachmentType<GameplayTypes.OwnedMob> OWNED_MOB=AttachmentRegistry.createPersistent(
             ResourceLocation.fromNamespaceAndPath("plaincraft_great_wall","owned_mob_v1"),OWNED_MOB_CODEC);
+    /** 驻军入世后到日志持久确认前的落地凭据。即使驻军离开原区块或被击杀，重开也能补账。 */
+    public static final AttachmentType<Set<UUID>> LANDED_GARRISON = AttachmentRegistry.createPersistent(
+            ResourceLocation.fromNamespaceAndPath("plaincraft_great_wall", "landed_garrison"),
+            UUID_CODEC.listOf().xmap(Set::copyOf, List::copyOf));
     private static <E extends Enum<E>> Codec<E> enumeration(Class<E> type) {
         return Codec.STRING.comapFlatMap(s->{try{return DataResult.success(Enum.valueOf(type,s));}
             catch(IllegalArgumentException invalid){return DataResult.error(()->"unknown "+type.getSimpleName()+": "+s);}},Enum::name);
     }
     private TerrainMarkers() {}
-    public static void register() { /* Initializes the types during mod registration. */ }
+    public static void register() { /* 模组注册时触发静态附件类型初始化。 */ }
 }

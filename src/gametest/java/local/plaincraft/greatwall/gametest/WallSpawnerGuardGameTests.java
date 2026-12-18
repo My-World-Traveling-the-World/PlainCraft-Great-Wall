@@ -94,7 +94,7 @@ public final class WallSpawnerGuardGameTests implements FabricGameTest {
             var recipe = new WorldRecipe(UUID.randomUUID(), site.wallId(), 0,
                     helper.getLevel().dimension().location().toString(), point, new Axis(point, 1 << 30, 0),
                     new DimensionBounds(-64, 320, 29_999_000),
-                    new GenerationConfig(1, 1, 2048, 4, 150000, 256, 512, 8,
+                    new GenerationConfig(1, 1, 2048, 4, 150000, 256, 512,
                             64L << 20, 64L << 20, 32L << 20, HASH), HASH, HASH, HASH, HASH);
             index = new SiteRuntimeIndex(recipe);
             guard = new WallSpawnerGuard(index);

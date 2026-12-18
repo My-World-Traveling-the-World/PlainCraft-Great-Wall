@@ -5,7 +5,6 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.*;
-import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
 import local.plaincraft.greatwall.model.WallFailure;
@@ -393,6 +392,27 @@ class HistoryJournalTest {
         assertFalse(Files.exists(legacy.resolve("history/HEAD")));
     }
 
+    @Test void repeatedCloseReportsTheSameForceFailureAndReleasesTheWriterLock() throws Exception {
+        var error = new IOException("关档刷盘失败");
+        var armed = new java.util.concurrent.atomic.AtomicBoolean();
+        var running = create(temp, authorize(temp), new HistoryJournal.IoHooks() {
+            @Override public void force(FileChannel channel) throws IOException {
+                if (armed.get()) throw error;
+                channel.force(true);
+            }
+        });
+        await(running.journal().open());
+        await(running.journal().append(credit(1)));
+        armed.set(true);
+        var first = running.journal().closeAsync();
+        var second = running.journal().closeAsync();
+        assertSame(error, failure(first));
+        assertSame(error, failure(second));
+        assertSame(error, failure(running.journal().closeAsync()));
+        assertEquals(Health.CLOSED, running.journal().state().health());
+        assertEquals(1, open(temp).journal().state().beaconCount());
+    }
+
     @Test void queueIsBoundedAndCloseDrainsAcceptedWritesWithoutBlocking() throws Exception {
         var running = open(temp);
         CountDownLatch blocked = new CountDownLatch(1), release = new CountDownLatch(1);
@@ -402,13 +422,22 @@ class HistoryJournalTest {
         });
         assertTrue(blocked.await(10, TimeUnit.SECONDS));
         var accepted = new ArrayList<CompletionStage<DurableLog.Receipt>>();
+        CompletionStage<Void> first, second;
         try {
             for (int i = 1; i <= 128; i++) accepted.add(running.journal().append(credit(i)));
             assertEquals(FailureCode.CAPACITY, ((WallFailure) failure(running.journal().append(credit(129)))).code());
-            assertTimeout(Duration.ofSeconds(1), running.journal()::close);
+            first = running.journal().closeAsync();
+            assertTrue(running.journal().closeAsync().toCompletableFuture().cancel(false));
+            second = running.journal().closeAsync();
+            assertFalse(first.toCompletableFuture().isDone());
+            assertFalse(second.toCompletableFuture().isDone());
             assertEquals(FailureCode.CLOSED, ((WallFailure) failure(running.journal().append(credit(130)))).code());
             assertFalse(accepted.getLast().toCompletableFuture().isDone());
         } finally { release.countDown(); }
+        await(first);
+        await(second);
+        await(running.journal().closeAsync());
+        assertTrue(running.io().isShutdown());
         for (int i = 0; i < accepted.size(); i++) assertEquals(i + 1, await(accepted.get(i)).sequence());
         assertTrue(running.io().awaitTermination(30, TimeUnit.SECONDS));
         assertEquals(Health.CLOSED, running.journal().state().health());

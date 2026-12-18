@@ -6,15 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
-/**
- * The concurrency plan decides how much of the machine a startup prewarm may use.
- *
- * <p>Two properties matter and are both pinned here. The value must respect the lane
- * ceiling, because a geometry occupies exactly one lane while it runs and extra in-flight
- * jobs would only queue. And it must be stable for a given machine, because it is written
- * into the world recipe whose hash keys the entire plan cache - a value that wobbled
- * between launches would discard that cache every time the game started.
- */
+/** 启动并发按本机能力选择，服从通道上下限。 */
 class ConcurrencyPlanTest {
     @Test
     void startupTakesTheWholeLaneBudget() {
@@ -34,8 +26,6 @@ class ConcurrencyPlanTest {
 
     @Test
     void theValueIsStableAcrossCallsOnTheSameMachine() {
-        // The recipe hash depends on this number, so two calls in one process - and by
-        // extension two launches on one machine - must agree.
         assertEquals(ConcurrencyPlan.startupGeometryInflight(), ConcurrencyPlan.startupGeometryInflight());
     }
 
@@ -43,7 +33,7 @@ class ConcurrencyPlanTest {
     void theValueIsAPowerOfTwoSoItDoesNotWobbleWithCoreCount() {
         int startup = ConcurrencyPlan.startupGeometryInflight();
         assertEquals(Integer.highestOneBit(startup), startup,
-                "a quantised value keeps the recipe hash stable across machine-class boundaries");
+                "自动选择的几何并发应落在 2 的整数次幂档位上");
     }
 
     @Test
