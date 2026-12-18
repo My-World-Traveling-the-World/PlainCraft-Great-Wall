@@ -1,0 +1,53 @@
+# 已知问题与现存限制
+
+本文档如实记录 **PlainCraft Great Wall `0.7.156-api-standardization`** 当前存在的功能边界、未接线模块与工程债，便于玩家、整合包作者与开发者避坑。
+
+## 一、生成与玩法边界
+
+1. **无限模式超出开局窗口暂未续建（W21）**：
+   - `wallLengthBlocks = 0` 时，开局默认预热前 `4` 段（`8192` 格，可通过 `unlimitedPrewarmBlocks` 调整至最多 `100,000` 格）。
+   - 超出开局窗口的远端后台段虽然存在规划结构，但**尚未接入将其编译为新区块计划并发布到生产管线的入口**。需要明确全长体验时，建议使用有限长度模式。
+2. **超大横宽水域仍可能存在局部涉水（W22）**：
+   - ~370 格级合成湖带试样已可完全沿陆地绕行，但横宽接近 `700` 格的超宽水域样本仍可能出现约 `65` 格涉水或达到 `oceanBreakLengthBlocks` 阈值后触发收口。
+3. **无内置玩家进度 UI、成就或 FTB 任务章节**：
+   - 本模组只维护主世界永久烽火台账及提供 FTB 任务类型（`beacon_count` / `beacon_specific`），不自带任务章节、奖励配置、原版 Advancements 或玩家进度面板。
+4. **仅支持新建主世界**：
+   - 不支持向已初始化的旧存档首次追加生成长城（触发 `EXISTING_WORLD`），且只验收新建主世界。
+
+## 二、未接线或已禁用的模块
+
+1. **`NegotiatedGateService` / `WallArchBackfill` 未对外接线（L02）**：
+   - 两者的代码与单元测试/GameTest 存在于仓库，但 `GreatWallMod` 不再对外注册道路门洞协商或障碍提供方。
+   - 配套的 `/greatwall repair gate <namespace> <ordinal> dry-run|confirm` 已硬编码返回 `GREATWALL_REPAIR_DISABLED`。
+2. **`GreatWallDebugClient` 未在生产入口初始化**：
+   - `GreatWallClient.onInitializeClient()` 未调用 `GreatWallDebugClient.initialize()`（日志打印 `overlay disabled`）。执行 `/greatwall debug view <view>` 不会在标准客户端渲染线框。
+3. **部分调试/管理命令处于受限占位状态**：
+   - `/greatwall debug inspect` 的地形/状态字段（`W`、`g`、`h`、`drop`、`state`、`palette`、`T0`、`revision`、`reject`）均固定返回 `NOT_CAPTURED`；
+   - `/greatwall rebuild cache <from> <to>` 提示 `SegmentCacheStore is not exposed through WorldServices`；
+   - `/greatwall test teleport <siteId>` 提示未接线 `SiteId → position` 解析器；
+   - `/greatwall stats reset-session` 提示未接入可重置的 `WallMetrics` 存储。
+4. **门洞回填台账逐块确认待完善（W26）**：
+   - `WallArchBackfill.ackVerified` 目前仅向 `GateLedger` 报告首个已核验区块，后续需改为按 `applyLoaded` 实际施工回执逐块确认。
+
+## 三、持久化与稳定性限制
+
+1. **WAL 进入 `DEGRADED` 后缺少在线恢复（W02）**：
+   - `HistoryJournal` 在遭遇 `fsync` 等底层磁盘写入异常后会进入 `DEGRADED` 健康状态。当前仅支持日志仍可工作时的短暂提交失败重试，**没有实现 `DEGRADED` 状态的在线自动恢复协议**。
+2. **结构拦截仅限标准 `StructureStart` 入口**：
+   - `StructureStartMixin` 保护已发布及恢复的长城占地（外扩 `16` 格），但不覆盖绕过 `StructureStart` 直接修改方块的非结构 `Feature`，也不会拆除规划前已存在的建筑。
+3. **C2ME 严格版本锁定**：
+   - 仅认证 `c2me-rewrites-chunk-system` `0.4.0-alpha.0.27+1.21.1`，其它版本会在启动阶段直接抛出异常拒绝运行。
+
+## 四、仓库元数据、脚本与工程债
+
+1. **许可证与作者元数据缺失**：
+   - 仓库根目录当前**没有 `LICENSE` 文件**；
+   - `src/main/resources/fabric.mod.json` 尚未声明 `authors`、`contact` 或 `license` 字段。
+2. **过时的 `build.ps1`**：
+   - `build.ps1` 仍禁用依赖校验（`-Dorg.gradle.dependency.verification=off`）并校验旧版本文件名 `plaincraft-great-wall-0.1.0.jar`，已被标准 `./gradlew ... --dependency-verification=strict` 流程取代。
+3. **`gradle/local-inputs.json` 硬编码本地路径**：
+   - 当前文件内的 FTB Quests/Library/Teams 与 Architectury 本地 JAR 路径指向原开发环境路径，跨机移植或 CI 构建 FTB 集成时需要按目标环境替换路径。
+4. **残留历史日志与语言文案瑕疵**：
+   - `GreatWallMod.onInitialize()` 仍打印历史遗留字符串 `[GreatWall:S0-01] Common entrypoint loaded; world generation disabled`（实际生产世界生成已启用，该日志字符串尚未同步更新）；
+   - `GreatWallCommands` 多处提示语仍沿用 `"requires the S1C production fixture"`；
+   - `zh_cn.json` 中 `config.plaincraft_great_wall.chunk_cache_limit.tooltip` 提示语写为 `"默认 16"`，而 `GreatWallConfig` 代码中的实际默认值为 `128`。

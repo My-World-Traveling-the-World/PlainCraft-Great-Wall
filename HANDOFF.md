@@ -11,7 +11,7 @@
 - W23 `GameplayServices` 统一玩法装配，`LoadedSiteChunks` 补登记已加载区块。`GarrisonLedger` 先预约再落地，实体加入成功后才消费槽位。落地证据可补写回执，查询中断或入世失败释放预约。已点燃的烽火按台号补账，保留累计与指定台接口。服务端接线待实机验证。
 - W25、W26 清理重复规划、无效等待和重复拒绝。回填前 64 块暂不可用时轮换到后续任务。按文件职责、约束来源和失败处置重写了启动、选线、施工、配置及台账的中文注释。`RootSearch` 拆出方向复核，精简前后 36 组选址结果及采样计数完全一致。门洞自动协商尚待接线，当前预检只向台账报告首个已核验区块，后续要改为按实际施工回执逐块确认。
 
-隔离服暂停。恢复后与道路共用唯一运行目录 `_audit/roadweaver-harness-retest/_fresh_route_09321/server`，按场景选择长城、接口包、河流、FTB 与驱动。已保留的 FTB 冷重开世界和原始证据按下方历史路径查找。每轮只留复现所需的存档、摘要、日志和性能证据，用完清理临时运行文件。复核原件与离线探针归档位于仓外 `_audit/双模组复核-20261218-Codex/`。
+隔离服暂停。恢复后与道路共用唯一运行目录 `<local-audit>/server`，按场景选择长城、接口包、河流、FTB 与驱动。已保留的 FTB 冷重开世界和原始证据按下方历史路径查找。每轮只留复现所需的存档、摘要、日志和性能证据，用完清理临时运行文件。复核原件与离线探针归档位于仓外 `<local-audit>/dual-mod-review/`。
 
 ### 本轮构建与结构核对
 
@@ -59,9 +59,9 @@ JDK 21、Gradle 9.4.1 严格校验下 `test compileClientJava compileGametestJav
 
 首轮最终结果为113通过、2失败。最后执行的下界点火夹具还暴露了测试自身的维度高度越界，在调用生产点火前即异常。夹具现使用目标维度合法高度，生产点火规则没有因此放宽。Oracle5项与点火3项定向复跑全部通过，原版512列地形对照也通过。随后完整重跑在04:02因Gradle客户端断连取消，进程退出1，该次未生成完整XML。中断日志、世界和旧XML均已保留。最终由独立隐藏后台进程执行完整`test build interopJar --dependency-verification=strict`，北京时间04:05:49启动、07:34:16结束，用时3小时28分。1157项JUnit及115项完整GameTest全部通过，零失败、错误及跳过，Gradle与GameTest退出码均为0，世界正常保存。HYDRO72、CURVED64、SURVIVAL960及其他构件内部矩阵通过。653份源码前后摘要一致，日志为`build/gameplay-20261218-resumed-all.log`，状态和退出码见同前缀`.state.json`及`.exitcode.txt`，新XML为`build/reports/gametest/results.xml`。
 
-Codex专属隔离对话已用冻结候选`496F5CA4…B3D455`和本机FTB四包，验证生产`Task.submitTask`到长城任务回调、前置解锁、累计任务、指定台历史补记、换队及两次冷重开。实际永久日志写入三台，旧新团队任务进度分别恢复2和1，重复提交进度不增加。驱动没有直接写TeamData。无头服未走在线玩家20刻自动检查，没有定义奖励，实际奖励领取也未覆盖；受控世界没有加载驻军槽，不能由此宣称驻军实服出生通过。普通笼准确归属返回false、非站点篝火未被认领。完整报告在仓外`_audit/roadweaver-harness-retest/_fresh_route_09321/a92-preflight_20261217/FTB_FUNCTIONAL_REPORT_20261218.md`。
+Codex专属隔离对话已用冻结候选`496F5CA4…B3D455`和本机FTB四包，验证生产`Task.submitTask`到长城任务回调、前置解锁、累计任务、指定台历史补记、换队及两次冷重开。实际永久日志写入三台，旧新团队任务进度分别恢复2和1，重复提交进度不增加。驱动没有直接写TeamData。无头服未走在线玩家20刻自动检查，没有定义奖励，实际奖励领取也未覆盖；受控世界没有加载驻军槽，不能由此宣称驻军实服出生通过。普通笼准确归属返回false、非站点篝火未被认领。完整报告在仓外`<local-audit>/FTB_FUNCTIONAL_REPORT_20261218.md`。
 
-屋顶修正后的正式候选为`build/gameplay-20261218-release/plaincraft-great-wall-0.7.156-api-standardization.jar`，3837462字节，SHA-256 `83F3EDB849643FE249B0C10FE28DF0A4D6E16C52D934E6ABD46767636E1392E4`。互操作包1423字节，SHA-256 `522832A83888C7500CDBE77620CBE1B5B0C4A04E0EAF8745DDF55EC5079F02CA`。新候选复用原FTB世界冷重开通过，三条历史恢复，原生重复提交保持累计2、指定1，7份持久文件摘要全部不变。新包已由运行时来源及摘要核验，隔离服正常保存退出。报告为同一仓外目录的`WALL_NEXT_FUNCTIONAL_REPORT_20261218.md`。该轮冷重开功能与上述完整115项GameTest分别留证。北京时间08:44:57已部署到WAYFARING，启用主包唯一且摘要匹配，部署记录为冻结目录`deployment.json`，备份目录为`mod-backups/plaincraft_great_wall-d84ac0481f8c464bae284f6954c264f9`。
+屋顶修正后的正式候选为`build/gameplay-20261218-release/plaincraft-great-wall-0.7.156-api-standardization.jar`，3837462字节，SHA-256 `83F3EDB849643FE249B0C10FE28DF0A4D6E16C52D934E6ABD46767636E1392E4`。互操作包1423字节，SHA-256 `522832A83888C7500CDBE77620CBE1B5B0C4A04E0EAF8745DDF55EC5079F02CA`。新候选复用原FTB世界冷重开通过，三条历史恢复，原生重复提交保持累计2、指定1，7份持久文件摘要全部不变。新包已由运行时来源及摘要核验，隔离服正常保存退出。报告为同一仓外目录的`WALL_NEXT_FUNCTIONAL_REPORT_20261218.md`。该轮冷重开功能与上述完整115项GameTest分别留证。北京时间08:44:57已部署到`<minecraft-instance>`，启用主包唯一且摘要匹配，部署记录为冻结目录`deployment.json`，备份目录为`<backup-dir>/plaincraft_great_wall-d84ac0481f8c464bae284f6954c264f9`。
 
 测试在07:34完成后，负责收尾的子代理断连，没有写出人为约定的部署完成标记。道路性能隔离对话因此继续空等约1小时7分，直到主代理08:41接手取消门槛。这是调度错误。后续依赖实际进程退出、日志及测试结果判定测试完成，部署和Git收尾独立完成。
 
@@ -84,7 +84,7 @@ Codex专属隔离对话已用冻结候选`496F5CA4…B3D455`和本机FTB四包�
 2. **边界**：不改施工凭证格式、规划保护或跨区块写集。启动仍只规划并发布，主动加载施工区块继续等主世界有玩家。
 3. **守卫**：三个独立组共享一个构件，确认三次组裁决、一次构件校验、写集和凭证逐字一致；已有伪造摘要用例仍应拒绝。
 4. **负控**：临时禁用身份查表，`distinctOwnerGroupsVerifySharedImmutableComponentOnlyOnce` 由 1 次变 3 次而失败；已从 Git 恢复。
-5. **我没能验证什么**：尚未在 WAYFARING 同种子量 `componentChecks`、编译/发布时间、两模组原生起点重叠率或登录后最慢补建 tick。启动扫描重叠日志默认关，不共享数据或减少保护对象。
+5. **我没能验证什么**：尚未在 `<minecraft-instance>` 同种子量 `componentChecks`、编译/发布时间、两模组原生起点重叠率或登录后最慢补建 tick。启动扫描重叠日志默认关，不共享数据或减少保护对象。
 6. **验证与交付**：1137 项通过，零跳过、失败和错误；客户端编译、正式包和 `interopJar` 完成。日志 `build/evidence-stream-final.log`，正式包 SHA-256 `345c700562b404dca3c9640bb0c3041e50cb5ce6741c6b94c0b5c723513763a4`。联测时按同一维度、结构集和原始起点区块配对日志，区分两边的有效起点与空结果。
 
 ## 2026-11-29 · 0.7.153 新施工凭证单遍写入
@@ -114,7 +114,7 @@ Codex专属隔离对话已用冻结候选`496F5CA4…B3D455`和本机FTB四包�
 5. **我没能验证什么**：未跑完整整合包新档，未验证实体落块外观或预热耗时。本次只涉及开局整窗施工，不验证其他模组的加载路径。
 6. **复测**：正式 JAR SHA-256 为 `488c43621642431cf078c29e0316fe6c5bc9e97b2f0c65e9fa4091ccf5b3307d`。新档验收核对 `compileFailed=0 publishFailed=0`、发布范围和道路接棒，再实地核查深水马道与收口。
 
-**2026-11-28 统一交付 · 0.7.150-api-standardization**：完整回归 1129 项，失败和跳过均为 0。正式 JAR 已安装到 WAYFARING，部署后 SHA-256 与构建件一致：4360a57faa05ce2b31fd888b857406bedcf6b0162139fa262e1771e60f70820a。旧包备份：wayfaring-20261128-worldgen-012333668072。尚未启动客户端或复测原失败种子；以下各节保留当时的验证状态。
+**2026-11-28 统一交付 · 0.7.150-api-standardization**：完整回归 1129 项，失败和跳过均为 0。正式 JAR 已安装到 `<minecraft-instance>`，部署后 SHA-256 与构建件一致：4360a57faa05ce2b31fd888b857406bedcf6b0162139fa262e1771e60f70820a。旧包备份：`<backup-dir>/worldgen-012333668072`。尚未启动客户端或复测原失败种子；以下各节保留当时的验证状态。
 
 ## 2026-11-28 · 新档预热按实际占地推进（源码待统一构建）
 
@@ -128,7 +128,7 @@ Codex专属隔离对话已用冻结候选`496F5CA4…B3D455`和本机FTB四包�
 ## 2026-11-27 · 正常新档开局顺序复核（分析记录，未改生成逻辑）
 
 1. **流程**：正常新档先由河流预热，再做长城半长半径圆域粗采、候选轴筛选、走廊结构扫描。每段先定线和水文、按真实模板初选楼址并核对楼基，再对已定的墙和楼做占地精采。不同段可并行；整窗齐全才解缓坡、做构件预检、发布区块计划、确认道路保护。世界内补建另计。
-2. **现场证据**：WAYFARING 的 11 月 27 日日志 45871、45928：选中 (-432,-901)，实际配方墙首 (990,7165)，墙长 16380 格。45944-45945：第 0 座楼在 (976,196,7216) 碰到保护，实际被跳过。45947、45983 是独立的摘要 64 MiB 超限，并非端楼被跳过导致整窗失败。45901、45919、45925、45934：先显示精采，2 分 30 秒后仍是零列，随后出现 14341 列而总量未知，最后完成 386147 列。
+2. **现场证据**：`<minecraft-instance>` 的 11 月 27 日日志 45871、45928：选中 (-432,-901)，实际配方墙首 (990,7165)，墙长 16380 格。45944-45945：第 0 座楼在 (976,196,7216) 碰到保护，实际被跳过。45947、45983 是独立的摘要 64 MiB 超限，并非端楼被跳过导致整窗失败。45901、45919、45925、45934：先显示精采，2 分 30 秒后仍是零列，随后出现 14341 列而总量未知，最后完成 386147 列。
 3. **流程缺口**：中心点的地基、结构、入口筛选不能证明半长平移后的真实墙首合格；出生保护仍基于单向射线。普通楼稀疏初选后逐列发现不合适，当前会取消而不试次选。若首批结构票有通过、但地基或入口随后全拒，尚有未筛结构候选也能提前结案。粗采列不含水顶，宏观评分更擅长认海而非识别河湖。河流已装但明确失败时，墙侧没有相应的硬性停止条件。
 4. **界面**：总进度已汇总分段与精采，但卡片仍把精采列在分段之前，投入队列就显示采样；分母为零时不能把已经采到的列显示成“等待”。显示需要依据首个真实已定段与已采列，保持跨段并行。
 5. **待验证与负控**：首选端楼碰保护但次选可行；有限墙负半段跨出生区；稀疏网格间有一格水但次选能建；首批地基全拒、次批合法；河流已装并明确 FAILED；已有列但未知总量时的中文显示。本次只核对源码和已有日志，上述新用例、变异与同种子实机均未跑。
@@ -160,11 +160,11 @@ Codex专属隔离对话已用冻结候选`496F5CA4…B3D455`和本机FTB四包�
 3. **未验证**：历史一次超时未复现，具体持有者仍未定位。本轮未跑完整整合包、传送或大规模补建期间退出。
 4. **负控**：本轮复验现有成品，无新增守卫或生产变异。1102 项回归沿用 0.7.149 的交付记录。
 5. **后续**：隔离验证补建在途时退出，重点记录在途区块、卸载队列和最长补建 tick。
-6. **历史**：沿用 0.7.149 测试成品。WAYFARING 当前保留 0.7.148。
+6. **历史**：沿用 0.7.149 测试成品。`<minecraft-instance>` 当前保留 0.7.148。
 
 ## 2026-11-26 · 0.7.149 · 初采与收口补采合并持久化
 
-**交付状态**：源码和回归完成，1102项零跳过/失败/错误；新建8192格与最终冷重开副本均正常发布/退出。因中间一轮关服卸载等待超过600秒且尚未归因，0.7.149暂缓部署，WAYFARING保留0.7.148。测试世界均位于build，SeedGen1.2.4已单独完成部署。
+**交付状态**：源码和回归完成，1102项零跳过/失败/错误；新建8192格与最终冷重开副本均正常发布/退出。因中间一轮关服卸载等待超过600秒且尚未归因，0.7.149暂缓部署，`<minecraft-instance>`保留0.7.148。测试世界均位于build，SeedGen1.2.4已单独完成部署。
 
 1. **改动**：FineSamplePersistence独立拥有本会话实测列、唯一提交future和关闭重试；初采FineSampleEvidence只汇总有序截面，补采job仅上交oracle.finish列，收口预检稳定才在已有production.io合并写一次。cache.tryStore继续携带磁盘C，同批初采A+所有补采B提交，格式1不变。close先到/finish先到都占同一提交，不竞争.tmp。真实冷重开发现原WallFinePlanner将命中也列入probed，已删该追加；计数改oracle.begin成功后增加，禁用磁盘仍可见真实工作量。新增卸载诊断仅serverSmoke、须显式greatwall.smoke.traceUnload，不进入正式JAR。
 2. **验证**：最终1102项JUnit零跳过/失败/错误，compileClientJava/remapJar/interopJar成功，日志build/supplemental-cache-final.log。真实文件A+B1+B2+C合并一次写、更新覆盖旧同列、过滤CENSORED、IO失败完整批保留并重试、两种关闭竞态均过；正式收口预检前次确实探测>100列，重开oracle严格0且同索引。新建独立8192世界seed9282026初采204532+补采14014，缓存一次218546列，预检2轮/8次整段，2149计划全部发布、compileFailed=publishFailed=0，40tick后正常退出；日志build/supplemental-cache-release-native.log。冷重开最终hits218546/misses0/probed0，无stored重写，缓存字节摘要不变，2149计划仍全部成功；关闭结果单列以下未验证，不能冒充整轮PASS。
@@ -188,7 +188,7 @@ Codex专属隔离对话已用冻结候选`496F5CA4…B3D455`和本机FTB四包�
 
 ## 2026-11-26 · 0.7.148 · 收口先验入口再组装主体
 
-**部署完成**：0.7.148-api-standardization已安装WAYFARING，SHA256=`b37cc4f90680b8f99f57100af806ac5a8aa8cd0885a268479dbca0227dade34b`，与构建件逐字一致。部署前未检出运行的Minecraft客户端；目录内此ID仅一个启用JAR，旧件改.disabled并完整备份至`D:\minecraft\Plain Craft Launcher 2\.minecraft\backups\wayfaring-seedgen-surface-20261126-093841`。四包清单见相邻SeedGen补丁build/decorator-deployment.json。未修改玩家存档或SeedGen/VSS配置，完整整合包画面与帧率待重启验收。
+**部署完成**：0.7.148-api-standardization已安装`<minecraft-instance>`，SHA256=`b37cc4f90680b8f99f57100af806ac5a8aa8cd0885a268479dbca0227dade34b`，与构建件逐字一致。部署前未检出运行的Minecraft客户端；目录内此ID仅一个启用JAR，旧件改.disabled并完整备份至`<backup-dir>/seedgen-surface-20261126-093841`。四包清单见相邻SeedGen补丁build/decorator-deployment.json。未修改玩家存档或SeedGen/VSS配置，完整整合包画面与帧率待重启验收。
 
 
 1. **改动**：EndCap先固定原楼梯朝向，沿Ramp共用入口范围检查自然地面。入口拒绝直接返回空；成功复用同一lowerFeetY编译楼梯，检查次数仍为一次。主体、四朝向顺序、退让、连通/水/保护判据和失败原因不变；不修饰或掩盖WATER导致的CAP_EMPTY。
@@ -201,7 +201,7 @@ Codex专属隔离对话已用冻结候选`496F5CA4…B3D455`和本机FTB四包�
 
 ## 2026-11-25 · 0.7.147 · 地形证据存在性哈希查询
 
-**本轮最终交付**：实现57b08b88已推GitHub现有refactor/planning-frozen-feature-paint分支；0.7.147已部署WAYFARING，SHA256=`afe807f9acbd4f5eead98b544a41dcecf5d8bd467242fd3b9191b35e41670176`，与恢复十组负控后的1091项回归/正式构建件一致。旧0.7.144备份在`D:\minecraft\Plain Craft Launcher 2\.minecraft\backups\wayfaring-profile-cap-20261125-233357`，清单位于相邻道路build/profile-cap-deployment.json。0.7.145/.146从未部署；未改玩家存档，未启动完整整合包验收画面。
+**本轮最终交付**：实现57b08b88已推GitHub现有refactor/planning-frozen-feature-paint分支；0.7.147已部署`<minecraft-instance>`，SHA256=`afe807f9acbd4f5eead98b544a41dcecf5d8bd467242fd3b9191b35e41670176`，与恢复十组负控后的1091项回归/正式构建件一致。旧0.7.144备份在`<backup-dir>/profile-cap-20261125-233357`，清单位于相邻道路build/profile-cap-deployment.json。0.7.145/.146从未部署；未改玩家存档，未启动完整整合包验收画面。
 
 1. **改动**：EntranceColumns明确委托内部哈希表containsKey，保留复制一次/复用自有快照/不可修改；不让逐列完整性检查退回AbstractMap逐项扫描。exact模式FINE_COVERAGE日志报告ordinaryWallRadius=8和模板附件，旧横截面只在旧模式打印。补强五资产健康分支必须无断点，避免相同失败路径互相背书。
 2. **验证**：恢复全部变异后1091项JUnit，skipped/failures/errors均0，compileClientJava/remapJar/interopJar与真实独立Fabric服务器成功。真实Point3i计数守卫四次存在性查询均查索引、entrySet遍历0；五种v3健康分支均无断点且保护分支确实拒绝。新普通世界seed=9282026、8192格、4/4段，初采204532/补列14014，预检2轮/8次整段调用耗3177ms；2149/2149计划发布，compileFailed=publishFailed=0，compileMs=108978、publishMs=17548。游戏启动185.214秒，40tick后正常停服。日志build/cap-evidence-hash-release.log，目录build/run/serverSmoke/vanilla/cap-evidence-8192-20261125-03。
@@ -241,7 +241,7 @@ Codex专属隔离对话已用冻结候选`496F5CA4…B3D455`和本机FTB四包�
 
 ## 2026-11-25 · 0.7.144 · 构件证据复用与收口诊断
 
-**本批最终交付**：`0.7.144-api-standardization` 已部署WAYFARING，代码提交 `d375a194`；恢复所有负控后的最终回归1068项、零跳过/失败/错误，正式构建成功。部署件与构建件SHA256一致：`fc532cf5950f6455fbb292dabc0990a23260da2974fdb9a8336490f87d70119d`。旧包备份 `D:\minecraft\Plain Craft Launcher 2\.minecraft\backups\wayfaring-optimization-20261125-204514`，四包完整清单在SeedGen补丁的build/optimization-deployment-manifest.json。未启动完整整合包验收画面或帧率，未改玩家存档。
+**本批最终交付**：`0.7.144-api-standardization` 已部署`<minecraft-instance>`，代码提交 `d375a194`；恢复所有负控后的最终回归1068项、零跳过/失败/错误，正式构建成功。部署件与构建件SHA256一致：`fc532cf5950f6455fbb292dabc0990a23260da2974fdb9a8336490f87d70119d`。旧包备份 `<backup-dir>/optimization-20261125-204514`，四包完整清单在SeedGen补丁的build/optimization-deployment-manifest.json。未启动完整整合包验收画面或帧率，未改玩家存档。
 
 1. **改动**：新增EntranceColumns独立HashMap只读快照，Input仅冻结一次，GroundEntranceContract.Evidence复用自身快照；外部unmodifiableMap仍复制。完整构件只扫描一次占地，确实缺列时才计算全量诊断。CAP_EMPTY日志带既有入口拒绝原因，不硬放行超过32格落地坡道。
 2. **验证**：恢复变异后1068项JUnit，跳过/失败/错误均0；compileClientJava/remapJar/interopJar成功。新增外部源清空不污染证据、自有快照复用、entry不可修改测试；保留原证据哈希与产物回归。
@@ -257,7 +257,7 @@ Codex专属隔离对话已用冻结候选`496F5CA4…B3D455`和本机FTB四包�
 3. **未验证**：未验收整合包全长远景画面；驱逐计划返回未知，不为预览读盘。原收口新增断点漏采、CAP_EMPTY、远海绕行、放行前全长实物完成仍未结案。本轮不改模板、采样与几何。
 4. **负控**：跳过OWNED_VOID空气意图，WallPreviewProviderTest两例红；git checkout恢复后全量及构建通过。日志build/preview-mutation-drop-air.log。
 5. **下一步**：结合远景补丁验收真实施工后的Voxy内容；继续复现现行缓坡/跨水规则的收口缺列，不以扩大全线精采掩盖问题。
-6. **历史与回退**：基线aa655f8c，行为新增，API最低1.2.0，不改存档。87311084已推送GitHub现有refactor/planning-frozen-feature-paint分支；0.7.143已部署WAYFARING，SHA256为109040dd938182430eb65d0b6c17f9524e12bfd49577e6ba206fd33c90d6e2a4。旧包及配置备份在相邻plaincraft-voxyseedgen-l10n/build/deployment-backups/preview-1.2.0-20261125-162224，未改玩家存档。
+6. **历史与回退**：基线aa655f8c，行为新增，API最低1.2.0，不改存档。87311084已推送GitHub现有refactor/planning-frozen-feature-paint分支；0.7.143已部署`<minecraft-instance>`，SHA256为109040dd938182430eb65d0b6c17f9524e12bfd49577e6ba206fd33c90d6e2a4。旧包及配置备份在`<backup-dir>/preview-1.2.0-20261125-162224`，未改玩家存档。
 
 ## 2026-11-25 · 启动分段完整性（0.7.142）
 
@@ -266,7 +266,7 @@ Codex专属隔离对话已用冻结候选`496F5CA4…B3D455`和本机FTB四包�
 3. **未验证**：本项不补回失败段，而是阻止错误成功结案；不是现场缺口的定位结论。未跑新普通世界烟测、GameTest或整合包实机，不证明全长实物已完成。收口运行时新增断点漏采、CAP_EMPTY与远海绕行仍待处理；道路三条首次LOCKED_HEIGHT仍缺现场新地形。
 4. **负控**：StartupPlanWindow直接返回输入，五项中四项红；正式缓坡调用改回原始plans，接线测试红。每次均git checkout恢复暂存正确源码。上一提交另有吞枚举异常的两例红。日志在build/startup-window-mutation.log及startup-window-wiring-mutation.log。
 5. **下一步**：优先按当前缓坡和跨水规则复现实际新增断点的收口缺列，再设计局部补采及owner同步；避免为少数收口扩大全线采样。新档复跑道路八条，区分五条干谷分类已修与三条首次锁高未修；河流继续以冻结独立实现对拍，等待真实密集河网耗时再决定算法改动。
-6. **历史与回退**：基线1edc5b14；行为变更，0.7.142-api-standardization，不改模板与存档格式。开工三仓库已pull且干净；SeedGen按用户要求停止。实现提交1edc5b14与3e61b310已推送GitHub当前refactor/planning-frozen-feature-paint分支。0.7.142已部署到【云游四海】WAYFARING/mods，源与目标SHA256一致：4C3ED6827B6CEAB718AE6FD6F828EF0911BDFF4F63E62E637B843B5F418F7056。旧0.7.141备份在build/deployment-backups/0.7.141-before-0.7.142。部署前未检出javaw进程，本轮未启动游戏或修改玩家存档，仍需实机验收。
+6. **历史与回退**：基线1edc5b14；行为变更，0.7.142-api-standardization，不改模板与存档格式。开工三仓库已pull且干净；SeedGen按用户要求停止。实现提交1edc5b14与3e61b310已推送GitHub当前refactor/planning-frozen-feature-paint分支。0.7.142已部署到`<minecraft-instance>/mods`，源与目标SHA256一致：4C3ED6827B6CEAB718AE6FD6F828EF0911BDFF4F63E62E637B843B5F418F7056。旧0.7.141备份在`<backup-dir>/0.7.141-before-0.7.142`。部署前未检出javaw进程，本轮未启动游戏或修改玩家存档，仍需实机验收。
 
 ## 2026-11-25 · 区块枚举失败不得伪装成功
 
@@ -293,7 +293,7 @@ Codex专属隔离对话已用冻结候选`496F5CA4…B3D455`和本机FTB四包�
 3. **未验证**：尚无整合包全程步行、实际截图坐标复现、多种子或无限墙后续窗口缓坡验收。零失败不能证明收口完整：普通世界烟测仍有END_CAP缺列与CAP_EMPTY降级。大海专用远距离绕行尚未实现，仅沿用既有局部避水和新增宏观选轴；海洋仍按原始群系键含ocean识别，未支持任意改名海洋标签。结构拦截只覆盖标准结构入口与已发布/恢复占地，不删除已生成建筑，非结构Feature直写不在此入口内。最终站线是施工高度权威，几何边界仍为路线阶段高度。旧坡度拒绝的楼址未重新复选。采样分母仍估算偏大（本次202607/806696），尚未修ETA。放行后继续分批补建，不能宣称进世界前全长落块。道路三条失败仍未修：(-32,-208)→(832,304)、(1632,-2176)→(2128,-1328)、(1280,1808)→(1840,464)；未采集完整失败地形重放。
 4. **负控**：楼梯放回地板层→坡面落块测试红；坡度恢复两格一级→IntactWallAlignmentTest红；不填水→ContinuousRiverWallTest红；阈值写死50→ContinuousWallHydrologyTest红；保护边距改0、宏观评分忽略水域、缓坡忽略地表→对应6项全部红；禁用最终站线查询、禁用重进档结构保护→对应2项全部红。均以暂存正确版本作为恢复锚点，用精确文件的git checkout恢复；最终全量回归通过。负控日志在build下的slope/grade/water-foundation/ocean-mutation、three-guards-mutation、reopen-integration-mutation。
 5. **下一步**：先修收口姿态取证与实际试建的缺列，再统一采样分母与唯一列口径；补标准结构入口真实取消放置的集成验证（当前GameTest仅证明Mixin已加载）。按新世界验收河湖全宽下填、弯坡两侧、楼口及建筑保护。之后实现达到海洋阈值后的明确绕行尝试，并验证无限墙后续窗口与启动尾缝；道路失败需重放真实走廊，不能靠放松覆土或静默丢路过关。
-6. **历史与回退**：基线5cab561d；实现提交6dd09d2c，构建号0.7.140-api-standardization，属于行为变更，只验收新世界。已推送GitHub的refactor/planning-frozen-feature-paint分支；普通沙箱推送遇到代理失败，获准联网后推送成功。已部署到【云游四海】WAYFARING/mods，旧0.7.139移至build/deployment-backups/0.7.139-before-0.7.140；目标与构建JAR的SHA256均为E43A739507DF345E3DCA739C980529F7170DDA0B329489C03D5BD88F98342B6B。运行中的游戏需重启才会加载。未改玩家存档，旧开发世界不迁移。RootSearch/ProductionSession/PlannerScheduler/WallBodyBackfill剔除注释空行后约786/884/846/673行，新增算法独立成小类。
+6. **历史与回退**：基线5cab561d；实现提交6dd09d2c，构建号0.7.140-api-standardization，属于行为变更，只验收新世界。已推送GitHub的refactor/planning-frozen-feature-paint分支；普通沙箱推送遇到代理失败，获准联网后推送成功。已部署到`<minecraft-instance>/mods`，旧0.7.139移至`<backup-dir>/0.7.139-before-0.7.140`；目标与构建JAR的SHA256均为E43A739507DF345E3DCA739C980529F7170DDA0B329489C03D5BD88F98342B6B。运行中的游戏需重启才会加载。未改玩家存档，旧开发世界不迁移。RootSearch/ProductionSession/PlannerScheduler/WallBodyBackfill剔除注释空行后约786/884/846/673行，新增算法独立成小类。
 
 ## 2026-11-24 · 实机弯坡、跨水与宏观选线待修
 
@@ -382,7 +382,7 @@ Codex专属隔离对话已用冻结候选`496F5CA4…B3D455`和本机FTB四包�
 ## 2026-11-24 · 整合包进度估算待修（等待道路完成）
 
 1. **改动**：本轮仅记录问题，按用户要求暂停修复，等待同一新世界的道路预热完成；未改源码、配置或部署包。
-2. **验证**：整合包长城 0.7.139，存档 `20261124  1641`、有限长度 8190 格、4 段、16 路。截图分母为 5005376；当次 `latest.log` 的 16:54:39 `FINE_SAMPLE_DONE` 与 `FINE_SAMPLE_COLUMNS` 证实最终 emitted=distinct=359627、duplicatePct=0。16:56:25 编译 owners=plans=2504、failed=0；阶段记账 rootMs=263273、scanMs=192437、fineMs=156980、compileMs=105557、totalMs=718278。
+2. **验证**：整合包长城 0.7.139，存档 `<local-save>`、有限长度 8190 格、4 段、16 路。截图分母为 5005376；当次 `latest.log` 的 16:54:39 `FINE_SAMPLE_DONE` 与 `FINE_SAMPLE_COLUMNS` 证实最终 emitted=distinct=359627、duplicatePct=0。16:56:25 编译 owners=plans=2504、failed=0；阶段记账 rootMs=263273、scanMs=192437、fineMs=156980、compileMs=105557、totalMs=718278。
 3. **未验证**：道路仍未完成，未判断此次道路成功率或整体联动产物。采样分母不是实际唯一列数；不能拿它生成的剩余时间当真实耗时。日志中另见收口 T0 缺列与重复候选试建，尚未现场确认收口结果，不能用零编译失败证明收口完整。
 4. **负控**：本轮只读检查和记录，无代码变异、无新增测试。
 5. **下一步**：道路完成后读取同次最终日志，再安排修复。已确认 `FineSampleStage:290-299` 对附件包围盒面积直接求和，再按单段乘总段数且仅上调估算；`ImportedSamplingFootprint:74-81` 为每个断点安排至多 33 个回退候选，多个占地相互重叠；实际采样在 `WallFinePlanner:284-295` 按坐标认领去重。应让分母与实际任务去重口径一致，或明确显示估计，修正 ETA；保留真实采样占地和精度。

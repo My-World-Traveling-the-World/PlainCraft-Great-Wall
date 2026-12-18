@@ -1,0 +1,68 @@
+# 故障排查指南
+
+## 一、构建期问题
+
+### 1. `缺云游四海世界生成 API` 或 `缺河流状态契约`
+
+- **原因**：`build.gradle` 要求先在同级仓库生成契约 JAR。
+- **解决**：按照 [构建指南](building.md) 先在 `plaincraft-worldgen-api` 执行 `:api:contractJar :api-fabric:devModJar`，并在 `streams-reflowing-src` 执行 `planContractJar`，或传入 `-PworldgenApiProjectDir` / `-PstreamsPlanApiJar`。
+
+### 2. `Optional S3 quest ABI '...' is missing`
+
+- **原因**：`gradle/ftb-quests.gradle` 读取 `gradle/local-inputs.json` 中记录的本机文件路径，但当前机器该路径下无对应 FTB JAR。
+- **解决**：更新 `gradle/local-inputs.json` 中 `ftbquests`、`ftblibrary`、`ftbteams`、`architectury` 的本地文件路径为本机实际路径（且 SHA-256 须与 `verification-metadata.xml` 一致）。
+
+### 3. `build.ps1` 执行失败或找不到 `plaincraft-great-wall-0.1.0.jar`
+
+- **原因**：`build.ps1` 仍是早期 `0.1.0` 时期脚本，路径检查未更新且强制关闭了依赖校验。
+- **解决**：直接使用 `./gradlew test compileClientJava compileGametestJava interopJar remapJar --dependency-verification=strict`。
+
+---
+
+## 二、启动与加载期问题
+
+### 1. `IllegalStateException: Uncertified C2ME adapter version: ...`
+
+- **原因**：安装了不匹配的 `c2me-rewrites-chunk-system` 版本。
+- **解决**：C2ME 若安装则必须精确使用 **`0.4.0-alpha.0.27+1.21.1`**；否则移除 C2ME。
+
+### 2. `EXISTING_WORLD: initialized world has no Great Wall creation token`
+
+- **原因**：试图将长城模组加入一个已经生成过的旧原版存档。
+- **解决**：长城仅支持新建世界（或在已有 `creation.json` 的长城世界续玩）。
+
+### 3. `RECIPE_MISMATCH: generation parameters changed; create a new world`
+
+- **原因**：重开存档时，以下任一会影响世界生成结果的输入与创建世界时不一致：
+  - `config/greatwall.json` 中的冻结参数（`wallLengthBlocks`、`oceanBreakLengthBlocks`、走线权重、`obstacleMarginBlocks`）；
+  - 启用或禁用了 `great_wall_biome` 内置数据包，或更换了影响地形/结构/树界的世界生成模组与数据包。
+- **解决**：恢复创建该存档时的配置与数据包组合，或用新配置创建新世界。
+
+### 4. `UNSUPPORTED_ADAPTER: golden erdtree sanctuary is present but its persisted centre could not be read`
+
+- **原因**：检测到 `plaincraft_erdtree_sanctuary`，但无法读取其圣域中心。长城为防止静默穿透圣域而执行 Fail-Closed 中止。
+- **解决**：检查黄金树圣域模组版本兼容性或清理未正确初始化的异常临时存档。
+
+### 5. 预热失败（进度卡标红）或道路一直不启动
+
+- 查看 `logs/latest.log` 中的 `[GreatWall`、`[GreatWall:S1C]` 与 `greatwall/api` 日志：
+  - 若是河流前置拒绝（`phase=FAILED` / `STOPPED` / `UNREGISTERED`），进入世界后也可执行 `/greatwall status` 查看 `河流前置=...` 诊断详情；
+  - 若见 `ROAD_GUARD_SEED_INCOMPLETE`，说明存档 `evidence/` 中的部分区块计划缺失或损坏，长城保护未完整发布，因而拒绝放行初始道路。
+
+---
+
+## 三、游戏内运行问题
+
+### 1. `/greatwall debug view` 没有显示任何 3D 线框
+
+- `GreatWallDebugClient` 未在 `GreatWallClient` 生产入口初始化，这是当前版本的设计/待办现状，并非配置遗漏。
+
+### 2. `/greatwall repair gate` 提示 `GREATWALL_REPAIR_DISABLED`
+
+- 手动门洞修复命令目前已刻意禁用，因为它仅具备预检能力而无写入消费者。请使用 `/greatwall repaint` 对周边已完成区块重排，或在新世界中重新生成。
+
+### 3. 找不到某个刚在运行中调整完的设置是否生效
+
+- 若在世界运行中通过配置界面修改了参数：
+  - 本次世界**继续使用开局冻结快照**，不会在运行途中切换半条长城的规则；
+  - 若修改了冻结参数，**下次打开该存档会触发 `RECIPE_MISMATCH`**，建议在创建新世界前调整并保持稳定。
