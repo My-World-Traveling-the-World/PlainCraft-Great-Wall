@@ -316,7 +316,7 @@ public final class HydrologyClassifier {
         c.waterY = c.traceSamples.get(c.run.from).waterTopY().orElseThrow();
         c.banks.clear();
         if (c.oceanBreakBlocks > 0) {
-            classifyContinuousWall(c, span);
+            classifyContinuousWall(c);
             return;
         }
         boolean narrow = span < RIVER_CROSS_MAX_BLOCKS * 256L && c.run.leftBank && c.run.rightBank
@@ -343,26 +343,24 @@ public final class HydrologyClassifier {
     }
 
     /** 水域只决定哪里允许收口；河湖墙直接依靠逐列河床下填，不借用旧水门跨度上限。 */
-    private static void classifyContinuousWall(Cursor c, long span) {
-        boolean certified = true;
+    private static void classifyContinuousWall(Cursor c) {
         for (int i = c.run.from; i < c.run.to; i++) {
             var sample = c.traceSamples.get(i);
             c.evidence.put(columnKey(c.trace.get(i)), sample);
-            certified &= wet(sample);
         }
-        if (!certified) {
-            c.width = span; c.classification = WaterClass.SUPPORT_GAP; completeEvidence(c); return;
-        }
-        // 河口可能与大海连成一个湿段。只给达到阈值的海洋子段收口，不能连河一起删掉。
+        // 缺证列只在自身子段留出缺口；其余河湖继续施工，海洋子段单独核对收口阈值。
         String hash = evidenceHash(c.evidence);
         for (int from = c.run.from; from < c.run.to;) {
-            boolean ocean = oceanAt(c, from);
+            boolean certified = wet(c.traceSamples.get(from));
+            boolean ocean = certified && oceanAt(c, from);
             int to = from + 1;
-            while (to < c.run.to && oceanAt(c, to) == ocean) to++;
+            while (to < c.run.to && wet(c.traceSamples.get(to)) == certified
+                    && (!certified || oceanAt(c, to) == ocean)) to++;
             long a = c.trace.get(from).s;
             long b = to < c.trace.size() ? c.trace.get(to).s : c.trace.getLast().s;
             if (b > a && b > 0 && a < c.routes.center().localSQ8().getLast()) {
-                var kind = ocean && b - a >= c.oceanBreakBlocks * 256L ? WaterClass.WIDE : WaterClass.NARROW;
+                var kind = !certified ? WaterClass.SUPPORT_GAP
+                        : ocean && b - a >= c.oceanBreakBlocks * 256L ? WaterClass.WIDE : WaterClass.NARROW;
                 c.completed.add(new WaterEvidence(new ArcInterval(a, b), kind, b - a, b - a, c.waterY,
                         List.of(), List.of(), hash));
             }

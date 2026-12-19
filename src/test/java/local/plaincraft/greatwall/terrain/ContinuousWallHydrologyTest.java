@@ -1,6 +1,7 @@
 package local.plaincraft.greatwall.terrain;
 
 import java.util.*;
+import java.util.function.BiFunction;
 import local.plaincraft.greatwall.geometry.ArcLength;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import org.junit.jupiter.api.Test;
@@ -76,6 +77,62 @@ class ContinuousWallHydrologyTest {
         assertEquals(a.classification(), b.classification());
         assertEquals(a.crossing().fromQ8(), b.crossing().fromQ8() + 2048L * 256);
         assertEquals(a.crossing().toQ8(), b.crossing().toQ8() + 2048L * 256);
+    }
+    @Test void incompleteRiverEvidenceOnlyGapsTheUncertifiedColumn() {
+        var river = AnalyticTerrainOracle.water(63, 30);
+        var incomplete = List.of(
+                new ColumnSample(30, OptionalInt.of(63), OptionalInt.of(30), "minecraft:river", Quality.CENSORED, false),
+                new ColumnSample(30, OptionalInt.of(63), OptionalInt.of(30), "minecraft:river", Quality.REFERENCE, true),
+                new ColumnSample(30, OptionalInt.of(63), OptionalInt.empty(), "minecraft:river", Quality.REFERENCE, false),
+                new ColumnSample(63, OptionalInt.of(63), OptionalInt.of(63), "minecraft:river", Quality.REFERENCE, false));
+        for (var sample : incomplete) {
+            BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) -> x == 850 ? sample
+                    : x >= 100 && x < 1600 ? river : AnalyticTerrainOracle.dry(64);
+            var water = classify(0, terrain, 256);
+            assertEquals(List.of(WaterClass.NARROW, WaterClass.SUPPORT_GAP, WaterClass.NARROW),
+                    water.stream().map(WaterEvidence::classification).toList());
+            assertEquals(List.of(new ArcInterval(100L * 256, 850L * 256),
+                            new ArcInterval(850L * 256, 851L * 256), new ArcInterval(851L * 256, 1600L * 256)),
+                    water.stream().map(WaterEvidence::crossing).toList());
+            assertEquals(water, classify(0, terrain, 1));
+        }
+    }
+    @Test void incompleteOceanEvidenceKeepsCertifiedSeaSpansOnBothSides() {
+        var ocean = new ColumnSample(30, OptionalInt.of(63), OptionalInt.of(30),
+                "minecraft:ocean", Quality.REFERENCE, false);
+        var incomplete = new ColumnSample(30, OptionalInt.of(63), OptionalInt.empty(),
+                "minecraft:ocean", Quality.REFERENCE, false);
+        var water = classify(0, (x, z) -> x == 850 ? incomplete
+                : x >= 100 && x < 1600 ? ocean : AnalyticTerrainOracle.dry(64), 256);
+        assertEquals(List.of(WaterClass.WIDE, WaterClass.SUPPORT_GAP, WaterClass.WIDE),
+                water.stream().map(WaterEvidence::classification).toList());
+        assertEquals(new ArcInterval(850L * 256, 851L * 256), water.get(1).crossing());
+    }
+    @Test void incompleteRiverColumnsAcrossTheSeamHaveTheSameLocalGapOnBothSides() {
+        var incomplete = new ColumnSample(30, OptionalInt.of(63), OptionalInt.empty(),
+                "minecraft:river", Quality.REFERENCE, false);
+        BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) -> x >= 2047 && x < 2049 ? incomplete
+                : x >= 1800 && x < 2400 ? AnalyticTerrainOracle.water(63, 30) : AnalyticTerrainOracle.dry(64);
+        var left = classify(0, terrain, 256);
+        var right = classify(1, terrain, 256);
+        assertEquals(List.of(WaterClass.NARROW, WaterClass.SUPPORT_GAP),
+                left.stream().map(WaterEvidence::classification).toList());
+        assertEquals(List.of(WaterClass.SUPPORT_GAP, WaterClass.NARROW),
+                right.stream().map(WaterEvidence::classification).toList());
+        assertEquals(left.getLast().crossing().fromQ8(), right.getFirst().crossing().fromQ8() + 2048L * 256);
+        assertEquals(left.getLast().crossing().toQ8(), right.getFirst().crossing().toQ8() + 2048L * 256);
+        assertEquals(512, left.getLast().crossingSpanQ8());
+    }
+    private static List<WaterEvidence> classify(int segment,
+            BiFunction<Integer, Integer, ColumnSample> terrain, int slice) {
+        var routes = new RouteNeighborhood(route(segment), segment == 0 ? Optional.empty() : Optional.of(route(segment - 1)),
+                Optional.of(route(segment + 1)));
+        try (var oracle = new AnalyticTerrainOracle(terrain, true)) {
+            var classifier = new HydrologyClassifier(512);
+            var cursor = classifier.begin(routes, oracle, 24000, true);
+            while (!cursor.done()) classifier.advance(cursor, slice);
+            return classifier.finish(cursor);
+        }
     }
     private static WaterEvidence classify(int segment, int width, String biome, int threshold) {
         var routes = new RouteNeighborhood(route(segment), segment == 0 ? Optional.empty() : Optional.of(route(segment - 1)),
