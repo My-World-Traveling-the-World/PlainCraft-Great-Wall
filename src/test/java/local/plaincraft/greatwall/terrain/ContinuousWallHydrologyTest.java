@@ -8,6 +8,37 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 相同水宽分别用河流和原始海洋群系验证，不能只把旧阈值整体放大。 */
 class ContinuousWallHydrologyTest {
+    @Test void forcedCompletionReturnsTheOpenColumnWithoutMoreSampling() {
+        var routes = new RouteNeighborhood(route(0), Optional.empty(), Optional.of(route(1)));
+        var oracle = new NaturalTerrainOracle() {
+            ColumnCursor active;
+            int abandoned;
+            @Override public ColumnCursor begin(int x, int z, SampleKind kind) {
+                assertNull(active);
+                return active = () -> false;
+            }
+            @Override public WorkState advance(ColumnCursor cursor, int limit) {
+                throw new AssertionError("强制结案不得继续探测");
+            }
+            @Override public ColumnSample finish(ColumnCursor cursor) {
+                throw new AssertionError("未完成列必须归还");
+            }
+            @Override public void abandon(ColumnCursor cursor) {
+                assertSame(active, cursor); active = null; abandoned++;
+            }
+            @Override public String fingerprint() { return "fixture"; }
+            @Override public void close() { }
+        };
+        var classifier = new HydrologyClassifier(512);
+        var cursor = classifier.begin(routes, oracle, 24000, true);
+        classifier.advance(cursor, 1);
+        assertNotNull(oracle.active);
+        assertThrows(local.plaincraft.greatwall.model.WallFailure.class, () -> classifier.forceComplete(cursor));
+        assertNull(oracle.active);
+        assertEquals(1, oracle.abandoned);
+        assertNotNull(oracle.begin(0, 0, SampleKind.REFERENCE));
+    }
+
     @Test void riverConnectedToAnOceanKeepsItsOwnWallAndBudgetCannotPretendToBeAnOcean() {
         var routes = new RouteNeighborhood(route(0), Optional.empty(), Optional.of(route(1)));
         try (var oracle = new AnalyticTerrainOracle((x,z) -> x >= 100 && x < 1200

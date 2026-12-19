@@ -730,32 +730,45 @@ public final class PlannerScheduler implements AutoCloseable {
             var job = slot.job; slot.busy = true;
             nativeLane.submit(oracle -> {
                 Throwable error = null; boolean done = false; Object value = null;
+                boolean reusable = true;
                 long started = System.nanoTime();
                 try {
                     if (closed()) throw closedFailure();
                     // 每轮交付整批预算，避免每个原语都重复检查分派状态。
                     done = job.advance(oracle, operations);
                     if (done) value = job.value();
-                } catch (Throwable failure) { error = failure; done = true; }
+                } catch (Throwable failure) {
+                    error = failure;
+                    done = true;
+                    // 原生列与任务绑定，清理必须在当前通道执行完再交还调度器。
+                    try { job.abandon(oracle); }
+                    catch (Throwable cleanupFailure) {
+                        if (cleanupFailure != failure) failure.addSuppressed(cleanupFailure);
+                        reusable = false;
+                    }
+                }
                 long duration = System.nanoTime() - started;
                 state.merge("max-batch-nanos", duration, Math::max);
                 state.merge("batch-count", 1L, Long::sum);
                 if (duration > TimeUnit.MILLISECONDS.toNanos(40)) state.merge("over-40ms-batches", 1L, Long::sum);
-                return new Batch(done, error, value);
+                return new Batch(done, error, value, reusable);
             }).whenComplete((batch, submitError) -> {
                 try { pump.execute(() -> {
                     slot.busy = false;
                     if (closed()) { job.result.completeExceptionally(closedFailure()); return; }
-                    // 失败任务可能持有未收口的原生游标，通道不能直接复用。
                     Throwable failure = submitError != null ? submitError : batch.failure();
                     if (failure != null) {
+                        slot.job = null; activeJobs.remove(job.id); progress.remove(job.id);
                         recordFailure(failure, job.phase, segmentOf(job), job.operations);
                         job.result.completeExceptionally(failure);
-                        // 先结束加载等待再关闭调度，避免等一个已不可能完成的批次。
-                        GreatWallMod.LOGGER.warn("[GreatWall:S1C] PREWARM_ABORTED phase={} segment={} reason={}",
+                        state.merge("job-failures", 1L, Long::sum);
+                        GreatWallMod.LOGGER.warn("[GreatWall:S1C] JOB_FAILED phase={} segment={} reason={}",
                                 job.phase, segmentOf(job), failure.toString());
-                        local.plaincraft.greatwall.lifecycle.PrewarmProgress.finish(false);
-                        close();
+                        if (submitError != null || !batch.reusable()) {
+                            // 执行器或列释放失败意味着通道状态未知，结束会话并保留原始错误。
+                            local.plaincraft.greatwall.lifecycle.PrewarmProgress.finish(false);
+                            close();
+                        } else dispatch();
                         return;
                     }
                     boolean finished = batch.finished();
@@ -889,7 +902,7 @@ public final class PlannerScheduler implements AutoCloseable {
     }
 
     private record Pair(SegmentGeometry geometry, PrefixSummary prefix) {}
-    private record Batch(boolean finished, Throwable failure, Object value) {}
+    private record Batch(boolean finished, Throwable failure, Object value, boolean reusable) {}
     private static final class Lane { private Job<?> job; private boolean busy, initializing, ready; }
 
     private abstract class Job<T> {
@@ -904,6 +917,7 @@ public final class PlannerScheduler implements AutoCloseable {
         }
         abstract boolean advance(NaturalTerrainOracle oracle, int limit);
         abstract T value();
+        abstract void abandon(NaturalTerrainOracle oracle);
         @SuppressWarnings("unchecked") private void complete(Object value) { result.complete((T) value); }
     }
 
@@ -915,6 +929,7 @@ public final class PlannerScheduler implements AutoCloseable {
             super(priority,"SUPPLEMENTAL_COLUMNS",result);cursor=new SupplementalColumnCursor(targets,cache);
         }
         @Override boolean advance(NaturalTerrainOracle oracle,int limit){operations+=limit;return cursor.advance(oracle,limit);}
+        @Override void abandon(NaturalTerrainOracle oracle) { cursor.abandon(oracle); }
         @Override List<WallFinePlanner.FineColumn> value(){
             fineSamples.acceptSupplemental(cursor.probed());
             return cursor.result();
@@ -932,6 +947,7 @@ public final class PlannerScheduler implements AutoCloseable {
             operations += limit; return ridge.advance(cursor, limit) == WorkState.DONE;
         }
         @Override RouteShape value() { return ridge.finish(cursor); }
+        @Override void abandon(NaturalTerrainOracle oracle) { ridge.abandon(cursor); }
     }
 
     // 阶段只拿完成信号和切片统计，游标调度与提权仍由同一队列负责。
@@ -982,6 +998,7 @@ public final class PlannerScheduler implements AutoCloseable {
             return WallFinePlanner.advance(cursor, limit) == WorkState.DONE;
         }
         @Override List<WallFinePlanner.FineColumn> value() { return WallFinePlanner.finish(cursor); }
+        @Override void abandon(NaturalTerrainOracle oracle) { WallFinePlanner.abandon(cursor); }
         CompletableFuture<List<WallFinePlanner.FineColumn>> result() { return result; }
         /** 仅将本切片实际探测的地形列加入缓存。 */
         List<WallFinePlanner.FineColumn> probed() { return WallFinePlanner.probed(cursor); }
@@ -1027,6 +1044,8 @@ public final class PlannerScheduler implements AutoCloseable {
             return geometry(routes.center(), hydrology.finish(cursor), cursor.logicalColumns(),
                     routes.next().isEmpty(), usesLocalWaterBreaks ? List.of() : oceanRuns(routes.center(), oracle));
         }
+
+        @Override void abandon(NaturalTerrainOracle oracle) { hydrology.abandon(cursor); }
 
     }
 
@@ -1079,6 +1098,14 @@ public final class PlannerScheduler implements AutoCloseable {
             var solved = heights.solveWithSites(inputs.geometry, inputs.prefix, provisional, columns);
             return hashedPlan(inputs.geometry, inputs.prefix, solved.stations(),
                     sites.bindHeights(solved.sites(), solved.stations()));
+        }
+
+        @Override void abandon(NaturalTerrainOracle oracle) {
+            if (search != null) search.abandon(oracle);
+            if (column != null) {
+                oracle.abandon(column);
+                column = null;
+            }
         }
     }
 }

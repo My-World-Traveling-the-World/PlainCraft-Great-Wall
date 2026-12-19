@@ -138,6 +138,20 @@ public final class WallFinePlanner {
         return List.copyOf(c.results);
     }
 
+    /** 失败切片的输出不会发布，归还其列认领供重试重新补齐。 */
+    public static void abandon(Cursor c) {
+        if (c == null) return;
+        try {
+            if (c.column != null) {
+                c.oracle.abandon(c.column);
+                c.column = null;
+            }
+        } finally {
+            if (c.claims != null) c.claims.removeAll(c.ownedClaims);
+            c.ownedClaims.clear();
+        }
+    }
+
     /** 以段号和切片边界确定合并顺序，异步回调到达顺序不参与排序。 */
     public static long sampleOrder(RoutePath route, int fromIndex, int toIndex) {
         return (((long) route.key().index()) << 40) ^ (((long) fromIndex) << 20) ^ (toIndex & 0xfffffL);
@@ -160,7 +174,11 @@ public final class WallFinePlanner {
                 // 相邻截面和切片可能落在同一世界列，首次认领的游标负责输出。
                 java.util.ArrayList<Target> claimed = new java.util.ArrayList<>(c.pending.size());
                 for (var target : c.pending) {
-                    if (c.claims.add(key(target.x(), target.z()))) claimed.add(target);
+                    long columnKey = key(target.x(), target.z());
+                    if (c.claims.add(columnKey)) {
+                        c.ownedClaims.add(columnKey);
+                        claimed.add(target);
+                    }
                 }
                 c.pending = claimed;
                 if (c.pending.isEmpty()) {
@@ -388,6 +406,8 @@ public final class WallFinePlanner {
         private final java.util.Map<Long, ColumnSample> walks;
         /** 跨切片认领的坐标，未提供时各游标自行去重。 */
         private final java.util.Set<Long> claims;
+        /** 只释放本切片取得的认领，其他并行切片的列归属保持有效。 */
+        private final java.util.Set<Long> ownedClaims = new java.util.HashSet<>();
         private final FineSampleCache cache;
         private final java.util.function.IntPredicate wideAt;
         /** 构造时确定采样规则，整个切片沿用同一份参数。 */

@@ -94,6 +94,14 @@ public final class HydrologyClassifier {
         return List.copyOf(cursor.completed);
     }
 
+    /** 放弃失败任务的未完成列，不追加未经认证的水文结果。 */
+    public void abandon(Cursor cursor) {
+        if (cursor != null && cursor.column != null) {
+            cursor.oracle.abandon(cursor.column);
+            cursor.column = null;
+        }
+    }
+
     /**
      * Terminates the remaining unresolved water as WIDE (the authorized
      * terminate-into-sea policy) without running further transects. Used when
@@ -131,7 +139,7 @@ public final class HydrologyClassifier {
         if (c.done) return;
         if (c.oceanBreakBlocks > 0) {
             // 超预算不是“大海达到阈值”的证据；新墙必须明确失败，不能悄悄退回逢水收口。
-            drainOpenColumn(c);
+            abandon(c);
             throw new WallFailure(FailureCode.HYDROLOGY_UNRESOLVED, "连续墙水文未完成，禁止伪造海洋收口");
         }
         // Measure the span before abandoning the segment, and report what the documented rule would have
@@ -159,10 +167,8 @@ public final class HydrologyClassifier {
                             + "phase={} stations={} censoredSamples={} - policy unchanged",
                     span, RIVER_CROSS_MAX_BLOCKS, documented, c.phase, c.trace.size(), censored);
         }
-        // A column that was mid-sample must be finished before the cursor is
-        // abandoned, otherwise the oracle still owns an open column and the
-        // next begin() refuses with "finish the current natural column".
-        drainOpenColumn(c);
+        // 强制结案不再消费采样预算，直接归还未完成列，保留已经认证的证据。
+        abandon(c);
         if (c.phase == 0) {
             // Coarse scan had not finished; there is nothing certified yet. Clearing this used to be
             // silent, which left no trace anywhere that a segment lost every certified span it had.
@@ -234,24 +240,6 @@ public final class HydrologyClassifier {
             }
         }
         return evidence;
-    }
-
-    /**
-     * Finishes an in-flight oracle column so the cursor leaves no open
-     * natural column behind. Sampling errors are swallowed here because the
-     * whole point of a forced completion is to stop spending work; the
-     * evidence already certified stays authoritative.
-     */
-    private static void drainOpenColumn(Cursor c) {
-        if (c.column == null) return;
-        try {
-            while (!c.column.done()) c.oracle.advance(c.column, 1);
-            c.oracle.finish(c.column);
-        } catch (RuntimeException ignored) {
-            // A forced completion accepts a partially sampled last column.
-        } finally {
-            c.column = null;
-        }
     }
 
     private static void appendNodes(List<Node> result, RouteShape route, int from, int to, long base) {

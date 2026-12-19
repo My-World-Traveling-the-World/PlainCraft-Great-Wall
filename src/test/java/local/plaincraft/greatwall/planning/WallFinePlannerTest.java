@@ -9,6 +9,25 @@ import java.util.OptionalInt;
 import org.junit.jupiter.api.Test;
 
 class WallFinePlannerTest {
+    @Test void abandonedSliceReleasesOnlyItsOwnClaimsAndCanBeResampled() {
+        var path = route(PlanningFixtures.recipe(9282026));
+        var claims = new java.util.HashSet<Long>();
+        long foreign = Long.MIN_VALUE;
+        claims.add(foreign);
+        try (var oracle = AnalyticTerrainOracle.ridge(true)) {
+            var cursor = WallFinePlanner.begin(path, oracle, 0, 2, FineSampleCache.none(), null,
+                    new java.util.HashMap<>(), claims);
+            WallFinePlanner.advance(cursor, 1);
+            assertTrue(claims.size() > 1);
+            WallFinePlanner.abandon(cursor);
+            assertEquals(java.util.Set.of(foreign), claims);
+            var retry = WallFinePlanner.begin(path, oracle, 0, 2, FineSampleCache.none(), null,
+                    new java.util.HashMap<>(), claims);
+            while (WallFinePlanner.advance(retry, 64) != WorkState.DONE) { }
+            assertFalse(WallFinePlanner.finish(retry).isEmpty());
+        }
+    }
+
     private static RouteShape route(WorldRecipe recipe) {
         var planner = new RidgePlanner(recipe, new AnchorField(recipe));
         try (var oracle = AnalyticTerrainOracle.ridge(true)) {

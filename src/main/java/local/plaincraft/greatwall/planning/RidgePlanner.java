@@ -87,6 +87,14 @@ public final class RidgePlanner {
         return cursor.completed;
     }
 
+    /** 失败任务在原通道归还未完成列，后续路段可以继续使用该通道。 */
+    public void abandon(Cursor cursor) {
+        if (cursor != null && cursor.column != null) {
+            cursor.oracle.abandon(cursor.column);
+            cursor.column = null;
+        }
+    }
+
     private void boundaryStep(Cursor c) {
         var anchor = c.boundaryIndex == 0 ? c.first : c.last;
         if (landFirst && anchor.index() > 0 && c.seamProbe == 0 && !c.seamChosen) {

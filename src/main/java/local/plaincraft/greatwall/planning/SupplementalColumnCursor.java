@@ -32,6 +32,13 @@ final class SupplementalColumnCursor {
         return index==targets.size();
     }
     List<WallFinePlanner.FineColumn> result(){return List.copyOf(output);}
+    /** 失败后在所属通道释放未完成列。 */
+    void abandon(NaturalTerrainOracle oracle) {
+        if (column != null) {
+            oracle.abandon(column);
+            column = null;
+        }
+    }
     // 缓存命中不算本轮实测，否则重开时又把全部旧列复制进待写批次。
     List<WallFinePlanner.FineColumn> probed(){return List.copyOf(probed);}
 }

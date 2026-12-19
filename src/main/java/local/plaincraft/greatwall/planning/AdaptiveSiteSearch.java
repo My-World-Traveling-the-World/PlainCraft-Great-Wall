@@ -35,6 +35,14 @@ final class AdaptiveSiteSearch {
     private List<Point2q> points;
     private NaturalTerrainOracle.ColumnCursor column;
 
+    /** 楼址任务失败时归还正在探测的原生列。 */
+    void abandon(NaturalTerrainOracle oracle) {
+        if (column != null) {
+            oracle.abandon(column);
+            column = null;
+        }
+    }
+
     AdaptiveSiteSearch(WorldRecipe recipe, SiteScheduler scheduler, StructureObstacleIndex obstacles,
             GeometryWindow window, long from, long to) {
         this.recipe = recipe;

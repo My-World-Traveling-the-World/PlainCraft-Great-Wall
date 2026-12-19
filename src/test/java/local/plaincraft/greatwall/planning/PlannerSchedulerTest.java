@@ -21,6 +21,44 @@ import org.junit.jupiter.api.io.TempDir;
 class PlannerSchedulerTest {
     @TempDir Path directory;
 
+    @Test void failedColumnIsReleasedAndOtherTasksContinueOnTheSameScheduler() throws Exception {
+        var recipe = PlanningFixtures.recipe(0);
+        var failuresLeft = new AtomicInteger(1);
+        var abandoned = new AtomicInteger();
+        try (var io = Executors.newSingleThreadExecutor();
+             var scheduler = new PlannerScheduler(recipe, () -> new local.plaincraft.greatwall.terrain.NaturalTerrainOracle() {
+                 final AnalyticTerrainOracle delegate = new AnalyticTerrainOracle((x, z) -> AnalyticTerrainOracle.dry(64), true);
+                 ColumnCursor active;
+                 @Override public ColumnCursor begin(int x, int z, SampleKind kind) {
+                     assertNull(active, "前一任务必须归还原生列");
+                     return active = delegate.begin(x, z, kind);
+                 }
+                 @Override public WorkState advance(ColumnCursor cursor, int limit) {
+                     if (failuresLeft.getAndUpdate(value -> Math.max(0, value - 1)) > 0)
+                         throw new IllegalStateException("单列失败");
+                     return delegate.advance(cursor, limit);
+                 }
+                 @Override public ColumnSample finish(ColumnCursor cursor) {
+                     var sample = delegate.finish(cursor); active = null; return sample;
+                 }
+                 @Override public void abandon(ColumnCursor cursor) {
+                     assertSame(active, cursor); active = null; abandoned.incrementAndGet();
+                 }
+                 @Override public String fingerprint() { return delegate.fingerprint(); }
+                 @Override public void close() { delegate.close(); }
+             }, new SegmentCacheStore(directory.resolve("isolated/cache"), recipe), io)) {
+            scheduler.startupPump();
+            var targets = List.of(new WallFinePlanner.Target(7, 9, 0));
+            var failed = scheduler.requireSupplementalColumns(targets, Priority.PLAYER);
+            assertThrows(ExecutionException.class, () -> failed.get(10, TimeUnit.SECONDS));
+            assertFalse(scheduler.closed());
+            assertEquals(1, abandoned.get());
+            var recovered = scheduler.requireSupplementalColumns(targets, Priority.PLAYER).get(10, TimeUnit.SECONDS);
+            assertEquals(1, recovered.size());
+            assertEquals(64, recovered.getFirst().sample().groundTopY());
+        }
+    }
+
     @Test void cachedGeometryRouteAndPlanAllWaitForTheirOwnAndNeighbourStructurePreparation() throws Exception {
         var recipe = PlanningFixtures.recipe(0);
         var cache = new SegmentCacheStore(directory.resolve("structures/cache"), recipe);
@@ -53,6 +91,27 @@ class PlannerSchedulerTest {
                 neighbour.complete(null);
                 assertNotNull(route.future().get(30, TimeUnit.SECONDS));
                 assertNotNull(plan.future().get(30, TimeUnit.SECONDS));
+            }
+        }
+    }
+
+    @Test void routeFailureCanRetryTheSameSegmentAndDoesNotCancelAnotherSegment() throws Exception {
+        var recipe = PlanningFixtures.recipe(0);
+        var attempts = new AtomicInteger();
+        try (var io = Executors.newSingleThreadExecutor();
+             var scheduler = new PlannerScheduler(recipe, () -> new AnalyticTerrainOracle((x, z) -> {
+                 if (attempts.getAndIncrement() == 0) throw new IllegalStateException("首段采样失败");
+                 return AnalyticTerrainOracle.dry(64);
+             }, true), new SegmentCacheStore(directory.resolve("route-retry/cache"), recipe), io)) {
+            scheduler.startupPump();
+            try (var first = scheduler.requireRoute(0, Priority.PLAYER)) {
+                assertThrows(ExecutionException.class, () -> first.future().get(10, TimeUnit.SECONDS));
+            }
+            try (var retry = scheduler.requireRoute(0, Priority.PLAYER);
+                 var neighbor = scheduler.requireRoute(1, Priority.PLAYER)) {
+                assertNotNull(retry.future().get(30, TimeUnit.SECONDS));
+                assertNotNull(neighbor.future().get(30, TimeUnit.SECONDS));
+                assertFalse(scheduler.closed());
             }
         }
     }
