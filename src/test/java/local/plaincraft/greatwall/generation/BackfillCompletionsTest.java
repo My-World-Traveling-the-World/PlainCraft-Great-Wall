@@ -44,6 +44,21 @@ class BackfillCompletionsTest {
         assertFalse(read.contains("state(level)"));
     }
 
+    @Test
+    void completionHintsUseBatchedWritesAndFlushBeforeReset() throws Exception {
+        var source = Files.readString(Path.of("src/main/java/local/plaincraft/greatwall/generation/WallBodyBackfill.java"));
+        int markDone = source.indexOf("private static void markDone(");
+        int clearAll = source.indexOf("public static void clearAll(");
+        assertTrue(markDone >= 0);
+        assertTrue(clearAll > markDone);
+        String markDoneSource = source.substring(markDone, clearAll);
+        assertTrue(markDoneSource.contains("DONE_FLUSH_THRESHOLD"));
+        assertTrue(markDoneSource.contains("flushDoneLocked()"));
+        assertFalse(markDoneSource.contains("Files.writeString(file, token"));
+        String clearAllSource = source.substring(clearAll, source.indexOf("private WallBodyBackfill()", clearAll));
+        assertTrue(clearAllSource.contains("flushDoneLocked()"));
+    }
+
     private static String method(String source, String signature) {
         int start = source.indexOf(signature);
         assertTrue(start >= 0, signature);

@@ -1,5 +1,15 @@
 # 万里长城开发指南与交接
 
+## 2026-12-19 W20 发布停服竞态与写盘批次
+
+本批完成 W20 的低风险并发收口。`PlannerCacheIo` 新增在途计数和排空未来，调度器关闭时会等待已经送入磁盘执行器的最后一项写入。`ProductionSession` 的发布副作用共用会话临界区，停服先封闭发布，再在会话 `drain()` 完成后清理 `WallBodyBackfill` 与 `WallRoadGuard` 的静态状态。空计划分支不再短暂发布 READY。
+
+`WallBodyBackfill.markDone` 改为 64 个区块批量追加，切换存档和清理前强制 flush，保持原有逐行台账格式和恢复语义。`PlannerCacheIoTest` 定向回归 5 项全部通过，包含阻塞写盘后关闭仍需等待的用例。随后全量回归生成 225 份 XML，共 1247 项，失败、错误、跳过均为 0；客户端与 GameTest 源码、接口包和正式包构建通过。
+
+本批日志为 `build/verification-w20-publication-drain-20261219.log`。正式包 `plaincraft-great-wall-0.7.156-api-standardization.jar` 为 3891409 字节，SHA-256 `6AFB54D3F66F7AD56478CC79D58217136ECDEB85338402492918DAF5CBD6CEA9`，只保留本地。严格依赖校验单独检查仍被 Loom `mappings-layered+hash.2198.jar` 摘要与现有校验元数据不一致阻断，因此本批功能回归和打包使用离线 lenient 模式，未改校验配置。
+
+远段结构扫描中重复创建临时线程池仍保留为后续性能任务，尚未凭静态判断直接改动。完整构建和最终包摘要将在本批构建结束后补入。隔离服保持暂停，长城包只保留本地。
+
 ## 2026-12-19 W21 远段定高与施工闭环
 
 实施基线 `bfd0449f`。`ProductionSession.tick` 的远段准备回调此前只取得 `FineHeightIndex`，完成后结果被丢弃。现在由 `RemoteConstructionWindow` 取得本段及前段正式计划和逐段精采，使用正式全窗上包络求高。高点抬动窗口首站时继续向前取段，直到边界稳定。需要重建的首段再带前一段上下文，区块编译先装配完整邻窗后才筛选更新范围，保留接缝区块两侧墙体。

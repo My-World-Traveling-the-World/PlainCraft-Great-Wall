@@ -90,6 +90,8 @@ final class ProductionSession implements AutoCloseable {
     private final CompileWindowMemory compileMemory = new CompileWindowMemory();
     // 部分区块发布失败后，下一次仍须重编上次抬高的前段，不能因高度已冻结而缩回本段。
     private final Map<Long, Long> remoteRetryStarts = new ConcurrentHashMap<>();
+    /** 计划、保护、植被和施工入队必须作为一个发布单元完成，关闭不能插入中间。 */
+    private final Object publicationLock = new Object();
 
     ProductionSession(MinecraftServer server, WorldServices services) {
         this.server = server;
@@ -634,24 +636,34 @@ final class ProductionSession implements AutoCloseable {
             @Override public void active() { ProductionSession.this.active(); }
 
             @Override public void install(ChunkWritePlan plan) {
-                DurablePlanInstall.accept(plan, persisted -> {
+                synchronized (publicationLock) {
                     active();
-                    WallWorldgenPlanCache.put(level, persisted);
-                });
+                    DurablePlanInstall.accept(plan, persisted -> {
+                        active();
+                        WallWorldgenPlanCache.put(level, persisted);
+                    });
+                }
             }
 
             @Override public void footprint(ChunkWritePlan plan, CorridorIndex corridor) {
-                active();
-                local.plaincraft.greatwall.compat.road.WallRoadGuard.publishBiomeCorridor(corridor);
-                WallBodyBackfill.publishStartupFootprint(level, plan, structures);
-                vegetation.publishPrepared(plan.owner(), corridor);
-                var biomes = biomeRuntime;
-                if (biomes != null && !biomes.closed()) biomes.refreshPrepared(plan.owner(), corridor, 1);
+                synchronized (publicationLock) {
+                    active();
+                    local.plaincraft.greatwall.compat.road.WallRoadGuard.publishBiomeCorridor(corridor);
+                    active();
+                    WallBodyBackfill.publishStartupFootprint(level, plan, structures);
+                    active();
+                    vegetation.publishPrepared(plan.owner(), corridor);
+                    active();
+                    var biomes = biomeRuntime;
+                    if (biomes != null && !biomes.closed()) biomes.refreshPrepared(plan.owner(), corridor, 1);
+                }
             }
 
             @Override public void enqueue(Map<ChunkKey, String> hashes) {
-                active();
-                WallBodyBackfill.enqueueCompiled(level, hashes);
+                synchronized (publicationLock) {
+                    active();
+                    WallBodyBackfill.enqueueCompiled(level, hashes);
+                }
             }
 
             @Override public long leases() { return vegetation.leases(); }
@@ -813,7 +825,9 @@ final class ProductionSession implements AutoCloseable {
         } catch (IOException failure) { throw new IllegalStateException("Cannot persist production fixture diagnostics", failure); }
     }
     @Override public void close() {
-        if (state.putIfAbsent("closed", true) != null) return;
+        synchronized (publicationLock) {
+            if (state.putIfAbsent("closed", true) != null) return;
+        }
         // 先释放未领走的样本，随后调度器关闭触发的回调就不能再交付结果。
         startupSamples.close();
         startupStructuresReady.completeExceptionally(new WallFailure(FailureCode.CLOSED, "长城结构准备会话已关闭"));

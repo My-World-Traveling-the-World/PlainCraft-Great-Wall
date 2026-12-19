@@ -242,15 +242,22 @@ public final class WorldServices {
             local.plaincraft.greatwall.generation.TerrainShowcase.reset(overworld);
             ImportedShowcase.reset(overworld);
             local.plaincraft.greatwall.generation.ChunkHold.releaseAll(overworld);
-            local.plaincraft.greatwall.generation.WallBodyBackfill.clearAll();
-            local.plaincraft.greatwall.compat.road.WallRoadGuard.clear();
             // 停止阶段先注销通知，避免关闭中的生产会话再收到河流广播。
             RIVERS_READY.detach(server);
             var services = find(server);
             if (services != null) {
                 if (services.production != null) {
-                    services.production.close(); services.production.export("STOPPING"); return;
+                    // 先封住发布临界区再清理静态保护，避免停服中的迟到发布把旧走廊重新写回来。
+                    services.production.close();
+                    services.production.drain().whenComplete((ignored, error) -> {
+                        // 只有会话真正排空后才清理静态表，避免在途写盘或发布回调重新留下旧状态。
+                        local.plaincraft.greatwall.generation.WallBodyBackfill.clearAll();
+                        local.plaincraft.greatwall.compat.road.WallRoadGuard.clear();
+                    });
+                    services.production.export("STOPPING"); return;
                 }
+                local.plaincraft.greatwall.generation.WallBodyBackfill.clearAll();
+                local.plaincraft.greatwall.compat.road.WallRoadGuard.clear();
                 services.planner.close();
                 services.barriers.values().forEach(WallStageCoordinator::close);
                 // 出错的世界生成可能导致保存失败，先记录验证结果。
@@ -277,6 +284,8 @@ public final class WorldServices {
             PrewarmProgress.request();
             // 计划缓存以世界为键，停服时一并释放世界引用。
             local.plaincraft.greatwall.generation.WallWorldgenPlanCache.clearAll();
+            local.plaincraft.greatwall.generation.WallBodyBackfill.clearAll();
+            local.plaincraft.greatwall.compat.road.WallRoadGuard.clear();
         });
         CommandRegistrationCallback.EVENT.register((dispatcher, access, selection) ->
                 GreatWallCommands.register(dispatcher, access, selection));

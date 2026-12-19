@@ -19,6 +19,9 @@ final class PlannerCacheIo {
     private final ArrayDeque<Runnable> queue = new ArrayDeque<>();
     private boolean active;
     private final java.util.Set<CompletableFuture<Void>> requiredWrites = ConcurrentHashMap.newKeySet();
+    /** 关闭后仍在磁盘线程中的任务必须结案，才能对外报告调度器已排空。 */
+    private final java.util.concurrent.atomic.AtomicInteger inFlight = new java.util.concurrent.atomic.AtomicInteger();
+    private final CompletableFuture<Void> drained = new CompletableFuture<>();
 
     PlannerCacheIo(Executor pump, Executor io, SegmentCacheStore store,
             ConcurrentHashMap<String, Long> state, Consumer<WallFailure> fatal) {
@@ -117,11 +120,12 @@ final class PlannerCacheIo {
             return count + 1;
         });
         if (!admitted[0]) throw new RejectedExecutionException("planner cache IO queue capacity");
+        inFlight.incrementAndGet();
         try {
             pump.execute(() -> {
                 if (closed()) { release(1); return; }
                 queue.addLast(task);
-                drain();
+                pumpQueue();
             });
         } catch (RuntimeException rejected) {
             release(1);
@@ -129,7 +133,7 @@ final class PlannerCacheIo {
         }
     }
 
-    private void drain() {
+    private void pumpQueue() {
         if (active || queue.isEmpty() || closed()) return;
         active = true;
         Runnable next = queue.removeFirst();
@@ -138,7 +142,7 @@ final class PlannerCacheIo {
                 try { next.run(); }
                 finally {
                     release(1);
-                    try { pump.execute(() -> { active = false; drain(); }); }
+                    try { pump.execute(() -> { active = false; pumpQueue(); }); }
                     catch (RejectedExecutionException closing) { /* 关闭已结案公开规划请求。 */ }
                 }
             });
@@ -158,10 +162,25 @@ final class PlannerCacheIo {
         queue.clear();
         var failure = new WallFailure(FailureCode.CLOSED, "计划写入在调度器关闭时取消");
         requiredWrites.forEach(future -> future.completeExceptionally(failure));
+        completeDrainIfSettled();
+    }
+
+    /** 关闭路径等待已经送入磁盘执行器的最后一项写入。 */
+    CompletableFuture<Void> drain() {
+        completeDrainIfSettled();
+        return drained;
     }
 
     private void release(int count) {
-        if (count != 0) state.computeIfPresent("io-pending", (key, old) -> old - count);
+        if (count == 0) return;
+        state.computeIfPresent("io-pending", (key, old) -> old - count);
+        int remaining = inFlight.addAndGet(-count);
+        if (remaining < 0) throw new IllegalStateException("planner cache IO in-flight count underflow");
+        completeDrainIfSettled();
+    }
+
+    private void completeDrainIfSettled() {
+        if (closed() && inFlight.get() == 0) drained.complete(null);
     }
 
     private boolean closed() { return state.containsKey("closed"); }

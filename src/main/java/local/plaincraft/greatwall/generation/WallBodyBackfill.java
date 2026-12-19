@@ -45,6 +45,7 @@ public final class WallBodyBackfill {
     /** 切换存档时一并更换计划读取器和完工提示，避免沿用上一世界的记录。 */
     public static void installIfAbsent(java.nio.file.Path greatWallRoot) {
         if (planStore != null && greatWallRoot.equals(installedRoot)) return;
+        flushDone();
         var evidence = local.plaincraft.greatwall.persistence.ChunkEvidenceStore
                 .production(greatWallRoot.resolve("evidence"));
         install(new PlanStore() {
@@ -280,17 +281,37 @@ public final class WallBodyBackfill {
     private static void markDone(ChunkKey key) {
         String token = key.x() + "_" + key.z();
         if (!DONE.add(token)) return;
+        synchronized (DONE_WRITE_LOCK) {
+            if (doneFile == null) return;
+            DONE_BUFFER.add(token);
+            if (DONE_BUFFER.size() >= DONE_FLUSH_THRESHOLD) {
+                flushDoneLocked();
+            }
+        }
+    }
+
+    /** 批量追加完工提示，避免每完成一个区块就同步打开一次文件。 */
+    private static void flushDoneLocked() {
         java.nio.file.Path file = doneFile;
-        if (file == null) return;
+        if (file == null || DONE_BUFFER.isEmpty()) return;
+        String text = String.join(System.lineSeparator(), DONE_BUFFER) + System.lineSeparator();
         try {
-            java.nio.file.Files.writeString(file, token + System.lineSeparator(),
+            java.nio.file.Files.writeString(file, text,
                     java.nio.charset.StandardCharsets.UTF_8,
                     java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+            DONE_BUFFER.clear();
         } catch (java.io.IOException | RuntimeException unwritable) {
             if (DONE_PENDING.incrementAndGet() % 64 == 1) {
-                GreatWallMod.LOGGER.warn("[GreatWall:S1C] WALL_BACKFILL_DONE_WRITE_FAILED reason={}",
-                        unwritable.toString());
+                GreatWallMod.LOGGER.warn("[GreatWall:S1C] WALL_BACKFILL_DONE_WRITE_FAILED batch={} reason={}",
+                        DONE_BUFFER.size(), unwritable.toString());
             }
+        }
+    }
+
+    /** 停服或切换存档前强制写完内存中的完工提示。 */
+    private static void flushDone() {
+        synchronized (DONE_WRITE_LOCK) {
+            flushDoneLocked();
         }
     }
 
@@ -354,8 +375,12 @@ public final class WallBodyBackfill {
     public static void clearAll() {
         STATES.keySet().forEach(WallBodyBackfill::retire);
         FORCE_REPAIR.clear();
-        DONE.clear();
-        doneFile = null;
+        synchronized (DONE_WRITE_LOCK) {
+            flushDoneLocked();
+            DONE.clear();
+            DONE_BUFFER.clear();
+            doneFile = null;
+        }
         doneReadFailed = false;
         installedRoot = null;
         planStore = null;
@@ -758,6 +783,10 @@ public final class WallBodyBackfill {
                     System.getProperty("greatwall.backfillForceLoad", "true")));
     /** 完工提示按 x_z 逐行保存，重开后以实际区块完成章为准。 */
     private static final java.util.Set<String> DONE = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** 完工台账按批次追加，降低施工线程的同步文件 I/O 次数。 */
+    private static final int DONE_FLUSH_THRESHOLD = 64;
+    private static final Object DONE_WRITE_LOCK = new Object();
+    private static final java.util.Set<String> DONE_BUFFER = new java.util.LinkedHashSet<>();
     private static volatile java.nio.file.Path doneFile;
     private static volatile boolean doneReadFailed;
     /** 安装读取器时采用的存档目录。 */

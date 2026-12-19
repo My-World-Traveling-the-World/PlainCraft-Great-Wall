@@ -889,11 +889,15 @@ public final class PlannerScheduler implements AutoCloseable {
             pending.forEach(job -> job.result.completeExceptionally(closedFailure()));
             // 已派发任务不在等待队列，关闭时须主动结束它们，避免晚回调被拒后永久挂起。
             activeJobs.values().forEach(job -> job.result.completeExceptionally(closedFailure()));
-            pending.clear(); synchronized (geometryLock) { geometryQueue.clear(); } cacheIo.discardQueued();
+            pending.clear(); synchronized (geometryLock) { geometryQueue.clear(); }
+            cacheIo.discardQueued();
             admissions.clearQueued();
             activeJobs.clear(); progress.clear();
             lanes.forEach(OracleLane::close);
-            CompletableFuture.allOf(lanes.stream().map(OracleLane::drain).toArray(CompletableFuture[]::new))
+            List<CompletableFuture<?>> drainFutures = new ArrayList<>(lanes.size() + 1);
+            lanes.forEach(lane -> drainFutures.add(lane.drain()));
+            drainFutures.add(cacheIo.drain());
+            CompletableFuture.allOf(drainFutures.toArray(CompletableFuture[]::new))
                     .whenComplete((value, error) -> {
                         if (error == null) drained.complete(null); else drained.completeExceptionally(error);
                     });

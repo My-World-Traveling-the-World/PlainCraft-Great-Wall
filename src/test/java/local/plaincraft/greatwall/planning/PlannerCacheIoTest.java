@@ -78,6 +78,21 @@ class PlannerCacheIoTest {
         assertEquals(0L, state.get("io-pending"));
     }
 
+    @Test void drainWaitsForTheInFlightDiskTaskAfterClose() {
+        var pump = new ManualExecutor();
+        var disk = new ManualExecutor();
+        var state = new ConcurrentHashMap<String, Long>();
+        var io = new PlannerCacheIo(pump, disk, null, state, unexpected -> fail(unexpected));
+        io.execute(() -> { });
+        pump.runAll();
+        state.put("closed", 1L);
+        io.discardQueued();
+        assertFalse(io.drain().isDone(), "已送入磁盘线程的任务未完成前不能报告排空");
+        disk.runAll();
+        pump.runAll();
+        assertTrue(io.drain().isDone());
+    }
+
     @Test void aRequiredWriteReportsDiskRejectionWithoutWaitingForTheFatalHandlerToClose() {
         var pump = new ManualExecutor();
         var state = new ConcurrentHashMap<String, Long>();

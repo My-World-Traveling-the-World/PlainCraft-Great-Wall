@@ -36,7 +36,6 @@ final class StartupWindowPublisher {
         if (plans.isEmpty()) {
             GreatWallMod.LOGGER.warn("[GreatWall:S1C] PLANNING_COMPILE_EMPTY 未取得可用分段计划，本次不施工");
             release.run();
-            local.plaincraft.greatwall.lifecycle.PrewarmProgress.signalReady();
             local.plaincraft.greatwall.lifecycle.PrewarmProgress.finish(false);
             return;
         }
