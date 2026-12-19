@@ -15,6 +15,8 @@
 
 ## 下一步阅读
 
+模板保护可用 biomeExcludesRoadBox 查询群系停铺范围，再用 blocksVolume 按真实列和高度复核实体占地。
+
 - [接入指南](getting-started.md)：如何构建/引用 `interopJar` 并编写安全的软依赖隔离代码
 - [接口参考](reference.md)：全部类、方法签名、返回值约定与 SPI 契约详情
 - [调用示例](examples.md)：可直接参考的 Java 接入模板

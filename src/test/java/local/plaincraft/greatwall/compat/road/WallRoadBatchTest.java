@@ -131,6 +131,42 @@ class WallRoadBatchTest {
         assertFalse(WallRoadGuard.blocks(16, Integer.MIN_VALUE, 0));
     }
 
+    @Test void volumeQueryMatchesEveryPointQueryAndRejectsSameChunkFalseHits() {
+        WallRoadGuard.markColumn(15, 70, -1);
+        WallRoadGuard.markColumn(-17, -40, 16);
+        WallRoadGuard.markColumn(40, 40);
+        WallRoadGuard.publishRect(60, 60, 62, 62);
+        assertTrue(WallRoadGuard.coarseMayAffect(4, -1));
+        assertFalse(WallRoadGuard.blocksVolume(4, 68, -1, 8, 72, -1),
+                "同区块另一侧没有实际保护列时，模板不得被粗筛误挡");
+        assertTrue(WallRoadGuard.blocksVolume(17, 66, -1, 18, 74, -1),
+                "真实列的水平与竖直保护余量应纳入相交");
+        assertFalse(WallRoadGuard.blocks(17, 75, -1), "逐点查询在墙体竖直余量外应放行");
+        assertFalse(WallRoadGuard.blocksVolume(17, 75, -1, 18, 76, -1),
+                "超出真实高度与竖直余量后应允许模板通过");
+        assertTrue(WallRoadGuard.blocksVolume(42, -100, 40, 43, 100, 40),
+                "缺少高度的展示标记继续保护整列");
+        assertTrue(WallRoadGuard.blocksVolume(64, -100, 62, 64, -90, 62),
+                "展示矩形继续保护其水平范围及两格余量");
+
+        var random = new Random(31857);
+        for (int trial = 0; trial < 250; trial++) {
+            int minX = random.nextInt(100) - 30;
+            int minY = random.nextInt(180) - 90;
+            int minZ = random.nextInt(100) - 30;
+            int maxX = minX + random.nextInt(5);
+            int maxY = minY + random.nextInt(5);
+            int maxZ = minZ + random.nextInt(5);
+            boolean expected = false;
+            for (int x = minX; x <= maxX && !expected; x++)
+                for (int y = minY; y <= maxY && !expected; y++)
+                    for (int z = minZ; z <= maxZ && !expected; z++)
+                        expected = WallRoadGuard.blocks(x, y, z);
+            assertEquals(expected, WallRoadGuard.blocksVolume(minX, minY, minZ, maxX, maxY, maxZ),
+                    "三维包围盒查询须与逐点保护完全一致");
+        }
+    }
+
     private static boolean[] answers(List<VoxelIntent> voxels, boolean publish) {
         if (publish) {
             WallRoadGuard.clear();

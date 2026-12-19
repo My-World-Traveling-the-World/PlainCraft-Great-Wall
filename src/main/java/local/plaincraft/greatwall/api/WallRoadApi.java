@@ -18,6 +18,12 @@ public final class WallRoadApi {
         return local.plaincraft.greatwall.compat.road.WallRoadGuard.blocks(x, y, z);
     }
 
+    /** 检查包含端点的包围盒是否碰到实体、净空或无高度的展示占地。 */
+    public static boolean blocksVolume(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+        return local.plaincraft.greatwall.compat.road.WallRoadGuard.blocksVolume(
+                minX, minY, minZ, maxX, maxY, maxZ);
+    }
+
     /** 同上，但余量由调用方指定（灯柱/路牌这类横向有伸展的道具用 3）。 */
     public static boolean blocksWithin(int x, int y, int z, int radius) {
         return local.plaincraft.greatwall.compat.road.WallRoadGuard.blocksWithin(x, y, z, radius);
@@ -31,6 +37,12 @@ public final class WallRoadApi {
     /** 核对路幅半径内任一列是否进入长城群系；半径不含额外墙脚余量。 */
     public static boolean biomeExcludesRoad(int x, int z, int radius) {
         return local.plaincraft.greatwall.compat.road.WallRoadGuard.biomeExcludesRoad(x, z, radius);
+    }
+
+    /** 查询包含端点的水平包围盒是否与已发布的长城群系停铺范围相交。 */
+    public static boolean biomeExcludesRoadBox(int minX, int minZ, int maxX, int maxZ) {
+        return local.plaincraft.greatwall.compat.road.WallRoadGuard.biomeExcludesRoadBox(
+                minX, minZ, maxX, maxZ);
     }
 
     /** 高热点的水平粗筛。命中后须用 blocks 复核高度与实际列，不能直接判定拒建。 */

@@ -121,6 +121,27 @@ final class WallBiomeRoadExclusionTest {
         assertFalse(WallRoadGuard.biomeExcludesStructure(new Bounds(-20, 64, -10, -14, 72, -8)));
     }
 
+    @Test void roadBoxQueryMatchesEveryCoveredColumn() {
+        var plans = plans(OVERWORLD, new int[][]{{-360, -360}, {-360, 360}, {360, 360}});
+        WallRoadGuard.publishBiomeCorridor(CorridorIndex.prepare(plans, OVERWORLD));
+        var random = new java.util.Random(20261219L);
+        for (int trial = 0; trial < 300; trial++) {
+            int minX = random.nextInt(900) - 450;
+            int minZ = random.nextInt(900) - 450;
+            int maxX = minX + random.nextInt(20);
+            int maxZ = minZ + random.nextInt(20);
+            boolean expected = false;
+            for (int x = minX; x <= maxX && !expected; x++) {
+                for (int z = minZ; z <= maxZ && !expected; z++) {
+                    expected = WallRoadGuard.biomeExcludesRoad(x, z);
+                }
+            }
+            assertEquals(expected, WallRoadGuard.biomeExcludesRoadBox(minX, minZ, maxX, maxZ),
+                    "整盒群系查询须等价于盒内任意列命中");
+        }
+        assertFalse(WallRoadGuard.biomeExcludesRoadBox(0, 0, 0, 0), "弯道包围盒里的未涂写空洞仍可用");
+    }
+
     private static void compare(PlanWindow plans, Map<Long, RouteBiomeMask> masks, int x, int z) {
         assertEquals(painted(plans, masks, x, z), WallRoadApi.biomeExcludesRoad(x, z),
                 "群系涂写 x=" + x + " z=" + z);

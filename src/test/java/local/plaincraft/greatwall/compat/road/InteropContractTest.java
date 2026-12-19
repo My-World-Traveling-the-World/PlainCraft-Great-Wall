@@ -35,15 +35,19 @@ class InteropContractTest {
         return method;
     }
 
-    /** 道路侧 {@code WallRoadAdapter} 直接调用的五个静态方法，签名与返回类型都不许动。 */
+    /** 道路侧使用的静态方法，签名与返回类型都不许动。 */
     @Test
     void wallRoadApiSignaturesAreFrozen() throws Exception {
         assertEquals(boolean.class, staticMethod(WallRoadApi.class, "blocks",
                 int.class, int.class, int.class).getReturnType());
+        assertEquals(boolean.class, staticMethod(WallRoadApi.class, "blocksVolume",
+                int.class, int.class, int.class, int.class, int.class, int.class).getReturnType());
         assertEquals(boolean.class, staticMethod(WallRoadApi.class, "blocksWithin",
                 int.class, int.class, int.class, int.class).getReturnType());
         assertEquals(boolean.class, staticMethod(WallRoadApi.class, "coarseMayAffect",
                 int.class, int.class).getReturnType());
+        assertEquals(boolean.class, staticMethod(WallRoadApi.class, "biomeExcludesRoadBox",
+                int.class, int.class, int.class, int.class).getReturnType());
         assertEquals(long.class, staticMethod(WallRoadApi.class, "millisSinceLastMark").getReturnType());
         assertEquals(boolean.class, staticMethod(WallRoadApi.class, "hasMarks").getReturnType());
     }

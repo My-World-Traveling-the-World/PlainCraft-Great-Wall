@@ -62,6 +62,12 @@ public final class WallRoadGuard {
                     && (long) y >= (long) minY[bit] - padding
                     && (long) y <= (long) maxY[bit] + padding;
         }
+
+        boolean intersectsHeight(int bit, int low, int high, int padding) {
+            return (bits[bit >> 6] & (1L << (bit & 63))) != 0
+                    && (long) minY[bit] <= (long) high + padding
+                    && (long) maxY[bit] >= (long) low - padding;
+        }
     }
 
     private WallRoadGuard() {
@@ -80,6 +86,11 @@ public final class WallRoadGuard {
     /** 当前列所在四格群系单元被涂写时停铺，与实际群系写入分辨率一致。 */
     public static boolean biomeExcludesRoad(int x, int z) {
         return biomeExcludesRoad(x, z, 0);
+    }
+
+    /** 检查包含端点的水平包围盒是否碰到实际长城群系停铺范围。 */
+    public static boolean biomeExcludesRoadBox(int minX, int minZ, int maxX, int maxZ) {
+        return minX <= maxX && minZ <= maxZ && biomeIntersects(minX, minZ, maxX, maxZ);
     }
 
     /** 检查完整方形路幅涉及的群系单元；半径仅表示路幅，不再额外增加墙脚余量。 */
@@ -144,6 +155,16 @@ public final class WallRoadGuard {
     private static boolean inRect(int x, int z, int pad) {
         for (int[] r : RECTS) {
             if (x >= r[0] - pad && x <= r[2] + pad && z >= r[1] - pad && z <= r[3] + pad) return true;
+        }
+        return false;
+    }
+
+    private static boolean intersectsRect(long minX, long minZ, long maxX, long maxZ) {
+        for (int[] r : RECTS) {
+            int left = r[0] - MARGIN, right = r[2] + MARGIN;
+            int top = r[1] - MARGIN, bottom = r[3] + MARGIN;
+            if (left <= right && top <= bottom
+                    && maxX >= left && minX <= right && maxZ >= top && minZ <= bottom) return true;
         }
         return false;
     }
@@ -225,6 +246,17 @@ public final class WallRoadGuard {
         return inRect(x, z) || markedNear(x, y, z, MARGIN);
     }
 
+    /**
+     * 检查包含端点的三维包围盒是否碰到真实保护占地。
+     * 展示矩形没有高度，仍保护整列；逐列计划按水平两格和竖直四格余量相交。
+     */
+    public static boolean blocksVolume(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+        if (minX > maxX || minY > maxY || minZ > maxZ) return false;
+        if (intersectsRect(minX, minZ, maxX, maxZ)) return true;
+        return markedRectangle((long) minX - MARGIN, (long) minZ - MARGIN,
+                (long) maxX + MARGIN, (long) maxZ + MARGIN, minY, maxY);
+    }
+
     /** 距最近一次占地发布的毫秒数。 */
     public static long millisSinceLastMark() {
         long last = lastMarkMillis;
@@ -298,19 +330,24 @@ public final class WallRoadGuard {
 
     /** 保留旧逐列int坐标的回绕语义；拆区间而不缓存miss，新发布必须立即可查。 */
     private static boolean markedRectangle(long minX, long minZ, long maxX, long maxZ, int y) {
+        return markedRectangle(minX, minZ, maxX, maxZ, y, y);
+    }
+
+    /** 扫描水平范围内的已标列，并检查其真实高度区间是否与查询高度相交。 */
+    private static boolean markedRectangle(long minX, long minZ, long maxX, long maxZ, int minY, int maxY) {
         long cycle = 1L << 32;
         if (minX < Integer.MIN_VALUE)
-            return markedRectangle(minX + cycle, minZ, Integer.MAX_VALUE, maxZ, y)
-                    || markedRectangle(Integer.MIN_VALUE, minZ, maxX, maxZ, y);
+            return markedRectangle(minX + cycle, minZ, Integer.MAX_VALUE, maxZ, minY, maxY)
+                    || markedRectangle(Integer.MIN_VALUE, minZ, maxX, maxZ, minY, maxY);
         if (maxX > Integer.MAX_VALUE)
-            return markedRectangle(minX, minZ, Integer.MAX_VALUE, maxZ, y)
-                    || markedRectangle(Integer.MIN_VALUE, minZ, maxX - cycle, maxZ, y);
+            return markedRectangle(minX, minZ, Integer.MAX_VALUE, maxZ, minY, maxY)
+                    || markedRectangle(Integer.MIN_VALUE, minZ, maxX - cycle, maxZ, minY, maxY);
         if (minZ < Integer.MIN_VALUE)
-            return markedRectangle(minX, minZ + cycle, maxX, Integer.MAX_VALUE, y)
-                    || markedRectangle(minX, Integer.MIN_VALUE, maxX, maxZ, y);
+            return markedRectangle(minX, minZ + cycle, maxX, Integer.MAX_VALUE, minY, maxY)
+                    || markedRectangle(minX, Integer.MIN_VALUE, maxX, maxZ, minY, maxY);
         if (maxZ > Integer.MAX_VALUE)
-            return markedRectangle(minX, minZ, maxX, Integer.MAX_VALUE, y)
-                    || markedRectangle(minX, Integer.MIN_VALUE, maxX, maxZ - cycle, y);
+            return markedRectangle(minX, minZ, maxX, Integer.MAX_VALUE, minY, maxY)
+                    || markedRectangle(minX, Integer.MIN_VALUE, maxX, maxZ - cycle, minY, maxY);
         int fromX = (int) minX >> 4, toX = (int) maxX >> 4;
         int fromZ = (int) minZ >> 4, toZ = (int) maxZ >> 4;
         // 大半径不枚举空旷世界；小邻域最多访问四块，避免逐列重复查表和加锁。
@@ -319,12 +356,12 @@ public final class WallRoadGuard {
             for (var entry : MASKS.entrySet()) {
                 int cx = (int) (entry.getKey() >> 32), cz = (int) (long) entry.getKey();
                 if (cx >= fromX && cx <= toX && cz >= fromZ && cz <= toZ
-                        && intersects(entry.getValue(), cx, cz, minX, minZ, maxX, maxZ, y)) return true;
+                        && intersects(entry.getValue(), cx, cz, minX, minZ, maxX, maxZ, minY, maxY)) return true;
             }
         } else {
             for (int cx = fromX; cx <= toX; cx++) for (int cz = fromZ; cz <= toZ; cz++) {
                 Columns mask = MASKS.get(pack(cx, cz));
-                if (mask != null && intersects(mask, cx, cz, minX, minZ, maxX, maxZ, y)) return true;
+                if (mask != null && intersects(mask, cx, cz, minX, minZ, maxX, maxZ, minY, maxY)) return true;
             }
         }
         return false;
@@ -332,7 +369,7 @@ public final class WallRoadGuard {
 
     /** 同一块只加一次锁；行掩码不能跨16位扩散，否则会误伤旁行。 */
     private static boolean intersects(Columns mask, int cx, int cz,
-            long minX, long minZ, long maxX, long maxZ, int y) {
+            long minX, long minZ, long maxX, long maxZ, int minY, int maxY) {
         long baseX = (long) cx << 4, baseZ = (long) cz << 4;
         int left = (int) Math.max(0, minX - baseX), right = (int) Math.min(15, maxX - baseX);
         int top = (int) Math.max(0, minZ - baseZ), bottom = (int) Math.min(15, maxZ - baseZ);
@@ -342,7 +379,7 @@ public final class WallRoadGuard {
                 long pending = mask.bits[z >> 2] & (row << ((z & 3) << 4));
                 while (pending != 0) {
                     int bit = ((z >> 2) << 6) + Long.numberOfTrailingZeros(pending);
-                    if (mask.contains(bit, y, VERTICAL_TOLERANCE)) return true;
+                    if (mask.intersectsHeight(bit, minY, maxY, VERTICAL_TOLERANCE)) return true;
                     pending &= pending - 1;
                 }
             }

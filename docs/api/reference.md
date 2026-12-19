@@ -41,9 +41,11 @@ public final class WallBeaconApi {
 ```java
 public final class WallRoadApi {
     public static boolean blocks(int x, int y, int z)
+    public static boolean blocksVolume(int minX, int minY, int minZ, int maxX, int maxY, int maxZ)
     public static boolean blocksWithin(int x, int y, int z, int radius)
     public static boolean biomeExcludesRoad(int x, int z)
     public static boolean biomeExcludesRoad(int x, int z, int radius)
+    public static boolean biomeExcludesRoadBox(int minX, int minZ, int maxX, int maxZ)
     public static boolean coarseMayAffect(int x, int z)
     public static long millisSinceLastMark()
     public static boolean hasMarks()
@@ -76,6 +78,14 @@ public final class WallRoadApi {
    - 查询实际规划长城群系的水平范围，复用同一走廊索引，包含群系 64 格扩边及实际 4×4 格写入边界。
    - 半径重载检查整个方形路幅；零半径检查当前列所在的群系单元。弯道外的空白区域保持空白。
    - 查询只读已发布索引，不加载区块、触发规划或读取磁盘。保存重开由长城预热重新发布，会话结束同步清除。
+
+7. biomeExcludesRoadBox(minX, minZ, maxX, maxZ)
+   - 水平边界包含端点，用于一次查询整件模板是否碰到长城群系停铺范围。
+   - 不含实体墙脚余量，语义与逐列执行 biomeExcludesRoad(x, z) 相同。
+
+8. blocksVolume(minX, minY, minZ, maxX, maxY, maxZ)
+   - 三维边界均包含端点，使用与 blocks 相同的水平两格和竖直四格保护余量。
+   - 逐列高度按区间相交检查，没有高度的展示占地仍保护整列。
 
 ---
 
