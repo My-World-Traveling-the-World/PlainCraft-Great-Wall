@@ -8,9 +8,11 @@
 
 发布部分失败时保留健康计划，向远段游标报告失败。会话记录本段最早需要重编的前段，重试不会因为高度已经冻结而漏掉尚未发布的旧尾段。原租约覆盖整个准备及发布周期，失败采样后归还前段租约，下轮仍尝试同一段。世界关闭检查沿用正式会话边界。后台发布与停服的更细代际问题仍在 W20 清单。
 
-六项新增回归和既有冻结重开回归覆盖远段高点、旧尾抬高、三四段重试范围、精采失败归还、实际编译接缝双侧墙体及部分发布失败。最终 JDK 21 离线 strict 全量重跑 1244 项，225 份 XML，失败、错误和跳过均为零。客户端、GameTest 源码、对接包及正式包构建通过，GameTest 仅编译。日志 `build/verification-remote-construction-release.log`，汇总 `build/remote-construction-release-summary.json`。
+七项新增回归和既有冻结重开回归覆盖远段高点、旧尾抬高、三四段重试范围、精采失败归还、实际编译接缝双侧墙体及部分发布失败。最终 JDK 21 离线 strict 全量重跑 1245 项，225 份 XML，失败、错误和跳过均为零。客户端、GameTest 源码、对接包及正式包构建通过，GameTest 仅编译。日志 `build/verification-remote-construction-release.log`，汇总 `build/remote-construction-release-summary.json`。
 
-正式包 `build/libs/plaincraft-great-wall-0.7.156-api-standardization.jar` 为 3889962 字节，SHA-256 `DD6E34E084B0690AD062398E543E15C6E12A9F59ED7080C2CBBD41A5420F8630`。长城新包保留本地。隔离服保持暂停，真实第二、三远段施工、重开与性能留在 R7。长距离持续探索下的最终计划常驻量继续由 W25 跟进。
+正式包 `build/libs/plaincraft-great-wall-0.7.156-api-standardization.jar` 为 3890085 字节，SHA-256 `90D715B430405B2F373D51837A0E015E8332535687E076AEAA9FA8E717C8294C`。长城新包保留本地。隔离服保持暂停，真实第二、三远段施工、重开与性能留在 R7。长距离持续探索下的最终计划常驻量继续由 W25 跟进。
+
+补充生产接线复核发现，远段接缝重编会再次发布同一 FEATURES owner，原群系入口会按重复租约拒绝。新增 `refreshPrepared` 供正式计划更新使用，以不可变快照替换现有掩码，重复发布只保留一份租约，供后续世界生成查询最新走廊。原首次发布入口保持其协议，维度与关闭状态继续检查。新增回归核对更新、租约数量、外维度和关闭后拒绝，最终重新执行完整严格回归。
 
 ## 2026-12-19 GW-W21-02 单任务失败隔离
 

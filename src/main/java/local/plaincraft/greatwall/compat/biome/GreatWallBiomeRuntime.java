@@ -124,6 +124,16 @@ public final class GreatWallBiomeRuntime {
         return publishMask(owner, corridor, writeRadius);
     }
 
+    /** 远段定高可重编接缝区块，按区块替换不可变保护快照并保留单份租约。 */
+    public RouteBiomeMask refreshPrepared(ChunkKey owner, CorridorIndex corridor, int writeRadius) {
+        requirePublishOwner(owner);
+        var mask = RouteBiomeMask.compilePrepared(key(owner), corridor, writeRadius,
+                owner.x() * 16, owner.z() * 16);
+        masks.put(ownerKey(owner), mask);
+        state.merge("masks-published", 1L, (previous, one) -> ((Long) previous) + (Long) one);
+        return mask;
+    }
+
     private void requirePublishOwner(ChunkKey owner) {
         Objects.requireNonNull(owner, "owner");
         if (state.containsKey("closed")) throw new WallFailure(FailureCode.CLOSED, "biome runtime closed");

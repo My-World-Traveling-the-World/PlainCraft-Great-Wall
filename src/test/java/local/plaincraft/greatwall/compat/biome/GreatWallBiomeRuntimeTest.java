@@ -90,6 +90,25 @@ final class GreatWallBiomeRuntimeTest {
         assertTrue(b.touchesHard(canopy));
     }
 
+    @Test void refreshedRemoteSeamReplacesTheMaskWithoutLeakingALease() {
+        var runtime = runtime(OVERWORLD);
+        var owner = new ChunkKey(OVERWORLD, 62, 0);
+        var firstCorridor = CorridorIndex.prepareStartupWindow(plans(), OVERWORLD);
+        var secondCorridor = CorridorIndex.prepareStartupWindow(plans(), OVERWORLD);
+        var first = runtime.refreshPrepared(owner, firstCorridor, 1);
+        var second = runtime.refreshPrepared(owner, secondCorridor, 1);
+
+        assertNotSame(first, second);
+        assertSame(secondCorridor.boxes(), second.hardBoxes());
+        assertSame(second, runtime.require(owner));
+        assertEquals(1, runtime.leases());
+        assertThrows(IllegalArgumentException.class, () -> runtime.refreshPrepared(
+                new ChunkKey("minecraft:the_nether", 62, 0), secondCorridor, 1));
+        runtime.closeAsync().join();
+        assertEquals(0, runtime.leases());
+        assertThrows(WallFailure.class, () -> runtime.refreshPrepared(owner, secondCorridor, 1));
+    }
+
     @Test void corruptOwnerKeyStillFailsClosed() {
         var runtime = runtime(OVERWORLD);
         // A right-dimension owner that was simply never published must fail loudly, never resolve to

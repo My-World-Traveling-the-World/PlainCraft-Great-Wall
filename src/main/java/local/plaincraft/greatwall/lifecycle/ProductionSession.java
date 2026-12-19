@@ -646,7 +646,7 @@ final class ProductionSession implements AutoCloseable {
                 WallBodyBackfill.publishStartupFootprint(level, plan, structures);
                 vegetation.publishPrepared(plan.owner(), corridor);
                 var biomes = biomeRuntime;
-                if (biomes != null && !biomes.closed()) biomes.publishPrepared(plan.owner(), corridor, 1);
+                if (biomes != null && !biomes.closed()) biomes.refreshPrepared(plan.owner(), corridor, 1);
             }
 
             @Override public void enqueue(Map<ChunkKey, String> hashes) {
