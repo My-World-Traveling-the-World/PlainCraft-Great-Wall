@@ -30,7 +30,9 @@ public abstract class StructureStartMixin {
         if (services == null || !services.productionFixture()) return;
         var box = getBoundingBox();
         // 检查整座建筑而不是本区块切片，避免只取消墙旁一块却留下另一半建筑。
-        if (services.structures().intersects(new Bounds(box.minX(), box.minY(), box.minZ(),
-                box.maxX() + 1, box.maxY() + 1, box.maxZ() + 1))) ci.cancel();
+        var bounds = new Bounds(box.minX(), box.minY(), box.minZ(),
+                box.maxX() + 1, box.maxY() + 1, box.maxZ() + 1);
+        if (local.plaincraft.greatwall.compat.road.WallRoadGuard.biomeExcludesStructure(bounds)
+                || services.structures().intersects(bounds)) ci.cancel();
     }
 }

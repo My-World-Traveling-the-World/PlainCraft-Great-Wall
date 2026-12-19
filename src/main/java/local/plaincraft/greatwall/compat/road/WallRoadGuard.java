@@ -84,13 +84,23 @@ public final class WallRoadGuard {
 
     /** 检查完整方形路幅涉及的群系单元；半径仅表示路幅，不再额外增加墙脚余量。 */
     public static boolean biomeExcludesRoad(int x, int z, int radius) {
-        if (BIOME_CORRIDORS.isEmpty()) return false;
         long reach = Math.max(0, radius);
-        // 先按实际四格群系单元扩齐路幅，再向外扩群系距离，等价于逐单元 paintQuart。
-        int minX = coordinate(Math.floorDiv((long) x - reach, 4L) * 4L - RouteBiomeMask.BIOME_GROWTH);
-        int minZ = coordinate(Math.floorDiv((long) z - reach, 4L) * 4L - RouteBiomeMask.BIOME_GROWTH);
-        int maxX = coordinate(Math.floorDiv((long) x + reach, 4L) * 4L + 4L + RouteBiomeMask.BIOME_GROWTH);
-        int maxZ = coordinate(Math.floorDiv((long) z + reach, 4L) * 4L + 4L + RouteBiomeMask.BIOME_GROWTH);
+        return biomeIntersects((long) x - reach, (long) z - reach, (long) x + reach, (long) z + reach);
+    }
+
+    /** 建筑整盒只要碰到长城群系就停建，使用与道路相同的四格涂写边界。 */
+    public static boolean biomeExcludesStructure(Bounds structure) {
+        return biomeIntersects(structure.minX(), structure.minZ(),
+                (long) structure.maxXExclusive() - 1, (long) structure.maxZExclusive() - 1);
+    }
+
+    /** 输入水平边界均包含端点，长矩形保持原状，避免用包围圆扩大禁建带。 */
+    private static boolean biomeIntersects(long firstX, long firstZ, long lastX, long lastZ) {
+        if (BIOME_CORRIDORS.isEmpty()) return false;
+        int minX = coordinate(Math.floorDiv(firstX, 4L) * 4L - RouteBiomeMask.BIOME_GROWTH);
+        int minZ = coordinate(Math.floorDiv(firstZ, 4L) * 4L - RouteBiomeMask.BIOME_GROWTH);
+        int maxX = coordinate(Math.floorDiv(lastX, 4L) * 4L + 4L + RouteBiomeMask.BIOME_GROWTH);
+        int maxZ = coordinate(Math.floorDiv(lastZ, 4L) * 4L + 4L + RouteBiomeMask.BIOME_GROWTH);
         var query = new Bounds(minX, Integer.MIN_VALUE, minZ, maxX, Integer.MAX_VALUE, maxZ);
         for (var corridor : BIOME_CORRIDORS) if (corridor.intersects(query)) return true;
         return false;

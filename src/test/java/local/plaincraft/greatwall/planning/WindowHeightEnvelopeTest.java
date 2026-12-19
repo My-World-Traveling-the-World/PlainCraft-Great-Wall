@@ -99,6 +99,14 @@ class WindowHeightEnvelopeTest {
         var wall = projection.contract(1024,0);
         assertNotNull(wall, "撤楼后原楼中心应有连续的可施工墙线");
         assertTrue(wall.walkY() >= peak + 20);
+        if (structure) {
+            // 正式定稿使用长城优先输入，已知建筑不会再裁掉已经选定的楼体。
+            var priority = WindowHeightEnvelope.solve(recipe, List.of(input), FineHeightIndex.of(columns, true),
+                    StructureObstacleIndex.empty(0)).getFirst().sites().getFirst();
+            assertEquals(SiteState.PLANNED, priority.state());
+            var priorityBox = priority.bounds();
+            assertTrue(index.intersects(priorityBox, priorityBox.minY(), priorityBox.maxYExclusive()));
+        }
     }
 
     @Test void mountainNearASeamRaisesBothSegmentsAndNeverLowersTheSampledTerrainTarget() {

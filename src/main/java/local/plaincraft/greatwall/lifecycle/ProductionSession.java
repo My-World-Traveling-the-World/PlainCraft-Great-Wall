@@ -86,7 +86,6 @@ final class ProductionSession implements AutoCloseable {
     private RemoteStructurePreparation remoteStructures;
     // 仅服务器线程合并实扫结果；重叠走廊不会重复登记结构盒。
     private final Map<String, OwnedBox> scannedStructures = new TreeMap<>();
-    private volatile List<Bounds> planningStructures = List.of();
     private final CompileWindowMemory compileMemory = new CompileWindowMemory();
 
     ProductionSession(MinecraftServer server, WorldServices services) {
@@ -323,11 +322,7 @@ final class ProductionSession implements AutoCloseable {
         for (var owned : boxes) scannedStructures.putIfAbsent(RemoteStructurePreparation.boxKey(owned), owned);
         var combined = List.copyOf(scannedStructures.values());
         planner.setObstacles(StructureObstacleIndex.of(combined, bootstrap.parameters().obstacleMarginBlocks()));
-        // 原版包围盒包含最大坐标，施工占地是左闭右开区间。
-        planningStructures = combined.stream().map(OwnedBox::box)
-                .map(box -> new Bounds(box.minX(), box.minY(), box.minZ(),
-                        box.maxX() + 1, box.maxY() + 1, box.maxZ() + 1))
-                .toList();
+        // 规划仍可绕开已知村庄和建筑。路线确定后由长城优先占地，施工不再把建筑盒传入否决器。
     }
 
     /** 注册本会话唯一的精采任务；扫描命中缓存也要注册，具体切片等各自路径和占地就绪。 */
@@ -588,9 +583,10 @@ final class ProductionSession implements AutoCloseable {
     private void publishOrFail(Installed snapshot, ServerLevel level, List<SegmentPlan> plans, FineHeightIndex terrain) {
         var complete = StartupPlanWindow.complete(plans, snapshot.planner().startupRange().segments(), snapshot.recipe());
         PrewarmProgress.setCompileStep(PrewarmProgress.CompileStep.HEIGHT_ENVELOPE);
-        var raised = WindowHeightEnvelope.solve(snapshot.recipe(), complete, terrain, snapshot.planner().siteObstacles());
+        // 主轴和地形路线已确定，楼体定高不再因相邻建筑被裁掉或拒绝。
+        var raised = WindowHeightEnvelope.solve(snapshot.recipe(), complete, terrain, StructureObstacleIndex.empty(0));
         PrewarmProgress.setCompileStep(PrewarmProgress.CompileStep.CAP_EVIDENCE);
-        StartupCapEvidence.prepare(raised, terrain, planningStructures, snapshot.realization(), snapshot.planner(),
+        StartupCapEvidence.prepare(raised, terrain, List.of(), snapshot.realization(), snapshot.planner(),
                 this::active, (done, total) -> PrewarmProgress.setSubProgress(PrewarmProgress.Stage.COMPILE, done, total))
                 .whenComplete((prepared, prepareError) -> {
                     if (prepareError != null) {
@@ -610,7 +606,7 @@ final class ProductionSession implements AutoCloseable {
                                 active();
                                 PrewarmProgress.setCompileStep(PrewarmProgress.CompileStep.PUBLISH_CHUNKS);
                                 publishPlanningWindow(snapshot, level,
-                                        prepared.compiler(snapshot.compiler(), planningStructures, compileMemory), raised);
+                                        prepared.compiler(snapshot.compiler(), List.of(), compileMemory), raised);
                             } catch (Throwable failure) {
                                 failCompile(snapshot, "publish", failure);
                             }

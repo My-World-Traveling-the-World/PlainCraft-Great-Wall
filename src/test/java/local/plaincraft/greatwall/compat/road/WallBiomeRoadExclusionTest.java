@@ -101,6 +101,26 @@ final class WallBiomeRoadExclusionTest {
         assertEquals(0, WallRoadGuard.biomeCorridorCount());
     }
 
+    @Test void structureFootprintsUseTheSamePaintedBandAtEveryHeight() {
+        var plans = plans(OVERWORLD, new int[][]{{-19, -9}, {-15, -9}});
+        WallRoadGuard.publishBiomeCorridor(CorridorIndex.prepare(plans, OVERWORLD));
+        for (int x = -110; x <= 80; x += 3) {
+            for (int z = -100; z <= 80; z += 5) {
+                for (int[] size : List.of(new int[]{1, 1}, new int[]{19, 2}, new int[]{2, 19})) {
+                    boolean expected = false;
+                    for (int dx = 0; dx < size[0]; dx++) for (int dz = 0; dz < size[1]; dz++)
+                        expected |= WallRoadApi.biomeExcludesRoad(x + dx, z + dz);
+                    for (int y : new int[]{-64, 64, 300}) {
+                        var building = new Bounds(x, y, z, x + size[0], y + 2, z + size[1]);
+                        assertEquals(expected, WallRoadGuard.biomeExcludesStructure(building), building.toString());
+                    }
+                }
+            }
+        }
+        WallRoadGuard.clear();
+        assertFalse(WallRoadGuard.biomeExcludesStructure(new Bounds(-20, 64, -10, -14, 72, -8)));
+    }
+
     private static void compare(PlanWindow plans, Map<Long, RouteBiomeMask> masks, int x, int z) {
         assertEquals(painted(plans, masks, x, z), WallRoadApi.biomeExcludesRoad(x, z),
                 "群系涂写 x=" + x + " z=" + z);

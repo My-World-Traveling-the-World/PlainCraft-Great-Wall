@@ -21,7 +21,7 @@
 - **配方指纹纳入**：`GenerationResourceFingerprint` 会捕获当前维度的 `ChunkGenerator`、`NoiseGeneratorSettings`、生效数据包中的 `worldgen` / `dimension` / `tags` / 结构 NBT 摘要、展开后的方块标签与生物群系标签，以及 Tectonic 配置（`config/tectonic.json`）与世界生成相关模组版本号。
 - **红线约束**：长城**绝不枚举 `BiomeSource` 的私有群系实例集合**（避免触发部分地形模组或动态群系源的潜在异常或破坏契约），所有群系标签展开均只遍历注册表键值。
 - **世界高度扩展（如 6000 高度补丁）**：采样器、地基与 `OwnershipGuard` 均从 `ServerLevel` 动态读取 `minBuildHeight` 与 `maxBuildHeight`，不写死原版 `-64..320`。高海拔山峰或屋顶过低时，在确认正常 `32` 格快扫触及实体内部后会退避至维度上沿重新扫描。
-- **结构避让**：通过 `NativeRootStructureScreen` 与 `CorridorStructureScanner` 读取当前世界所有已配置结构集进行加权/实际占地筛查；同时通过 `StructureStartMixin` 防止其他模组标准结构生成覆盖已发布的长城足迹（外扩 16 格）。
+- **结构避让**：通过 `NativeRootStructureScreen` 与 `CorridorStructureScanner` 读取当前世界所有已配置结构集进行加权/实际占地筛查；同时通过 `StructureStartMixin` 检查整座建筑与已发布长城群系范围，命中时取消标准结构落块，实际施工列的 16 格守卫继续作为早期保护。定稿后的楼体施工采用长城优先。
 
 ## 4. 树木模组与植被防护
 
