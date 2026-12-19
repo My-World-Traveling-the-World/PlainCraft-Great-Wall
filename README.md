@@ -35,7 +35,7 @@
 | ✅ 已实现 | 严格串行跨模组联动 | 通过 `roadweaver_api`（`>=1.2.0`）订阅河流就绪、发布长城就绪与 `WallRoadApi` 占地保护、注册 `WallPreviewProvider`（`"great_wall"` 方块级远景）；合装启动严格遵循 **河流 → 长城 → 道路** 串行顺序。 |
 | ✅ 已实现 | 配置界面与指令树 | 支持 `config/greatwall.json`、Mod Menu + Cloth Config 界面及创建世界界面按钮；提供 `/greatwall` 系列只读诊断、查询与重绘命令（**无任何快捷键绑定**）。 |
 | ✅ 已实现 | FTB Quests 任务类型 | 安装可选依赖 `ftbquests` 时注册 `plaincraft_great_wall:beacon_count`（累计台数）与 `plaincraft_great_wall:beacon_specific`（指定台号）两种自定义任务类型，经 `WallBeaconApi` 每 20 刻轮询及登录核对。**本模组不内置任务章节或奖励配置**。 |
-| 🚧 部分实现 | 无限长城远端续建（W21） | 默认开局预热窗口为 **4 段（8192 格）**；无限模式（`wallLengthBlocks = 0`）仅保证开局窗口的编译、持久化、占地发布与世界内分块补建，按玩家位置预取前方一段草稿，**超出开局窗口的远端自动编译与发布入口尚未接入生产管线**（参见 [W21](TASKS.md#双模组复核后的待办)）。 |
+| 🚧 部分实现 | 无限长城远端续建（W21） | 默认开局预热窗口为 **4 段（8192 格）**；无限模式（`wallLengthBlocks = 0`）仅保证开局窗口的编译、持久化、占地发布与世界内分块补建，按玩家位置预取前方一段草稿、精采并按段持久化，**超出开局窗口的远端自动编译与发布入口尚未接入生产管线**（参见 [W21](TASKS.md#双模组复核后的待办)）。 |
 | 🚧 部分实现 | 宽水域连续绕行（W22） | 370 格级湖区试样可绕岸通过，但横宽约 700 格的超大水域仍可能出现局部涉水或按海洋阈值收口，跨段转向与宽河分类仍在演进。 |
 | 🧪 实验性 | 专用长城群系（`great_wall_biome`） | 内置数据包提供 `plaincraft_great_wall:great_wall` 群系身份（依赖 Lithostitched），**默认关闭（opt-in）**，需在新建世界时手动启用；启用后将改变世界配方指纹，对既有存档触发 `RECIPE_MISMATCH`。 |
 | 📋 计划中 | 门洞自动协商与拆解 | `NegotiatedGateService` 与 `WallArchBackfill` 已实现核心状态机并通过离线/GameTest 测试，但**尚未接入任何外部道路调用方（L02）**；`/greatwall repair gate` 已显式禁用。 |

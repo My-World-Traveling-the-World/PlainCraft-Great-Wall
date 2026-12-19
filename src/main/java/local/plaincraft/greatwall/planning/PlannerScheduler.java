@@ -48,6 +48,7 @@ public final class PlannerScheduler implements AutoCloseable {
     private final RemoteSegmentPrefetch remote;
     private final PrefixSummaryIndex prefixes;
     private final PlannerCacheIo cacheIo;
+    private final Executor io;
     private final AnchorField anchors;
     private final RidgePlanner ridge;
     private final HydrologyClassifier hydrology;
@@ -96,7 +97,7 @@ public final class PlannerScheduler implements AutoCloseable {
     private PlannerScheduler(WorldRecipe recipe, Supplier<NaturalTerrainOracle> oracleFactory,
             List<OracleLane> bootstrapLanes, SegmentCacheStore cache, Executor io, GreatWallConfig.WorldSettings settings) {
         this.recipe = Objects.requireNonNull(recipe);
-        Objects.requireNonNull(cache); Objects.requireNonNull(io);
+        Objects.requireNonNull(cache); this.io = Objects.requireNonNull(io);
         if (!"minecraft:overworld".equals(recipe.dimension())) {
             throw new WallFailure(FailureCode.INVALID_RESOURCE, "only the overworld may own a wall planner");
         }
@@ -238,6 +239,14 @@ public final class PlannerScheduler implements AutoCloseable {
         return fineSamples.requireFineSamplesOrdered(priority);
     }
 
+    /** 远段草稿单独取齐占地证据，每段独立读写缓存，避免追加到已封口的启动批次。 */
+    public CompletableFuture<FineHeightIndex> prepareRemoteSamples(SegmentPlan plan, java.nio.file.Path file) {
+        if (closed()) return CompletableFuture.failedFuture(closedFailure());
+        if (!plan.geometry().key().equals(key(plan.geometry().key().index())) || !landFirstPlanning())
+            return CompletableFuture.failedFuture(new IllegalArgumentException("远段精采需要本世界的正式陆地优先计划"));
+        return RemoteFineSampleStage.prepare(this, pump, recipe, plan, file, io, laneState.size());
+    }
+
     public void setFineSampleCache(local.plaincraft.greatwall.terrain.FineSampleCache cache) {
         fineSamples.setFineSampleCache(cache);
     }
@@ -353,11 +362,13 @@ public final class PlannerScheduler implements AutoCloseable {
     long prewarmTargetSegments() { return startupRange.segments(); }
 
     /** 服务端每秒交接一次主世界玩家的最远需求，推进器仅接收段号。 */
-    public void prefetchThrough(long target) {
+    public void prefetchThrough(long target,
+            java.util.function.Function<SegmentPlan, CompletableFuture<?>> prepare) {
         if (configuredWallLength != 0 || target < startupRange.segments() || closed()) return;
         pump.execute(() -> {
             if (closed() || !state.containsKey("bulk-ready")) return;
-            remote.advance(target, this::safeSegment, index -> requirePlan(index, Priority.BACKGROUND), pump, state);
+            remote.advance(target, this::safeSegment, index -> requirePlan(index, Priority.BACKGROUND),
+                    prepare, pump, state);
         });
     }
 

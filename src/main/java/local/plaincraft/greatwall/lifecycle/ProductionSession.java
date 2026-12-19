@@ -459,7 +459,8 @@ final class ProductionSession implements AutoCloseable {
                 target = Math.max(target, RemoteSegmentPrefetch.target(snapshot.recipe().axis(),
                         player.getBlockX(), player.getBlockZ()));
             }
-            snapshot.planner().prefetchThrough(target);
+            snapshot.planner().prefetchThrough(target, plan -> snapshot.planner().prepareRemoteSamples(plan,
+                    root.resolve("samples/remote/segment-" + plan.geometry().key().index() + ".bin")));
         }
         var current = gameplayIfReady();
         if (current == null) return;

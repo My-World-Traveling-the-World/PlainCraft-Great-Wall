@@ -2,6 +2,8 @@ package local.plaincraft.greatwall.planning;
 
 import java.util.Map;
 import java.util.concurrent.Executor;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
 import java.util.function.LongFunction;
 import java.util.function.LongPredicate;
 import local.plaincraft.greatwall.geometry.Projection;
@@ -9,7 +11,7 @@ import local.plaincraft.greatwall.model.PlanLease;
 import local.plaincraft.greatwall.model.WallTypes.Axis;
 import local.plaincraft.greatwall.model.WallTypes.SegmentPlan;
 
-/** 无限墙逐段预取草稿。游标由规划线程独占，不能作为施工或占地发布进度。 */
+/** 无限墙逐段预取草稿和精采证据。游标由规划线程独占，不能作为施工或占地发布进度。 */
 public final class RemoteSegmentPrefetch {
     private long next;
     private boolean busy;
@@ -27,20 +29,22 @@ public final class RemoteSegmentPrefetch {
     }
 
     void advance(long target, LongPredicate fits, LongFunction<PlanLease<SegmentPlan>> request,
-            Executor pump, Map<String, Long> state) {
+            Function<SegmentPlan, CompletableFuture<?>> prepare, Executor pump, Map<String, Long> state) {
         if (busy || next > target || state.containsKey("background-terminal") || !fits.test(next)) return;
         var lease = request.apply(next);
         busy = true;
-        lease.future().whenCompleteAsync((plan, error) -> {
+        lease.future().thenComposeAsync(plan -> prepare.apply(plan).thenApply(ignored -> plan), pump)
+                .whenCompleteAsync((plan, error) -> {
             busy = false;
             lease.close();
             if (error != null) {
-                // 下次玩家仍在附近时重试同一段，避免断开前缀。
+                // 草稿、采样或写盘失败都保留同一段，租约覆盖整个准备过程。
                 state.put("background-retry", next);
                 return;
             }
             state.remove("background-retry");
             state.put("background-planned", next);
+            state.put("background-prepared", next);
             next++;
             if (plan.geometry().terminal().isPresent() || plan.prefix().terminal().isPresent()) {
                 state.put("background-terminal", 1L);

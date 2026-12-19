@@ -36,19 +36,47 @@ class RemoteSegmentPrefetchTest {
             var future = attempts.size() == 1 ? first : CompletableFuture.completedFuture(plan(index));
             return new PlanLease<>(UUID.randomUUID(), future, releases::incrementAndGet);
         };
-        prefetch.advance(0, i -> true, request, Runnable::run, state);
+        prefetch.advance(0, i -> true, request, p -> CompletableFuture.completedFuture(null), Runnable::run, state);
         assertTrue(attempts.isEmpty());
-        prefetch.advance(2, i -> true, request, Runnable::run, state);
-        prefetch.advance(2, i -> true, request, Runnable::run, state);
+        prefetch.advance(2, i -> true, request, p -> CompletableFuture.completedFuture(null), Runnable::run, state);
+        prefetch.advance(2, i -> true, request, p -> CompletableFuture.completedFuture(null), Runnable::run, state);
         assertEquals(List.of(1L), attempts);
         first.completeExceptionally(new IllegalStateException("采样中断"));
         assertEquals(1L, state.get("background-retry"));
-        for (int i = 0; i < 3; i++) prefetch.advance(2, n -> true, request, Runnable::run, state);
-        prefetch.advance(3, i -> false, request, Runnable::run, state);
+        for (int i = 0; i < 3; i++) prefetch.advance(2, n -> true, request,
+                p -> CompletableFuture.completedFuture(null), Runnable::run, state);
+        prefetch.advance(3, i -> false, request, p -> CompletableFuture.completedFuture(null), Runnable::run, state);
         assertEquals(List.of(1L, 1L, 2L), attempts);
         assertEquals(3, releases.get());
         assertFalse(state.containsKey("background-retry"));
         assertEquals(2L, state.get("background-planned"));
+    }
+
+    @Test void preparationOwnsTheLeaseAndOnlySuccessfulPersistenceAdvancesTheCursor() {
+        var prefetch = new RemoteSegmentPrefetch(2);
+        var state = new HashMap<String, Long>();
+        var attempts = new ArrayList<Long>();
+        var released = new AtomicInteger();
+        var preparation = new CompletableFuture<Void>();
+        LongFunction<PlanLease<SegmentPlan>> request = index -> {
+            attempts.add(index);
+            return new PlanLease<>(UUID.randomUUID(), CompletableFuture.completedFuture(plan(index)),
+                    released::incrementAndGet);
+        };
+        prefetch.advance(3, i -> true, request, p -> preparation, Runnable::run, state);
+        prefetch.advance(3, i -> true, request, p -> fail("准备中不能领取下一段"), Runnable::run, state);
+        assertEquals(List.of(2L), attempts);
+        assertEquals(0, released.get());
+        assertFalse(state.containsKey("background-prepared"));
+        preparation.completeExceptionally(new IllegalStateException("缓存写盘失败"));
+        assertEquals(1, released.get());
+        assertEquals(2L, state.get("background-retry"));
+        prefetch.advance(3, i -> true, request, p -> CompletableFuture.completedFuture(null), Runnable::run, state);
+        assertEquals(List.of(2L, 2L), attempts);
+        assertEquals(2L, state.get("background-prepared"));
+        prefetch.advance(3, i -> true, request, p -> CompletableFuture.completedFuture(null), Runnable::run, state);
+        assertEquals(List.of(2L, 2L, 3L), attempts);
+        assertEquals(3, released.get());
     }
 
     private static SegmentPlan plan(long index) {
