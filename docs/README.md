@@ -6,7 +6,7 @@
 
 ### 1. 玩家与服主指南（`guide/`）
 
-- [安装指南](guide/installation.md)：运行环境、必需依赖、可选联动模组、C2ME 严格版本约束与内置数据包启用方法
+- [安装指南](guide/installation.md)：运行环境、必需依赖、可选联动模组、C2ME 实验探针的版本要求与内置数据包启用方法
 - [快速上手](guide/quick-start.md)：新建世界、加载进度卡片解读与进世界后的施工补建
 - [玩法机制](guide/gameplay.md)：5 种实物楼体、直墙/斜墙与群系调色板、烽火台点燃、战利品、夜间驻军与超平坦展台
 - [配置参考](guide/configuration.md)：`config/greatwall.json`、Mod Menu / 创建世界按钮、全部配置字段与配方冻结机制

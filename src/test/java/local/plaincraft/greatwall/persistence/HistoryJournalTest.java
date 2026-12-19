@@ -8,6 +8,11 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
 import local.plaincraft.greatwall.model.WallFailure;
+import local.plaincraft.greatwall.compat.road.RoadTypes;
+import local.plaincraft.greatwall.model.WallTypes.ChunkKey;
+import local.plaincraft.greatwall.model.WallTypes.Frame;
+import local.plaincraft.greatwall.model.WallTypes.GateId;
+import local.plaincraft.greatwall.model.WallTypes.Point2q;
 import local.plaincraft.greatwall.gameplay.BeaconLedger;
 import local.plaincraft.greatwall.gameplay.GameplayTypes;
 import local.plaincraft.greatwall.model.WallTypes.BeaconId;
@@ -34,6 +39,30 @@ class HistoryJournalTest {
         var running = new Running(new HistoryJournal(root, world, io, hooks), io);
         journals.add(running); return running;
     }
+    @Test void gateBecomesAppliedOnlyAfterBothOwnersAreDurable() throws Exception {
+        var running = open(temp);
+        var ledger = new GateLedger(running.journal(), Runnable::run);
+        var id = new GateId("wall", "negotiated", 1);
+        var first = new ChunkKey("minecraft:overworld", 0, 0);
+        var second = new ChunkKey("minecraft:overworld", 1, 0);
+        var frame = new Frame(new Point2q(16 * 256, 0), 1 << 30, 0, 75, false);
+        var gate = new RoadTypes.GateContract(id, 0, frame, 64, 4, 5, List.of(first, second), HASH);
+        ledger.adopt(new RoadTypes.GateRecord(gate, 2, RoadTypes.GateState.FROZEN,
+                List.of(), List.of(), Map.of(), 0));
+        // 一次补建跨过区块边界，第二笔回执到达时第一笔可能还在写盘。
+        var pending = ledger.confirmApplied(id, first, HASH, 10);
+        var applied = ledger.confirmApplied(id, second, HASH, 12);
+        assertEquals(RoadTypes.GateState.PENDING_CHUNKS, await(pending).state());
+        var complete = await(applied);
+        assertEquals(RoadTypes.GateState.APPLIED, complete.state());
+        assertEquals(4, complete.revision());
+        assertEquals(12, complete.progress().get(second).cursor());
+        assertEquals(complete, await(ledger.confirmApplied(id, first, HASH, 10)));
+        assertThrows(CompletionException.class, () ->
+                ledger.confirmApplied(id, first, "b".repeat(64), 10).toCompletableFuture().join());
+        assertEquals(complete, ledger.find(id).orElseThrow());
+    }
+
     @Test void reopenedJournalReportsTheReplayedBeaconCountNotJustTheCheckpoint() throws Exception {
         // A WAL tail that was never checkpointed is still verified history. Recovery must report the
         // post-replay beacon total: seeding services from the checkpoint alone would undercount

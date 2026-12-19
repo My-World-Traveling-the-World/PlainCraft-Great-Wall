@@ -23,8 +23,8 @@
 
 ### 1. `IllegalStateException: Uncertified C2ME adapter version: ...`
 
-- **原因**：安装了不匹配的 `c2me-rewrites-chunk-system` 版本。
-- **解决**：C2ME 若安装则必须精确使用 **`0.4.0-alpha.0.27+1.21.1`**；否则移除 C2ME。
+- **原因**：启用了 S0 探针，检测到的 `c2me-rewrites-chunk-system` 版本与探针的注入点不匹配。
+- **解决**：常规游戏移除启动参数 `-Dgreatwall.s0.probe=true`。复现实验时使用 `0.4.0-alpha.0.27+1.21.1`。
 
 ### 2. `EXISTING_WORLD: initialized world has no Great Wall creation token`
 

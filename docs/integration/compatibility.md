@@ -2,13 +2,11 @@
 
 本文档说明 **PlainCraft Great Wall** 与常见性能优化模组、世界生成/地形模组及数据包之间的交互规则与已知边界。
 
-## 1. C2ME 引擎（严格版本锁定）
+## 1. C2ME 与 S0 调度探针
 
-`ProbeMixinPlugin` 会在启动最早期检测 `c2me-rewrites-chunk-system` 是否存在：
+正式生成通过注册的 `WallFeature` 落块。默认关闭 S0 探针，`ProbeMixinPlugin` 跳过 C2ME 专用注入与版本检查。其他版本的整合包兼容性仍需实测。
 
-- **允许的版本**：仅 `0.4.0-alpha.0.27+1.21.1`（精确字符串匹配）。
-- **版本不符的行为**：立即抛出 `IllegalStateException("Uncertified C2ME adapter version: " + version)` 并中止启动，这是为了防止在非认证版本的 C2ME 内部调度器上反射调用 `positionedExecutor` 或锁动作时发生静默损坏。
-- **生产行为**：在正式生成路径（`productionFixture == true`）下，`C2meProbeAdapter.gate` 会直接放行原版流水线，因为生产版长城已统一通过注册的 `WallFeature` 落块，不再在 C2ME 阶段门控阻塞。
+显式设置 `-Dgreatwall.s0.probe=true` 且安装 `c2me-rewrites-chunk-system` 时，`C2meGateMixin` 与 `C2meFeatureSkipMixin` 依赖内部任务调度和锁接口。探针只接受 `0.4.0-alpha.0.27+1.21.1`，版本不符会抛出 `Uncertified C2ME adapter version`。缺少目标模块时跳过注入。
 
 ## 2. 黄金树圣域（Golden Erdtree Sanctuary）
 

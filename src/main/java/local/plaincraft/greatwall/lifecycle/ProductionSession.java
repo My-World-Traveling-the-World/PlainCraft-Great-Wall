@@ -37,6 +37,7 @@ import local.plaincraft.greatwall.persistence.WorldManifest;
 import local.plaincraft.greatwall.planning.FineHeightIndex;
 import local.plaincraft.greatwall.planning.PlannerScheduler;
 import local.plaincraft.greatwall.planning.PlanningChunkCompiler;
+import local.plaincraft.greatwall.planning.RemoteSegmentPrefetch;
 import local.plaincraft.greatwall.planning.StartupCapEvidence;
 import local.plaincraft.greatwall.planning.StructureObstacleIndex;
 import local.plaincraft.greatwall.planning.WindowHeightEnvelope;
@@ -451,6 +452,15 @@ final class ProductionSession implements AutoCloseable {
             activate(snapshot);
         }
         snapshot.planner().tick(new SliceBudget(4096, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(25)));
+        if (server.getTickCount() % 20 == 0 && snapshot.planner().startupRange().configuredSegments() == 0
+                && PrewarmProgress.isPublished()) {
+            long target = -1;
+            for (var player : snapshot.level().players()) {
+                target = Math.max(target, RemoteSegmentPrefetch.target(snapshot.recipe().axis(),
+                        player.getBlockX(), player.getBlockZ()));
+            }
+            snapshot.planner().prefetchThrough(target);
+        }
         var current = gameplayIfReady();
         if (current == null) return;
         current.garrison().tick();

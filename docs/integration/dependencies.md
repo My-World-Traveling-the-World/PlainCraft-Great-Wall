@@ -23,7 +23,7 @@
 | `ftbquests` / `ftblibrary` / `ftbteams` / `architectury` | FTB `2101.1.24` / `2101.1.31` / `2101.1.10` | `FabricLoader.isModLoaded("ftbquests")` 条件入口 | 不注册 FTB 自定义任务类型 |
 | `plaincraft_erdtree_sanctuary` | `0.7.18`（圣域当前版本） | 反射读取 `SanctuarySavedData` 布局中心 | 不启用 2600 格圣域绕行 |
 | `lithostitched` | `1.8.0+beta6` | 数据包内 `lithostitched:force_placement` 注入器 | 无法启用可选的 `great_wall_biome` 专用群系身份 |
-| `c2me-rewrites-chunk-system` | **严格 `0.4.0-alpha.0.27+1.21.1`** | `ProbeMixinPlugin` 条件注入 `C2meGateMixin` / `C2meFeatureSkipMixin` | 不注入 C2ME 探针；若安装其他版本则**启动报错** |
+| `c2me-rewrites-chunk-system` | S0 实验限定 `0.4.0-alpha.0.27+1.21.1` | 显式开启调度探针后检查版本并注入两个 Mixin | 缺少模块时跳过探针 |
 
 ## 编译期与测试期契约依赖（`build.gradle`）
 

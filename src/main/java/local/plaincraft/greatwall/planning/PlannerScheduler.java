@@ -45,7 +45,7 @@ public final class PlannerScheduler implements AutoCloseable {
     private final PlannerPump pump;
     private final FineSampleStage fineSamples;
     private final BulkPrewarmStage bulkPrewarm;
-    private PlanLease<SegmentPlan> backgroundLease;
+    private final RemoteSegmentPrefetch remote;
     private final PrefixSummaryIndex prefixes;
     private final PlannerCacheIo cacheIo;
     private final AnchorField anchors;
@@ -77,7 +77,7 @@ public final class PlannerScheduler implements AutoCloseable {
     private int activeGeometry, credits;
     /** 限制并发初始化，防止多个原生噪声状态同时扩大工作集。 */
     private int initializing;
-    private long deadline, sequence, background;
+    private long deadline, sequence;
     private ScheduledFuture<?> startupTimer;
     public PlannerScheduler(WorldRecipe recipe, Supplier<NaturalTerrainOracle> oracleFactory, SegmentCacheStore cache, Executor io) {
         this(recipe, Objects.requireNonNull(oracleFactory), null, cache, io, GreatWallConfig.settings());
@@ -127,8 +127,7 @@ public final class PlannerScheduler implements AutoCloseable {
         long configuredSegments = GreatWallConfig.segmentsFor(wallLength);
         this.startupRange = StartupWallRange.resolve(wallLength, settings.unlimitedPrewarmBlocks(),
                 segment -> StartupWallRange.segmentFits(recipe, configuredSegments, segment));
-        // 后台从预热窗口尾部继续，不让扩大或缩小窗口造成错段重排。
-        this.background = startupRange.segments();
+        this.remote = new RemoteSegmentPrefetch(startupRange.segments());
         this.anchors = new AnchorField(recipe);
         this.ridge = new RidgePlanner(recipe, anchors, settings.parameters());
         this.heights = new HeightContractPlanner(recipe); this.sites = new SiteScheduler(recipe);
@@ -353,6 +352,15 @@ public final class PlannerScheduler implements AutoCloseable {
 
     long prewarmTargetSegments() { return startupRange.segments(); }
 
+    /** 服务端每秒交接一次主世界玩家的最远需求，推进器仅接收段号。 */
+    public void prefetchThrough(long target) {
+        if (configuredWallLength != 0 || target < startupRange.segments() || closed()) return;
+        pump.execute(() -> {
+            if (closed() || !state.containsKey("bulk-ready")) return;
+            remote.advance(target, this::safeSegment, index -> requirePlan(index, Priority.BACKGROUND), pump, state);
+        });
+    }
+
     public void tick(SliceBudget budget) {
         Objects.requireNonNull(budget);
         if (closed()) return;
@@ -369,14 +377,6 @@ public final class PlannerScheduler implements AutoCloseable {
             }
             credits = Math.toIntExact(Math.min(65536, state.getOrDefault("tick-operations", 0L)));
             deadline = state.getOrDefault("tick-deadline", 0L);
-            if (state.containsKey("bulk-ready") && !state.containsKey("background-terminal") && backgroundLease == null && safeSegment(background)) {
-                backgroundLease = requirePlan(background++, Priority.BACKGROUND);
-                var lease = backgroundLease;
-                lease.future().whenCompleteAsync((v, e) -> {
-                    if (v != null && (v.geometry().terminal().isPresent() || v.prefix().terminal().isPresent())) state.put("background-terminal", 1L);
-                    lease.close(); backgroundLease = null;
-                }, pump);
-            }
             dispatch();
         });
     }

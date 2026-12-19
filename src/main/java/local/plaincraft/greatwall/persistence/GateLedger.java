@@ -17,18 +17,14 @@ import local.plaincraft.greatwall.model.WallTypes.ChunkKey;
 import local.plaincraft.greatwall.model.WallTypes.GateId;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
 
-/**
- * Permanent gate history. Every state change appends to the durable log
- * before publishing; the in-memory map only ever holds immutable records.
- * All mutations are serialized on the server owner.
- */
+/** 永久门洞台账。服务端逐门串行写入日志，成功后才公开新的不可变记录。 */
 public final class GateLedger {
     private static final int MAX_ACTIVE = 4096;
 
     private final ConcurrentHashMap<GateId, RoadTypes.GateRecord> records = new ConcurrentHashMap<>();
     private final DurableLog journal;
     private final Executor serverOwner;
-    /** Per-gate serial chain so two asynchronous appends never derive from one stale revision. */
+    /** 同一扇门的多块回执必须依次读取上一笔提交后的版本。 */
     private final ConcurrentHashMap<GateId, CompletableFuture<Void>> chains = new ConcurrentHashMap<>();
 
     public GateLedger(DurableLog journal, Executor serverOwner) {
@@ -107,29 +103,54 @@ public final class GateLedger {
             if (current.revision() != revision) {
                 throw new IllegalStateException("gate ack revision mismatch for " + id);
             }
-            Map<ChunkKey, RoadTypes.ChunkProgress> progress = new LinkedHashMap<>(current.progress());
-            RoadTypes.ChunkProgress previous = progress.get(chunk);
-            if (previous != null && cursor < previous.cursor()) {
-                throw new IllegalStateException("gate ack cursor must not regress for " + id);
-            }
-            RoadTypes.ChunkGateState state = conflicts.isEmpty()
-                    ? RoadTypes.ChunkGateState.ACKED : RoadTypes.ChunkGateState.CONFLICT;
-            progress.put(chunk, new RoadTypes.ChunkProgress(chunk, cursor, revision, inputHash,
-                    state, conflicts));
-            boolean allAcked = current.contract().affected().stream()
-                    .allMatch(owner -> progress.get(owner) != null
-                            && progress.get(owner).state() == RoadTypes.ChunkGateState.ACKED);
-            RoadTypes.GateState gateState = conflicts.isEmpty()
-                    ? (allAcked ? RoadTypes.GateState.APPLIED : RoadTypes.GateState.PENDING_CHUNKS)
-                    : RoadTypes.GateState.CONFLICT;
-            RoadTypes.GateRecord next = new RoadTypes.GateRecord(current.contract(),
-                    current.revision() + 1L, gateState, current.proposals(), current.batchRoadIds(),
-                    progress, current.journalSeq() + 1L);
-            String eventKey = "gate/" + (conflicts.isEmpty() ? "ack" : "conflict") + "/"
-                    + id.ordinal() + "/" + chunk.x() + "/" + chunk.z() + "/" + next.revision();
-            return append(eventKey, conflicts.isEmpty()
-                    ? HistoryTypes.Kind.GATE_ACK : HistoryTypes.Kind.GATE_CONFLICT, next);
+            return recordAck(current, chunk, cursor, inputHash, conflicts);
         });
+    }
+
+    /** 同一批施工共享冻结契约。前一个区块写入会递增版本，不能让后续区块沿用起始版本。 */
+    public CompletionStage<RoadTypes.GateRecord> confirmApplied(GateId id, ChunkKey owner, String contractHash,
+                                                               int cursor) {
+        return chain(id, () -> {
+            var current = require(id);
+            if (!current.contract().hash().equals(contractHash) || !current.contract().affected().contains(owner)) {
+                throw new IllegalStateException("门洞区块与冻结契约不符 " + owner);
+            }
+            var previous = current.progress().get(owner);
+            if (previous != null && previous.state() == RoadTypes.ChunkGateState.ACKED
+                    && previous.inputHash().equals(contractHash)) return CompletableFuture.completedFuture(current);
+            if (current.state() != RoadTypes.GateState.FROZEN && current.state() != RoadTypes.GateState.PENDING_CHUNKS) {
+                throw new IllegalStateException("门洞尚未冻结或已停止施工 " + id);
+            }
+            return recordAck(current, owner, cursor, contractHash, List.of());
+        });
+    }
+
+    private CompletionStage<RoadTypes.GateRecord> recordAck(RoadTypes.GateRecord current, ChunkKey chunk,
+            int cursor, String inputHash, List<Point3i> conflicts) {
+        var id = current.contract().id();
+        long revision = current.revision();
+        Map<ChunkKey, RoadTypes.ChunkProgress> progress = new LinkedHashMap<>(current.progress());
+        RoadTypes.ChunkProgress previous = progress.get(chunk);
+        if (previous != null && cursor < previous.cursor()) {
+            throw new IllegalStateException("gate ack cursor must not regress for " + id);
+        }
+        RoadTypes.ChunkGateState state = conflicts.isEmpty()
+                ? RoadTypes.ChunkGateState.ACKED : RoadTypes.ChunkGateState.CONFLICT;
+        progress.put(chunk, new RoadTypes.ChunkProgress(chunk, cursor, revision, inputHash,
+                state, conflicts));
+        boolean allAcked = current.contract().affected().stream()
+                .allMatch(owner -> progress.get(owner) != null
+                        && progress.get(owner).state() == RoadTypes.ChunkGateState.ACKED);
+        RoadTypes.GateState gateState = conflicts.isEmpty()
+                ? (allAcked ? RoadTypes.GateState.APPLIED : RoadTypes.GateState.PENDING_CHUNKS)
+                : RoadTypes.GateState.CONFLICT;
+        RoadTypes.GateRecord next = new RoadTypes.GateRecord(current.contract(),
+                current.revision() + 1L, gateState, current.proposals(), current.batchRoadIds(),
+                progress, current.journalSeq() + 1L);
+        String eventKey = "gate/" + (conflicts.isEmpty() ? "ack" : "conflict") + "/"
+                + id.ordinal() + "/" + chunk.x() + "/" + chunk.z() + "/" + next.revision();
+        return append(eventKey, conflicts.isEmpty()
+                ? HistoryTypes.Kind.GATE_ACK : HistoryTypes.Kind.GATE_CONFLICT, next);
     }
 
     public Optional<RoadTypes.GateRecord> find(GateId id) {

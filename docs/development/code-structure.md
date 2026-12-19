@@ -13,7 +13,7 @@
 | `command` | `/greatwall` 命令树与异步诊断导出 | `GreatWallCommands`, `DiagnosticExporter` |
 | `compat` | 跨模组联动 SPI 与适配器 | `GreatWallReadinessProvider`, `RoadWeaverLifecycleBridge`, `RiverStartupQuery` |
 | `compat.biome` | 可选 `great_wall_biome` 数据包与群系掩码写入 | `OptionalTreePacks`, `GreatWallBiomeRuntime`, `GreatWallBiomeWriter`, `RouteBiomeMask` |
-| `compat.c2me` | C2ME 严格版本校验与调度探针适配器 | `ProbeMixinPlugin`, `C2meProbeAdapter`, `C2meTerrainEngine` |
+| `compat.c2me` | S0 调度探针的 C2ME 版本校验与适配器 | `ProbeMixinPlugin`, `C2meProbeAdapter`, `C2meTerrainEngine` |
 | `compat.erdtree` | 黄金树圣域中心读取与 2600 格避让 | `SanctuaryAvoidance` |
 | `compat.ftb` | FTB Quests 烽火台自定义任务注册与实现 | `FtbIntegration`, `BeaconCountTask`, `BeaconSpecificTask` |
 | `compat.road` | 道路占位保护与（未对外接线的）门洞协商/回填 | `WallRoadGuard`, `RoadTypes`, `NegotiatedGateService`（内部）, `WallArchBackfill`（内部） |

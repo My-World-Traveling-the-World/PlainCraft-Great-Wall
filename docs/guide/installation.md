@@ -30,13 +30,9 @@
 | **Golden Erdtree Sanctuary（黄金树圣域）** | 长城自动读取圣域中心并绕行其 `2600` 格半径范围（含过渡带） | 无禁区绕行，正常选线 |
 | **Lithostitched** | 配合可选内置数据包 `great_wall_biome` 将 `plaincraft_great_wall:great_wall` 群系注册进世界 | 不影响长城实体建筑生成；仅无法启用专用长城群系身份 |
 
-## ⚠️ C2ME 严格版本要求
+## C2ME 与实验参数
 
-如果你的客户端或服务端安装了 **C2ME**（具体检测 Mod ID 为 `c2me-rewrites-chunk-system`），`ProbeMixinPlugin` 会在启动加载 Mixin 阶段**严格校验版本号**：
-
-- **唯一允许版本**：`0.4.0-alpha.0.27+1.21.1`
-- 若检测到其它版本的 `c2me-rewrites-chunk-system`，模组会立即抛出 `IllegalStateException("Uncertified C2ME adapter version: ...")` 阻止启动。
-- 若未安装 C2ME，则不加载 C2ME 适配 Mixin，无此版本限制。
+日常安装保留默认设置即可。只有手动开启 `-Dgreatwall.s0.probe=true` 且安装 `c2me-rewrites-chunk-system` 时，调度探针才要求 `0.4.0-alpha.0.27+1.21.1`。详见[兼容性说明](../integration/compatibility.md)。
 
 ## 可选内置数据包：`great_wall_biome`
 

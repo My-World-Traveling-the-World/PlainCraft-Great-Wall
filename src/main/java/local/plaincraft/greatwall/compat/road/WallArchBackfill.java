@@ -45,7 +45,8 @@ public final class WallArchBackfill implements AutoCloseable {
     /** 缺少门洞凭据或尚未加载的区块，等待下轮复核。 */
     private final ConcurrentHashMap<GateId, List<ChunkKey>> pending = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<GateId, Integer> cursors = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<GateId, Long> ackedRevision = new ConcurrentHashMap<>();
+    private record Receipt(GateId gate, ChunkKey owner) {}
+    private final java.util.Set<Receipt> writing = ConcurrentHashMap.newKeySet();
     private volatile boolean closed;
 
     public WallArchBackfill(ServerLevel level, GateLedger gates) {
@@ -157,7 +158,6 @@ public final class WallArchBackfill implements AutoCloseable {
         prepared.put(id, List.copyOf(plans));
         pending.put(id, List.copyOf(stillPending));
         cursors.putIfAbsent(id, 0);
-        ackVerified(id, frozen, plans);
     }
 
     /** 按门洞构件标识提取原计划，缺少本门证据时返回空值。 */
@@ -193,13 +193,18 @@ public final class WallArchBackfill implements AutoCloseable {
                 plan.walkwayFeet(), plan.metadata(), hash);
     }
 
-    private void ackVerified(GateId id, RoadTypes.GateRecord frozen, List<ChunkWritePlan> verified) {
-        Long already = ackedRevision.get(id);
-        if (already != null && already == frozen.revision()) return;
-        // 当前预检只向台账报告首个已核验区块，施工进度见 applyLoaded 的返回值。
-        ChunkKey first = verified.getFirst().owner();
-        gates.ack(id, first, frozen.revision(), 0, frozen.contract().hash(), List.of());
-        ackedRevision.put(id, frozen.revision());
+    /** 计划中每个目标均已落地才登记。异步写盘失败时下轮重新核对并补交。 */
+    private boolean confirmApplied(GateId id, ChunkWritePlan plan) {
+        var receipt = new Receipt(id, plan.owner());
+        if (!writing.add(receipt)) return false;
+        var saved = gates.confirmApplied(id, plan.owner(), plan.metadata().coverageHash(), plan.voxels().size())
+                .toCompletableFuture();
+        saved.whenComplete((record, error) -> {
+            writing.remove(receipt);
+            if (error != null) local.plaincraft.greatwall.GreatWallMod.LOGGER.warn(
+                    "门洞 {} 区块 {} 完工回执写入失败，等待重试", id, plan.owner(), error);
+        });
+        return saved.isDone() && !saved.isCompletedExceptionally();
     }
 
     private static SiteId gateSite(GateId id) {
@@ -234,6 +239,20 @@ public final class WallArchBackfill implements AutoCloseable {
         // 预算用完后换一个区块起步，避免队首独占施工时段。
         for (int step = 0; step < plans.size(); step++) {
             ChunkWritePlan plan = plans.get((cursor + step) % plans.size());
+            var record = gates.find(id).orElse(null);
+            if (record == null) {
+                pendingChunks++;
+                continue;
+            }
+            var progress = record.progress().get(plan.owner());
+            if (progress != null && progress.state() == RoadTypes.ChunkGateState.ACKED
+                    && progress.inputHash().equals(plan.metadata().coverageHash())) continue;
+            if (!record.contract().hash().equals(plan.metadata().coverageHash())
+                    || !record.contract().affected().contains(plan.owner())
+                    || (record.state() != RoadTypes.GateState.FROZEN && record.state() != RoadTypes.GateState.PENDING_CHUNKS)) {
+                pendingChunks++;
+                continue;
+            }
             var chunk = level.getChunkSource().getChunkNow(plan.owner().x(), plan.owner().z());
             if (chunk == null) {
                 pendingChunks++;
@@ -246,10 +265,14 @@ public final class WallArchBackfill implements AutoCloseable {
                     new local.plaincraft.greatwall.model.WallTypes.DimensionBounds(
                             level.getMinBuildHeight(), level.getMaxBuildHeight(), 29_999_000),
                     true, true, true, true);
+            int priorConflicts = conflicts.size();
             for (VoxelIntent voxel : plan.voxels()) {
                 if (voxel.kind() == local.plaincraft.greatwall.model.WallTypes.IntentKind.KEEP) continue;
                 Point3i p = voxel.pos();
-                if (Math.floorDiv(p.x(), 16) != plan.owner().x() || Math.floorDiv(p.z(), 16) != plan.owner().z()) continue;
+                if (Math.floorDiv(p.x(), 16) != plan.owner().x() || Math.floorDiv(p.z(), 16) != plan.owner().z()) {
+                    conflicts.add(p);
+                    continue;
+                }
                 var pos = new net.minecraft.core.BlockPos(p.x(), p.y(), p.z());
                 try {
                     var target = local.plaincraft.greatwall.terrain.BlockCatalog.resolveState(voxel.state());
@@ -285,9 +308,11 @@ public final class WallArchBackfill implements AutoCloseable {
                     conflicts.add(p);
                 }
             }
+            if (conflicts.size() == priorConflicts && !confirmApplied(id, plan)) pendingChunks++;
         }
         pendingChunks += pending.getOrDefault(id, List.of()).size();
-        boolean complete = pendingChunks == 0 && conflicts.isEmpty();
+        boolean complete = pendingChunks == 0 && conflicts.isEmpty()
+                && gates.find(id).orElseThrow().state() == RoadTypes.GateState.APPLIED;
         return new RoadTypes.BackfillResult(id, written, pendingChunks, conflicts, complete);
     }
 
@@ -315,6 +340,6 @@ public final class WallArchBackfill implements AutoCloseable {
         prepared.clear();
         pending.clear();
         cursors.clear();
-        ackedRevision.clear();
+        writing.clear();
     }
 }

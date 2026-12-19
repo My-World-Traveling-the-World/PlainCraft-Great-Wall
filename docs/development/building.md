@@ -45,13 +45,13 @@
 
 ### 离线构建客户端菜单依赖覆盖
 
-默认情况下，Mod Menu（`11.0.4`）与 Cloth Config（`15.0.140`）由 Maven 解析。如需完全离线构建，可显式传入本地 JAR：
+默认情况下，Mod Menu（`11.0.4`）与 Cloth Config（`15.0.140`）由 Maven 解析。当前锁文件对应本地菜单依赖。若出现 `modClientCompileOnly` 的依赖不在锁内，使用已核验的三个本地 JAR，保留严格校验。PowerShell 请将整个 `-P` 参数放在引号内，避免截断扩展名。
 
 ```powershell
-./gradlew remapJar interopJar --offline `
-  -PmodMenuJar=<path-to-modmenu.jar> `
-  -PclothConfigJar=<path-to-cloth-config.jar> `
-  -PclothMathJar=<path-to-basic-math.jar>
+./gradlew test compileClientJava compileGametestJava remapJar interopJar --offline --dependency-verification=strict `
+  '-PmodMenuJar=<path-to-modmenu.jar>' `
+  '-PclothConfigJar=<path-to-cloth-config.jar>' `
+  '-PclothMathJar=<path-to-basic-math.jar>'
 ```
 
 ## 3. FTB Quests 编译依赖与便携性说明

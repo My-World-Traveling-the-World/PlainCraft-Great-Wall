@@ -6,7 +6,7 @@
 
 1. **无限模式超出开局窗口暂未续建（W21）**：
    - `wallLengthBlocks = 0` 时，开局默认预热前 `4` 段（`8192` 格，可通过 `unlimitedPrewarmBlocks` 调整至最多 `100,000` 格）。
-   - 超出开局窗口的远端后台段虽然存在规划结构，但**尚未接入将其编译为新区块计划并发布到生产管线的入口**。需要明确全长体验时，建议使用有限长度模式。
+   - 开局窗口发布后，主世界玩家沿墙移动会触发远端草稿预取，最多提前一段。**远端草稿尚待编译为区块计划和发布占地保护**。需要完整墙体时，建议使用有限长度模式。
 2. **超大横宽水域仍可能存在局部涉水（W22）**：
    - ~370 格级合成湖带试样已可完全沿陆地绕行，但横宽接近 `700` 格的超宽水域样本仍可能出现约 `65` 格涉水或达到 `oceanBreakLengthBlocks` 阈值后触发收口。
 3. **无内置玩家进度 UI、成就或 FTB 任务章节**：
@@ -26,8 +26,8 @@
    - `/greatwall rebuild cache <from> <to>` 提示 `SegmentCacheStore is not exposed through WorldServices`；
    - `/greatwall test teleport <siteId>` 提示未接线 `SiteId → position` 解析器；
    - `/greatwall stats reset-session` 提示未接入可重置的 `WallMetrics` 存储。
-4. **门洞回填台账逐块确认待完善（W26）**：
-   - `WallArchBackfill.ackVerified` 目前仅向 `GateLedger` 报告首个已核验区块，后续需改为按 `applyLoaded` 实际施工回执逐块确认。
+4. **门洞回填需验证服务端实际施工（W26）**
+   - `WallArchBackfill.applyLoaded` 在每个区块的目标方块就位后发起台账确认。自动协商入口、跨区块重载与写盘失败后的施工恢复仍需联测。
 
 ## 三、持久化与稳定性限制
 
@@ -35,8 +35,8 @@
    - `HistoryJournal` 在遭遇 `fsync` 等底层磁盘写入异常后会进入 `DEGRADED` 健康状态。当前仅支持日志仍可工作时的短暂提交失败重试，**没有实现 `DEGRADED` 状态的在线自动恢复协议**。
 2. **结构拦截仅限标准 `StructureStart` 入口**：
    - `StructureStartMixin` 保护已发布及恢复的长城占地（外扩 `16` 格），但不覆盖绕过 `StructureStart` 直接修改方块的非结构 `Feature`，也不会拆除规划前已存在的建筑。
-3. **C2ME 严格版本锁定**：
-   - 仅认证 `c2me-rewrites-chunk-system` `0.4.0-alpha.0.27+1.21.1`，其它版本会在启动阶段直接抛出异常拒绝运行。
+3. **C2ME 调度探针**：
+   - 启用 `-Dgreatwall.s0.probe=true` 后，已安装的 `c2me-rewrites-chunk-system` 须为 `0.4.0-alpha.0.27+1.21.1`。常规生成默认跳过探针，其他版本的实机兼容性待验证。
 
 ## 四、仓库元数据、脚本与工程债
 

@@ -13,9 +13,9 @@
 - **解决办法**：将 `config/greatwall.json` 改回原世界创建时的参数，或创建新世界。
 - **例外**：调整 `unlimitedPrewarmBlocks` 与性能调度参数（`fineSampleDriverIntervalMs`、`laneBatchOperations`、`chunkCacheLimit`）**不会**触发 `RECIPE_MISMATCH`。
 
-### Q3：为什么安装了 C2ME 后游戏启动直接崩溃？
+### Q3：安装 C2ME 需要锁定版本吗？
 
-`ProbeMixinPlugin` 会检查 `c2me-rewrites-chunk-system` 的精确版本号。当前仅认证了 **`0.4.0-alpha.0.27+1.21.1`**。如果使用了其它版本（更旧或更新）的 C2ME，会直接抛出 `IllegalStateException("Uncertified C2ME adapter version: ...")`。请更换为认证版本或移除 C2ME。
+常规生成通过 `WallFeature` 落块，默认关闭 S0 探针。若看到 `Uncertified C2ME adapter version`，检查启动参数 `-Dgreatwall.s0.probe=true`。仅调度实验需要精确匹配 [探针版本](../integration/compatibility.md)。
 
 ### Q4：启用或关闭内置数据包 `great_wall_biome` 有什么影响？
 
