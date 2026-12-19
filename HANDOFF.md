@@ -1,5 +1,15 @@
 # 万里长城开发指南与交接
 
+## 2026-12-19 严格依赖校验恢复
+
+本批基线 `f68540cf`。已恢复 JDK 21 离线 strict 完整构建。强制重新执行测试后，224 份 JUnit XML 共 1234 项，失败、错误、跳过均为 0。客户端与 GameTest 源码、对接包和正式包构建通过，GameTest 仅编译。全量日志为 `build/verification-strict-boundaries-rerun.log`，另一次严格构建记录为 `build/verification-strict-boundaries-final.log`。
+
+配置期失败留下的 Loom 缓存锁内容为 `disowned`，随后构建会重建映射和派生依赖，导致归档摘要变化。本轮在构建退出后核实并清理该失效标记，再复核原版 client/server 的官方清单摘要、冻结依赖输入、访问扩展文件及映射唯一载荷。载荷继续为 6541552 字节，SHA-256 `e2ccb07abfc7f4a045c638fa746f36be44240fcca3346974c9a0894037342fe7`。同一缓存连续严格构建的映射归档摘要保持一致。
+
+`verification-metadata.xml` 补入 84 份已核对的精确摘要，包含映射、Loom 派生依赖及一个无额外依赖的本地坐标 POM。原校验项保留，元数据校验继续启用，未增加通配信任。完整本机输入与产物记录位于 `build/strict-boundaries-input-evidence.json`。更换构建输入或重建派生缓存后，应重新核对内容及摘要。
+
+本轮长城生产源码沿用 W27，正式包保留本地。客户端按当前授权只替换道路包，隔离服保持暂停。
+
 ## 2026-12-19 W27 群系范围建筑禁建与施工优先
 
 本轮长城实施基线为 `1cf637ef`。`WallRoadGuard.biomeExcludesStructure` 使用整座结构的矩形占地查询已发布群系走廊，与道路查询共用四格涂写和 64 格扩边，不附加竖直筛选。`StructureStartMixin` 在标准结构落块前按整座包围盒取消施工，保留原有的已编译墙体占地守卫。新回归逐列对拍不同宽高比建筑盒，并覆盖负坐标、上空、地下、范围外和会话清理。
