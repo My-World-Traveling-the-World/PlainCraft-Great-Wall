@@ -10,6 +10,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import local.plaincraft.greatwall.GreatWallMod;
@@ -24,6 +25,8 @@ import net.minecraft.server.level.ServerLevel;
  */
 public final class CorridorStructureScanner implements AutoCloseable {
     private final ExecutorService pool;
+    private final ExecutorService workPool;
+    private final int workParallelism;
     private final AtomicBoolean closed = new AtomicBoolean();
     private final Set<CompletableFuture<?>> pending = ConcurrentHashMap.newKeySet();
 
@@ -35,6 +38,13 @@ public final class CorridorStructureScanner implements AutoCloseable {
     public CorridorStructureScanner(int threads) {
         pool = Executors.newFixedThreadPool(Math.max(1, threads), task -> {
             Thread thread = new Thread(task, "pgw-corridor-scan");
+            thread.setDaemon(true);
+            return thread;
+        });
+        workParallelism = CorridorStructureScan.adaptiveScanWorkers();
+        // 外层扫描等待内层结果，两池必须独立；所有走廊共用同一组内层工作线程。
+        workPool = Executors.newFixedThreadPool(workParallelism, task -> {
+            Thread thread = new Thread(task, "pgw-corridor-work");
             thread.setDaemon(true);
             return thread;
         });
@@ -98,7 +108,7 @@ public final class CorridorStructureScanner implements AutoCloseable {
             // 候选筛选与原版拼装的成本不同，分开计时才能决定下一步该优化哪一段。
             long predictStarted = System.nanoTime();
             var candidates = CorridorStructureScan.predictCandidates(
-                    level, minChunkX, minChunkZ, maxChunkX, maxChunkZ, corridor);
+                    level, minChunkX, minChunkZ, maxChunkX, maxChunkZ, corridor, workPool, workParallelism);
             long resolveStarted = System.nanoTime();
             // 开局进度按候选数推进；后台续段不覆盖已经完成的开局进度。
             if (reportProgress) local.plaincraft.greatwall.lifecycle.PrewarmProgress.setSubProgress(
@@ -109,7 +119,7 @@ public final class CorridorStructureScanner implements AutoCloseable {
                         if (reportProgress) local.plaincraft.greatwall.lifecycle.PrewarmProgress.setSubProgress(
                                 local.plaincraft.greatwall.lifecycle.PrewarmProgress.Stage.STRUCTURE_SCAN,
                                 done, candidates.size());
-                    });
+                    }, workPool, workParallelism);
             long resolveFinished = System.nanoTime();
             // 完成时仍按候选数结算，避免改报较小的结构盒数量导致进度倒退。
             if (reportProgress) local.plaincraft.greatwall.lifecycle.PrewarmProgress.setSubProgress(
@@ -133,15 +143,7 @@ public final class CorridorStructureScanner implements AutoCloseable {
 
     <T> CompletableFuture<T> submit(Callable<T> scan) {
         var future = new CompletableFuture<T>();
-        pending.add(future);
-        future.whenComplete((result, error) -> pending.remove(future));
-        // 注册后再核对关闭：被 shutdownNow 从队列移除的任务也必须通知调用方。
-        if (closed.get()) {
-            future.cancel(false);
-            return future;
-        }
-        try {
-            pool.execute(() -> {
+        var task = new FutureTask<Void>(() -> {
                 if (future.isDone() || closed.get()) {
                     future.cancel(false);
                     return;
@@ -153,9 +155,23 @@ public final class CorridorStructureScanner implements AutoCloseable {
                 } catch (Throwable failure) {
                     future.completeExceptionally(failure);
                 }
-            });
+            }, null);
+        pending.add(future);
+        future.whenComplete((result, error) -> {
+            pending.remove(future);
+            // 通知取消的同时中断实际任务，使其归还本次扫描的内层工作。
+            if (future.isCancelled()) task.cancel(true);
+        });
+        // 注册后再核对关闭：被 shutdownNow 从队列移除的任务也必须通知调用方。
+        if (closed.get()) {
+            future.cancel(false);
+            return future;
+        }
+        try {
+            pool.execute(task);
         } catch (RejectedExecutionException stopped) {
-            future.completeExceptionally(stopped);
+            if (closed.get()) future.cancel(false);
+            else future.completeExceptionally(stopped);
         }
         return future;
     }
@@ -165,8 +181,12 @@ public final class CorridorStructureScanner implements AutoCloseable {
         if (!closed.compareAndSet(false, true)) return;
         pending.forEach(future -> future.cancel(false));
         pool.shutdownNow();
+        workPool.shutdownNow();
         try {
-            pool.awaitTermination(5, TimeUnit.SECONDS);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            pool.awaitTermination(Math.max(0L, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+            long remaining = deadline - System.nanoTime();
+            if (remaining > 0) workPool.awaitTermination(remaining, TimeUnit.NANOSECONDS);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         }

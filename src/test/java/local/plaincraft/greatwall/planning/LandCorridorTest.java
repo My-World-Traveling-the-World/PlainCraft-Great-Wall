@@ -40,7 +40,7 @@ class LandCorridorTest {
         var route = plan(0, terrain, 64);
         assertDry(route, terrain);
         assertTrue(side * route.points().get(650).zQ8() >= 160L * 256);
-        assertTrue(route.localSQ8().getLast() < 2150L * 256);
+        assertTrue(route.localSQ8().getLast() < 2250L * 256, () -> "路长=" + route.localSQ8().getLast() / 256.0);
     }
 
     @Test void aWetSeamUsesTheSameDryOffsetWhenSegmentsArePlannedInReverseOrder() {
@@ -60,6 +60,24 @@ class LandCorridorTest {
         }
         assertDry(left, terrain);
         assertDry(right, terrain);
+    }
+
+    @Test void shiftsTheSharedSeamToCarryTheWallAroundASevenHundredBlockLake() {
+        BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) ->
+                x >= 2650 && x < 3350 && Math.abs(z) < 350 ? WATER : PLAINS;
+        var first = plan(0, terrain, 64);
+        var second = plan(1, terrain, 1);
+        assertEquals(first.end(), second.start());
+        assertNotEquals(0, first.end().point().zQ8(), "宽湖应允许把同一偏移传到下一段，而非硬压回中轴 " + first.end());
+        assertDry(first, terrain);
+        assertDry(second, terrain);
+    }
+
+    @Test void takesTheDryBankAroundTheRecordedWideLakeSample() {
+        BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) ->
+                x >= 1650 && x < 2020 && Math.abs(z) < 350 ? WATER : PLAINS;
+        var route = plan(0, terrain, 64);
+        assertDry(route, terrain);
     }
 
     @ParameterizedTest
@@ -109,7 +127,11 @@ class LandCorridorTest {
     private static void assertDry(RouteShape route, BiFunction<Integer, Integer, ColumnSample> terrain) {
         for (var point : route.points()) {
             int x = FixedMath.floorBlock(point.xQ8()), z = FixedMath.floorBlock(point.zQ8());
-            assertTrue(terrain.apply(x, z).waterTopY().isEmpty(), () -> "中线入水 " + point);
+            assertTrue(terrain.apply(x, z).waterTopY().isEmpty(), () -> "中线入水 " + point + " 控制点="
+                    + route.points().stream().filter(sample -> {
+                        int along = FixedMath.floorBlock(sample.xQ8());
+                        return along >= 1600 && along <= 1712 && along % 8 == 0;
+                    }).toList());
         }
         var hydro = new HydrologyClassifier(512);
         try (var oracle = new AnalyticTerrainOracle(terrain, true)) {

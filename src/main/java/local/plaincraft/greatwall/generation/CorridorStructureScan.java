@@ -5,9 +5,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import local.plaincraft.greatwall.GreatWallMod;
@@ -75,6 +77,13 @@ public final class CorridorStructureScan {
      */
     public static List<Candidate> predictCandidates(ServerLevel level, int minChunkX, int minChunkZ,
             int maxChunkX, int maxChunkZ, Corridor corridor) {
+        return predictCandidates(level, minChunkX, minChunkZ, maxChunkX, maxChunkZ, corridor,
+                null, adaptiveScanWorkers());
+    }
+
+    /** 会话内复用独立工作池，外层扫描线程不占用这里的候选解析槽位。 */
+    static List<Candidate> predictCandidates(ServerLevel level, int minChunkX, int minChunkZ,
+            int maxChunkX, int maxChunkZ, Corridor corridor, ExecutorService sharedPool, int parallelism) {
         if (level == null || !Level.OVERWORLD.equals(level.dimension())) return List.of();
         ChunkGeneratorStructureState state = level.getChunkSource().getGeneratorState();
         List<Candidate> result = new ArrayList<>();
@@ -106,7 +115,8 @@ public final class CorridorStructureScan {
                 }
                 continue;
             }
-            predictCustom(state, holder, placement, minChunkX, minChunkZ, maxChunkX, maxChunkZ, corridor, result);
+            predictCustom(state, holder, placement, minChunkX, minChunkZ, maxChunkX, maxChunkZ,
+                    corridor, result, sharedPool, parallelism);
         }
         return List.copyOf(result);
     }
@@ -115,41 +125,64 @@ public final class CorridorStructureScan {
     static void predictCustom(ChunkGeneratorStructureState state, Holder<StructureSet> holder,
                               StructurePlacement placement, int minX, int minZ, int maxX, int maxZ,
                               Corridor corridor, List<Candidate> result) {
+        predictCustom(state, holder, placement, minX, minZ, maxX, maxZ, corridor, result,
+                null, adaptiveScanWorkers());
+    }
+
+    private static void predictCustom(ChunkGeneratorStructureState state, Holder<StructureSet> holder,
+                              StructurePlacement placement, int minX, int minZ, int maxX, int maxZ,
+                              Corridor corridor, List<Candidate> result, ExecutorService sharedPool, int parallelism) {
         // 已取消的扫描不分派工作；否则快速完成的首带可能先被收进半批结果。
         if (Thread.currentThread().isInterrupted()) throw new CancellationException("长城候选扫描已中止");
         int rows = maxX - minX + 1;
-        int crews = Math.min(adaptiveScanWorkers(), rows);
+        int crews = Math.min(Math.max(1, parallelism), rows);
         if (crews <= 1) {
             predictCustomRows(state, holder, placement, minX, minZ, maxX, maxZ, corridor, result);
             return;
         }
         // 各带独立扫描，最后按原来的 X/Z 顺序合并，解析不依赖线程先后。
         int rowsPerCrew = Math.ceilDiv(rows, crews);
-        var pool = Executors.newFixedThreadPool(crews, task -> {
+        var pool = sharedPool != null ? sharedPool : Executors.newFixedThreadPool(crews, task -> {
             Thread thread = new Thread(task, "pgw-corridor-predict");
             thread.setDaemon(true);
             return thread;
         });
         try {
-            var bands = new ArrayList<Future<List<Candidate>>>(crews);
+            var bands = new ArrayList<Callable<List<Candidate>>>(crews);
             for (int x = minX; x <= maxX; x += rowsPerCrew) {
                 int from = x;
                 int to = Math.min(maxX, from + rowsPerCrew - 1);
-                bands.add(pool.submit(() -> {
+                bands.add(() -> {
                     var matches = new ArrayList<Candidate>();
                     predictCustomRows(state, holder, placement, from, minZ, to, maxZ, corridor, matches);
                     return matches;
-                }));
+                });
             }
-            for (var band : bands) result.addAll(band.get());
-        } catch (InterruptedException stopped) {
-            // 退出世界时停止整带枚举，别把尚未扫完的候选作为可缓存的空结果。
+            for (var band : runScanTasks(pool, bands)) result.addAll(band);
+        } finally {
+            if (sharedPool == null) pool.shutdownNow();
+        }
+    }
+
+    /** 按提交顺序收取完整结果，失败或取消只终止本次扫描的子任务。 */
+    static <T> List<T> runScanTasks(ExecutorService executor, List<? extends Callable<T>> tasks) {
+        List<Future<T>> futures = new ArrayList<>(tasks.size());
+        try {
+            for (Callable<T> task : tasks) {
+                if (Thread.currentThread().isInterrupted()) throw new CancellationException("结构扫描已取消");
+                futures.add(executor.submit(task));
+            }
+            List<T> results = new ArrayList<>(futures.size());
+            for (Future<T> future : futures) results.add(future.get());
+            return results;
+        } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-            throw new CancellationException("长城候选扫描已中止");
+            throw new CancellationException("结构扫描已取消");
         } catch (ExecutionException failure) {
+            if (failure.getCause() instanceof CancellationException cancelled) throw cancelled;
             throw new CompletionException(failure.getCause());
         } finally {
-            pool.shutdownNow();
+            for (Future<T> future : futures) future.cancel(true);
         }
     }
 
@@ -204,21 +237,27 @@ public final class CorridorStructureScan {
     /** Resolve with an optional per-candidate progress sink (done count). */
     public static List<OwnedBox> resolveBoxes(ServerLevel level, List<Candidate> candidates,
                                               java.util.function.IntConsumer progress) {
+        return resolveBoxes(level, candidates, progress, null, adaptiveScanWorkers());
+    }
+
+    /** 使用会话工作池解析候选，调用结束后保留工作池供后续走廊复用。 */
+    static List<OwnedBox> resolveBoxes(ServerLevel level, List<Candidate> candidates,
+            java.util.function.IntConsumer progress, ExecutorService sharedPool, int workerParallelism) {
         if (level == null || candidates == null || candidates.isEmpty()) return List.of();
         // Hardware-scaled parallelism, mirroring RoadWeaver's StartupHardwareProfile.nativeWorkers:
         // each candidate's Structure.generate is read-only here (frozen registries, generator and
         // structure manager), and RoadWeaver runs the same call in a parallel native-structure pool,
         // so the corridor scan uses the same adaptive budget instead of a fixed small pool.
-        int parallelism = adaptiveScanWorkers();
+        int parallelism = Math.max(1, workerParallelism);
         // 维度级群系交集只取决于结构集，与候选坐标无关；保留观察口径但不逐候选重查注册表。
         var impossibleInDimension = impossibleSets(level, candidates);
         if (parallelism <= 1 || candidates.size() < 64) {
             return resolveBoxesSerial(level, candidates, impossibleInDimension, progress);
         }
         var done = new java.util.concurrent.atomic.AtomicInteger();
-        var seedParts = java.util.Collections.synchronizedList(new ArrayList<List<OwnedBox>>());
-        var parts = new ArrayList<java.util.concurrent.CompletableFuture<Void>>(parallelism);
-        var executor = java.util.concurrent.Executors.newFixedThreadPool(parallelism, task -> {
+        List<List<OwnedBox>> seedParts;
+        var parts = new ArrayList<Callable<List<OwnedBox>>>(parallelism);
+        var executor = sharedPool != null ? sharedPool : Executors.newFixedThreadPool(parallelism, task -> {
             Thread thread = new Thread(task, "pgw-corridor-resolve");
             thread.setDaemon(true);
             return thread;
@@ -238,7 +277,7 @@ public final class CorridorStructureScan {
             var tailStart = TRACE_TAIL ? new java.util.concurrent.atomic.AtomicLong() : null;
             int tailThreshold = candidates.size() - Math.max(1, candidates.size() / 100);
             for (int p = 0; p < parallelism; p++) {
-                parts.add(java.util.concurrent.CompletableFuture.runAsync(() -> {
+                parts.add(() -> {
                     List<OwnedBox> collected = new ArrayList<>();
                     while (true) {
                         int from = cursor.get();
@@ -253,16 +292,16 @@ public final class CorridorStructureScan {
                             if (progress != null) progress.accept(d);
                         }));
                     }
-                    seedParts.add(collected);
-                }, executor));
+                    return collected;
+                });
             }
-            java.util.concurrent.CompletableFuture.allOf(parts.toArray(new java.util.concurrent.CompletableFuture[0])).join();
+            seedParts = runScanTasks(executor, parts);
             if (tailStart != null && tailStart.get() != 0) {
                 GreatWallMod.LOGGER.info("[GreatWall:结构尾段] 已完成={} 尾段候选={} 等待毫秒={}",
                         done.get(), candidates.size() - tailThreshold, (System.nanoTime() - tailStart.get()) / 1_000_000L);
             }
         } finally {
-            executor.shutdownNow();
+            if (sharedPool == null) executor.shutdownNow();
         }
         // Merge per-slice results with a global seen pass (each slice already deduped internally,
         // but the same structure box can straddle two slices' corridor edge).
@@ -374,6 +413,7 @@ public final class CorridorStructureScan {
         Set<String> seen = new HashSet<>();
         int processed = 0;
         for (Candidate candidate : candidates) {
+            if (Thread.currentThread().isInterrupted()) throw new CancellationException("结构扫描已取消");
             int boxesBefore = result.size();
             Holder<StructureSet> setHolder = candidate.structureSet();
             StructureSet structureSet = setHolder.value();
@@ -467,6 +507,7 @@ public final class CorridorStructureScan {
     private static void addCandidate(ChunkGeneratorStructureState state, Holder<StructureSet> setHolder,
             StructurePlacement placement, ChunkPos candidate, int minChunkX, int minChunkZ,
             int maxChunkX, int maxChunkZ, Corridor corridor, List<Candidate> result) {
+        if (Thread.currentThread().isInterrupted()) throw new CancellationException("结构扫描已取消");
         if (candidate.x < minChunkX || candidate.x > maxChunkX
                 || candidate.z < minChunkZ || candidate.z > maxChunkZ) return;
         // 走廊外无需调用原版放置与排斥区判定；模组自定义偏移仍由它自己的定位规则解释。

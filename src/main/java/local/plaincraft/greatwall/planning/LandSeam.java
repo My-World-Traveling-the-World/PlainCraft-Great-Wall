@@ -4,6 +4,7 @@ package local.plaincraft.greatwall.planning;
 final class LandSeam {
     private static final int[] ACROSS = {0, -8, 8};
     private static final int MAX_STATIONS = 7;
+    private static final int LOOK_AHEAD_BLOCKS = 512;
     private static final int CENTER_COST = 1 + MAX_STATIONS * (ACROSS.length - 1);
     private static final int OBSTACLE_COST = (MAX_STATIONS + 1) * CENTER_COST;
     // 即使两端分别偏向相反方向，扣掉接缝直线后，也有足够的距离转向。
@@ -27,7 +28,7 @@ final class LandSeam {
         if (lookAhead != 0) {
             // 每侧只记最近的一处。候选再多也不用把整条远端中线重复采样。
             if (blocked || wet) stations[stationCount++] = lookAhead;
-            if (blocked || wet || Math.abs(lookAhead) >= 192) lookAhead = lookAhead < 0 ? 24 : 0;
+            if (blocked || wet || Math.abs(lookAhead) >= LOOK_AHEAD_BLOCKS) lookAhead = lookAhead < 0 ? 24 : 0;
             else lookAhead += lookAhead < 0 ? -8 : 8;
             return false;
         }

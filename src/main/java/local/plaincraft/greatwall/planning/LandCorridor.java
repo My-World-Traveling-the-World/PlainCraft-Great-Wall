@@ -10,7 +10,7 @@ import local.plaincraft.greatwall.geometry.FixedMath;
 final class LandCorridor {
     private static final int STEP = 8;
     private static final int LAST = 2048 / STEP;
-    private static final int TURN = 4;
+    private static final int TURN = 6;
     private static final int WING = 8;
     private static final int[] BANKS = {16, 24, 32, 48, 64, 96, 128, 160, 192, 224, 256, 320, 384, 448, 504};
     private static final int[] NEAR = {0, -4, 4, -8, 8, -12, 12};
@@ -93,7 +93,8 @@ final class LandCorridor {
         } else {
             if (!unsafe) {
                 int[] shore = side < 0 ? left : right;
-                shore[station] = BANKS[bank] + WING;
+                // 曲线插值会在抵岸前消耗转向空间，预留六个控制点的安全余量。
+                shore[station] = Math.min(EDGE - WING, BANKS[bank] + WING + 48);
             } else if (++bank < BANKS.length) return;
             bank = 0;
             side = side < 0 && wetRight ? 1 : 0;
@@ -106,7 +107,7 @@ final class LandCorridor {
         prepareCandidates();
     }
 
-    /** 每前进八格最多横移四格，提前进入绕行，过岸后再回到主轴。 */
+    /** 每前进八格最多横移六格，给近岸湖泊留出更短的转向距离。 */
     private static void spread(int[] shore) {
         for (int i = 1; i <= LAST; i++) shore[i] = Math.max(shore[i], shore[i - 1] - TURN);
         for (int i = LAST - 1; i >= 0; i--) shore[i] = Math.max(shore[i], shore[i + 1] - TURN);
@@ -178,13 +179,14 @@ final class LandCorridor {
     /** 用最近已采样的地面高度复核插值点是否与建筑同层。 */
     int groundAt(int u) { return ground[(u + STEP / 2) / STEP]; }
 
-    /** 同向连续移动保留切线，拐点切线取零。三次插值最大横坡 1.5 × 4 / 8，小于 40 度。 */
+    /** 同向缓弯保留切线，较大的控制点间距改用线性插值以限制横坡。 */
     long offsetQ8(int u) {
         int i = u / STEP, t = u % STEP;
         long base = offsets[i] * 256L;
         if (t == 0) return base;
         int delta = offsets[i + 1] - offsets[i];
         if (delta == 0) return base;
+        if (Math.abs(delta) > 4) return base + FixedMath.roundDiv((long) delta * t * 256, STEP);
         int first = offsets[i] - offsets[i - 1] == delta ? delta : 0;
         int last = offsets[i + 2] - offsets[i + 1] == delta ? delta : 0;
         int rest = STEP - t;
