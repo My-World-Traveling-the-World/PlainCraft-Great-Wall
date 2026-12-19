@@ -1,5 +1,18 @@
 # 万里长城开发指南与交接
 
+## 2026-12-19 过度防御复核
+
+本批复核基线 `09875676`，检查了定稿编译、首次落块、重开保护及后台任务失败路径。
+
+`ProductionSession.publishOrFail` 的终态求高、附件预检和编译均使用空建筑保护表。规划列 `PlanningColumnView` 自身没有建筑保护，保护盒由 `ProtectedColumnView` 显式叠加，当前正式编译入口已撤掉该来源。`WallFeature.place` 使用 `PublishedPlanCursor` 逐体素写入，覆盖首次施工遇到的建筑，并移除已被普通方块替换的旧方块实体。完成且计划哈希一致的区块才提前保留，世界高度和区块归属约束继续生效。
+
+确认一项待修的失败范围扩大。`PlannerScheduler.dispatch` 在单个任务的 `advance` 或 `value` 抛错后结束开局进度并关闭整个调度器，后台远端任务也会走到这里，导致其他可用段一起停止。该问题合并到 GW-W21-02，尚未修改生产实现或完成故障注入。原生采样列从 `begin` 到 `finish` 期间由通道持有，放弃时必须调用 `NaturalTerrainOracle.abandon`。需先逐类补充任务清理，再隔离单任务失败，避免把未归还的游标带给后续任务。
+
+`ChunkWallWriter` 的严格证明写入入口在本仓生产源码中没有调用方，`WallStageCoordinator` 的金块条带检查用于 S0 探针，二者的拒绝条件不能直接算作正式长城被建筑挡住的证据。外部调用与工具消费者仍待 W26 核对。
+
+本批长城只有任务与交接文档变化，未重新运行长城构建。最近完整严格回归仍为 1234 项。道路侧另行回归、打包和部署，隔离服保持暂停。
+
+
 ## 2026-12-19 严格依赖校验恢复
 
 本批基线 `f68540cf`。已恢复 JDK 21 离线 strict 完整构建。强制重新执行测试后，224 份 JUnit XML 共 1234 项，失败、错误、跳过均为 0。客户端与 GameTest 源码、对接包和正式包构建通过，GameTest 仅编译。全量日志为 `build/verification-strict-boundaries-rerun.log`，另一次严格构建记录为 `build/verification-strict-boundaries-final.log`。
