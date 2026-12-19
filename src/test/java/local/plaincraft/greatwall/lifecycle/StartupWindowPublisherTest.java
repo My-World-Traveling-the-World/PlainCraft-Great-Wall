@@ -84,6 +84,31 @@ class StartupWindowPublisherTest {
         assertFalse(PrewarmProgress.isPublished());assertTrue(access.queued.isEmpty());
     }
 
+    @Test void remotePublishFailureKeepsAcceptedWorkAndAllowsRetryWithoutChangingStartupReadiness() {
+        var access = new Access();
+        access.rejected = 1;
+        assertThrows(IllegalStateException.class, () -> RemoteWindowPublisher.publish(PlanningFixtures.recipe(0),
+                List.of(segment()), (window, progress, sink) -> {
+                    sink.accept(plan(0)); sink.accept(plan(1)); return new CompileReport(2, 2, 0);
+                }, access));
+        assertEquals(1, access.queued.size());
+        assertFalse(PrewarmProgress.isPublished());
+        access.rejected = 0;
+        RemoteWindowPublisher.publish(PlanningFixtures.recipe(0), List.of(segment()), (window, progress, sink) -> {
+            sink.accept(plan(0)); sink.accept(plan(1)); return new CompileReport(2, 2, 0);
+        }, access);
+        assertEquals(2, access.queued.size());
+        assertFalse(PrewarmProgress.isPublished(), "远段发布不代替开局就绪协议");
+    }
+
+    @Test void remoteCompileFailureIsReturnedToItsOwnRetryLoop() {
+        var access = new Access();
+        assertThrows(IllegalStateException.class, () -> RemoteWindowPublisher.publish(PlanningFixtures.recipe(0),
+                List.of(segment()), (window, progress, sink) -> new CompileReport(2, 0, 2), access));
+        assertTrue(access.queued.isEmpty());
+        assertFalse(PrewarmProgress.isPublished());
+    }
+
     private static SegmentPlan segment() {
         var recipe=PlanningFixtures.recipe(0);var g=PlanningFixtures.geometry(recipe,0,Optional.empty());
         return new SegmentPlan(g,PrefixSummaryIndex.origin(),new StationTable(List.of(

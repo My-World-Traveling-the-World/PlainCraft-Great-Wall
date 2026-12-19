@@ -152,6 +152,21 @@ public final class PlanningChunkCompiler {
                 new CompileCancellation(active));
     }
 
+    /** 先按完整相邻窗口装配区块，再筛选受更新段影响的区块，保留接缝两侧的全部施工输入。 */
+    public CompileReport compileRemote(PlanWindow plans, String recipeHash, String dimension,
+            long firstUpdated, Consumer<ChunkWritePlan> output, Runnable active) {
+        var cancellation = new CompileCancellation(active);
+        try {
+            var owners = PlanningOwnerIndex.prepare(plans, recipeHash, dimension, coverage, cancellation).stream()
+                    .filter(owner -> owner.cells().stream().anyMatch(cell ->
+                            cell.plan().geometry().key().index() >= firstUpdated)).toList();
+            return compileOwners(owners, recipeHash, (done, total) -> {}, OWNER_BATCH_SIZE,
+                    compileWorkers(), output, cancellation);
+        } finally {
+            if (realizationWindow != null) realizationWindow.close();
+        }
+    }
+
     private CompileReport compileInto(PlanWindow plans,String recipeHash,String dimension,OwnerProgress progress,
             int batchSize,int workers,Consumer<ChunkWritePlan> output,CompileCancellation cancellation) {
         List<PlanningOwnerIndex.OwnerWork> owners;

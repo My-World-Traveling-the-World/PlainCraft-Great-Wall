@@ -54,6 +54,26 @@ class PlanningChunkCompilerRealizationTest {
                 CanonicalCodec.writePlan(batched.get(key)), key.toString()));
     }
 
+    @Test void remoteChunkRefreshKeepsBothHalvesOfTheRealWallAtTheSeam() {
+        var plans = new PlanWindow(List.of(segment(0), segment(1)));
+        var heights = overlappingHeights();
+        var whole = compiler(heights, false).compileWindow(plans, HASH, DIM);
+        var refreshed = new HashMap<ChunkKey, ChunkWritePlan>();
+        var report = compiler(heights, false).compileRemote(plans, HASH, DIM, 1,
+                plan -> refreshed.put(plan.owner(), plan), () -> {});
+        assertEquals(0, report.failed());
+        var expectedOwners = PlanningOwnerIndex.prepare(plans, HASH, DIM, new CoveragePlanner()).stream()
+                .filter(owner -> owner.cells().stream().anyMatch(cell -> cell.plan().geometry().key().index() == 1))
+                .map(PlanningOwnerIndex.OwnerWork::owner).collect(java.util.stream.Collectors.toSet());
+        assertEquals(expectedOwners, refreshed.keySet());
+        var seam = refreshed.get(new ChunkKey(DIM, 0, 0));
+        assertNotNull(seam);
+        assertTrue(seam.voxels().stream().anyMatch(v -> v.pos().x() == SEAM - 1));
+        assertTrue(seam.voxels().stream().anyMatch(v -> v.pos().x() == SEAM));
+        refreshed.forEach((key, actual) -> assertArrayEquals(CanonicalCodec.writePlan(whole.get(key)),
+                CanonicalCodec.writePlan(actual), key.toString()));
+    }
+
     @Test void independentOwnerWindowsPreserveTheRealSeamAndIsolateFailedOwners() {
         var plans = new PlanWindow(List.of(segment(0), segment(1)));
         // 给沿线重复经过的列加入冲突样本；只从本窗所属段取样会漏掉前一截面的获胜值。

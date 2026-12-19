@@ -38,6 +38,7 @@ import local.plaincraft.greatwall.planning.FineHeightIndex;
 import local.plaincraft.greatwall.planning.PlannerScheduler;
 import local.plaincraft.greatwall.planning.PlanningChunkCompiler;
 import local.plaincraft.greatwall.planning.RemoteSegmentPrefetch;
+import local.plaincraft.greatwall.planning.RemoteConstructionWindow;
 import local.plaincraft.greatwall.planning.StartupCapEvidence;
 import local.plaincraft.greatwall.planning.StructureObstacleIndex;
 import local.plaincraft.greatwall.planning.WindowHeightEnvelope;
@@ -87,6 +88,8 @@ final class ProductionSession implements AutoCloseable {
     // 仅服务器线程合并实扫结果；重叠走廊不会重复登记结构盒。
     private final Map<String, OwnedBox> scannedStructures = new TreeMap<>();
     private final CompileWindowMemory compileMemory = new CompileWindowMemory();
+    // 部分区块发布失败后，下一次仍须重编上次抬高的前段，不能因高度已冻结而缩回本段。
+    private final Map<Long, Long> remoteRetryStarts = new ConcurrentHashMap<>();
 
     ProductionSession(MinecraftServer server, WorldServices services) {
         this.server = server;
@@ -495,8 +498,7 @@ final class ProductionSession implements AutoCloseable {
                 target = Math.max(target, RemoteSegmentPrefetch.target(snapshot.recipe().axis(),
                         player.getBlockX(), player.getBlockZ()));
             }
-            snapshot.planner().prefetchThrough(target, plan -> snapshot.planner().prepareRemoteSamples(plan,
-                    root.resolve("samples/remote/segment-" + plan.geometry().key().index() + ".bin")));
+            snapshot.planner().prefetchThrough(target, plan -> prepareRemoteConstruction(snapshot, plan));
         }
         var current = gameplayIfReady();
         if (current == null) return;
@@ -623,7 +625,12 @@ final class ProductionSession implements AutoCloseable {
         new StartupWindowPublisher(snapshot.recipe(), snapshot.planner()::releasePrewarmLeases,
                 (window, progress, sink) -> compiler.compileIntoReport(window, snapshot.recipe().recipeHash(),
                         snapshot.recipe().dimension(), progress, sink, ProductionSession.this::active),
-                new StartupWindowPublisher.Access() {
+                publicationAccess(level)).publish(plans);
+    }
+
+    /** 启动窗与后台远段共用同一持久化、保护发布和实际补建入口。 */
+    private StartupWindowPublisher.Access publicationAccess(ServerLevel level) {
+        return new StartupWindowPublisher.Access() {
             @Override public void active() { ProductionSession.this.active(); }
 
             @Override public void install(ChunkWritePlan plan) {
@@ -650,7 +657,31 @@ final class ProductionSession implements AutoCloseable {
             @Override public long leases() { return vegetation.leases(); }
             @Override public long misses() { return vegetation.misses(); }
             @Override public long suppressed() { return vegetation.suppressed(); }
-        }).publish(plans);
+        };
+
+    }
+
+    /** 后台精采交给正式定高、冻结和区块编译，租约直到完整发布结案才归还。 */
+    private CompletableFuture<Void> prepareRemoteConstruction(Installed snapshot, SegmentPlan plan) {
+        long segment = plan.geometry().key().index();
+        return RemoteConstructionWindow.prepare(snapshot.recipe(), plan,
+                index -> snapshot.planner().requirePlan(index, Priority.BACKGROUND),
+                candidate -> snapshot.planner().prepareRemoteSamples(candidate,
+                        root.resolve("samples/remote/segment-" + candidate.geometry().key().index() + ".bin")),
+                this::active, remoteRetryStarts.getOrDefault(segment, segment)).thenCompose(window -> {
+                    remoteRetryStarts.merge(segment, window.firstUpdated(), Math::min);
+                    return StartupCapEvidence.prepare(window.plans(), window.terrain(),
+                        List.of(), snapshot.realization(), snapshot.planner(), this::active)
+                .thenCompose(prepared -> snapshot.planner().freezeStartupPlans(window.plans())
+                        .thenRunAsync(() -> {
+                            active();
+                            var compiler = prepared.compiler(snapshot.compiler(), List.of(), compileMemory);
+                            RemoteWindowPublisher.publish(snapshot.recipe(), window.plans(),
+                                    (plans, progress, sink) -> compiler.compileRemote(plans,
+                                            snapshot.recipe().recipeHash(), snapshot.recipe().dimension(),
+                                            window.firstUpdated(), sink, this::active), publicationAccess(snapshot.level()));
+                        }).whenComplete((ignored, error) -> prepared.close()));
+                }).thenRun(() -> remoteRetryStarts.remove(segment));
     }
 
     void validateReload() {

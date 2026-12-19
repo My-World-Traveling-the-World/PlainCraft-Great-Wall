@@ -140,6 +140,13 @@ class PlannerSchedulerTest {
                 assertEquals(frozen, query.future().get(5, TimeUnit.SECONDS));
                 assertNotEquals(raw.stations(), query.future().join().stations());
             }
+            try (var next = scheduler.requirePlan(1, Priority.PLAYER)) {
+                var remote = next.future().get(30, TimeUnit.SECONDS);
+                scheduler.freezeStartupPlans(List.of(remote)).get(10, TimeUnit.SECONDS);
+                try (var original = scheduler.requirePlan(0, Priority.PLAYER)) {
+                    assertEquals(frozen, original.future().get(5, TimeUnit.SECONDS), "远段冻结不能清掉已冻结的启动段");
+                }
+            }
             assertEquals(frozen, new SegmentCacheStore(path, recipe).readPlan(frozen.geometry().key()).orElseThrow());
         }
         try (var io = Executors.newSingleThreadExecutor();

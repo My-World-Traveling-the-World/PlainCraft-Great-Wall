@@ -267,7 +267,7 @@ public final class PlannerScheduler implements AutoCloseable {
         try {
             pump.execute(() -> {
                 if (closed()) { result.completeExceptionally(closedFailure()); return; }
-                var values = new java.util.HashMap<Long, SegmentPlan>();
+                var values = new java.util.HashMap<Long, SegmentPlan>(finalStartupPlans);
                 for (var plan : frozen) values.put(plan.geometry().key().index(), plan);
                 var pending = Map.copyOf(values);
                 pendingFinalPlans = pending;
