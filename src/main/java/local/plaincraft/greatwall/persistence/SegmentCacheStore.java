@@ -17,7 +17,7 @@ import local.plaincraft.greatwall.geometry.DeterministicHash;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.planning.PrefixSummaryIndex;
 
-/** Disposable cache only. Every filesystem method belongs on the caller's IO executor. */
+/** 可重建的规划缓存；所有文件操作均由调用方的 IO 执行器串行处理。 */
 public final class SegmentCacheStore {
     private static final int MIB = 1024 * 1024;
     private final Path root;
@@ -105,6 +105,23 @@ public final class SegmentCacheStore {
         checkRecipe(recipeHash);
         if (value.beforeSegment() % 256 != 0) throw new IllegalArgumentException("checkpoint must be 256-aligned");
         writeSlot(prefixSlot(value.beforeSegment()), value.beforeSegment(), CanonicalCodec.prefix(value));
+    }
+
+    /** 先撤销未按当前结构避让的草稿，再记录本次实扫身份；中断后重试仍会重新核对。 */
+    public void verifyStructureEvidence(long segment, String hash) throws IOException {
+        if (segment < 0 || !hash.matches("[0-9a-f]{64}")) {
+            throw new IllegalArgumentException("结构证据需要有效段号与 SHA-256");
+        }
+        Path marker = checked(slot(segment, "structures"));
+        try {
+            if (Files.size(marker) == 64) {
+                try (var input = Files.newInputStream(marker)) {
+                    if (java.util.Arrays.equals(input.readNBytes(65), hash.getBytes(StandardCharsets.US_ASCII))) return;
+                }
+            }
+        } catch (NoSuchFileException missing) { /* 首次扫描，旧草稿没有结构证据。 */ }
+        invalidate(segment, Math.addExact(segment, 1L), recipe.recipeHash());
+        atomicWrite(marker, hash.getBytes(StandardCharsets.US_ASCII));
     }
 
     public void invalidate(long fromInclusive, long toExclusive, String recipeHash) throws IOException {

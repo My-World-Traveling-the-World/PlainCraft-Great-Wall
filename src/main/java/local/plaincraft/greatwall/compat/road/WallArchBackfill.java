@@ -301,7 +301,7 @@ public final class WallArchBackfill implements AutoCloseable {
                         conflicts.add(p);
                         continue;
                     }
-                    WallRoadGuard.markColumn(pos.getX(), pos.getZ());
+                    WallRoadGuard.markColumn(pos.getX(), pos.getY(), pos.getZ());
                     written++;
                 } catch (RuntimeException unresolvable) {
                     // 调色板无法解析时记为冲突。

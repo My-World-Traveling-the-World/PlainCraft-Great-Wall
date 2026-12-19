@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Test;
 import local.plaincraft.greatwall.generation.WallPlanSupport;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/** 按旧逐列发布结果对拍，覆盖负坐标、四个字、重叠计划和纯空气列。 */
+/** 按独立逐体素发布结果对拍，覆盖负坐标、四个字、重叠计划和纯空气列。 */
 class WallRoadBatchTest {
     private static final String HASH = "0".repeat(64);
     @AfterEach void reset() { WallRoadGuard.clear(); }
@@ -73,10 +73,68 @@ class WallRoadBatchTest {
         assertFalse(guard.intersects(new Bounds(0, 0, 0, 1, 100, 1)));
     }
 
+    @Test void plannedHeightsKeepWallBodyAndOwnedAirButAllowSeparatedLayers() {
+        var voxels = List.of(voxel(15, 70, -1, IntentKind.SOLID),
+                voxel(15, 77, -1, IntentKind.OWNED_VOID));
+        WallPlanSupport.publishPlannedColumns(plan(voxels));
+        assertTrue(WallRoadGuard.blocks(16, 66, -1), "墙脚余量跨区块仍受保护");
+        assertTrue(WallRoadGuard.blocks(16, 81, -1), "自有净空上方余量仍受保护");
+        assertFalse(WallRoadGuard.blocks(16, 65, -1), "更低的隧道可继续验算自身覆土");
+        assertFalse(WallRoadGuard.blocks(16, 82, -1), "高架桥可继续验算自身支撑与净空");
+        assertTrue(WallRoadGuard.coarseMayAffect(4, -1));
+        assertFalse(WallRoadGuard.blocks(4, 73, -1), "整块粗筛命中不等于该列占用");
+        assertTrue(WallRoadGuard.blocksExact(15, 77, -1));
+        assertFalse(WallRoadGuard.blocksExact(15, 78, -1));
+    }
+
+    @Test void republishingAndActualWritesPreserveBoundedHeights() {
+        var input = plan(List.of(voxel(1, 100, 1, IntentKind.SOLID)));
+        WallPlanSupport.publishPlannedColumns(input);
+        WallPlanSupport.publishPlannedColumns(input);
+        WallRoadGuard.markColumn(1, 100, 1);
+        assertFalse(WallRoadGuard.blocks(1, 80, 1));
+        WallRoadGuard.markColumn(1, 110, 1);
+        assertTrue(WallRoadGuard.blocks(1, 114, 1));
+        WallRoadGuard.clear();
+        assertFalse(WallRoadGuard.blocks(1, 110, 1));
+        WallPlanSupport.publishPlannedColumns(input);
+        assertFalse(WallRoadGuard.blocks(1, 114, 1), "新会话不能沿用上一轮高度");
+    }
+
+    @Test void spillChunksAndOverlappingPlansRetainEveryHeight() {
+        var input = plan(List.of(voxel(-17, -50, 16, IntentKind.SOLID),
+                voxel(-17, -40, 16, IntentKind.OWNED_VOID)));
+        WallPlanSupport.publishPlannedColumns(input);
+        WallPlanSupport.publishPlannedColumns(plan(List.of(voxel(-17, -30, 16, IntentKind.SOLID))));
+        assertTrue(WallRoadGuard.blocks(-17, -54, 16));
+        assertTrue(WallRoadGuard.blocks(-17, -26, 16));
+        assertFalse(WallRoadGuard.blocks(-17, -55, 16));
+        assertFalse(WallRoadGuard.blocks(-17, -25, 16));
+    }
+
+    @Test void unknownHeightColumnsRemainProtectedAlongsideKnownPlans() {
+        WallRoadGuard.markColumn(1, 1);
+        WallPlanSupport.publishPlannedColumns(plan(List.of(voxel(1, 100, 1, IntentKind.SOLID))));
+        assertTrue(WallRoadGuard.blocks(1, -100, 1));
+        WallRoadGuard.clear();
+        WallPlanSupport.publishPlannedColumns(plan(List.of(voxel(1, 100, 1, IntentKind.SOLID))));
+        WallRoadGuard.markColumn(1, 1);
+        assertTrue(WallRoadGuard.blocks(1, -100, 1));
+    }
+
+    @Test void heightPaddingDoesNotOverflowAtIntegerBounds() {
+        WallRoadGuard.markColumn(0, Integer.MIN_VALUE, 0);
+        WallRoadGuard.markColumn(16, Integer.MAX_VALUE, 0);
+        assertTrue(WallRoadGuard.blocks(0, Integer.MIN_VALUE + 4, 0));
+        assertFalse(WallRoadGuard.blocks(0, Integer.MAX_VALUE, 0));
+        assertTrue(WallRoadGuard.blocks(16, Integer.MAX_VALUE - 4, 0));
+        assertFalse(WallRoadGuard.blocks(16, Integer.MIN_VALUE, 0));
+    }
+
     private static boolean[] answers(List<VoxelIntent> voxels, boolean publish) {
         if (publish) {
             WallRoadGuard.clear();
-            for (var v : voxels) WallRoadGuard.markColumn(v.pos().x(), v.pos().z());
+            for (var v : voxels) WallRoadGuard.markColumn(v.pos().x(), v.pos().y(), v.pos().z());
         }
         var result = new boolean[68 * 68 * 3]; int i = 0;
         for (int x = -34; x < 34; x++) for (int z = -34; z < 34; z++) {

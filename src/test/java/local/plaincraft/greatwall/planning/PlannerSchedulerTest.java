@@ -21,6 +21,42 @@ import org.junit.jupiter.api.io.TempDir;
 class PlannerSchedulerTest {
     @TempDir Path directory;
 
+    @Test void cachedGeometryRouteAndPlanAllWaitForTheirOwnAndNeighbourStructurePreparation() throws Exception {
+        var recipe = PlanningFixtures.recipe(0);
+        var cache = new SegmentCacheStore(directory.resolve("structures/cache"), recipe);
+        var cached = PlanningFixtures.geometry(recipe, 0, java.util.Optional.empty());
+        cache.writeGeometry(cached);
+        var first = new CompletableFuture<Void>();
+        var neighbour = new CompletableFuture<Void>();
+        var originalsRequested = new CountDownLatch(3);
+        var neighbourRequested = new CountDownLatch(1);
+        try (var io = Executors.newSingleThreadExecutor();
+             var scheduler = new PlannerScheduler(recipe,
+                     () -> new AnalyticTerrainOracle((x, z) -> AnalyticTerrainOracle.dry(64), true), cache, io)) {
+            scheduler.prepareStructuresWith(segment -> {
+                if (segment == 0) { originalsRequested.countDown(); return first; }
+                neighbourRequested.countDown();
+                return neighbour;
+            });
+            scheduler.startupPump();
+            try (var geometry = scheduler.requireGeometry(0, Priority.PLAYER);
+                 var route = scheduler.requireRoute(0, Priority.PLAYER);
+                 var plan = scheduler.requirePlan(0, Priority.PLAYER)) {
+                assertTrue(originalsRequested.await(5, TimeUnit.SECONDS));
+                assertFalse(geometry.future().isDone(), "磁盘命中也要等待实扫");
+                assertFalse(route.future().isDone());
+                assertFalse(plan.future().isDone());
+                first.complete(null);
+                assertEquals(cached, geometry.future().get(10, TimeUnit.SECONDS));
+                assertTrue(neighbourRequested.await(10, TimeUnit.SECONDS));
+                assertFalse(plan.future().isDone(), "规划邻段不能绕过扫描门");
+                neighbour.complete(null);
+                assertNotNull(route.future().get(30, TimeUnit.SECONDS));
+                assertNotNull(plan.future().get(30, TimeUnit.SECONDS));
+            }
+        }
+    }
+
     @Test void frozenStartupHeightsOverridePinnedRawPlanAndSurviveReopen() throws Exception {
         var recipe = PlanningFixtures.recipe(0);
         var path = directory.resolve("final/cache");
@@ -53,6 +89,60 @@ class PlannerSchedulerTest {
              var query = reopened.requirePlan(0, Priority.PLAYER)) {
             reopened.startupPump();
             assertEquals(frozen, query.future().get(30, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test void frozenHeightIsHiddenUntilItsDiskWriteAndFailedWriteRetainsTheOldVersion() throws Exception {
+        var recipe = PlanningFixtures.recipe(0);
+        var paused = new java.util.concurrent.atomic.AtomicBoolean();
+        var reached = new CountDownLatch(1);
+        var proceed = new CountDownLatch(1);
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            Executor disk = task -> worker.execute(() -> {
+                if (paused.get()) {
+                    reached.countDown();
+                    try { proceed.await(); }
+                    catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
+                }
+                task.run();
+            });
+            try (var scheduler = new PlannerScheduler(recipe,
+                    () -> new AnalyticTerrainOracle((x, z) -> AnalyticTerrainOracle.dry(64), true),
+                    new SegmentCacheStore(directory.resolve("private/cache"), recipe), disk);
+                 var pinned = scheduler.requirePlan(0, Priority.PLAYER)) {
+                scheduler.startupPump();
+                var raw = pinned.future().get(30, TimeUnit.SECONDS);
+                var stations = raw.stations().stations().stream().map(station -> new Station(station.globalSQ8(),
+                        station.point(), station.walkY() + 20, station.flags())).toList();
+                var unhashed = new StationTable(stations, raw.stations().breaks(), "0".repeat(64), raw.stations().biomeKeys());
+                var table = new StationTable(stations, unhashed.breaks(),
+                        local.plaincraft.greatwall.geometry.DeterministicHash.sha256(CanonicalCodec.stations(unhashed)),
+                        unhashed.biomeKeys());
+                var invalid = new SegmentPlan(raw.geometry(), raw.prefix(), table, raw.sites(), "0".repeat(64));
+                var frozen = new SegmentPlan(raw.geometry(), raw.prefix(), table, raw.sites(),
+                        local.plaincraft.greatwall.geometry.DeterministicHash.sha256(CanonicalCodec.plan(invalid)));
+                paused.set(true);
+                var pending = scheduler.freezeStartupPlans(List.of(frozen));
+                assertTrue(reached.await(5, TimeUnit.SECONDS));
+                assertFalse(pending.isDone());
+                try (var query = scheduler.requirePlan(0, Priority.PLAYER)) {
+                    assertEquals(raw, query.future().get(5, TimeUnit.SECONDS), "写盘之前仍查询原版计划");
+                }
+                paused.set(false);
+                proceed.countDown();
+                pending.get(10, TimeUnit.SECONDS);
+                try (var query = scheduler.requirePlan(0, Priority.PLAYER)) {
+                    assertEquals(frozen, query.future().get(5, TimeUnit.SECONDS));
+                }
+                var failedWrite = scheduler.freezeStartupPlans(List.of(invalid));
+                assertThrows(ExecutionException.class, () -> failedWrite.get(10, TimeUnit.SECONDS));
+                try (var query = scheduler.requirePlan(0, Priority.PLAYER)) {
+                    assertEquals(frozen, query.future().get(5, TimeUnit.SECONDS), "失败的冻结不能替换已持久版本");
+                }
+                scheduler.freezeStartupPlans(List.of(frozen)).get(10, TimeUnit.SECONDS);
+            } finally {
+                proceed.countDown();
+            }
         }
     }
 

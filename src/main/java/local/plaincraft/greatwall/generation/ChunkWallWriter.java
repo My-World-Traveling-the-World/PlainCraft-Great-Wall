@@ -74,7 +74,7 @@ public final class ChunkWallWriter {
         for(var v:plan.voxels()) {
             if(decisions.get(v.pos())==WriteDecision.ALREADY_TARGET) {unchanged++;continue;}
             owner.setBlockState(pos(v.pos()),states.get(v.pos()),false);written++;
-            local.plaincraft.greatwall.compat.road.WallRoadGuard.markColumn(v.pos().x(),v.pos().z());
+            local.plaincraft.greatwall.compat.road.WallRoadGuard.markColumn(v.pos().x(),v.pos().y(),v.pos().z());
             var e=entities.get(v.pos());
             if(e!=null) {
                 // 待加载区块也持久化原版战利品字段，避免两条施工路径的开箱行为不同。

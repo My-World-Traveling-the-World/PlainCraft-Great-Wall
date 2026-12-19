@@ -82,6 +82,10 @@ final class ProductionSession implements AutoCloseable {
     private volatile CorridorStructureScanner structureScanner;
     // 批量规划和发布共用同一个扫描门，避免晚到的预热通知绕过避让。
     private final StartupStructureGate structureGate = new StartupStructureGate();
+    private final CompletableFuture<Void> startupStructuresReady = new CompletableFuture<>();
+    private RemoteStructurePreparation remoteStructures;
+    // 仅服务器线程合并实扫结果；重叠走廊不会重复登记结构盒。
+    private final Map<String, OwnedBox> scannedStructures = new TreeMap<>();
     private volatile List<Bounds> planningStructures = List.of();
     private final CompileWindowMemory compileMemory = new CompileWindowMemory();
 
@@ -109,6 +113,9 @@ final class ProductionSession implements AutoCloseable {
             var level = levels.get(recipe.dimension());
             if (level == null || frozenInputs == null) throw new IllegalStateException("recipe published before prepareLevels freeze");
             var planner = bootstrap.transferToPlanner(new SegmentCacheStore(root.resolve("cache"), recipe), io);
+            remoteStructures = new RemoteStructurePreparation(planner.startupRange().segments(),
+                    startupStructuresReady, segment -> scanRemoteStructures(level, recipe, planner, segment));
+            planner.prepareStructuresWith(remoteStructures::prepare);
             installedSnapshot = new Installed(recipe, planner, level, buildRealization(level, recipe), new ChunkPlanCompiler());
             installBiomeRuntime(level, recipe);
             // 提前初始化采样通道，整批路线仍等待结构索引。
@@ -237,6 +244,7 @@ final class ProductionSession implements AutoCloseable {
         if (range.segments() == 0) {
             GreatWallMod.LOGGER.warn("[GreatWall:预热] 冻结边界内没有可完整规划的长城段");
             PrewarmProgress.finish(false);
+            startupStructuresReady.completeExceptionally(new IllegalStateException("冻结边界内没有可规划段"));
             return;
         }
         long lengthBlocks = range.structureScanBlocks();
@@ -244,22 +252,47 @@ final class ProductionSession implements AutoCloseable {
             GreatWallMod.LOGGER.info("[GreatWall:预热] 本次开局规划 {} 段（请求 {}，总段数 {}），结构扫描 {} 格",
                     range.segments(), range.requestedSegments(), range.configuredSegments(), lengthBlocks);
         }
-        int originX = recipe.axis().origin().x();
-        int originZ = recipe.axis().origin().z();
-        int endX = originX + (int) (recipe.axis().exQ30() * lengthBlocks / (1L << 30));
-        int endZ = originZ + (int) (recipe.axis().ezQ30() * lengthBlocks / (1L << 30));
-        int minChunkX = Math.floorDiv(Math.min(originX, endX) - corridorHalfWidth, 16);
-        int maxChunkX = Math.floorDiv(Math.max(originX, endX) + corridorHalfWidth, 16);
-        int minChunkZ = Math.floorDiv(Math.min(originZ, endZ) - corridorHalfWidth, 16);
-        int maxChunkZ = Math.floorDiv(Math.max(originZ, endZ) + corridorHalfWidth, 16);
-
         structureScanner = new CorridorStructureScanner();
         PrewarmProgress.setStage(PrewarmProgress.Stage.STRUCTURE_SCAN);
         PrewarmProgress.setSubProgress(0, 0);
-        var corridor = new CorridorStructureScan.Corridor(originX, originZ, endX, endZ, corridorHalfWidth);
         String scanKey = recipe.recipeHash() + "-l" + lengthBlocks;
-        structureScanner.scan(level, minChunkX, minChunkZ, maxChunkX, maxChunkZ, corridor, scanKey)
+        var prefixesReset = planner.resetRemoteStructurePrefixes();
+        scanStructureCorridor(level, recipe, 0, lengthBlocks, corridorHalfWidth, scanKey, false)
+                .thenCombine(prefixesReset, (boxes, ignored) -> boxes)
                 .whenCompleteAsync((boxes, error) -> completeStructureScan(planner, boxes, error), server);
+    }
+
+    /** 实扫覆盖当前段及两侧邻段；接缝的前后探测也必须落在已知结构范围内。 */
+    private CompletableFuture<Void> scanRemoteStructures(ServerLevel level, WorldRecipe recipe,
+            PlannerScheduler planner, long segment) {
+        long start = Math.max(0L, (segment - 1) * GreatWallConfig.SEGMENT_BLOCKS - 192L);
+        long end = (segment + 2) * GreatWallConfig.SEGMENT_BLOCKS + 192L;
+        String scope = recipe.recipeHash() + "-remote-structures-v1-" + segment;
+        return scanStructureCorridor(level, recipe, start, end,
+                recipe.config().corridorHalfWidth() + 64, scope, true).thenComposeAsync(boxes -> {
+                    active();
+                    updateStructureIndex(planner, boxes);
+                    // 扫描、安装、缓存核对全部完成后，规划器才可读草稿或推进邻段。
+                    return planner.verifyStructureEvidence(segment, RemoteStructurePreparation.evidence(boxes));
+                }, server);
+    }
+
+    private CompletableFuture<List<OwnedBox>> scanStructureCorridor(ServerLevel level, WorldRecipe recipe,
+            long start, long end, int halfWidth, String scope, boolean background) {
+        int originX = recipe.axis().origin().x()
+                + (int) (recipe.axis().exQ30() * start / (1L << 30));
+        int originZ = recipe.axis().origin().z()
+                + (int) (recipe.axis().ezQ30() * start / (1L << 30));
+        int endX = recipe.axis().origin().x() + (int) (recipe.axis().exQ30() * end / (1L << 30));
+        int endZ = recipe.axis().origin().z() + (int) (recipe.axis().ezQ30() * end / (1L << 30));
+        int minX = Math.floorDiv(Math.min(originX, endX) - halfWidth, 16);
+        int maxX = Math.floorDiv(Math.max(originX, endX) + halfWidth, 16);
+        int minZ = Math.floorDiv(Math.min(originZ, endZ) - halfWidth, 16);
+        int maxZ = Math.floorDiv(Math.max(originZ, endZ) + halfWidth, 16);
+        var corridor = new CorridorStructureScan.Corridor(originX, originZ, endX, endZ, halfWidth);
+        return background
+                ? structureScanner.scanBackground(level, minX, minZ, maxX, maxZ, corridor, scope)
+                : structureScanner.scan(level, minX, minZ, maxX, maxZ, corridor, scope);
     }
 
     private void completeStructureScan(PlannerScheduler planner, List<OwnedBox> structures, Throwable error) {
@@ -267,9 +300,11 @@ final class ProductionSession implements AutoCloseable {
         boolean installed = structureGate.complete(structures, error,
                 boxes -> installStructureIndex(planner, boxes), failure -> {
                     GreatWallMod.LOGGER.error("[GreatWall:corridor] 结构扫描或索引安装失败；本次会话不发布新长城计划", failure);
+                    startupStructuresReady.completeExceptionally(failure);
                     PrewarmProgress.finish(false);
                 });
         if (installed) {
+            startupStructuresReady.complete(null);
             // 先登记分段规划。各段有了实际占地才能启用自己的精采切片，无需等待最慢的一段。
             PrewarmProgress.beginParallelPlanning();
             startBulkPrewarm(planner, "structures-installed");
@@ -279,14 +314,20 @@ final class ProductionSession implements AutoCloseable {
 
     /** 先安装索引及编译回调，再开放规划门，避免先消费到未避让的路线。 */
     private void installStructureIndex(PlannerScheduler planner, List<OwnedBox> boxes) {
-        planner.setObstacles(StructureObstacleIndex.of(boxes, bootstrap.parameters().obstacleMarginBlocks()));
+        updateStructureIndex(planner, boxes);
+        // 启动等待会泵送服务端队列，此时首个 tick 还没有发生。
+        planner.onBulkReady(() -> server.execute(this::compileAtStartup));
+    }
+
+    private void updateStructureIndex(PlannerScheduler planner, List<OwnedBox> boxes) {
+        for (var owned : boxes) scannedStructures.putIfAbsent(RemoteStructurePreparation.boxKey(owned), owned);
+        var combined = List.copyOf(scannedStructures.values());
+        planner.setObstacles(StructureObstacleIndex.of(combined, bootstrap.parameters().obstacleMarginBlocks()));
         // 原版包围盒包含最大坐标，施工占地是左闭右开区间。
-        planningStructures = boxes.stream().map(OwnedBox::box)
+        planningStructures = combined.stream().map(OwnedBox::box)
                 .map(box -> new Bounds(box.minX(), box.minY(), box.minZ(),
                         box.maxX() + 1, box.maxY() + 1, box.maxZ() + 1))
                 .toList();
-        // 启动等待会泵送服务端队列，此时首个 tick 还没有发生。
-        planner.onBulkReady(() -> server.execute(this::compileAtStartup));
     }
 
     /** 注册本会话唯一的精采任务；扫描命中缓存也要注册，具体切片等各自路径和占地就绪。 */
@@ -598,6 +639,7 @@ final class ProductionSession implements AutoCloseable {
 
             @Override public void footprint(ChunkWritePlan plan, CorridorIndex corridor) {
                 active();
+                local.plaincraft.greatwall.compat.road.WallRoadGuard.publishBiomeCorridor(corridor);
                 WallBodyBackfill.publishStartupFootprint(level, plan, structures);
                 vegetation.publishPrepared(plan.owner(), corridor);
                 var biomes = biomeRuntime;
@@ -653,6 +695,9 @@ final class ProductionSession implements AutoCloseable {
     void abortStartup() {
         // 异步预检及每个区块发布都会检查此标志，失败后不得再发布新计划。
         state.put("failed", true);
+        // 中止不会立即关档，必须现在结案扫描门，迟到扫描不能让规划请求一直等待。
+        startupStructuresReady.completeExceptionally(new WallFailure(FailureCode.CLOSED, "长城开局已中止"));
+        if (remoteStructures != null) remoteStructures.close();
     }
     void fail(Throwable error) {
         if (state.containsKey("closed") || failures.putIfAbsent("required", error.toString()) != null) {
@@ -744,6 +789,8 @@ final class ProductionSession implements AutoCloseable {
         if (state.putIfAbsent("closed", true) != null) return;
         // 先释放未领走的样本，随后调度器关闭触发的回调就不能再交付结果。
         startupSamples.close();
+        startupStructuresReady.completeExceptionally(new WallFailure(FailureCode.CLOSED, "长城结构准备会话已关闭"));
+        if (remoteStructures != null) remoteStructures.close();
         installed.completeExceptionally(new WallFailure(FailureCode.CLOSED, "production session closed"));
         PrewarmProgress.finish(false);
         var scanner = structureScanner;

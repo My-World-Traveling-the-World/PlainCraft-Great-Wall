@@ -59,6 +59,41 @@ class PlannerCacheIoTest {
         assertSame(rejected, failures.getFirst().getCause());
     }
 
+    @Test void closingSettlesFinalWritesThatWereWaitingBehindAnotherDiskOperation() {
+        var pump = new ManualExecutor();
+        var disk = new ManualExecutor();
+        var state = new ConcurrentHashMap<String, Long>();
+        var io = new PlannerCacheIo(pump, disk, null, state, unexpected -> fail(unexpected));
+        io.execute(() -> {});
+        var finalWrite = io.persistFinalPlans(List.of());
+        pump.runAll();
+        assertFalse(finalWrite.isDone());
+        state.put("closed", 1L);
+        io.discardQueued();
+        assertTrue(finalWrite.isDone(), "关闭必须立即结案仍在排队的最终计划");
+        var failure = assertThrows(java.util.concurrent.CompletionException.class, finalWrite::join);
+        assertEquals(FailureCode.CLOSED, ((WallFailure) failure.getCause()).code());
+        disk.runAll();
+        pump.runAll();
+        assertEquals(0L, state.get("io-pending"));
+    }
+
+    @Test void aRequiredWriteReportsDiskRejectionWithoutWaitingForTheFatalHandlerToClose() {
+        var pump = new ManualExecutor();
+        var state = new ConcurrentHashMap<String, Long>();
+        var rejection = new RejectedExecutionException("磁盘执行器拒绝");
+        var failures = new ArrayList<WallFailure>();
+        var io = new PlannerCacheIo(pump, task -> { throw rejection; }, null, state, failures::add);
+        var finalWrite = io.persistFinalPlans(List.of());
+        pump.runAll();
+        assertTrue(finalWrite.isDone(), "磁盘拒绝必须立即结案最终计划");
+        var failure = assertThrows(java.util.concurrent.CompletionException.class, finalWrite::join);
+        assertEquals(FailureCode.IO_FAILED, ((WallFailure) failure.getCause()).code());
+        assertSame(rejection, failure.getCause().getCause());
+        assertEquals(1, failures.size());
+        assertEquals(0L, state.get("io-pending"));
+    }
+
     private static final class ManualExecutor implements Executor {
         final ArrayDeque<Runnable> tasks = new ArrayDeque<>();
         @Override public void execute(Runnable task) { tasks.addLast(task); }

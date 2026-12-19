@@ -38,7 +38,7 @@
 | 🚧 部分实现 | 无限长城远端续建（W21） | 默认开局预热窗口为 **4 段（8192 格）**；无限模式（`wallLengthBlocks = 0`）仅保证开局窗口的编译、持久化、占地发布与世界内分块补建，按玩家位置预取前方一段草稿、精采并按段持久化，**超出开局窗口的远端自动编译与发布入口尚未接入生产管线**（参见 [W21](TASKS.md#双模组复核后的待办)）。 |
 | 🚧 部分实现 | 宽水域连续绕行（W22） | 370 格级湖区试样可绕岸通过，但横宽约 700 格的超大水域仍可能出现局部涉水或按海洋阈值收口，跨段转向与宽河分类仍在演进。 |
 | 🧪 实验性 | 专用长城群系（`great_wall_biome`） | 内置数据包提供 `plaincraft_great_wall:great_wall` 群系身份（依赖 Lithostitched），**默认关闭（opt-in）**，需在新建世界时手动启用；启用后将改变世界配方指纹，对既有存档触发 `RECIPE_MISMATCH`。 |
-| 📋 计划中 | 门洞自动协商与拆解 | `NegotiatedGateService` 与 `WallArchBackfill` 已实现核心状态机并通过离线/GameTest 测试，但**尚未接入任何外部道路调用方（L02）**；`/greatwall repair gate` 已显式禁用。 |
+| 🛤️ 道路联动 | 长城群系范围停铺 | 道路按实际群系范围保留保护缺口，范围外继续铺设。门洞自动协商已按维护者要求取消。 |
 | 📋 计划中 | 客户端 3D 调试覆盖层 | `GreatWallDebugClient` 与 `OverlayRenderer` 未在 `GreatWallClient` 生产入口中初始化；`/greatwall debug view` 当前不会在标准客户端自动渲染线框。 |
 | ⚠️ 已知限制 | 版本与运行边界 | C2ME 精确版本检查仅用于手动开启的 S0 调度实验；真实 WAL 进入 `DEGRADED` 状态后尚无在线自动恢复协议；仓库尚未声明 `LICENSE` 与 `fabric.mod.json` 作者信息。 |
 

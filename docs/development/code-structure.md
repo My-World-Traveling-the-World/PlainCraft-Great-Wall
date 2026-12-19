@@ -16,7 +16,7 @@
 | `compat.c2me` | S0 调度探针的 C2ME 版本校验与适配器 | `ProbeMixinPlugin`, `C2meProbeAdapter`, `C2meTerrainEngine` |
 | `compat.erdtree` | 黄金树圣域中心读取与 2600 格避让 | `SanctuaryAvoidance` |
 | `compat.ftb` | FTB Quests 烽火台自定义任务注册与实现 | `FtbIntegration`, `BeaconCountTask`, `BeaconSpecificTask` |
-| `compat.road` | 道路占位保护与（未对外接线的）门洞协商/回填 | `WallRoadGuard`, `RoadTypes`, `NegotiatedGateService`（内部）, `WallArchBackfill`（内部） |
+| `compat.road` | 道路三维占地保护、实际群系停铺查询与内部保留回填组件 | `WallRoadGuard`, `RoadTypes`, `NegotiatedGateService`（内部）, `WallArchBackfill`（内部） |
 | `component` | 五类实物模板、接墙相位、水门、斜坡与收口 | `ImportedWallLayout`, `ImportedWallTemplate`, `ImportedWallPorts`, `PairedWallProfile`, `Ramp`, `EndCap`, `WaterGate` |
 | `config` | 配置文件读写与不可变世界参数冻结 | `GreatWallConfig` |
 | `decay` | 群系材质家族解析与调色板绑定 | `PaletteResolver`, `BiomePaletteIndex` |

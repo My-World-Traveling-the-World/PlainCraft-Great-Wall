@@ -12,11 +12,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.chunk.ChunkAccess;
 
 /**
- * The non-block half of a {@link ChunkWritePlan}, shared by worldgen and loaded-chunk backfill.
+ * 世界生成与已加载区块回填共用的计划辅助逻辑，负责占地、方块实体和持久标记。
  *
- * <p>The production landing path used to write only the voxels. That left a perfectly good-looking
- * wall with no campfire/chest identity and no persistent ownership or gameplay index. These helpers
- * 首次施工按已发布计划写实体；已完成同hash计划由入口提前返回，保留玩家后续编辑。
+ * <p>首次施工按已发布计划写实体。已完成的相同计划由入口提前返回，保留玩家后续编辑。
  */
 public final class WallPlanSupport {
     private WallPlanSupport() {
@@ -36,38 +34,57 @@ public final class WallPlanSupport {
     public static int publishPlannedColumns(ChunkWritePlan plan, StructurePlacementGuard structures) {
         if (plan == null) return 0;
         int ownerX = plan.owner().x(), ownerZ = plan.owner().z();
-        long[] ownerMask = new long[4];
-        HashMap<Long, long[]> spill = null;
+        PlannedColumns ownerMask = new PlannedColumns();
+        HashMap<Long, PlannedColumns> spill = null;
         for (var voxel : plan.voxels()) {
             Point3i p = voxel.pos();
             int cx = p.x() >> 4, cz = p.z() >> 4;
-            long[] mask = ownerMask;
+            PlannedColumns mask = ownerMask;
             // 正式编译按区块交付。同一区块的每层体素可以直接写四个字，跨块输入仍按旧规则分桶。
             if (cx != ownerX || cz != ownerZ) {
                 if (spill == null) spill = new HashMap<>();
                 long key = ((long) cx << 32) ^ (cz & 0xffffffffL);
-                mask = spill.computeIfAbsent(key, ignored -> new long[4]);
+                mask = spill.computeIfAbsent(key, ignored -> new PlannedColumns());
             }
             int bit = ((p.z() & 15) << 4) | (p.x() & 15);
             // 空气意图也是已拥有的净空，不能漏掉门洞/马道保护。
-            mask[bit >> 6] |= 1L << (bit & 63);
+            mask.include(bit, p.y());
         }
         int columns = publishMask(ownerX, ownerZ, ownerMask);
-        if (structures != null) structures.mark(ownerX, ownerZ, ownerMask);
+        if (structures != null) structures.mark(ownerX, ownerZ, ownerMask.bits);
         if (spill != null) {
             for (var entry : spill.entrySet()) {
                 long key = entry.getKey();
                 columns += publishMask((int) (key >> 32), (int) key, entry.getValue());
-                if (structures != null) structures.mark((int) (key >> 32), (int) key, entry.getValue());
+                if (structures != null) structures.mark((int) (key >> 32), (int) key, entry.getValue().bits);
             }
         }
         return columns;
     }
 
-    private static int publishMask(int chunkX, int chunkZ, long[] mask) {
-        WallRoadGuard.markChunk(chunkX, chunkZ, mask[0], mask[1], mask[2], mask[3]);
-        return Long.bitCount(mask[0]) + Long.bitCount(mask[1])
-                + Long.bitCount(mask[2]) + Long.bitCount(mask[3]);
+    private static int publishMask(int chunkX, int chunkZ, PlannedColumns mask) {
+        WallRoadGuard.markChunk(chunkX, chunkZ, mask.bits, mask.minY, mask.maxY);
+        return Long.bitCount(mask.bits[0]) + Long.bitCount(mask.bits[1])
+                + Long.bitCount(mask.bits[2]) + Long.bitCount(mask.bits[3]);
+    }
+
+    /** 在既有体素扫描中归并高程，跨块输入也按真实区块发布。 */
+    private static final class PlannedColumns {
+        final long[] bits = new long[4];
+        final int[] minY = new int[256];
+        final int[] maxY = new int[256];
+
+        void include(int bit, int y) {
+            long flag = 1L << (bit & 63);
+            if ((bits[bit >> 6] & flag) == 0) {
+                minY[bit] = y;
+                maxY[bit] = y;
+                bits[bit >> 6] |= flag;
+            } else {
+                minY[bit] = Math.min(minY[bit], y);
+                maxY[bit] = Math.max(maxY[bit], y);
+            }
+        }
     }
 
     /** 只在有实体且跨 tick 施工时复核已落块的实体列，防止使用暂停前的满足记录。 */

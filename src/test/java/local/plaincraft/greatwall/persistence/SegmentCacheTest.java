@@ -19,6 +19,43 @@ import org.junit.jupiter.api.io.TempDir;
 class SegmentCacheTest {
     @TempDir Path directory;
 
+    @Test void structureEvidenceInvalidatesOldDraftsButRetainsIdenticalEvidenceAfterReopen() throws Exception {
+        var recipe = PlanningFixtures.recipe(9);
+        var path = directory.resolve("cache");
+        var cache = new SegmentCacheStore(path, recipe);
+        var startup = PlanningFixtures.geometry(recipe, 0, Optional.empty());
+        var remote = PlanningFixtures.geometry(recipe, 4, Optional.empty());
+        cache.writeGeometry(startup);
+        cache.writeGeometry(remote);
+        cache.verifyStructureEvidence(4, "a".repeat(64));
+        assertTrue(cache.readGeometry(remote.key()).isEmpty(), "旧草稿没有对应实扫身份");
+        assertEquals(startup, cache.readGeometry(startup.key()).orElseThrow());
+        cache.writeGeometry(remote);
+        var reopened = new SegmentCacheStore(path, recipe);
+        reopened.verifyStructureEvidence(4, "a".repeat(64));
+        assertEquals(remote, reopened.readGeometry(remote.key()).orElseThrow());
+        reopened.verifyStructureEvidence(4, "b".repeat(64));
+        assertTrue(reopened.readGeometry(remote.key()).isEmpty());
+        assertEquals(startup, reopened.readGeometry(startup.key()).orElseThrow());
+    }
+
+    @Test void remotePrefixResetPreservesGeometryAndTheStartupBoundaryCheckpoint() throws Exception {
+        var recipe = PlanningFixtures.recipe(9);
+        var cache = new SegmentCacheStore(directory.resolve("cache"), recipe);
+        var prefix = PrefixSummaryIndex.origin();
+        for (int segment = 0; segment < 512; segment++) {
+            var geometry = PlanningFixtures.geometry(recipe, segment, Optional.empty());
+            cache.writeGeometry(geometry);
+            prefix = PrefixSummaryIndex.reduce(prefix, geometry);
+            if (prefix.beforeSegment() % 256 == 0) cache.writePrefix(prefix, recipe.recipeHash());
+        }
+        assertTrue(cache.readPrefix(512, recipe.recipeHash()).isPresent());
+        cache.invalidate(256, 256, recipe.recipeHash());
+        assertTrue(cache.readPrefix(256, recipe.recipeHash()).isPresent());
+        assertTrue(cache.readPrefix(512, recipe.recipeHash()).isEmpty());
+        assertTrue(cache.readGeometry(PlanningFixtures.geometry(recipe, 511, Optional.empty()).key()).isPresent());
+    }
+
     @Test void crcFailureRecomputesCacheOnly() throws Exception {
         var recipe = PlanningFixtures.recipe(0);
         var cache = new SegmentCacheStore(directory.resolve("cache"), recipe);

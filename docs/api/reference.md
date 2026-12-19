@@ -42,6 +42,8 @@ public final class WallBeaconApi {
 public final class WallRoadApi {
     public static boolean blocks(int x, int y, int z)
     public static boolean blocksWithin(int x, int y, int z, int radius)
+    public static boolean biomeExcludesRoad(int x, int z)
+    public static boolean biomeExcludesRoad(int x, int z, int radius)
     public static boolean coarseMayAffect(int x, int z)
     public static long millisSinceLastMark()
     public static boolean hasMarks()
@@ -52,7 +54,7 @@ public final class WallRoadApi {
 
 1. **`blocks(int x, int y, int z)`**
    - **返回**：`boolean`
-   - **语义**：判断 `(x, z)` 是否落在长城已标记列或前置矩形足迹的 **默认 `2` 格余量** 内；返回 `true` 表示道路不得在此落方块。（注：当前底层实现按列位图和水平矩形判定，`y` 参数用于保持三维接口签名兼容。）
+   - **语义**：检查已发布的实体与自有净空，水平余量为 2 格、竖直余量为 4 格。生产计划包含逐列最低和最高 Y，展示模板缺少高度时保护整列。返回 `true` 表示该位置受实体保护。群系停铺另查 `biomeExcludesRoad`，道路守卫会合并两类结果。
 
 2. **`blocksWithin(int x, int y, int z, int radius)`**
    - **返回**：`boolean`
@@ -69,6 +71,11 @@ public final class WallRoadApi {
 5. **`hasMarks()`**
    - **返回**：`boolean`
    - **语义**：当前是否存在任何已标记区块列或已发布矩形足迹。
+
+6. **`biomeExcludesRoad(int x, int z)` / `(int x, int z, int radius)`**
+   - 查询实际规划长城群系的水平范围，复用同一走廊索引，包含群系 64 格扩边及实际 4×4 格写入边界。
+   - 半径重载检查整个方形路幅；零半径检查当前列所在的群系单元。弯道外的空白区域保持空白。
+   - 查询只读已发布索引，不加载区块、触发规划或读取磁盘。保存重开由长城预热重新发布，会话结束同步清除。
 
 ---
 
@@ -112,7 +119,7 @@ public final class WallRoadApi {
 ## 三、内部保留组件（未对外接线）
 
 > [!CAUTION]
-> 以下类存在于 `local.plaincraft.greatwall.compat.road` 包中，**仅限内部与单元测试/GameTest 使用，目前未接入任何外部道路调用方（任务 L02）**。请勿在生产扩展中假设它们已被触发或启用。
+> 以下类存在于 `local.plaincraft.greatwall.compat.road` 包中，**仅限内部与单元测试/GameTest 使用，维护者已取消门洞自动协商**。当前道路联动使用实际群系范围停铺与实体保护接口。
 
 | 类名 | 内部定位与现状 |
 | --- | --- |

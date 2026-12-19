@@ -12,6 +12,7 @@ import java.util.PriorityQueue;
 import java.util.UUID;
 import java.util.concurrent.*;
 import java.util.function.Supplier;
+import java.util.function.LongFunction;
 import local.plaincraft.greatwall.GreatWallMod;
 import local.plaincraft.greatwall.config.GreatWallConfig;
 import local.plaincraft.greatwall.geometry.CanonicalCodec;
@@ -39,6 +40,8 @@ public final class PlannerScheduler implements AutoCloseable {
     private final ConcurrentHashMap<SegmentKey, CompletableFuture<SegmentPlan>> planFlights = new ConcurrentHashMap<>();
     // 仅保留已冻结的有限启动窗口；旧租约不可改写，新查询必须看到实际施工高度。
     private volatile Map<Long, SegmentPlan> finalStartupPlans = Map.of();
+    // 在途版本只用于阻止原始计划迟到覆写，磁盘确认之前不交给查询与施工。
+    private volatile Map<Long, SegmentPlan> pendingFinalPlans = Map.of();
     private final ConcurrentHashMap<UUID, JobProgress> progress = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Long> state = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, FailureEvidence> failures = new ConcurrentHashMap<>();
@@ -64,6 +67,9 @@ public final class PlannerScheduler implements AutoCloseable {
     private final HeightContractPlanner heights;
     private final SiteScheduler sites;
     private volatile StructureObstacleIndex siteObstacles = StructureObstacleIndex.empty(8);
+    // 生产会话在接收查询前绑定扫描门；邻段请求与命中磁盘缓存也必须经过同一入口。
+    private volatile LongFunction<CompletableFuture<Void>> structurePreparation =
+            ignored -> CompletableFuture.completedFuture(null);
     // 准入状态和缓存归协作类拥有，调度器只负责任务推进及生命周期次序。
     private final PlannerAdmissions admissions;
     private final List<OracleLane> lanes;
@@ -160,7 +166,7 @@ public final class PlannerScheduler implements AutoCloseable {
         promote(segment, priority);
         return admissions.acquire(new PlannerAdmissions.Key("route", segment), MIB, RouteShape.class, () -> {
             var result = flight(routeFlights, key);
-            enqueue(new RouteJob(key, priority, result));
+            afterStructurePreparation(segment, result, () -> enqueue(new RouteJob(key, priority, result)));
             return result.thenApply(v -> v);
         });
     }
@@ -170,8 +176,10 @@ public final class PlannerScheduler implements AutoCloseable {
         promote(segment, priority);
         return admissions.acquire(new PlannerAdmissions.Key("geometry", segment), 2 * MIB, SegmentGeometry.class, () -> {
             var result = flight(geometryFlights, key);
-            synchronized (geometryLock) { geometryQueue.add(() -> startGeometry(key, priority, result)); }
-            drainGeometry();
+            afterStructurePreparation(segment, result, () -> {
+                synchronized (geometryLock) { geometryQueue.add(() -> startGeometry(key, priority, result)); }
+                drainGeometry();
+            });
             return result.thenApply(v -> v);
         });
     }
@@ -181,56 +189,114 @@ public final class PlannerScheduler implements AutoCloseable {
         promote(segment, priority);
         var lease = admissions.acquire(new PlannerAdmissions.Key("plan", segment), 4 * MIB, SegmentPlan.class, () -> {
             var result = flight(planFlights, key);
-            var geometry = requireGeometry(segment, priority);
-            var prefix = prefixes.requireBefore(segment);
-            geometry.future().thenCombineAsync(prefix.future(), Pair::new, pump).whenCompleteAsync((inputs, error) -> {
-                if (error != null) { geometry.close(); prefix.close(); result.completeExceptionally(error); return; }
-                if (closed()) { geometry.close(); prefix.close(); result.completeExceptionally(closedFailure()); return; }
-                if (inputs.prefix.terminal().isPresent() && inputs.prefix.terminal().get().segment() < segment) {
-                    // 终止后的段保留几何供编译墙身，但不生成站点、断点及建筑。
-                    local.plaincraft.greatwall.GreatWallMod.LOGGER.warn(
-                            "[GreatWall:diag] PLAN_DEAD segment={} terminatedBySegment={} terminalSQ8={} "
-                                    + "ownTerminalSQ8={} routeSQ8={} ratioPct={} - body still compiles, "
-                                    + "stations/breaks/sites/components all empty",
-                            segment, inputs.prefix.terminal().get().segment(),
-                            inputs.prefix.terminal().get().localSQ8(),
-                            inputs.geometry.terminal().map(Terminal::localSQ8).orElse(-1L),
-                            inputs.geometry.localSQ8().getLast(),
-                            inputs.geometry.localSQ8().getLast() == 0L ? 0L
-                                    : Math.round(100.0 * inputs.prefix.terminal().get().localSQ8()
-                                            / inputs.geometry.localSQ8().getLast()));
-                    var table = new StationTable(List.of(), List.of(), "0".repeat(64));
-                    table = new StationTable(List.of(), List.of(), DeterministicHash.sha256(CanonicalCodec.stations(table)));
-                    result.complete(hashedPlan(inputs.geometry, inputs.prefix, table, List.of()));
-                    geometry.close(); prefix.close(); return;
-                }
-                cacheIo.readPlan(key).whenCompleteAsync((cached, cacheError) -> {
-                    if (closed()) { geometry.close(); prefix.close(); result.completeExceptionally(closedFailure()); return; }
-                    if (cacheError == null && cached.isPresent() && cached.get().prefix().equals(inputs.prefix)
-                            && cached.get().geometry().hash().equals(inputs.geometry.hash())) {
-                        result.complete(cached.get()); geometry.close(); prefix.close(); return;
-                    }
-                    preparePlan(key, priority, inputs, result, List.of(geometry, prefix));
-                }, pump);
-            }, pump);
+            afterStructurePreparation(segment, result, () -> startPlan(key, priority, result));
             return result.thenApply(v -> v);
         });
         return new PlanLease<>(lease.id(), lease.future().thenApply(plan ->
                 finalStartupPlans.getOrDefault(segment, plan)), lease::close);
     }
 
+    private void startPlan(SegmentKey key, Priority priority, CompletableFuture<SegmentPlan> result) {
+        long segment = key.index();
+        var geometry = requireGeometry(segment, priority);
+        var prefix = prefixes.requireBefore(segment);
+        geometry.future().thenCombineAsync(prefix.future(), Pair::new, pump).whenCompleteAsync((inputs, error) -> {
+            if (error != null) { geometry.close(); prefix.close(); result.completeExceptionally(error); return; }
+            if (closed()) { geometry.close(); prefix.close(); result.completeExceptionally(closedFailure()); return; }
+            if (inputs.prefix.terminal().isPresent() && inputs.prefix.terminal().get().segment() < segment) {
+                // 终止后的段保留几何供编译墙身，但不生成站点、断点及建筑。
+                local.plaincraft.greatwall.GreatWallMod.LOGGER.warn(
+                        "[GreatWall:diag] PLAN_DEAD segment={} terminatedBySegment={} terminalSQ8={} "
+                                + "ownTerminalSQ8={} routeSQ8={} ratioPct={} - body still compiles, "
+                                + "stations/breaks/sites/components all empty",
+                        segment, inputs.prefix.terminal().get().segment(),
+                        inputs.prefix.terminal().get().localSQ8(),
+                        inputs.geometry.terminal().map(Terminal::localSQ8).orElse(-1L),
+                        inputs.geometry.localSQ8().getLast(),
+                        inputs.geometry.localSQ8().getLast() == 0L ? 0L
+                                : Math.round(100.0 * inputs.prefix.terminal().get().localSQ8()
+                                        / inputs.geometry.localSQ8().getLast()));
+                var table = new StationTable(List.of(), List.of(), "0".repeat(64));
+                table = new StationTable(List.of(), List.of(), DeterministicHash.sha256(CanonicalCodec.stations(table)));
+                result.complete(hashedPlan(inputs.geometry, inputs.prefix, table, List.of()));
+                geometry.close(); prefix.close(); return;
+            }
+            cacheIo.readPlan(key).whenCompleteAsync((cached, cacheError) -> {
+                if (closed()) { geometry.close(); prefix.close(); result.completeExceptionally(closedFailure()); return; }
+                if (cacheError == null && cached.isPresent() && cached.get().prefix().equals(inputs.prefix)
+                        && cached.get().geometry().hash().equals(inputs.geometry.hash())) {
+                    result.complete(cached.get()); geometry.close(); prefix.close(); return;
+                }
+                preparePlan(key, priority, inputs, result, List.of(geometry, prefix));
+            }, pump);
+        }, pump);
+    }
+
+    /** 必须在首次请求前绑定；远段及其邻段先取得真实结构证据，再读缓存或选线。 */
+    public void prepareStructuresWith(LongFunction<CompletableFuture<Void>> preparation) {
+        structurePreparation = Objects.requireNonNull(preparation);
+    }
+
+    /** 启动时清掉尚未重新核对结构的远段累计摘要，保留已施工启动段的缓存。 */
+    public CompletableFuture<Void> resetRemoteStructurePrefixes() {
+        return cacheIo.resetRemoteStructurePrefixes(startupRange.segments());
+    }
+
+    /** 实扫证据变化才撤销该段的草稿与累计摘要，证据相同的重开继续命中缓存。 */
+    public CompletableFuture<Void> verifyStructureEvidence(long segment, String hash) {
+        key(segment);
+        return cacheIo.verifyStructureEvidence(segment, hash);
+    }
+
+    private void afterStructurePreparation(long segment, CompletableFuture<?> result, Runnable continuation) {
+        try {
+            structurePreparation.apply(segment).whenCompleteAsync((ignored, error) -> {
+                if (error != null) { result.completeExceptionally(error); return; }
+                if (closed()) { result.completeExceptionally(closedFailure()); return; }
+                try { continuation.run(); }
+                catch (Throwable failure) { result.completeExceptionally(failure); }
+            }, pump);
+        } catch (Throwable failure) { result.completeExceptionally(failure); }
+    }
+
     /** 最终缓坡先持久化再交给施工；重进档和运行中查询共享同一版站线。 */
     public CompletableFuture<Void> freezeStartupPlans(List<SegmentPlan> plans) {
         var frozen = List.copyOf(plans);
         var result = new CompletableFuture<Void>();
-        pump.execute(() -> {
-            var values = new java.util.HashMap<Long, SegmentPlan>();
-            for (var plan : frozen) values.put(plan.geometry().key().index(), plan);
-            finalStartupPlans = Map.copyOf(values);
-            cacheIo.persistFinalPlans(frozen).whenCompleteAsync((ignored, failure) -> {
-                if (failure == null) result.complete(null); else result.completeExceptionally(failure);
-            }, pump);
-        });
+        if (closed()) return CompletableFuture.failedFuture(closedFailure());
+        try {
+            pump.execute(() -> {
+                if (closed()) { result.completeExceptionally(closedFailure()); return; }
+                var values = new java.util.HashMap<Long, SegmentPlan>();
+                for (var plan : frozen) values.put(plan.geometry().key().index(), plan);
+                var pending = Map.copyOf(values);
+                pendingFinalPlans = pending;
+                cacheIo.persistFinalPlans(frozen).whenComplete((ignored, failure) -> {
+                    // 关闭会撤销调度队列，必须在原 Future 上结案，不能再排入已停止的 pump。
+                    if (closed()) {
+                        result.completeExceptionally(failure == null ? closedFailure() : failure);
+                        return;
+                    }
+                    try {
+                        pump.execute(() -> {
+                            if (failure != null) {
+                                if (pendingFinalPlans == pending) pendingFinalPlans = Map.of();
+                                result.completeExceptionally(failure);
+                                return;
+                            }
+                            if (closed()) { result.completeExceptionally(closedFailure()); return; }
+                            finalStartupPlans = pending;
+                            if (pendingFinalPlans == pending) pendingFinalPlans = Map.of();
+                            result.complete(null);
+                        });
+                    } catch (RejectedExecutionException closing) {
+                        result.completeExceptionally(closing);
+                    }
+                });
+            });
+        } catch (RejectedExecutionException closing) {
+            result.completeExceptionally(closing);
+        }
         return result;
     }
 
@@ -975,8 +1041,9 @@ public final class PlannerScheduler implements AutoCloseable {
         private ContractJob(Pair inputs, List<SiteRecord> provisional, List<Point2q> points, Priority priority, CompletableFuture<SegmentPlan> result) {
             super(priority, "HEIGHT_CONTRACT", result); this.inputs = inputs; this.provisional = provisional; this.points = points;
             // 最终冻结可能先于此完成回调排队，迟到写盘也必须使用已冻结版本。
-            result.thenAcceptAsync(plan -> cacheIo.persist(finalStartupPlans.getOrDefault(
-                    plan.geometry().key().index(), plan)), pump);
+            result.thenAcceptAsync(plan -> cacheIo.persist(pendingFinalPlans.getOrDefault(
+                    plan.geometry().key().index(), finalStartupPlans.getOrDefault(
+                            plan.geometry().key().index(), plan))), pump);
         }
         private ContractJob(Pair inputs, AdaptiveSiteSearch search, Priority priority, CompletableFuture<SegmentPlan> result) {
             this(inputs, null, null, priority, result);

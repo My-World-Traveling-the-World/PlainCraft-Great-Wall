@@ -4,23 +4,29 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import local.plaincraft.greatwall.GreatWallMod;
+import local.plaincraft.greatwall.compat.biome.RouteBiomeMask;
+import local.plaincraft.greatwall.generation.CorridorIndex;
+import local.plaincraft.greatwall.model.WallTypes.Bounds;
 
 /**
- * Read-only guard that answers one question for other mods: "may a road be laid down at this column?"
+ * 供道路查询长城占地。水平位图负责粗筛，逐列高程负责实际挖填保护。
  *
- * <p>Storage is a 256-bit column mask per chunk (four longs). A clear is a world-generation boundary:
- * no lookup may retain a null answer or a mask belonging to the preceding map.
+ * <p>施工计划同时发布实体与自有净空。只有缺少高度的展示模板沿用整列保护。
+ * 会话清空后不复用旧位图或查询未命中结果。
  */
 public final class WallRoadGuard {
-    /** Blocks kept clear outside the marked columns so a road ends with a clean cut. */
+    /** 水平保护余量覆盖墙脚与相邻挖填。 */
     private static final int MARGIN = 2;
-    /** Vertical pad above/below is irrelevant for column tests but keeps the API explicit. */
+    /** 墙体上下保留四格，供道路净空和桥隧支撑避让。 */
     private static final int VERTICAL_TOLERANCE = 4;
 
-    private static final Map<Long, long[]> MASKS = new ConcurrentHashMap<>();
-    /** Footprints published from the templates BEFORE anything is stamped: {minX, minZ, maxX, maxZ}. */
+    private static final Map<Long, Columns> MASKS = new ConcurrentHashMap<>();
+    /** 展示模板在落块前发布的平面占地，格式为最小 X、最小 Z、最大 X、最大 Z。 */
     private static final java.util.List<int[]> RECTS = new java.util.concurrent.CopyOnWriteArrayList<>();
-    /** Only a write-side lookup shortcut. It is valid only while it is still the array in MASKS. */
+    /** 整窗发布共用同一索引对象；按引用去重，不按区块重复保存整条群系走廊。 */
+    private static final java.util.concurrent.CopyOnWriteArrayList<CorridorIndex> BIOME_CORRIDORS =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** 仅加速写入查找，必须仍属于当前会话的占地表。 */
     private static final ThreadLocal<Cache> MARK = ThreadLocal.withInitial(Cache::new);
     private static volatile long lastMarkMillis;
     private static final java.util.concurrent.atomic.AtomicLong GENERATION = new java.util.concurrent.atomic.AtomicLong();
@@ -30,18 +36,75 @@ public final class WallRoadGuard {
 
     private static final class Cache {
         long key = Long.MIN_VALUE;
-        long[] mask;
+        Columns mask;
+    }
+
+    /** 位图和高度在同一把锁内发布，避免读到已标记但没有高程的半份列。 */
+    private static final class Columns {
+        final long[] bits = new long[4];
+        final int[] minY = new int[256];
+        final int[] maxY = new int[256];
+
+        void include(int bit, int low, int high) {
+            long flag = 1L << (bit & 63);
+            if ((bits[bit >> 6] & flag) == 0) {
+                minY[bit] = low;
+                maxY[bit] = high;
+                bits[bit >> 6] |= flag;
+            } else {
+                minY[bit] = Math.min(minY[bit], low);
+                maxY[bit] = Math.max(maxY[bit], high);
+            }
+        }
+
+        boolean contains(int bit, int y, int padding) {
+            return (bits[bit >> 6] & (1L << (bit & 63))) != 0
+                    && (long) y >= (long) minY[bit] - padding
+                    && (long) y <= (long) maxY[bit] + padding;
+        }
     }
 
     private WallRoadGuard() {
     }
 
-    /** Publishes a footprint before it is stamped, so roads avoid it from the first tick. */
+    /** 直接复用已编译走廊，查询时只读真实保护盒的并集及群系扩边。 */
+    public static void publishBiomeCorridor(CorridorIndex corridor) {
+        if (!"minecraft:overworld".equals(corridor.dimension())) {
+            throw new IllegalArgumentException("道路群系停铺范围只属于主世界");
+        }
+        if (!corridor.boxes().isEmpty() && BIOME_CORRIDORS.addIfAbsent(corridor)) {
+            lastMarkMillis = System.currentTimeMillis();
+        }
+    }
+
+    /** 当前列所在四格群系单元被涂写时停铺，与实际群系写入分辨率一致。 */
+    public static boolean biomeExcludesRoad(int x, int z) {
+        return biomeExcludesRoad(x, z, 0);
+    }
+
+    /** 检查完整方形路幅涉及的群系单元；半径仅表示路幅，不再额外增加墙脚余量。 */
+    public static boolean biomeExcludesRoad(int x, int z, int radius) {
+        if (BIOME_CORRIDORS.isEmpty()) return false;
+        long reach = Math.max(0, radius);
+        // 先按实际四格群系单元扩齐路幅，再向外扩群系距离，等价于逐单元 paintQuart。
+        int minX = coordinate(Math.floorDiv((long) x - reach, 4L) * 4L - RouteBiomeMask.BIOME_GROWTH);
+        int minZ = coordinate(Math.floorDiv((long) z - reach, 4L) * 4L - RouteBiomeMask.BIOME_GROWTH);
+        int maxX = coordinate(Math.floorDiv((long) x + reach, 4L) * 4L + 4L + RouteBiomeMask.BIOME_GROWTH);
+        int maxZ = coordinate(Math.floorDiv((long) z + reach, 4L) * 4L + 4L + RouteBiomeMask.BIOME_GROWTH);
+        var query = new Bounds(minX, Integer.MIN_VALUE, minZ, maxX, Integer.MAX_VALUE, maxZ);
+        for (var corridor : BIOME_CORRIDORS) if (corridor.intersects(query)) return true;
+        return false;
+    }
+
+    private static int coordinate(long value) {
+        return (int) Math.max(Integer.MIN_VALUE, Math.min(Integer.MAX_VALUE, value));
+    }
+
+    static int biomeCorridorCount() { return BIOME_CORRIDORS.size(); }
+
+    /** 展示模板落块前公布占地，使道路从开始就避让。 */
     public static void publishRect(int minX, int minZ, int maxX, int maxZ) {
-        // Entering a world republishes the whole footprint set, and RECTS only ever grew, so the same
-        // dozen rectangles were appended again on every load - (total N) doubled each time while inRect
-        // scanned all of them. Identical repeats are the only case that actually happens, so drop them
-        // here; (total N) is now the number of distinct footprints.
+        // 重开会重新发布同一组展示模板，去重避免查询成本随加载次数增加。
         for (int[] r : RECTS) {
             if (r[0] == minX && r[1] == minZ && r[2] == maxX && r[3] == maxZ) {
                 lastMarkMillis = System.currentTimeMillis();
@@ -54,12 +117,12 @@ public final class WallRoadGuard {
                 minX, minZ, maxX, maxZ, RECTS.size());
     }
 
-    /** Clears published footprints (world unload). Marks are cleared by {@link #clear()}. */
+    /** 清除展示模板矩形。逐列占地随 {@link #clear()} 一起清除。 */
     public static void clearRects() {
         RECTS.clear();
     }
 
-    /** Read-only copy of the published footprints, used by the showcase completion marker. */
+    /** 返回矩形的深复制，供展示完成标记使用。 */
     public static java.util.List<int[]> rectangles() {
         return RECTS.stream().map(int[]::clone).toList();
     }
@@ -75,38 +138,55 @@ public final class WallRoadGuard {
         return false;
     }
 
-    /** Marks one column as wall-owned. Called by the wall writers as they place blocks. */
+    /** 无高度的展示模板保留整列保护。生产写入应传入实际 Y。 */
     public static void markColumn(int x, int z) {
+        markRange(x, z, Integer.MIN_VALUE, Integer.MAX_VALUE);
+    }
+
+    /** 已落块的单列高度，与规划发布合并，避免施工后退化成整列禁建。 */
+    public static void markColumn(int x, int y, int z) {
+        markRange(x, z, y, y);
+    }
+
+    private static void markRange(int x, int z, int minY, int maxY) {
         long key = chunkKey(x, z);
         Cache markCache = MARK.get();
-        long[] mask = markCache.key == key ? markCache.mask : null;
-        // A cached null after a miss, or a detached array after clear(), must never suppress this write.
+        Columns mask = markCache.key == key ? markCache.mask : null;
         if (mask == null || mask != MASKS.get(key)) {
-            mask = MASKS.computeIfAbsent(key, unused -> new long[4]);
+            mask = MASKS.computeIfAbsent(key, unused -> new Columns());
             markCache.key = key;
             markCache.mask = mask;
         }
-        int bit = ((z & 15) << 4) | (x & 15);
         synchronized (mask) {
-            mask[bit >> 6] |= 1L << (bit & 63);
+            mask.include(((z & 15) << 4) | (x & 15), minY, maxY);
         }
         lastMarkMillis = System.currentTimeMillis();
     }
 
-    /** 四个字覆盖区块全部256列；一次合并，避免同列几十层反复查表、加锁与读时钟。 */
+    /** 不含高度的批次沿用整列语义，供展示模板及已有调用者使用。 */
     public static void markChunk(int chunkX, int chunkZ, long a, long b, long c, long d) {
-        if ((a | b | c | d) == 0) return;
-        long[] mask = MASKS.computeIfAbsent(pack(chunkX, chunkZ), unused -> new long[4]);
+        markChunk(chunkX, chunkZ, new long[]{a, b, c, d}, null, null);
+    }
+
+    /** 一次合并区块的占地与逐列高程，避免每层体素重复查表、加锁和读时钟。 */
+    public static void markChunk(int chunkX, int chunkZ, long[] bits, int[] minY, int[] maxY) {
+        if ((bits[0] | bits[1] | bits[2] | bits[3]) == 0) return;
+        Columns mask = MASKS.computeIfAbsent(pack(chunkX, chunkZ), unused -> new Columns());
         synchronized (mask) {
-            mask[0] |= a;
-            mask[1] |= b;
-            mask[2] |= c;
-            mask[3] |= d;
+            for (int word = 0; word < 4; word++) {
+                long pending = bits[word];
+                while (pending != 0) {
+                    int bit = (word << 6) + Long.numberOfTrailingZeros(pending);
+                    mask.include(bit, minY == null ? Integer.MIN_VALUE : minY[bit],
+                            maxY == null ? Integer.MAX_VALUE : maxY[bit]);
+                    pending &= pending - 1;
+                }
+            }
         }
         lastMarkMillis = System.currentTimeMillis();
     }
 
-    /** Marks every column of an inclusive rectangle. */
+    /** 标记闭区间矩形内的全部列，无高度输入时保留整列保护。 */
     public static void markBox(int minX, int minZ, int maxX, int maxZ) {
         for (int x = minX; x <= maxX; x++) {
             for (int z = minZ; z <= maxZ; z++) {
@@ -115,74 +195,76 @@ public final class WallRoadGuard {
         }
     }
 
-    /** Forgets everything; called when a session ends or the world unloads. */
+    /** 会话结束或世界卸载时清除全部占地。 */
     public static void clear() {
         MASKS.clear();
         RECTS.clear();
+        BIOME_CORRIDORS.clear();
         GENERATION.incrementAndGet();
         lastMarkMillis = 0L;
         GreatWallMod.LOGGER.info("[GreatWall:road] ROAD_GUARD_CLEARED");
     }
 
-    /** Number of chunks that carry at least one wall column (diagnostics). */
+    /** 已标记至少一列的区块数，供诊断使用。 */
     public static int markedChunks() {
         return MASKS.size();
     }
 
-    /** True in a marked column or within {@link #MARGIN} of one. Keep this reflective signature stable. */
+    /** 实际高度命中已发布列及其保护余量时拒建，保留现有公开签名。 */
     public static boolean blocks(int x, int y, int z) {
-        return inRect(x, z) || markedNear(x, z, MARGIN);
+        return inRect(x, z) || markedNear(x, y, z, MARGIN);
     }
 
-    /** How long since the last column was marked (milliseconds); used to detect "stamping settled". */
+    /** 距最近一次占地发布的毫秒数。 */
     public static long millisSinceLastMark() {
         long last = lastMarkMillis;
         return last == 0L ? Long.MAX_VALUE : System.currentTimeMillis() - last;
     }
 
-    /** Any column marked at all? */
+    /** 是否已有逐列或展示模板占地。 */
     public static boolean hasMarks() {
         return !MASKS.isEmpty() || !RECTS.isEmpty();
     }
 
-    /** Diagnostics: how many footprints were published. */
+    /** 已发布展示模板矩形数。 */
     public static int rectCount() {
         return RECTS.size();
     }
 
-    /** Same as {@link #blocks(int, int, int)} but with a caller-chosen radius, for multi-block props. */
+    /** 按调用方指定的水平半径保护多格装饰，竖直余量沿用墙体约束。 */
     public static boolean blocksWithin(int x, int y, int z, int radius) {
         int reach = Math.max(MARGIN, radius);
-        return inRect(x, z, reach) || markedNear(x, z, reach);
+        return inRect(x, z, reach) || markedNear(x, y, z, reach);
     }
 
-    /** Cheap variant without the margin, for callers that add their own padding. */
+    /** 不加水平和竖直余量的逐列高度查询，供已自行扩边的调用方使用。 */
     public static boolean blocksExact(int x, int y, int z) {
-        return isMarked(x, z);
+        Columns mask = MASKS.get(chunkKey(x, z));
+        if (mask == null) return false;
+        synchronized (mask) {
+            return mask.contains(((z & 15) << 4) | (x & 15), y, 0);
+        }
     }
 
-    /** True when this column is wall-owned. Never cache a miss: a writer may mark it immediately after. */
+    /** 只查水平占地。不缓存未命中，后续发布必须立即可见。 */
     public static boolean isMarked(int x, int z) {
-        long[] mask = MASKS.get(chunkKey(x, z));
+        Columns mask = MASKS.get(chunkKey(x, z));
         if (mask == null) return false;
         int bit = ((z & 15) << 4) | (x & 15);
         synchronized (mask) {
-            return (mask[bit >> 6] & (1L << (bit & 63))) != 0L;
+            return (mask.bits[bit >> 6] & (1L << (bit & 63))) != 0L;
         }
     }
 
     /**
-     * Chunk-mask-backed coarse filter for the road density hot path. Each query is local to the marked
-     * chunks near this column; there is deliberately no map-wide bounding box. The two-block margin is
-     * included, making this a conservative superset of the exact guard rather than only the wall itself.
-     * No result is cached, so a first false answer cannot hide a later mark in the same world generation.
+     * 水平粗筛包含实际保护域及两格余量，命中后需继续复核实际列与高度。
+     * 不使用全地图包围盒，也不缓存未命中，后续发布立即可见。
      */
     public static boolean coarseMayAffect(int x, int z) {
         if (inRect(x, z)) return true;
         if (MASKS.isEmpty()) return false;
         int cx = x >> 4, cz = z >> 4;
-        // Any mark in this chunk makes the whole chunk coarse-true. That is deliberately
-        // over-inclusive but far cheaper than 25 exact probes per density sample.
+        // 区块任意列已标记即进入精查，避免每个密度点都遍历水平邻域。
         if (MASKS.containsKey(pack(cx, cz))) return true;
         int lx = x & 15, lz = z & 15;
         boolean west = lx < MARGIN, east = lx >= 16 - MARGIN;
@@ -198,27 +280,27 @@ public final class WallRoadGuard {
         return false;
     }
 
-    private static boolean markedNear(int x, int z, int reach) {
+    private static boolean markedNear(int x, int y, int z, int reach) {
         if (MASKS.isEmpty()) return false;
         return markedRectangle((long) x - reach, (long) z - reach,
-                (long) x + reach, (long) z + reach);
+                (long) x + reach, (long) z + reach, y);
     }
 
     /** 保留旧逐列int坐标的回绕语义；拆区间而不缓存miss，新发布必须立即可查。 */
-    private static boolean markedRectangle(long minX, long minZ, long maxX, long maxZ) {
+    private static boolean markedRectangle(long minX, long minZ, long maxX, long maxZ, int y) {
         long cycle = 1L << 32;
         if (minX < Integer.MIN_VALUE)
-            return markedRectangle(minX + cycle, minZ, Integer.MAX_VALUE, maxZ)
-                    || markedRectangle(Integer.MIN_VALUE, minZ, maxX, maxZ);
+            return markedRectangle(minX + cycle, minZ, Integer.MAX_VALUE, maxZ, y)
+                    || markedRectangle(Integer.MIN_VALUE, minZ, maxX, maxZ, y);
         if (maxX > Integer.MAX_VALUE)
-            return markedRectangle(minX, minZ, Integer.MAX_VALUE, maxZ)
-                    || markedRectangle(Integer.MIN_VALUE, minZ, maxX - cycle, maxZ);
+            return markedRectangle(minX, minZ, Integer.MAX_VALUE, maxZ, y)
+                    || markedRectangle(Integer.MIN_VALUE, minZ, maxX - cycle, maxZ, y);
         if (minZ < Integer.MIN_VALUE)
-            return markedRectangle(minX, minZ + cycle, maxX, Integer.MAX_VALUE)
-                    || markedRectangle(minX, Integer.MIN_VALUE, maxX, maxZ);
+            return markedRectangle(minX, minZ + cycle, maxX, Integer.MAX_VALUE, y)
+                    || markedRectangle(minX, Integer.MIN_VALUE, maxX, maxZ, y);
         if (maxZ > Integer.MAX_VALUE)
-            return markedRectangle(minX, minZ, maxX, Integer.MAX_VALUE)
-                    || markedRectangle(minX, Integer.MIN_VALUE, maxX, maxZ - cycle);
+            return markedRectangle(minX, minZ, maxX, Integer.MAX_VALUE, y)
+                    || markedRectangle(minX, Integer.MIN_VALUE, maxX, maxZ - cycle, y);
         int fromX = (int) minX >> 4, toX = (int) maxX >> 4;
         int fromZ = (int) minZ >> 4, toZ = (int) maxZ >> 4;
         // 大半径不枚举空旷世界；小邻域最多访问四块，避免逐列重复查表和加锁。
@@ -227,38 +309,44 @@ public final class WallRoadGuard {
             for (var entry : MASKS.entrySet()) {
                 int cx = (int) (entry.getKey() >> 32), cz = (int) (long) entry.getKey();
                 if (cx >= fromX && cx <= toX && cz >= fromZ && cz <= toZ
-                        && intersects(entry.getValue(), cx, cz, minX, minZ, maxX, maxZ)) return true;
+                        && intersects(entry.getValue(), cx, cz, minX, minZ, maxX, maxZ, y)) return true;
             }
         } else {
             for (int cx = fromX; cx <= toX; cx++) for (int cz = fromZ; cz <= toZ; cz++) {
-                long[] mask = MASKS.get(pack(cx, cz));
-                if (mask != null && intersects(mask, cx, cz, minX, minZ, maxX, maxZ)) return true;
+                Columns mask = MASKS.get(pack(cx, cz));
+                if (mask != null && intersects(mask, cx, cz, minX, minZ, maxX, maxZ, y)) return true;
             }
         }
         return false;
     }
 
     /** 同一块只加一次锁；行掩码不能跨16位扩散，否则会误伤旁行。 */
-    private static boolean intersects(long[] mask, int cx, int cz,
-            long minX, long minZ, long maxX, long maxZ) {
+    private static boolean intersects(Columns mask, int cx, int cz,
+            long minX, long minZ, long maxX, long maxZ, int y) {
         long baseX = (long) cx << 4, baseZ = (long) cz << 4;
         int left = (int) Math.max(0, minX - baseX), right = (int) Math.min(15, maxX - baseX);
         int top = (int) Math.max(0, minZ - baseZ), bottom = (int) Math.min(15, maxZ - baseZ);
         long row = ((1L << (right - left + 1)) - 1) << left;
         synchronized (mask) {
-            for (int z = top; z <= bottom; z++)
-                if ((mask[z >> 2] & (row << ((z & 3) << 4))) != 0) return true;
+            for (int z = top; z <= bottom; z++) {
+                long pending = mask.bits[z >> 2] & (row << ((z & 3) << 4));
+                while (pending != 0) {
+                    int bit = ((z >> 2) << 6) + Long.numberOfTrailingZeros(pending);
+                    if (mask.contains(bit, y, VERTICAL_TOLERANCE)) return true;
+                    pending &= pending - 1;
+                }
+            }
         }
         return false;
     }
 
-    /** Diagnostic snapshot: how many columns are marked in this chunk. */
+    /** 返回本区块当前已标记列数。 */
     public static int markedColumnsIn(int chunkX, int chunkZ) {
-        long[] mask = MASKS.get(pack(chunkX, chunkZ));
+        Columns mask = MASKS.get(pack(chunkX, chunkZ));
         if (mask == null) return 0;
         int total = 0;
         synchronized (mask) {
-            for (long word : mask) {
+            for (long word : mask.bits) {
                 total += Long.bitCount(word);
             }
         }
@@ -273,12 +361,12 @@ public final class WallRoadGuard {
         return ((long) chunkX << 32) ^ (chunkZ & 0xFFFFFFFFL);
     }
 
-    /** Vertical tolerance accessor kept so the road side can reason about it without knowing internals. */
+    /** 公开竖直保护余量，避免道路侧复制常量。 */
     public static int verticalTolerance() {
         return VERTICAL_TOLERANCE;
     }
 
-    /** Unused by the road side; exposed for a future coarse mode. */
+    /** 已发布区块键的不可变快照。 */
     public static List<Long> chunkKeys() {
         return List.copyOf(MASKS.keySet());
     }

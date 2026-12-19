@@ -6,7 +6,7 @@
 
 1. **无限模式超出开局窗口暂未续建（W21）**：
    - `wallLengthBlocks = 0` 时，开局默认预热前 `4` 段（`8192` 格，可通过 `unlimitedPrewarmBlocks` 调整至最多 `100,000` 格）。
-   - 开局窗口发布后，主世界玩家沿墙移动会触发远端草稿和真实占地精采，最多提前一段，精采按段落盘以供重开复用。**远端草稿尚待编译为区块计划和发布占地保护**。需要完整墙体时，建议使用有限长度模式。
+   - 开局窗口发布后，主世界玩家沿墙移动会触发远端草稿、邻段结构扫描和真实占地精采，最多提前一段，精采按段落盘以供重开复用。**远端草稿尚待编译为区块计划和发布占地保护**。需要完整墙体时，建议使用有限长度模式。
 2. **超大横宽水域仍可能存在局部涉水（W22）**：
    - ~370 格级合成湖带试样已可完全沿陆地绕行，但横宽接近 `700` 格的超宽水域样本仍可能出现约 `65` 格涉水或达到 `oceanBreakLengthBlocks` 阈值后触发收口。
 3. **无内置玩家进度 UI、成就或 FTB 任务章节**：
@@ -16,8 +16,8 @@
 
 ## 二、未接线或已禁用的模块
 
-1. **`NegotiatedGateService` / `WallArchBackfill` 未对外接线（L02）**：
-   - 两者的代码与单元测试/GameTest 存在于仓库，但 `GreatWallMod` 不再对外注册道路门洞协商或障碍提供方。
+1. **门洞协商已取消**：
+   - 内部代码及回归夹具保留，维护者已取消道路自动开口。L02 改为发布实际群系停铺范围，供道路记录保护缺口。
    - 配套的 `/greatwall repair gate <namespace> <ordinal> dry-run|confirm` 已硬编码返回 `GREATWALL_REPAIR_DISABLED`。
 2. **`GreatWallDebugClient` 未在生产入口初始化**：
    - `GreatWallClient.onInitializeClient()` 未调用 `GreatWallDebugClient.initialize()`（日志打印 `overlay disabled`）。执行 `/greatwall debug view <view>` 不会在标准客户端渲染线框。
@@ -26,8 +26,8 @@
    - `/greatwall rebuild cache <from> <to>` 提示 `SegmentCacheStore is not exposed through WorldServices`；
    - `/greatwall test teleport <siteId>` 提示未接线 `SiteId → position` 解析器；
    - `/greatwall stats reset-session` 提示未接入可重置的 `WallMetrics` 存储。
-4. **门洞回填需验证服务端实际施工（W26）**
-   - `WallArchBackfill.applyLoaded` 在每个区块的目标方块就位后发起台账确认。自动协商入口、跨区块重载与写盘失败后的施工恢复仍需联测。
+4. **长城群系停铺仍待合装核验（W26 / L02）**
+   - 已按实际群系掩码发布只读范围。四格边界、完整路幅、范围外道路及保存重开的合装施工仍待 R7。
 
 ## 三、持久化与稳定性限制
 

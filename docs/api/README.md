@@ -11,7 +11,7 @@
    - [`RoadWeaverLifecycleBridge`](reference.md#roadweaverlifecyclebridge)：向 `RiverReadinessApi` 订阅河流就绪信号。
 
 > [!WARNING]
-> **内部预留组件声明**：`local.plaincraft.greatwall.compat.road.NegotiatedGateService` 与 `WallArchBackfill` 存在于源码内部并通过离线/GameTest 验证，但**当前未接入任何外部道路调用方（任务 L02）**。外部模组不应直接依赖或假设门洞自动协商已在线生效。
+> **内部预留组件声明**：`local.plaincraft.greatwall.compat.road.NegotiatedGateService` 与 `WallArchBackfill` 存在于源码内部并通过离线/GameTest 验证，但维护者已取消门洞自动协商。当前道路通过 `WallRoadApi.biomeExcludesRoad` 查询实际群系停铺范围，实体保护继续使用三维查询接口。
 
 ## 下一步阅读
 

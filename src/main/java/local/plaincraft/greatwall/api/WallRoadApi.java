@@ -13,7 +13,7 @@ public final class WallRoadApi {
     private WallRoadApi() {
     }
 
-    /** 这一格是不是被长城占用（含 2 格余量）；true 表示道路不得在此落方块。 */
+    /** 查询长城实体或自有净空，含水平两格与竖直四格余量。展示模板无高度时保护整列。 */
     public static boolean blocks(int x, int y, int z) {
         return local.plaincraft.greatwall.compat.road.WallRoadGuard.blocks(x, y, z);
     }
@@ -23,7 +23,17 @@ public final class WallRoadApi {
         return local.plaincraft.greatwall.compat.road.WallRoadGuard.blocksWithin(x, y, z, radius);
     }
 
-    /** 高热点用的粗筛：只判断"这一列是否在长城影响范围"，无锁、无分配。 */
+    /** 已发布的长城群系范围停止铺路，按四格群系单元查询，不加载世界区块。 */
+    public static boolean biomeExcludesRoad(int x, int z) {
+        return local.plaincraft.greatwall.compat.road.WallRoadGuard.biomeExcludesRoad(x, z);
+    }
+
+    /** 核对路幅半径内任一列是否进入长城群系；半径不含额外墙脚余量。 */
+    public static boolean biomeExcludesRoad(int x, int z, int radius) {
+        return local.plaincraft.greatwall.compat.road.WallRoadGuard.biomeExcludesRoad(x, z, radius);
+    }
+
+    /** 高热点的水平粗筛。命中后须用 blocks 复核高度与实际列，不能直接判定拒建。 */
     public static boolean coarseMayAffect(int x, int z) {
         return local.plaincraft.greatwall.compat.road.WallRoadGuard.coarseMayAffect(x, z);
     }

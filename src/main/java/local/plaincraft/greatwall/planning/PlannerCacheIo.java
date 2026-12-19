@@ -18,6 +18,7 @@ final class PlannerCacheIo {
     private final Consumer<WallFailure> fatal;
     private final ArrayDeque<Runnable> queue = new ArrayDeque<>();
     private boolean active;
+    private final java.util.Set<CompletableFuture<Void>> requiredWrites = ConcurrentHashMap.newKeySet();
 
     PlannerCacheIo(Executor pump, Executor io, SegmentCacheStore store,
             ConcurrentHashMap<String, Long> state, Consumer<WallFailure> fatal) {
@@ -55,12 +56,33 @@ final class PlannerCacheIo {
     void persist(SegmentGeometry value) { write(() -> store.writeGeometry(value)); }
     void persist(SegmentPlan value) { write(() -> store.writePlan(value)); }
 
+    CompletableFuture<Void> resetRemoteStructurePrefixes(long firstRemote) {
+        return requiredWrite(() -> store.invalidate(firstRemote, firstRemote, store.recipeHash()));
+    }
+
+    CompletableFuture<Void> verifyStructureEvidence(long segment, String hash) {
+        return requiredWrite(() -> store.verifyStructureEvidence(segment, hash));
+    }
+
     CompletableFuture<Void> persistFinalPlans(java.util.List<SegmentPlan> plans) {
-        var result = new CompletableFuture<Void>();
         // 与前序原始计划共用串行IO队列，最终高度不能被迟到的旧写盘覆盖。
+        return requiredWrite(() -> {
+            for (var plan : plans) {
+                if (closed()) throw new WallFailure(FailureCode.CLOSED, "计划写入时调度器已关闭");
+                store.writePlan(plan);
+            }
+        });
+    }
+
+    private CompletableFuture<Void> requiredWrite(IoWrite operation) {
+        var result = new CompletableFuture<Void>();
+        requiredWrites.add(result);
+        result.whenComplete((ignored, error) -> requiredWrites.remove(result));
         try { execute(() -> {
             try {
-                for (var plan : plans) store.writePlan(plan);
+                if (closed()) throw new WallFailure(FailureCode.CLOSED, "缓存证据写入前调度器已关闭");
+                operation.write();
+                if (closed()) throw new WallFailure(FailureCode.CLOSED, "计划写入结束时调度器已关闭");
                 result.complete(null);
             } catch (Throwable failure) { result.completeExceptionally(failure); }
         }); } catch (RuntimeException failure) { result.completeExceptionally(failure); }
@@ -124,7 +146,9 @@ final class PlannerCacheIo {
             active = false;
             release(1);
             state.put("cache-disabled", 1L);
-            fatal.accept(new WallFailure(FailureCode.IO_FAILED, "IO executor rejected a required continuation", rejected));
+            var failure = new WallFailure(FailureCode.IO_FAILED, "IO executor rejected a required continuation", rejected);
+            requiredWrites.forEach(future -> future.completeExceptionally(failure));
+            fatal.accept(failure);
         }
     }
 
@@ -132,6 +156,8 @@ final class PlannerCacheIo {
         // 仅归还未送往磁盘的额度；在跑的任务退出时会归还自己的额度。
         release(queue.size());
         queue.clear();
+        var failure = new WallFailure(FailureCode.CLOSED, "计划写入在调度器关闭时取消");
+        requiredWrites.forEach(future -> future.completeExceptionally(failure));
     }
 
     private void release(int count) {
