@@ -61,6 +61,11 @@ public final class GarrisonController implements AutoCloseable {
         return policy.decay() == DecayState.INTACT || policy.decay() == DecayState.PARTIAL;
     }
 
+    /** 只有加入回调结束后仍由当前世界持有的实体才算实际落地。 */
+    static boolean landed(boolean added, boolean removed, boolean registered) {
+        return added && !removed && registered;
+    }
+
     private static boolean night(long gameTime) {
         long dayTime = Math.floorMod(gameTime, 24_000L);
         return dayTime >= 13_000L && dayTime < 23_000L;
@@ -194,16 +199,19 @@ public final class GarrisonController implements AutoCloseable {
         mob.setAttached(TerrainMarkers.OWNED_MOB, new GameplayTypes.OwnedMob(
                 slot.site(), slot.slot(), identity.entity(), 0L));
         joining = mob;
+        boolean added;
         try {
-            if (!level.addFreshEntity(mob)) return false;
+            added = level.addFreshEntity(mob);
         } catch (RuntimeException failure) {
             // 其他模组的监听器可能在实体已经入世后抛出异常。
             if (level.getEntity(identity.entity()) != mob) throw failure;
+            added = true;
             GreatWallMod.LOGGER.warn("[GreatWall:驻军] 实体已入世，加载回调异常 entity={}", identity.entity(), failure);
         } finally {
             joining = null;
         }
-        if (!mob.isRemoved()) alive.add(identity.entity());
+        if (!landed(added, mob.isRemoved(), level.getEntity(identity.entity()) == mob)) return false;
+        alive.add(identity.entity());
         sites.markConsumed(slot);
         var landed = new HashSet<>(chunk.getAttachedOrElse(TerrainMarkers.LANDED_GARRISON, Set.of()));
         landed.add(identity.entity());

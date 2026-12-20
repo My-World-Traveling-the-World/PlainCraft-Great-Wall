@@ -21,6 +21,13 @@ class GarrisonControllerPolicyTest {
         assertTrue(GarrisonController.allowed(permissive()), "完整楼体、夜间、玩家在激活范围内可以出生");
     }
 
+    @Test void aMobRemovedDuringItsJoinCallbackDoesNotConsumeTheSlot() {
+        assertTrue(GarrisonController.landed(true, false, true));
+        assertFalse(GarrisonController.landed(false, false, false));
+        assertFalse(GarrisonController.landed(true, true, false));
+        assertFalse(GarrisonController.landed(true, false, false));
+    }
+
     @Test void theNightWindowIsRespected() {
         assertTrue(GarrisonController.allowed(withDayTime(13_000L)));
         assertTrue(GarrisonController.allowed(withDayTime(22_999L)));
