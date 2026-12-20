@@ -23,6 +23,37 @@ final class RootSearchTest {
             assertTrue(Math.abs(axis.ezQ30()) > Math.abs(axis.exQ30()), "近处都平坦，但整条东西轴会入海");
         }
     }
+
+    @Test void landFirstRootMovesTheWholeWallAwayFromLakesBeyondLocalBankReach() {
+        var window = RootAxisWindow.of(8192, 0);
+        for (int halfWidth : new int[]{1500, 2000}) {
+            var domain = new SpawnDomain();
+            domain.authorize(new ChunkKey("minecraft:overworld", 0, 0), 1);
+            var lake = (java.util.function.BiPredicate<Integer, Integer>)
+                    (x, z) -> x >= 2800 && x < 5800 && Math.abs(z) < halfWidth;
+            var root = new RootSearch(new Point3i(0, 64, 0), BOUNDS, domain.snapshot(), (o, c) -> true, false,
+                    local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance.none(), true, window,
+                    MacroRiverWater.NONE);
+            try (var oracle = new local.plaincraft.greatwall.terrain.AnalyticTerrainOracle((x, z) ->
+                    lake.test(x, z)
+                            ? local.plaincraft.greatwall.terrain.AnalyticTerrainOracle.water(63, 30)
+                            : local.plaincraft.greatwall.terrain.AnalyticTerrainOracle.dry(64), true)) {
+                while (root.advance(oracle, 256) != WorkState.DONE) {}
+                var selected = root.finish().axis();
+                var start = local.plaincraft.greatwall.model.WallRecipeRules.centerFiniteAxis(
+                        selected, window.wallLength(), local.plaincraft.greatwall.model.WallRecipeRules.INTACT);
+                for (int along = 0; along <= window.wallLength(); along += 32) {
+                    for (int across : new int[]{-16, 0, 16}) {
+                        var point = local.plaincraft.greatwall.planning.AnchorField.onAxis(
+                                start, along * 256L, across * 256L);
+                        assertFalse(lake.test(FixedMath.floorBlock(point.xQ8()), FixedMath.floorBlock(point.zQ8())),
+                                "全局选址应挑出能绕开湖面的路线，半宽=" + halfWidth + " axis=" + selected
+                                        + " 沿程=" + along + " 横向=" + across);
+                    }
+                }
+            }
+        }
+    }
     @Test void selectedAxisHasSeparateRotatedEntranceEvidenceWithinTheOriginalBudget() {
         var search=search((o,c)->true);var oracle=new Fixture(false);
         while(search.advance(oracle,64)!=WorkState.DONE){}
