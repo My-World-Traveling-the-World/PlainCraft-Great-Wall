@@ -31,7 +31,9 @@ tasks.register('writeLocalVerification') {
                 }
             }
         }
-        def target = file('gradle/verification-metadata.xml')
+        // 本地快照只供审阅，不能覆盖正式依赖元数据及派生包内容基线。
+        def target = layout.buildDirectory.file('reports/local-verification.xml').get().asFile
+        target.parentFile.mkdirs()
         target.withWriter('UTF-8') { writer ->
             def xml = new groovy.xml.MarkupBuilder(writer)
             xml.mkp.xmlDeclaration(version: '1.0', encoding: 'UTF-8')

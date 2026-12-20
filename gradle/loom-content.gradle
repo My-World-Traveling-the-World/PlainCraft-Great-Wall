@@ -1,0 +1,106 @@
+import groovy.transform.CompileStatic
+import groovy.xml.XmlSlurper
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.ZipFile
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+
+// Loom 重新生成的 JAR 含当前时间。按名称排序后逐项写入 UTF-8 名称、零分隔符和固定长度的内容摘要。
+@CompileStatic
+String loomContentHash(File archive) {
+    def total = MessageDigest.getInstance('SHA-256')
+    def content = MessageDigest.getInstance('SHA-256')
+    byte[] buffer = new byte[65536]
+    new ZipFile(archive).withCloseable { ZipFile zip ->
+        def entries = Collections.list(zip.entries())
+        entries.sort { a, b -> a.name.compareTo(b.name) }
+        String previous = null
+        for (def entry : entries) {
+            if (entry.name == previous || entry.name.indexOf(0) >= 0) {
+                throw new GradleException("派生包条目名无效或重复：${archive.name} / ${entry.name}")
+            }
+            previous = entry.name
+            if (entry.directory && entry.size == 0) continue
+            total.update(entry.name.getBytes('UTF-8'))
+            total.update((byte) 0)
+            zip.getInputStream(entry).withCloseable { InputStream stream ->
+                for (int count; (count = stream.read(buffer)) != -1;) {
+                    content.update(buffer, 0, count)
+                }
+            }
+            total.update(content.digest())
+        }
+    }
+    return HexFormat.of().formatHex(total.digest())
+}
+
+// 坐标、文件名和内容摘要同源。外部依赖、未登记的版本和 POM 仍由 Gradle 执行整包校验。
+def metadata = new XmlSlurper().parse(file('gradle/verification-metadata.xml'))
+def expected = [:]
+metadata.configuration.'trusted-artifacts'.trust.each { rule ->
+    def reason = rule.@reason.text()
+    def coordinate = [rule.@group.text(), rule.@name.text(), rule.@version.text()]
+    def filename = rule.@file.text()
+    if (!(reason ==~ /loom-content-sha256:[0-9a-f]{64}/) || coordinate.contains('') ||
+            rule.@regex.text() || expected.containsKey(coordinate) || !filename.endsWith('.jar')) {
+        throw new GradleException("派生包校验需要精确坐标、文件名和内容摘要：${coordinate}")
+    }
+    expected[coordinate] = [filename, reason.substring(reason.indexOf(':') + 1)]
+}
+
+def localCache = file('.gradle/loom-cache').canonicalFile.toPath()
+def sharedCache = new File(gradle.gradleUserHomeDir, 'caches/fabric-loom').canonicalFile.toPath()
+def verified = new ConcurrentHashMap<>()
+def ruleFor = { id ->
+    id instanceof ModuleComponentIdentifier ? expected[[id.group, id.module, id.version]] : null
+}
+
+// 同一构建内多条类路径可共用已核实文件。映射也可能通过临时配置解析。
+gradle.addListener(new DependencyResolutionListener() {
+    void beforeResolve(ResolvableDependencies dependencies) {}
+    void afterResolve(ResolvableDependencies dependencies) {
+        if (!dependencies.resolutionResult.allComponents.any { ruleFor(it.id) }) return
+        def view = dependencies.artifactView {
+            componentFilter { id -> ruleFor(id) != null }
+        }
+        view.artifacts.artifacts.each { artifact ->
+            def rule = ruleFor(artifact.id.componentIdentifier)
+            File jar = artifact.file.canonicalFile
+            if (jar.name != rule[0] || !(jar.toPath().startsWith(localCache) || jar.toPath().startsWith(sharedCache))) {
+                throw new GradleException("Loom 派生包来源或文件名不符：${jar}")
+            }
+            def key = [jar, jar.length(), jar.lastModified()]
+            def actual = verified.computeIfAbsent(key) { loomContentHash(jar) }
+            if (actual != rule[1]) {
+                throw new GradleException("Loom 派生包内容校验失败：${jar.name}，预期 ${rule[1]}，实际 ${actual}")
+            }
+        }
+    }
+})
+
+// 用真实 ZIP 重封装和改写，防止摘要算法忽略文件名、资源内容或受打包顺序影响。
+def verifyLoomContent = tasks.register('verifyLoomContent') {
+    group = 'verification'
+    doLast {
+        def fixture = new File(temporaryDir, 'example.jar')
+        def fingerprint = { Long time, Map<String, String> files ->
+            new ZipOutputStream(fixture.newOutputStream()).withCloseable { zip ->
+                files.each { name, value ->
+                    def entry = new ZipEntry(name)
+                    entry.time = time
+                    zip.putNextEntry(entry)
+                    zip.write(value.getBytes('UTF-8'))
+                    zip.closeEntry()
+                }
+            }
+            loomContentHash(fixture)
+        }
+        def original = fingerprint(1700000000000L, ['a.class': 'A', 'b.json': 'B'])
+        assert original == fingerprint(1800000000000L, ['b.json': 'B', 'a.class': 'A'])
+        assert original != fingerprint(1700000000000L, ['a.class': 'A', 'b.json': 'C'])
+        assert original != fingerprint(1700000000000L, ['c.class': 'A', 'b.json': 'B'])
+    }
+}
+tasks.named('test') { dependsOn verifyLoomContent }

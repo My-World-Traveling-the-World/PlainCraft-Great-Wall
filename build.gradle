@@ -1,6 +1,11 @@
+import java.security.MessageDigest
+
 plugins {
     id 'fabric-loom' version '1.16.3'
 }
+
+// 映射在配置阶段即会被解析，须先登记本地派生包的内容校验。
+apply from: 'gradle/loom-content.gradle'
 
 version = project.mod_version
 group = project.maven_group
@@ -50,14 +55,7 @@ dependencyLocking {
     ignoredDependencies.addAll(['net.minecraft:minecraft-clientOnly-*', 'net.minecraft:minecraft-common-*'])
 }
 
-// Optional soft-dependency ABI jars (FTB quests/library/teams + Architectury) are
-// local machine inputs, not Maven coordinates. Loom remaps them, so they land in
-// compileClasspath under synthetic 'remapped.unspecified' ids that the frozen lock
-// state never recorded. Their bytes are still verified by
-// gradle/verification-metadata.xml, and gradle/ftb-quests.gradle re-checks each
-// SHA before it is added, so nothing here weakens the artifact trust chain.
-// The remapped ids appear in the compile classpaths (not the mod* configurations),
-// so those classpaths are unlocked; all other configurations stay locked.
+// 本机 FTB 与 Architectury 先核对原包，再核对 Loom 派生内容。只有编译类路径含锁外的临时坐标。
 ['compileClasspath', 'testCompileClasspath', 'gametestCompileClasspath',
  'clientCompileClasspath', 'clientSmokeCompileClasspath'].each { name ->
     configurations.matching { it.name == name }.configureEach {
@@ -80,10 +78,22 @@ loom {
     }
 }
 
-// 菜单依赖只用于编译客户端源码，玩家可以单独选择是否安装。
+// 离线构建沿用已登记的菜单版本，显式指定本地文件时也核对原包。
+def localInputs = new groovy.json.JsonSlurper().parse(file('gradle/local-inputs.json'))
+def menuInput = { String key ->
+    def entry = localInputs.clientCompile[key]
+    def overridePath = providers.gradleProperty(key + 'Jar').orNull
+    def jar = overridePath ? file(overridePath) : new File(localInputs.sourceInstance, 'mods/' + entry.file)
+    if (!overridePath && !jar.isFile()) return null
+    if (!jar.isFile() || MessageDigest.getInstance('SHA-256').digest(jar.bytes).encodeHex().toString() != entry.sha256) {
+        throw new GradleException("客户端编译输入缺失或内容变化：${jar}")
+    }
+    return jar
+}
+
 dependencies {
-    def menuJar = providers.gradleProperty('modMenuJar').orNull
-    def clothJar = providers.gradleProperty('clothConfigJar').orNull
+    def menuJar = menuInput('modMenu')
+    def clothJar = menuInput('clothConfig')
     if (menuJar) {
         modClientCompileOnly files(file(menuJar))
     } else {
@@ -91,8 +101,12 @@ dependencies {
     }
     if (clothJar) {
         modClientCompileOnly files(file(clothJar))
-        // 本地 Cloth 发行包把 math 放在嵌套 JAR 内，开发编译可另传该输入。
-        providers.gradleProperty('clothMathJar').orNull?.with { modClientCompileOnly files(file(it)) }
+        // 从相同发行包读取嵌套依赖，避免 clean 清空手工展开的临时文件。
+        def math = providers.gradleProperty('clothMathJar').orNull
+        def mathJar = math ? file(math) : zipTree(clothJar).matching {
+            include 'META-INF/jars/basic-math-0.6.1.jar'
+        }.singleFile
+        modClientCompileOnly files(mathJar)
     } else {
         modClientCompileOnly('me.shedaniel.cloth:cloth-config-fabric:15.0.140') {
             exclude group: 'net.fabricmc.fabric-api'

@@ -3,6 +3,93 @@
    <configuration>
       <verify-metadata>true</verify-metadata>
       <verify-signatures>false</verify-signatures>
+      <!-- 仅下列 Loom 派生 JAR 由 loom-content.gradle 在解析时核对条目名与内容。原始依赖和 POM 仍按整包核验。 -->
+      <trusted-artifacts>
+         <trust group="loom" name="mappings" version="layered+hash.2198" file="mappings-layered+hash.2198.jar" reason="loom-content-sha256:c0d318d22308a4eb7cc0974af9e109cf7220089d6460346df8a4670494b82e7b"/>
+         <trust group="net.minecraft" name="minecraft-clientOnly-faec5fe59d" version="1.21.1-loom.mappings.1_21_1.layered+hash.2198-v2" file="minecraft-clientOnly-faec5fe59d-1.21.1-loom.mappings.1_21_1.layered+hash.2198-v2.jar" reason="loom-content-sha256:40f157d6325151bca3f0baa8decb41beb9e74c2d6c9f313f28c591744a87f800"/>
+         <trust group="net.minecraft" name="minecraft-common-faec5fe59d" version="1.21.1-loom.mappings.1_21_1.layered+hash.2198-v2" file="minecraft-common-faec5fe59d-1.21.1-loom.mappings.1_21_1.layered+hash.2198-v2.jar" reason="loom-content-sha256:9c32466574fe64fe7f1460357811d00f4297d17909ffb648b70b56a507f69dc4"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-api-37f46004-common" version="0.116.14+1.21.1" file="fabric-api-37f46004-common-0.116.14+1.21.1.jar" reason="loom-content-sha256:5f731a467a8eff75b060866d22a7747add850b603143c0aeafbd8ec3bfaacdab"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-api-base-37f46004-common" version="0.4.42+6573ed8c19" file="fabric-api-base-37f46004-common-0.4.42+6573ed8c19.jar" reason="loom-content-sha256:7e462634858ab9385929478999c704c4e381545d9659c488e474e3d7bdf29624"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-api-lookup-api-v1-37f46004-common" version="1.6.72+7b3d111d19" file="fabric-api-lookup-api-v1-37f46004-common-1.6.72+7b3d111d19.jar" reason="loom-content-sha256:7b20f6a72ff89f535d377a413a34f3d6ff07d875fbbc3ed212ffff29d9ea731d"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-biome-api-v1-37f46004-common" version="13.0.31+d527f9fd19" file="fabric-biome-api-v1-37f46004-common-13.0.31+d527f9fd19.jar" reason="loom-content-sha256:d400d35c0286ee27cfb3b4d76d6f46bd766559cb1d911373ce8a8a39172d76d3"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-block-api-v1-37f46004-common" version="1.1.0+0bc3503219" file="fabric-block-api-v1-37f46004-common-1.1.0+0bc3503219.jar" reason="loom-content-sha256:6ff14d0a6b79248f749003cd463a41c6685178752589644faebd73bd7f3c2245"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-block-view-api-v2-37f46004-client" version="1.0.11+ebb2264e19" file="fabric-block-view-api-v2-37f46004-client-1.0.11+ebb2264e19.jar" reason="loom-content-sha256:46c98bc0db15f2c0b247de491a56fd2d81a3ee48b49a25d44f03be312fd96b92"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-block-view-api-v2-37f46004-common" version="1.0.11+ebb2264e19" file="fabric-block-view-api-v2-37f46004-common-1.0.11+ebb2264e19.jar" reason="loom-content-sha256:5bfcc6bfcd2dcbe96536ede6e93e047f800107404ef872b3f8e560748dde16ae"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-blockrenderlayer-v1-37f46004-client" version="1.1.52+0af3f5a719" file="fabric-blockrenderlayer-v1-37f46004-client-1.1.52+0af3f5a719.jar" reason="loom-content-sha256:5377e8ad841fb3c277ba1996e62ca385398c11ab311bc1a2439f760f0e459a47"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-client-tags-api-v1-37f46004-client" version="1.2.0+1eb36c0719" file="fabric-client-tags-api-v1-37f46004-client-1.2.0+1eb36c0719.jar" reason="loom-content-sha256:43a6077da704b75530ada4ad6a1f94557a213e523099144a271536ca28aa436a"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-command-api-v1-37f46004-common" version="1.2.49+f71b366f19" file="fabric-command-api-v1-37f46004-common-1.2.49+f71b366f19.jar" reason="loom-content-sha256:e4f97e2c2f0ef6a6bce1fce6f578aa0b5cbabcd740e3b78862f409bb44b657c6"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-command-api-v2-37f46004-client" version="2.2.28+6ced4dd919" file="fabric-command-api-v2-37f46004-client-2.2.28+6ced4dd919.jar" reason="loom-content-sha256:be7c5b4b97bd9a1b13f1857a69f89cb427555a3ae78a84ed90b42b68a87b42be"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-command-api-v2-37f46004-common" version="2.2.28+6ced4dd919" file="fabric-command-api-v2-37f46004-common-2.2.28+6ced4dd919.jar" reason="loom-content-sha256:73247c72a208e603d1b1304ec36665486458605cb4f646b3e6f39bbda8905372"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-commands-v0-37f46004-common" version="0.2.66+df3654b319" file="fabric-commands-v0-37f46004-common-0.2.66+df3654b319.jar" reason="loom-content-sha256:f1a9eb70bb9447ed645d31e26c6318b8898fa9a393c5fe9771ea8c5697e88dec"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-content-registries-v0-37f46004-common" version="8.0.19+b559734419" file="fabric-content-registries-v0-37f46004-common-8.0.19+b559734419.jar" reason="loom-content-sha256:04ac60500fcd6db13db84daef6323d122e75d8b8651868c82fb271f5bdcd87a2"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-convention-tags-v1-37f46004-common" version="2.1.7+7f945d5b19" file="fabric-convention-tags-v1-37f46004-common-2.1.7+7f945d5b19.jar" reason="loom-content-sha256:66018ffb2fe34c52b5f02e27c6e5d6e0ca7a754facdb5e0718028137c40df73f"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-convention-tags-v2-37f46004-common" version="2.12.0+c3656daa19" file="fabric-convention-tags-v2-37f46004-common-2.12.0+c3656daa19.jar" reason="loom-content-sha256:c532145cbad8e353e3f82d67b336fe62ed5b87d21a53c4f8722dbf6982337424"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-crash-report-info-v1-37f46004-common" version="0.2.29+0af3f5a719" file="fabric-crash-report-info-v1-37f46004-common-0.2.29+0af3f5a719.jar" reason="loom-content-sha256:a348e6a06662ee584c90c605d2097bd860d8dcacfd2dfc7b69b8e10d7df29720"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-data-attachment-api-v1-37f46004-client" version="1.4.7+5b36e0f719" file="fabric-data-attachment-api-v1-37f46004-client-1.4.7+5b36e0f719.jar" reason="loom-content-sha256:2cb2ef20ca521a6acdcb6c85b4906127bc641f311b220064635f53589d92474b"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-data-attachment-api-v1-37f46004-common" version="1.4.7+5b36e0f719" file="fabric-data-attachment-api-v1-37f46004-common-1.4.7+5b36e0f719.jar" reason="loom-content-sha256:022a85ab2bcc7ff6617fab6af7b0ae8d310831c114657415da5d236b46d075ad"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-data-generation-api-v1-37f46004-client" version="20.3.0+1eb36c0719" file="fabric-data-generation-api-v1-37f46004-client-20.3.0+1eb36c0719.jar" reason="loom-content-sha256:307aafa7a14f662e324d0f5396454925154f87afe38313d9135f64e16b0a10ff"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-data-generation-api-v1-37f46004-common" version="20.3.0+1eb36c0719" file="fabric-data-generation-api-v1-37f46004-common-20.3.0+1eb36c0719.jar" reason="loom-content-sha256:6997726192c995ac2063a0934568467b013b4eaa0be9b90e8adfa462771f0556"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-dimensions-v1-37f46004-common" version="4.0.1+65213ef819" file="fabric-dimensions-v1-37f46004-common-4.0.1+65213ef819.jar" reason="loom-content-sha256:3493a7f8c820a07f73952a62f495df0289e0f86f7f9821b0519188abfad10c2f"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-entity-events-v1-37f46004-client" version="1.8.0+2b27e0a419" file="fabric-entity-events-v1-37f46004-client-1.8.0+2b27e0a419.jar" reason="loom-content-sha256:ba30579ea01d734dfd152fb01b6828600fadfc85b2494a9176d68c4e86535851"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-entity-events-v1-37f46004-common" version="1.8.0+2b27e0a419" file="fabric-entity-events-v1-37f46004-common-1.8.0+2b27e0a419.jar" reason="loom-content-sha256:631d667dff6b5ab31547972a2ea3b86bec142c4c3c8e4d30df3ce77499007d0e"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-events-interaction-v0-37f46004-client" version="0.7.14+ba9dae0619" file="fabric-events-interaction-v0-37f46004-client-0.7.14+ba9dae0619.jar" reason="loom-content-sha256:ebf245832dc1624458f9db90f942a25580127de16d83421a3c822e18f14510d2"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-events-interaction-v0-37f46004-common" version="0.7.14+ba9dae0619" file="fabric-events-interaction-v0-37f46004-common-0.7.14+ba9dae0619.jar" reason="loom-content-sha256:aa4a8775c1e55562b34c55aea8473e95a4887955b5377adfba5f154843ca5736"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-game-rule-api-v1-37f46004-client" version="1.0.53+6ced4dd919" file="fabric-game-rule-api-v1-37f46004-client-1.0.53+6ced4dd919.jar" reason="loom-content-sha256:7fb01fb42befb09bb17e1c9b6237cdff27cfb73422f1b39ae24387c245d41cbc"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-game-rule-api-v1-37f46004-common" version="1.0.53+6ced4dd919" file="fabric-game-rule-api-v1-37f46004-common-1.0.53+6ced4dd919.jar" reason="loom-content-sha256:ad682e6c165352e503cf9da1cd6babd03004cba4bfd99bd7ea0b52c7439a8cde"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-gametest-api-v1-37f46004-common" version="2.0.5+6fc22b9919" file="fabric-gametest-api-v1-37f46004-common-2.0.5+6fc22b9919.jar" reason="loom-content-sha256:e828f40428d54a8e6e54b0a23180de8f4117cae398c19a05a2d1714bad3087fe"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-item-api-v1-37f46004-client" version="11.2.0+3b3cb2e819" file="fabric-item-api-v1-37f46004-client-11.2.0+3b3cb2e819.jar" reason="loom-content-sha256:af7844c804a2c957f2e31f458530ffc6c9e1afee11a0f0f00c20430a9ac003b4"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-item-api-v1-37f46004-common" version="11.2.0+3b3cb2e819" file="fabric-item-api-v1-37f46004-common-11.2.0+3b3cb2e819.jar" reason="loom-content-sha256:ad26d936181e09f61718f747781e702296c5880df86cc294ba116dc4029baeec"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-item-group-api-v1-37f46004-client" version="4.1.7+def88e3a19" file="fabric-item-group-api-v1-37f46004-client-4.1.7+def88e3a19.jar" reason="loom-content-sha256:e5193813e7a81176a0809de9ec16875b7b4c81ee896983fd99fd019e1df2fda9"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-item-group-api-v1-37f46004-common" version="4.1.7+def88e3a19" file="fabric-item-group-api-v1-37f46004-common-4.1.7+def88e3a19.jar" reason="loom-content-sha256:f7d9274b067cfb876841503f4ee7ff41b40fa47e22e48494812ff6e33dae6004"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-key-binding-api-v1-37f46004-client" version="1.0.47+0af3f5a719" file="fabric-key-binding-api-v1-37f46004-client-1.0.47+0af3f5a719.jar" reason="loom-content-sha256:0e38958f941107b11e26604dd3f57d01fdb15cf1892f8f9db514f453ca9cc91a"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-keybindings-v0-37f46004-client" version="0.2.45+df3654b319" file="fabric-keybindings-v0-37f46004-client-0.2.45+df3654b319.jar" reason="loom-content-sha256:53a433efa4f972bad1ae45c4b8a4485db77d4c7745996e207f4cef5cf0b118de"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-lifecycle-events-v1-37f46004-client" version="2.6.0+0865547519" file="fabric-lifecycle-events-v1-37f46004-client-2.6.0+0865547519.jar" reason="loom-content-sha256:143e70e9f845860ec2e516bbe3da47e206e048229754e3829fcff41172bf8f71"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-lifecycle-events-v1-37f46004-common" version="2.6.0+0865547519" file="fabric-lifecycle-events-v1-37f46004-common-2.6.0+0865547519.jar" reason="loom-content-sha256:9bd9c907d5e534badb8cbbc11898e3ce66d009d7e277423ea7da627fb33681d5"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-loot-api-v2-37f46004-common" version="3.0.15+3f89f5a519" file="fabric-loot-api-v2-37f46004-common-3.0.15+3f89f5a519.jar" reason="loom-content-sha256:22e75b2e69ac93cbd0ac92ae5c7e2d166cebe66ff239d3397a97f94f8984f59f"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-loot-api-v3-37f46004-common" version="1.0.3+3f89f5a519" file="fabric-loot-api-v3-37f46004-common-1.0.3+3f89f5a519.jar" reason="loom-content-sha256:34616df343c4614132bff6be7d09048afdce82a9f7245e4f49d4b3e089fd0c6a"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-message-api-v1-37f46004-client" version="6.0.14+8aaf3aca19" file="fabric-message-api-v1-37f46004-client-6.0.14+8aaf3aca19.jar" reason="loom-content-sha256:2292fdfc1bbad24cd3ba36d8c20a2aef9ef7eac30dbc445b33707c8c414e7bec"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-message-api-v1-37f46004-common" version="6.0.14+8aaf3aca19" file="fabric-message-api-v1-37f46004-common-6.0.14+8aaf3aca19.jar" reason="loom-content-sha256:99de6f3aa72f0d83bc68397d91015b9433e449e74c1e902d0cbcbe00d7b9eba1"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-model-loading-api-v1-37f46004-client" version="2.1.0+b4d813fc19" file="fabric-model-loading-api-v1-37f46004-client-2.1.0+b4d813fc19.jar" reason="loom-content-sha256:fec6649b46d760fba6955aeb06c99514fa11ee7d8e2640731fb1bc16a4ecec56"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-networking-api-v1-37f46004-client" version="4.3.1+d30f6a7919" file="fabric-networking-api-v1-37f46004-client-4.3.1+d30f6a7919.jar" reason="loom-content-sha256:fa6e175a2fb5bfa18c2cf30479e6d30c54f385783fe36d34f9c3aece814f6e14"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-networking-api-v1-37f46004-common" version="4.3.1+d30f6a7919" file="fabric-networking-api-v1-37f46004-common-4.3.1+d30f6a7919.jar" reason="loom-content-sha256:4f17e87764ed3132a2a9c20d2af2cc82be3b3c16e91ea47d011c869bdfc060bd"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-object-builder-api-v1-37f46004-client" version="15.2.1+40875a9319" file="fabric-object-builder-api-v1-37f46004-client-15.2.1+40875a9319.jar" reason="loom-content-sha256:f62ca1300bbe8a9ac2ea4ba470e42684c326d7d11de2f64ba0a190bb18332e7d"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-object-builder-api-v1-37f46004-common" version="15.2.1+40875a9319" file="fabric-object-builder-api-v1-37f46004-common-15.2.1+40875a9319.jar" reason="loom-content-sha256:adf09c8290a74791a177df8d4bbff73b21c6553377c9d1a7dd0d9b0b219ff6b9"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-particles-v1-37f46004-client" version="4.0.2+6573ed8c19" file="fabric-particles-v1-37f46004-client-4.0.2+6573ed8c19.jar" reason="loom-content-sha256:74fc266bf3f55432e486975d5062e5e1d91e9a8076c94e7a2bb002fd2668581f"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-particles-v1-37f46004-common" version="4.0.2+6573ed8c19" file="fabric-particles-v1-37f46004-common-4.0.2+6573ed8c19.jar" reason="loom-content-sha256:2d0a996da56d3eaa642909ee73b79a07d7f7fb76c2c0817bb28064720a7e1780"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-recipe-api-v1-37f46004-client" version="5.0.16+2475392c19" file="fabric-recipe-api-v1-37f46004-client-5.0.16+2475392c19.jar" reason="loom-content-sha256:603fdcc9ed78e6e251c93436e2f95c724a25eaabe0e0f0032a784ecea5c281ee"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-recipe-api-v1-37f46004-common" version="5.0.16+2475392c19" file="fabric-recipe-api-v1-37f46004-common-5.0.16+2475392c19.jar" reason="loom-content-sha256:516383096524f6940eff6785bae9b9e7c91773a5a565617a27c13c954a951723"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-registry-sync-v0-37f46004-client" version="5.3.2+e3eddc2119" file="fabric-registry-sync-v0-37f46004-client-5.3.2+e3eddc2119.jar" reason="loom-content-sha256:1b8bdd9298974903513ae5c7f40234b25ba8783d6845e8b534dc5a0110c1bcf6"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-registry-sync-v0-37f46004-common" version="5.3.2+e3eddc2119" file="fabric-registry-sync-v0-37f46004-common-5.3.2+e3eddc2119.jar" reason="loom-content-sha256:9e782b7129aa1267bcb9285b1bf35ff89e44b4ac8ef63ef0d99ffeb680dbb1a2"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-renderer-api-v1-37f46004-client" version="3.4.1+b4d813fc19" file="fabric-renderer-api-v1-37f46004-client-3.4.1+b4d813fc19.jar" reason="loom-content-sha256:c7bcd6f1f65e53bc2641c2d80b9f51f1f5f62732bda51fce9f4b2a4d527985d1"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-renderer-indigo-37f46004-client" version="1.7.1+c705a49c19" file="fabric-renderer-indigo-37f46004-client-1.7.1+c705a49c19.jar" reason="loom-content-sha256:4bc4e29fdb3f637fd71c6e5fb7d00deeee1bbcf908cee7492e9ec453293771d0"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-renderer-registries-v1-37f46004-client" version="3.2.69+df3654b319" file="fabric-renderer-registries-v1-37f46004-client-3.2.69+df3654b319.jar" reason="loom-content-sha256:0dfa2d93b19fdb7994085e14e7f3884e6552d287ea89f7dbef340a598c682f37"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-rendering-data-attachment-v1-37f46004-client" version="0.3.49+73761d2e19" file="fabric-rendering-data-attachment-v1-37f46004-client-0.3.49+73761d2e19.jar" reason="loom-content-sha256:b52b46c39aa208b69cffc2733fe7fd18716b32955bdb17b9cfb74ca8de6b91a2"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-rendering-data-attachment-v1-37f46004-common" version="0.3.49+73761d2e19" file="fabric-rendering-data-attachment-v1-37f46004-common-0.3.49+73761d2e19.jar" reason="loom-content-sha256:2c547dfd03af15ffc75955a70ad9a4d909982c7abb29977228eb348626fade88"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-rendering-fluids-v1-37f46004-client" version="3.1.6+1daea21519" file="fabric-rendering-fluids-v1-37f46004-client-3.1.6+1daea21519.jar" reason="loom-content-sha256:465c69ede548b70c5c4732ac8e0836e9b53f8a1b8ce2acde889b94d08943f183"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-rendering-fluids-v1-37f46004-common" version="3.1.6+1daea21519" file="fabric-rendering-fluids-v1-37f46004-common-3.1.6+1daea21519.jar" reason="loom-content-sha256:5cda6686066a3ff8eac5cfc0537286a4e6fac2ca3bfe2086eee7350b5a36969f"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-rendering-v0-37f46004-client" version="1.1.72+df3654b319" file="fabric-rendering-v0-37f46004-client-1.1.72+df3654b319.jar" reason="loom-content-sha256:2ef44ee181b1b1920dd99329c504b29fe6828ff9128b9d76e43da0198590f4ff"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-rendering-v1-37f46004-client" version="5.1.0+ab4c25a019" file="fabric-rendering-v1-37f46004-client-5.1.0+ab4c25a019.jar" reason="loom-content-sha256:72b4f3fb59d306fcc04bfabb84d6b3aae34b0bb4600a171a376bb11e87cae2c4"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-resource-conditions-api-v1-37f46004-common" version="4.3.0+8dc279b119" file="fabric-resource-conditions-api-v1-37f46004-common-4.3.0+8dc279b119.jar" reason="loom-content-sha256:4ec4d588af4e8befa5d60e0c613019ece93b86334ee602a3dc477b1bb459add0"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-resource-loader-v0-37f46004-client" version="1.3.1+5b5275af19" file="fabric-resource-loader-v0-37f46004-client-1.3.1+5b5275af19.jar" reason="loom-content-sha256:a0a5d364a737401b4911865c5d7cd7c5ddb6db5a90eb70a2b829b6d5d1f78a23"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-resource-loader-v0-37f46004-common" version="1.3.1+5b5275af19" file="fabric-resource-loader-v0-37f46004-common-1.3.1+5b5275af19.jar" reason="loom-content-sha256:ac2c06276b3ebe9aa587ffe65f2a680fc67599d07748c9977f1d3dc506c91699"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-screen-api-v1-37f46004-client" version="2.0.26+639b4c0719" file="fabric-screen-api-v1-37f46004-client-2.0.26+639b4c0719.jar" reason="loom-content-sha256:83e3e9de7e07c7d4d4a852c5626ae4dafa5b76e52ed728c52a197a7ccf0474c5"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-screen-handler-api-v1-37f46004-client" version="1.3.91+b559734419" file="fabric-screen-handler-api-v1-37f46004-client-1.3.91+b559734419.jar" reason="loom-content-sha256:892aace8cb05f3d4a0077767f7a1605a952cc5d276c94fcf3a3582fb884fd33c"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-screen-handler-api-v1-37f46004-common" version="1.3.91+b559734419" file="fabric-screen-handler-api-v1-37f46004-common-1.3.91+b559734419.jar" reason="loom-content-sha256:d36ba2a90bdf5aa3f0e858f757d9a3f0c93482323a0155547670e65c98d06f93"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-sound-api-v1-37f46004-client" version="1.0.23+6573ed8c19" file="fabric-sound-api-v1-37f46004-client-1.0.23+6573ed8c19.jar" reason="loom-content-sha256:6658a5604f4a747f5dd3aec613f06890079775ac05e44697437a194bcd719512"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-tag-api-v1-37f46004-common" version="1.3.0+1eb36c0719" file="fabric-tag-api-v1-37f46004-common-1.3.0+1eb36c0719.jar" reason="loom-content-sha256:7e7b6d9599d47701306260ee94d2cfa4a27379a4e153728d6269c07feebcbf37"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-transfer-api-v1-37f46004-client" version="5.4.4+7b3d111d19" file="fabric-transfer-api-v1-37f46004-client-5.4.4+7b3d111d19.jar" reason="loom-content-sha256:06293c3cf745954baafa3ede659ce02aedf4807ba05e77b2c4b10587532ed553"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-transfer-api-v1-37f46004-common" version="5.4.4+7b3d111d19" file="fabric-transfer-api-v1-37f46004-common-5.4.4+7b3d111d19.jar" reason="loom-content-sha256:09c07d9df7af3ab3879645b801ab7d847d75be08c3eadabfeffd04e58ef4d9e6"/>
+         <trust group="remapped.net.fabricmc.fabric-api" name="fabric-transitive-access-wideners-v1-37f46004-common" version="6.2.0+45b9699719" file="fabric-transitive-access-wideners-v1-37f46004-common-6.2.0+45b9699719.jar" reason="loom-content-sha256:158020d197eeb391e34ea503122326f6da325511b208362d9aacf1c1fd9e3c10"/>
+         <trust group="remapped.unspecified" name="[FTB 团队] ftb-teams-fabric-2101.1.10-37f46004" version="bc398b9f78" file="[FTB 团队] ftb-teams-fabric-2101.1.10-37f46004-bc398b9f78.jar" reason="loom-content-sha256:3e858e0187d8ca5dbde641a912022211bd951e936f0b31401fc76cd76fcf9f39"/>
+         <trust group="remapped.unspecified" name="[FTB任务] ftb-quests-fabric-2101.1.24-37f46004" version="dcdc4ac4fb" file="[FTB任务] ftb-quests-fabric-2101.1.24-37f46004-dcdc4ac4fb.jar" reason="loom-content-sha256:6198b0b357779687b318f44709f3f102de5d272867f3c2a34c958f8eaf418177"/>
+         <trust group="remapped.unspecified" name="architectury-13.0.8-fabric-37f46004" version="10cbbb6f5f" file="architectury-13.0.8-fabric-37f46004-10cbbb6f5f.jar" reason="loom-content-sha256:de1890d1db1c778c3dc7cd6beeb70cf66a35e6ac1e5cf17ca8324c4a792c6604"/>
+         <trust group="remapped.unspecified" name="basic-math-0.6.1-37f46004" version="2527eb0439" file="basic-math-0.6.1-37f46004-2527eb0439.jar" reason="loom-content-sha256:d5804c6a092592e93a2bbdad49ff2dc8b1d487b6cf99b9431dc5613210655864"/>
+         <trust group="remapped.unspecified" name="cloth-config-15.0.140-fabric-37f46004" version="33894e95da" file="cloth-config-15.0.140-fabric-37f46004-33894e95da.jar" reason="loom-content-sha256:6dfbd3b5cf1dc685a9ca34076b8c9ac4d1d402d4f16016863abf67003718f1ee"/>
+         <trust group="remapped.unspecified" name="ftb-library-fabric-2101.1.31-37f46004" version="34f11f4a1a" file="ftb-library-fabric-2101.1.31-37f46004-34f11f4a1a.jar" reason="loom-content-sha256:fe80c8b211b093d9e9138048558552c1f164fcafcaab31d5e2ab9d668ac96053"/>
+         <trust group="remapped.unspecified" name="modmenu-11.0.4-37f46004" version="a88e0d67c8" file="modmenu-11.0.4-37f46004-a88e0d67c8.jar" reason="loom-content-sha256:f3c31a88fa87f88d6580fee279aa0c32220f56eef88bac611bdf86fed47286ba"/>
+         <trust group="remapped.unspecified" name="[模组菜单] modmenu-11.0.4-37f46004" version="a88e0d67c8" file="[模组菜单] modmenu-11.0.4-37f46004-a88e0d67c8.jar" reason="loom-content-sha256:f3c31a88fa87f88d6580fee279aa0c32220f56eef88bac611bdf86fed47286ba"/>
+         <trust group="remapped.unspecified" name="roadweaver-api-fabric-devmod-37f46004" version="d2d7644ecd" file="roadweaver-api-fabric-devmod-37f46004-d2d7644ecd.jar" reason="loom-content-sha256:4415448df8989db79977d829068369d58f149560d1567768ec00c8a3b4910781"/>
+      </trusted-artifacts>
    </configuration>
    <components>
       <!-- 2026-12-19核对冻结输入、官方原版文件与映射载荷，恢复Loom缓存后补入84份本机派生归档或坐标的精确摘要。 -->
@@ -329,20 +416,6 @@
          </artifact>
       </component>
       <component group="loom" name="mappings" version="layered+hash.2198">
-         <artifact name="mappings-layered+hash.2198.jar">
-            <sha256 value="f47e6927f8c30d2be6db9d8e2ced9bef4bf92fa7343e98c1e511e49d7c025379" origin="Generated by Gradle">
-               <also-trust value="e5cbeb179ff6c81f800914f0c137a680052bf9662d3be82ca750e9727ad1a2cd"/>
-               <also-trust value="c29f7f382b08d2e4382fe82ab4fab1ea57fd6fbe2ce1f37ed535a4e2a129f0d1"/>
-               <!-- 已核对官方映射输入；解压内容与2026-11-29构建缓存逐字一致。 -->
-               <also-trust value="552869cd141f773a43760c40445221476592cacb85db3f1c952d6af843a8a7a2"/>
-               <!-- 2026-12-18 重新封装，官方输入和唯一映射载荷与前次核验一致。 -->
-               <also-trust value="006b08bbdc68cfd546055f7c9b63245ffa7d2b64e40c953e148f3fbc88c13c1b"/>
-               <also-trust value="f26809f51a8f3c0c96e400fe22ea5d81432b5e01129da8aa6f152e7bcafb12c1"/>
-               <!-- 2026-12-19 重新封装，唯一映射载荷与官方输入均与既有核验一致。 -->
-               <also-trust value="9f004ad26c805be9475c683fdeb4757771aafb067e9f8b56d965fb45f974145c"/>
-               <also-trust value="8f24da3260c9b4e23af053084b1fac6848efe796331a7263b5d4f500df6428e3"/>
-            </sha256>
-         </artifact>
          <artifact name="mappings-layered+hash.2198.pom">
             <sha256 value="b23b60cf890246e42926cb6e8e30e647b86aac8bafaa66124538297d73fa854e" origin="Generated by Gradle"/>
          </artifact>
@@ -1088,13 +1161,6 @@
          </artifact>
       </component>
       <component group="net.minecraft" name="minecraft-clientOnly-faec5fe59d" version="1.21.1-loom.mappings.1_21_1.layered+hash.2198-v2">
-         <artifact name="minecraft-clientOnly-faec5fe59d-1.21.1-loom.mappings.1_21_1.layered+hash.2198-v2.jar">
-            <sha256 value="3061925051455583cbeb49390d709e8196f0c0b8c81fbeb06583d0b135d9fc16" origin="Reviewed local Loom output; one-class project access widener; offline">
-               <also-trust value="6e24918a437e702f0ffd9a91827991eb8a5417a7c693f541331d7c2b809b46df"/>
-               <also-trust value="22b48742e1bfbe46671ebb5e73959da09746d10c99e02f2bd7b00c28aaee7683"/>
-               <also-trust value="f360ab7e8dd1de2d8716b9ab07e48704062c0706f0ae03155bacd4b362df34b8"/>
-            </sha256>
-         </artifact>
          <artifact name="minecraft-clientOnly-faec5fe59d-1.21.1-loom.mappings.1_21_1.layered+hash.2198-v2.pom">
             <sha256 value="f17a8fcaa6aa9b249b61e1eb50c00afc8e35364ff9729bcc22e06198b0b3673a" origin="Reviewed local Loom output; one-class project access widener; offline"/>
          </artifact>
@@ -1108,13 +1174,6 @@
          </artifact>
       </component>
       <component group="net.minecraft" name="minecraft-common-faec5fe59d" version="1.21.1-loom.mappings.1_21_1.layered+hash.2198-v2">
-         <artifact name="minecraft-common-faec5fe59d-1.21.1-loom.mappings.1_21_1.layered+hash.2198-v2.jar">
-            <sha256 value="e706ca5f5f5657a4fd4190b623015ebd41f22e79b8a7ca0084998a92751220f5" origin="Reviewed local Loom output; one-class project access widener; offline">
-               <also-trust value="554a720410e9fc25034611e985297c3440015cb21c5e97e45696c29b8051994b"/>
-               <also-trust value="06e27c1be8359ccce31fdda00a1b68aba2cf90b5fb23ff67002e73d0b2ebb5f0"/>
-               <also-trust value="13e6b8e5fc6b30eab45516bad7439072bafa67a1fb549d2e1edec80c1a041fe1"/>
-            </sha256>
-         </artifact>
          <artifact name="minecraft-common-faec5fe59d-1.21.1-loom.mappings.1_21_1.layered+hash.2198-v2.pom">
             <sha256 value="a9e162acf30f12597a456bc872ec40c2b6cf54de474a6d22831bddab140efb34" origin="Reviewed local Loom output; one-class project access widener; offline"/>
          </artifact>
@@ -1789,901 +1848,376 @@
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-api-37f46004-common" version="0.116.14+1.21.1">
-         <artifact name="fabric-api-37f46004-common-0.116.14+1.21.1.jar">
-            <sha256 value="11f57c00c25ef2d73daff5d4592a4566ef944c2004498258054df0c1e6097edc" origin="Generated by Gradle">
-               <also-trust value="9d58d7e1d09d04dcc8a9a6e038707c0bad2ac4a96e5642f4909194356dd810fb"/>
-               <also-trust value="66cfb67257c2a612534e32701a427e4be6b2b222ac0baf2614b49ddf36214991"/>
-               <also-trust value="da092cb35c6268e1dc168e8d04292ebcf1c65a743609b70f4c3d40a073ff678c"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-api-37f46004-common-0.116.14+1.21.1.pom">
             <sha256 value="5618e1fb2b5cd36d5f7f6f1e15afef24c40191b1ab10197cedeea261a2b99aa9" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-api-base-37f46004-common" version="0.4.42+6573ed8c19">
-         <artifact name="fabric-api-base-37f46004-common-0.4.42+6573ed8c19.jar">
-            <sha256 value="e1caabca47c07766d1bfbddd05fb4656a27a6a1a3686b489f3b8abf966a634db" origin="Generated by Gradle">
-               <also-trust value="6c0d4a93f73309d093a828357091fb87645a34d6c39dac381ce458dd579fe04e"/>
-               <also-trust value="9f02ce2ed02a0667316feebd2e6a525298cfad510b179bfe14104e11b2f7089f"/>
-               <also-trust value="686b6d6956d795fbc479689ef77df8d93e5a45e747c9e0e789cc0d0ec68b1cbf"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-api-base-37f46004-common-0.4.42+6573ed8c19.pom">
             <sha256 value="76e12ef587eb30f17bbdb12f0fbb58b9a0f48275ce7302a4845e1c5a5734d595" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-api-lookup-api-v1-37f46004-common" version="1.6.72+7b3d111d19">
-         <artifact name="fabric-api-lookup-api-v1-37f46004-common-1.6.72+7b3d111d19.jar">
-            <sha256 value="52057d738c15284ed37a17e8eed87dfdd7cdb8add237563507bbd374e76819a0" origin="Generated by Gradle">
-               <also-trust value="029f498c7746a80d11ee4362eff10b5cd8727caaa1c21b402fb6e416ce6684d3"/>
-               <also-trust value="b1ce5b6c1925379dfdcf24d933ef0b3860a29fa4a3915858eb812718ea30a190"/>
-               <also-trust value="06bc24c2406816928553ab2594b58380ea5e7ddfb0f076d82fb22ed6d143fa7b"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-api-lookup-api-v1-37f46004-common-1.6.72+7b3d111d19.pom">
             <sha256 value="41b81d64eab60794ddc7efe4c94c48b3ce96b1dee862c64c7b33bfb1650a1c73" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-biome-api-v1-37f46004-common" version="13.0.31+d527f9fd19">
-         <artifact name="fabric-biome-api-v1-37f46004-common-13.0.31+d527f9fd19.jar">
-            <sha256 value="86789538894017a1eb0550d4fbbbea791a1cfa0a068e988abd264634639efb6c" origin="Generated by Gradle">
-               <also-trust value="16de86654044be842169e52ae9dd059f9167a4003e114d681670586151e88686"/>
-               <also-trust value="a69ba4647d33173321297f77e3bc3aa08d5cce7b6ccf650e5ead7f2688fcb418"/>
-               <also-trust value="3c3e34ab84e7b9c97014562c70258d727eb2eca15c3be8bf8a6c0e32023da187"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-biome-api-v1-37f46004-common-13.0.31+d527f9fd19.pom">
             <sha256 value="4246d6464a125e3d489c88a09c3bdbf8b4625ef7614a1bc1dd8e575c9d5e47f1" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-block-api-v1-37f46004-common" version="1.1.0+0bc3503219">
-         <artifact name="fabric-block-api-v1-37f46004-common-1.1.0+0bc3503219.jar">
-            <sha256 value="33cae7d67b5a20028ed4c444e3353b62767c8e66ee09b42b565fafec9c91d345" origin="Generated by Gradle">
-               <also-trust value="b593919e17ebe4b940b59b9fb8fa02691b41cb9e3dc8e7db4f3c09e47cfcdf87"/>
-               <also-trust value="840eb9ef6b785f9c01b841f8870fdb9a9842df7198cced3fd862c2f76e206938"/>
-               <also-trust value="570732ba85187283d35e92000d392b1b6061347daada0d36bb3f6930da5a24b5"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-block-api-v1-37f46004-common-1.1.0+0bc3503219.pom">
             <sha256 value="b257672eaf9c04f1b121094d9bb224a3ca5dc3ad6605dfc11f1313e82e07aa02" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-block-view-api-v2-37f46004-client" version="1.0.11+ebb2264e19">
-         <artifact name="fabric-block-view-api-v2-37f46004-client-1.0.11+ebb2264e19.jar">
-            <sha256 value="b0e23efe49bec76f64491ac3e546c3a224d20d5b562dce67104c90d1f2a0a7ee" origin="Generated by Gradle">
-               <also-trust value="baf2b79a56b6fd2c1e0ef000726dad2406c6ca2ae16b3dc804bbf133fdbab310"/>
-               <also-trust value="dcb0bc85905c889ccd5bb59020fa3381cf559a4066f0405315342f44f71953b9"/>
-               <also-trust value="6ef3258a209f0f8161465aa7aee992678b9c5f3352fb2cf5d18d694964cb31a5"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-block-view-api-v2-37f46004-client-1.0.11+ebb2264e19.pom">
             <sha256 value="dd2270c594314bae63ee3d0fb7a0b86c4af93b88d24b8b55d84acba543004c02" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-block-view-api-v2-37f46004-common" version="1.0.11+ebb2264e19">
-         <artifact name="fabric-block-view-api-v2-37f46004-common-1.0.11+ebb2264e19.jar">
-            <sha256 value="7dae68c0d57294d58f6d84dfa9f87578c1576299003999d4c2852e74a92940d7" origin="Generated by Gradle">
-               <also-trust value="84274644ba2b2d665e339600d74e97ec82726963f07a7ad921ea5969fe4aa33b"/>
-               <also-trust value="9d7cd3cde546797468f3e3a7c2504d7842f58cd4a30b42c5cdfd018f74b54199"/>
-               <also-trust value="4c63eeab3610b83f2e56d6d2a3f8d6d7d46cc7c2d2a93a5a0b54514b3228cb6d"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-block-view-api-v2-37f46004-common-1.0.11+ebb2264e19.pom">
             <sha256 value="329cb733acda18f49f6676a86fa38ff40b4a1220d9bf039cc035f63364abb9e0" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-blockrenderlayer-v1-37f46004-client" version="1.1.52+0af3f5a719">
-         <artifact name="fabric-blockrenderlayer-v1-37f46004-client-1.1.52+0af3f5a719.jar">
-            <sha256 value="34294f1a71fcc2a919d99dd63afda5bdea811f18643f216c8e567274103c26a7" origin="Generated by Gradle">
-               <also-trust value="4db9dc1626244a9bf31c1911c3b2f9d09fc84d68580659112208c2a3543b2fdc"/>
-               <also-trust value="4b1f85a9d26608eba34a18b8ec57bfb44b93626a90fb65dc0bc8707273fd6731"/>
-               <also-trust value="bc65bdbc439fa0aa23c650d74d9cdd8283d8c5f4f50ce873a60e69f6a6d98297"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-blockrenderlayer-v1-37f46004-client-1.1.52+0af3f5a719.pom">
             <sha256 value="90556258cea759abfa265e29d1bd0a174a60316002b8b556161a902f273f77c9" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-client-tags-api-v1-37f46004-client" version="1.2.0+1eb36c0719">
-         <artifact name="fabric-client-tags-api-v1-37f46004-client-1.2.0+1eb36c0719.jar">
-            <sha256 value="543aa9dc34a45897ba411a5e75a20002a7d95f43d0dca64c1dbd3cd84004672e" origin="Generated by Gradle">
-               <also-trust value="00da2b4b273f6430a71a1a9312da146a2063cc81eccd3980e945dbfc1201c23e"/>
-               <also-trust value="17262f81a8997843ef50c3ca35154512f618ba5c6c862035e1d1f412a660683c"/>
-               <also-trust value="6f7b541b44bdda69d9bb0c8b225ec11361481ac6bd49954af54c8a2c2211ccce"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-client-tags-api-v1-37f46004-client-1.2.0+1eb36c0719.pom">
             <sha256 value="829a07a382dcc88acff13066f40f089bf8dfb5ac19711e2def74dc41be0ad7f4" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-command-api-v1-37f46004-common" version="1.2.49+f71b366f19">
-         <artifact name="fabric-command-api-v1-37f46004-common-1.2.49+f71b366f19.jar">
-            <sha256 value="7e37589caa11941ed25b60c6ca1e996cff2cbcf2263312716e4aa3e9269b55ca" origin="Generated by Gradle">
-               <also-trust value="0869e6aca48adca4da67517c90aa0399b1ca0ada95995bf00c0ea2c74c388b15"/>
-               <also-trust value="923b6bc498f5a029f9d1ad7f66856ef679feef7eafe1d57677f312212e297dba"/>
-               <also-trust value="56afaa76cf6f6f0df79dd3e53374ee11e49e7132a8fd9ae16127041912def162"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-command-api-v1-37f46004-common-1.2.49+f71b366f19.pom">
             <sha256 value="534e122d897fd6db68978ff4bb66caec00c13e23c3032cbfc932310e96fa7560" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-command-api-v2-37f46004-client" version="2.2.28+6ced4dd919">
-         <artifact name="fabric-command-api-v2-37f46004-client-2.2.28+6ced4dd919.jar">
-            <sha256 value="8b46a386d66a951423951f3567ab09af930aa8968a8ba429b458f129541c4454" origin="Generated by Gradle">
-               <also-trust value="1005fad545b0c38aa9152bb68899b83c8d4ad001c695713c402bad9b719f58f4"/>
-               <also-trust value="565712c04624e805b5900b7e09b503ded6d2bb70c4d00b4314fd67943f70b3fa"/>
-               <also-trust value="04c1c6560e921a6e83e18151b73aa06c86b03978a377ab7d9bfb59eeafdf9418"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-command-api-v2-37f46004-client-2.2.28+6ced4dd919.pom">
             <sha256 value="8298f99ec67badccac3d54bc1f681ce129e9773162c71c821493eb6fc01cc639" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-command-api-v2-37f46004-common" version="2.2.28+6ced4dd919">
-         <artifact name="fabric-command-api-v2-37f46004-common-2.2.28+6ced4dd919.jar">
-            <sha256 value="4ec97c99456d2cc7214a211c4e6ba1279702e5e3f312dd95447268bc77852cef" origin="Generated by Gradle">
-               <also-trust value="329662c979ff55d6cf6cce45458270ac2ff4bf9f3ba1e2a06b37836067024a57"/>
-               <also-trust value="c01bb17fdb3b2bf0e4f462fead8cd6700294490604697c397b08ce12a7d8d4de"/>
-               <also-trust value="8dcd660dfa66868922efa2db1e32d9a1bf39514131031002391275842fe2e7d2"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-command-api-v2-37f46004-common-2.2.28+6ced4dd919.pom">
             <sha256 value="c214dc73882d8ebd407b44963f09c1d66040c4b8cbb0979d0f65ccd261ff482e" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-commands-v0-37f46004-common" version="0.2.66+df3654b319">
-         <artifact name="fabric-commands-v0-37f46004-common-0.2.66+df3654b319.jar">
-            <sha256 value="ec34b8018985e7f7ca30ffd790f4723b1044f0e36c72ab74c7d99d9d6a7b95e7" origin="Generated by Gradle">
-               <also-trust value="206f922bc28515f77c9905c42e16548dd166ba2bb75ec6f75714e39dc96c217f"/>
-               <also-trust value="01919b62abcf52ea13790ace34eed61d7fd2cf339eb933d368270c50ced30313"/>
-               <also-trust value="0a3ee4ef0451f11cc628498ad1cabff582297e27d932fa1cef74bb8418d88f53"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-commands-v0-37f46004-common-0.2.66+df3654b319.pom">
             <sha256 value="ec1a4a47bdae2e004964aa1f3e0b0b90c42a7ed3e7b4141c2f9edd747085c434" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-content-registries-v0-37f46004-common" version="8.0.19+b559734419">
-         <artifact name="fabric-content-registries-v0-37f46004-common-8.0.19+b559734419.jar">
-            <sha256 value="519e4751a01da9bb0eafd95d17be05f05ff8afa938841087f2b6eaef8034a589" origin="Generated by Gradle">
-               <also-trust value="d2289bfa2326de9ddbb9d62cc09243a78a6c838064aa85999795cb4386349963"/>
-               <also-trust value="b8de69de3da5642f4bf4ab49b91f4872c1d0454ac2880318fed2cb8bde33ae33"/>
-               <also-trust value="6adb2e0adb7421a83bce17512c61310f04f63fb5624ce4c01f283173f050e8e0"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-content-registries-v0-37f46004-common-8.0.19+b559734419.pom">
             <sha256 value="3d85c1905802fc2654d6d0a281cf49cffdc8cc78cfd260dff34e7406fd98ec7c" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-convention-tags-v1-37f46004-common" version="2.1.7+7f945d5b19">
-         <artifact name="fabric-convention-tags-v1-37f46004-common-2.1.7+7f945d5b19.jar">
-            <sha256 value="b8000460fb37f7bbf4ef19770dbd61ab3e6ce1ca75f53320b2c917fe23feb940" origin="Generated by Gradle">
-               <also-trust value="6c692ccbdc83e6ad12d598569520df7b42018edb64a8188df78e7828ad5b6386"/>
-               <also-trust value="68899aa2645225b839610c615e3d20aee63c5d0bb86fd8c077d836b83cc4cda1"/>
-               <also-trust value="d2808e07547dd632fa3466797f54fc0fd3b5a72e6f4a8e6a8b5e27680fb93ca0"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-convention-tags-v1-37f46004-common-2.1.7+7f945d5b19.pom">
             <sha256 value="be90454258cfbc563e934209ac56c6c812a51e445e62eec0b257322f7e385839" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-convention-tags-v2-37f46004-common" version="2.12.0+c3656daa19">
-         <artifact name="fabric-convention-tags-v2-37f46004-common-2.12.0+c3656daa19.jar">
-            <sha256 value="571f709c04ffdbabdc7ae690c136df12fcf3fe723dc7c150bd391a2c4eeacf39" origin="Generated by Gradle">
-               <also-trust value="cdc91f866b22ce9de632e0d076e7498f38592d80d1fc76fa4420dd04b051a302"/>
-               <also-trust value="08c0b1e0c9c04bb0949f44c6274d2de072fdbabfda956fbaec8c02d039dcc9c1"/>
-               <also-trust value="6a861b8d26d2439a1cebb3ddd17a0c9eb6b9cc6feb40a17f4654ab58c8a2b3ca"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-convention-tags-v2-37f46004-common-2.12.0+c3656daa19.pom">
             <sha256 value="3727cdcd95890e03a0b7511420db8d1643cf43aa80d7a93124c1026247d42d8a" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-crash-report-info-v1-37f46004-common" version="0.2.29+0af3f5a719">
-         <artifact name="fabric-crash-report-info-v1-37f46004-common-0.2.29+0af3f5a719.jar">
-            <sha256 value="8a07e21a3925bf79707257f799082cee7c74daa16954a222ce50497ea456c369" origin="Generated by Gradle">
-               <also-trust value="8416958a91133dfcd1934aeabb1bee79bf593e6ad66a5270239a5dc569daebcf"/>
-               <also-trust value="165525461accfc1f07e03dee0a3facb4f33bdb2fe8df8d751b4da04c11e3e276"/>
-               <also-trust value="e526bff98fd9332978cb8cfe75bfbfa371db5dbd4b9ad5a0712d5bd12e413556"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-crash-report-info-v1-37f46004-common-0.2.29+0af3f5a719.pom">
             <sha256 value="0e10c0bc26f5e433d336abbbff5904a9970e0c219fd5ae87611cc2432b9def2e" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-data-attachment-api-v1-37f46004-client" version="1.4.7+5b36e0f719">
-         <artifact name="fabric-data-attachment-api-v1-37f46004-client-1.4.7+5b36e0f719.jar">
-            <sha256 value="b44fd5fbfe8dc4477d2a0c0dbeaef7e1b4aff9f6386164f3d84c627af9db7a8d" origin="Generated by Gradle">
-               <also-trust value="ab026067f157349b870fde2af42853039043c8b1300622d6fcf899c4867f91be"/>
-               <also-trust value="b96e481fc454757b4dad6f9bcd96b5f1d53ac1e1df3291f54843f46a3ea16d7b"/>
-               <also-trust value="8fd9e330b1b51065870e48692320c51561c1021838b2fdeba6e2d2a5deff6b3f"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-data-attachment-api-v1-37f46004-client-1.4.7+5b36e0f719.pom">
             <sha256 value="21063117c6a560a71570b430b21a59004b3fc7d56cb15fe2604e5a5201396853" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-data-attachment-api-v1-37f46004-common" version="1.4.7+5b36e0f719">
-         <artifact name="fabric-data-attachment-api-v1-37f46004-common-1.4.7+5b36e0f719.jar">
-            <sha256 value="ba57daa32443861df743dc86eeda9df0dad18eaa6107d789b55a3e96fd4bac74" origin="Generated by Gradle">
-               <also-trust value="587f239cb28445668fd7086a5201746ca35e697b11c79c92cc474f39d99686ef"/>
-               <also-trust value="1f6b380066dd567053cae529e5e460347b571524897e64300698cf619f953829"/>
-               <also-trust value="14c4f6b9f66ffe69411b54a216418d5715c1588f6c88771cd7c7b1e94d38a682"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-data-attachment-api-v1-37f46004-common-1.4.7+5b36e0f719.pom">
             <sha256 value="ed472a9a9f24c8d197bdb037ae1e5a7073ccd2471b8a58ebbd5cf57c8433d781" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-data-generation-api-v1-37f46004-client" version="20.3.0+1eb36c0719">
-         <artifact name="fabric-data-generation-api-v1-37f46004-client-20.3.0+1eb36c0719.jar">
-            <sha256 value="051961772e03a1962350bf431c70beac7bbe2675e68923723d30230cd92df0d7" origin="Generated by Gradle">
-               <also-trust value="5075e80e528a3ca7274a98323b3915efe97dc89a86b2b785bcba0b452545eebd"/>
-               <also-trust value="e4675b62607d545012916475e6ff3dc74970819319e67dabd064d0daefc53f93"/>
-               <also-trust value="c10fa03aa413e9def55972f8b9b5aedf6b9bc4f35338043472c674afe10eb5a1"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-data-generation-api-v1-37f46004-client-20.3.0+1eb36c0719.pom">
             <sha256 value="048b756e74700c159c20215c25260c1affce326ee3bf91b192b3504884de8a66" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-data-generation-api-v1-37f46004-common" version="20.3.0+1eb36c0719">
-         <artifact name="fabric-data-generation-api-v1-37f46004-common-20.3.0+1eb36c0719.jar">
-            <sha256 value="d831d390fab0d66ccda23ea98608ee91194a43fd5270b9dce4ccaf8cfca53ddd" origin="Generated by Gradle">
-               <also-trust value="e9fea6b0896a3ac17f185e5e5ecaaf230ea023aec4a5ae5ddbb591f30729d1f5"/>
-               <also-trust value="88c95802e3774edab7b357903e68e7547575c96b882f003cd7f9150969198d73"/>
-               <also-trust value="ded2ff07496d7695c18c5214e73cf04fd431cf307ac5a488c33282db44566b6d"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-data-generation-api-v1-37f46004-common-20.3.0+1eb36c0719.pom">
             <sha256 value="ca2b06b9ffdf0f2e2961b1fedd2da57fc537371eac90185a2a67823fd861bfb6" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-dimensions-v1-37f46004-common" version="4.0.1+65213ef819">
-         <artifact name="fabric-dimensions-v1-37f46004-common-4.0.1+65213ef819.jar">
-            <sha256 value="27515b42505e99cdde5a78f5ed707438db2aacb4d8469fd8041e94500491c911" origin="Generated by Gradle">
-               <also-trust value="691129cf3f51d7f9e54e18b08c834f5be00d3e5efacb2c4b4d75784ed6c1d766"/>
-               <also-trust value="1768191f807e5b93dd18166d7324e60a468fe026f57c246b723a7cdec15a560a"/>
-               <also-trust value="c01f3cf87fb180610eba053dce3f6bd445b35e9dec59cd858f94a221be1aea68"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-dimensions-v1-37f46004-common-4.0.1+65213ef819.pom">
             <sha256 value="f3453e3a22cdc592f388641655a5b791f539f7ffb3f7bca0e530c5f48e3296d1" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-entity-events-v1-37f46004-client" version="1.8.0+2b27e0a419">
-         <artifact name="fabric-entity-events-v1-37f46004-client-1.8.0+2b27e0a419.jar">
-            <sha256 value="38c5303d49b03d541a007f1775a9dff2eb20187742103778fb7f9ec40fd25f69" origin="Generated by Gradle">
-               <also-trust value="f924a15e6041c6086dd37b5125b4c75517fefc18c6a42f92a6cd54e55dac7520"/>
-               <also-trust value="96e42f6608b9c84a6ba722b1f0d2d0ca857a2ffea875813bdaf97b64eb9cad8d"/>
-               <also-trust value="23416d69640ccb896649d9c8f7e440d6252b56e90262d96f827cea8fd4127221"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-entity-events-v1-37f46004-client-1.8.0+2b27e0a419.pom">
             <sha256 value="d0d6e2e3dda3c77c80235b39903dae63efab26579dd46ebb8a0787bf38e84827" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-entity-events-v1-37f46004-common" version="1.8.0+2b27e0a419">
-         <artifact name="fabric-entity-events-v1-37f46004-common-1.8.0+2b27e0a419.jar">
-            <sha256 value="23073ff60c2eed9916ffae3f33d01b456b8b50c8ad4367b398b23eeab5a57402" origin="Generated by Gradle">
-               <also-trust value="53f364d8068a7d35500c6188f8cb8d72b1f47245f510a42897af3819d3ec60c5"/>
-               <also-trust value="fd5e1cf2e2562bf6aa8ff5a1421f8d834646e34a41e05ba82c4bc4b0b1a07f64"/>
-               <also-trust value="e7e86e26140a2c9f4a2f090bd720786f3d29eb8e6f3fc94aee93586ff4846146"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-entity-events-v1-37f46004-common-1.8.0+2b27e0a419.pom">
             <sha256 value="2af4d0c8da060ab8c9d4ec5b4041c3e0a507249dda992f8197a2252ccd0498d0" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-events-interaction-v0-37f46004-client" version="0.7.14+ba9dae0619">
-         <artifact name="fabric-events-interaction-v0-37f46004-client-0.7.14+ba9dae0619.jar">
-            <sha256 value="992e183f5a0df4cfba9ff3346100a32b9580bdfc842addf749586edc08ff2e31" origin="Generated by Gradle">
-               <also-trust value="f63f4bd3fa482a2ecc98202ad14e9ee74a8ba454a9e091dffc847308d0dc861a"/>
-               <also-trust value="97585caa7bc2359867efb788abc908f5e4f46242cc18044f0098c0e0bacd64a9"/>
-               <also-trust value="c854fbad9ee465c2a93a749cef8ffa346e75f12d8756329f77d841130a4faa9d"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-events-interaction-v0-37f46004-client-0.7.14+ba9dae0619.pom">
             <sha256 value="13655046afff44b7f991267c6da6a1863f33881a1cc0363f05f44699c03041e7" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-events-interaction-v0-37f46004-common" version="0.7.14+ba9dae0619">
-         <artifact name="fabric-events-interaction-v0-37f46004-common-0.7.14+ba9dae0619.jar">
-            <sha256 value="3d7d78f5347b04d9a7080697aca31d1c95f4dc352e29b14cc2cb531dc3a5051c" origin="Generated by Gradle">
-               <also-trust value="457ceb32f7b96f6721fc459fe3bd2072707062f34403c0986a472c72581013ea"/>
-               <also-trust value="a8e01177a2ef4ef6ee3b81d079263f0eb0bbc53b16cebe6c41a4a6837574ea0e"/>
-               <also-trust value="4d36560c8ca462c1d58e6b38f2c4bc604084a6cce9376c69a7fd51b0fc279f6b"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-events-interaction-v0-37f46004-common-0.7.14+ba9dae0619.pom">
             <sha256 value="67c89e096518c8e55d4287ae202fb41449acf3e658d17e5ae0eb33e3e63bd45f" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-game-rule-api-v1-37f46004-client" version="1.0.53+6ced4dd919">
-         <artifact name="fabric-game-rule-api-v1-37f46004-client-1.0.53+6ced4dd919.jar">
-            <sha256 value="933ff54ddb3021579f6882fe6263524c1148cdacacbdc3fe3bf2b90a9b7ef3bd" origin="Generated by Gradle">
-               <also-trust value="fefc6755e7f8fff2dbbd9530a64e661ef3d7e750c7dd001b9760aa203c569b27"/>
-               <also-trust value="0873c0154761491c2d0412072419d52f0a09e872d0bd561c9990c7b742c91f50"/>
-               <also-trust value="0012cd5118386c06064d305231ad54496c95c74dfe7067c784e16e61d3d5c844"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-game-rule-api-v1-37f46004-client-1.0.53+6ced4dd919.pom">
             <sha256 value="62458eaf03ecef60a1094cb17713565eda5f200f3e49fdcf1c5a095439fffa10" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-game-rule-api-v1-37f46004-common" version="1.0.53+6ced4dd919">
-         <artifact name="fabric-game-rule-api-v1-37f46004-common-1.0.53+6ced4dd919.jar">
-            <sha256 value="c00394274ae3296edfa8f9cf7bf0b38fb269d466311bee6871101c2a09045f45" origin="Generated by Gradle">
-               <also-trust value="f0f44ee04d16680960a101622561bfb1908b73b3b11c0aebea48155729c3f054"/>
-               <also-trust value="b6933818a59f507bf7e6134fd67b3b2a9f20d4e8bb9c1f3a96da6b11da3eb1f8"/>
-               <also-trust value="22ee907d6ea73dee1548c3c3757abda8e7c0059622a992e92e0e52364b381ff1"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-game-rule-api-v1-37f46004-common-1.0.53+6ced4dd919.pom">
             <sha256 value="b06795f373e5a2a89e59ea15d6872b7569131657e172e6ad132de358ce98f2fa" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-gametest-api-v1-37f46004-common" version="2.0.5+6fc22b9919">
-         <artifact name="fabric-gametest-api-v1-37f46004-common-2.0.5+6fc22b9919.jar">
-            <sha256 value="1af708d07df4225ec8618d75c4c6c9eed17f9ebcf2ff40b430fd2adbab6e808c" origin="Generated by Gradle">
-               <also-trust value="8f12046c6b0b3ef4c66ea51eff8e0399a727baa56b83a98d25ba3fc9e880e056"/>
-               <also-trust value="4262974856abd7f8ec3e6a675ca97e61629e40f37bd60bbba2cc45ea2064a8c8"/>
-               <also-trust value="153390840edb0b171eb335854efecd95fe0c3543a9c0eaa7072e347c8ea64372"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-gametest-api-v1-37f46004-common-2.0.5+6fc22b9919.pom">
             <sha256 value="5ac347436409c570f5a8fd95775bbee1d3694243f83ab940b74a04ce2f4a4b0b" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-item-api-v1-37f46004-client" version="11.2.0+3b3cb2e819">
-         <artifact name="fabric-item-api-v1-37f46004-client-11.2.0+3b3cb2e819.jar">
-            <sha256 value="4e0a5ccc21c9fa69427391c80ed3256e02c278303ab13033942fd55ec05abbd0" origin="Generated by Gradle">
-               <also-trust value="2c86895f84b09f19da91c55dcdbc2590e8ebb3543f786b76d019ad768c3209c3"/>
-               <also-trust value="161a1768b5c0f869649af1e6847ff930d3c9f4d6bcfad2f386b1013b89cedbc7"/>
-               <also-trust value="f1c013b61123381e1a2303ffe416f799f9d415d6e6a459a395afb65bc5bcc7ea"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-item-api-v1-37f46004-client-11.2.0+3b3cb2e819.pom">
             <sha256 value="6234f5e817c7964c41cdc1300a06780df6f8983bcde91b30fcf98754e2dd92cc" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-item-api-v1-37f46004-common" version="11.2.0+3b3cb2e819">
-         <artifact name="fabric-item-api-v1-37f46004-common-11.2.0+3b3cb2e819.jar">
-            <sha256 value="c579dbb18d909b1feaee16f19cef77c22aba5e9d8bfea627a0da4bbebdf48bee" origin="Generated by Gradle">
-               <also-trust value="5867a393ffd818c1a76f4f879795a4b5841a8383af860be98e0efef0c15d2ecd"/>
-               <also-trust value="54e7513804fd6dbb63ba3f20157fa0b879daf2965e43325d9e8ba184370c7da2"/>
-               <also-trust value="bf91f18a9e8eb7821a1247335272d0133842136be4ad0add4af3e4b010f69011"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-item-api-v1-37f46004-common-11.2.0+3b3cb2e819.pom">
             <sha256 value="47ffe969083d7001b1e5af9d371b67e458acfbac871d2182376f8e20c319d85d" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-item-group-api-v1-37f46004-client" version="4.1.7+def88e3a19">
-         <artifact name="fabric-item-group-api-v1-37f46004-client-4.1.7+def88e3a19.jar">
-            <sha256 value="98afb0dfad8edb5b168b5b149aa893266544ec3617245db5fdb027c616478432" origin="Generated by Gradle">
-               <also-trust value="458088b345ce0954af11e2f98f6360c6322899aa192d9241d48b841dde9893c8"/>
-               <also-trust value="bb2ab275f1e4bd74f505e47d7e72ac5a482c0f62c6ddbad6be625f39e494417e"/>
-               <also-trust value="336765cb5298353435c4e63e6be23192281c7f34a20df38fedc5185ad9784f0c"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-item-group-api-v1-37f46004-client-4.1.7+def88e3a19.pom">
             <sha256 value="99c5f3ac7e13dcec1f524843aaad72dc4b54e07250b623cf01c711c0147934e3" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-item-group-api-v1-37f46004-common" version="4.1.7+def88e3a19">
-         <artifact name="fabric-item-group-api-v1-37f46004-common-4.1.7+def88e3a19.jar">
-            <sha256 value="c3865b61bf26aabbef1fc9828c3edb4bae549d08d3b3f3411cfa13150a8f50d5" origin="Generated by Gradle">
-               <also-trust value="76149d11db7c58153738267f3f10ccc71c4fb0ce8baae1c1130f12e358f1afaf"/>
-               <also-trust value="bf9c4be23341b61f145c47253f086a2783cf4ff2b2e4b108077148c51e03e007"/>
-               <also-trust value="0762792eb48ddc322b5aabc7465d55ce315f27f0033fdfa8cc516ddcafea7bff"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-item-group-api-v1-37f46004-common-4.1.7+def88e3a19.pom">
             <sha256 value="354bd631191ac92cfd320488dc61ca1f0835cfb729b0d9df55aab98ab527f38a" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-key-binding-api-v1-37f46004-client" version="1.0.47+0af3f5a719">
-         <artifact name="fabric-key-binding-api-v1-37f46004-client-1.0.47+0af3f5a719.jar">
-            <sha256 value="33e022df087aa74ae6824a207f9f85801c6a5e8ab29eb8db788211b48bb1c22d" origin="Generated by Gradle">
-               <also-trust value="545b01c1409cf787ba1d2eaee4aa2dc55c779c41b2c717809a36d5f50f1ce818"/>
-               <also-trust value="02c8bd9923801ceb309c7b016cd3f1bedbdf32dbe3d3e93bf30f3cf1b957dd1d"/>
-               <also-trust value="b5aca37a5881361dee56a05c75426bbfbee92495354957c5305240d493a4447f"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-key-binding-api-v1-37f46004-client-1.0.47+0af3f5a719.pom">
             <sha256 value="5db3cd783a9b5b84405d5a4b5f5386405d997d9b782378cf57eaff06b7180340" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-keybindings-v0-37f46004-client" version="0.2.45+df3654b319">
-         <artifact name="fabric-keybindings-v0-37f46004-client-0.2.45+df3654b319.jar">
-            <sha256 value="21cf3d982a0dd139288c09fc8b3df2d36a735e24fc5e387a6daf0412a9a9e33e" origin="Generated by Gradle">
-               <also-trust value="418e3f10c3d8b2b37197abf7a9f0034ee7cc27d73358b17953dc96adc10f1a18"/>
-               <also-trust value="d94e27699c16b308ce368c87f69d1ed967d616a02c612ebe4e9e69a49291a3ce"/>
-               <also-trust value="85f40cbf044f55b280198465db3d500f943ce6f26d0e8360e1939416dbf0cb82"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-keybindings-v0-37f46004-client-0.2.45+df3654b319.pom">
             <sha256 value="39ee4f4ca8ba0f8feeb4be43d5045a6dc2d36f9ee63462b541a3c0292f137c50" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-lifecycle-events-v1-37f46004-client" version="2.6.0+0865547519">
-         <artifact name="fabric-lifecycle-events-v1-37f46004-client-2.6.0+0865547519.jar">
-            <sha256 value="e2a4addcb33a97dbdb5eae558615a9b830ff163a352530d6ffccb369ffea2f22" origin="Generated by Gradle">
-               <also-trust value="2c0120dea7f2a7b62c19b48d3850e84bb09a59d09be9adbb4cf72f6f5030bde4"/>
-               <also-trust value="fca609f4a46e9b498d319602e94fc29fbc65eff7c12b8480db5ebbffb76f83ed"/>
-               <also-trust value="df6a9cfd42851e921154ffde3618d4090af5fabeb6af0628c5c9c365d9d80bac"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-lifecycle-events-v1-37f46004-client-2.6.0+0865547519.pom">
             <sha256 value="e736424011612bf52e505f89cd51678e4dcb39b38485ec289dbe775f62a73d1a" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-lifecycle-events-v1-37f46004-common" version="2.6.0+0865547519">
-         <artifact name="fabric-lifecycle-events-v1-37f46004-common-2.6.0+0865547519.jar">
-            <sha256 value="36bf6fed6b435a7142c54e1150e2f6d7314b76da1315834d6eb9f23bf63376b1" origin="Generated by Gradle">
-               <also-trust value="5fc59a10358f43edf76ce1e3423d36dff6fac114e57e1c901bcb3eb5de6cfae3"/>
-               <also-trust value="a0e081f94e84c9902e87c5a0cbc48f2f8e297fd614e80219a84478ed132a3be0"/>
-               <also-trust value="dc7856a4b7efc26abe377ee4f98f593a45e352ccd9a5f267d4aac5f5a1fc87ad"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-lifecycle-events-v1-37f46004-common-2.6.0+0865547519.pom">
             <sha256 value="a3a346fbf68845b1a36293f24f7e0a3005ce2d16c64c552a3054672f6414a867" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-loot-api-v2-37f46004-common" version="3.0.15+3f89f5a519">
-         <artifact name="fabric-loot-api-v2-37f46004-common-3.0.15+3f89f5a519.jar">
-            <sha256 value="d5107ccd9c8998fa10a5cc4ebd465c1da783212a5e30497a889ddcc8339bfdce" origin="Generated by Gradle">
-               <also-trust value="2b11047f06fc53c37b9856ec6fdee31993678dd202d6e76a4de6cd85af8e9080"/>
-               <also-trust value="e264777e70b714953cc440a0522f2318461b03fb9b8e67d4684b6f2f4d7177bb"/>
-               <also-trust value="e2e5a8edf6021490159c37885d92e52dca1f719912bb477c42c42ee0cc715593"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-loot-api-v2-37f46004-common-3.0.15+3f89f5a519.pom">
             <sha256 value="ab0175f41dad1541231e621ef1a34fbcd25dcc6937d0b914476bc48be2d55d4e" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-loot-api-v3-37f46004-common" version="1.0.3+3f89f5a519">
-         <artifact name="fabric-loot-api-v3-37f46004-common-1.0.3+3f89f5a519.jar">
-            <sha256 value="3bba1b2cfd6463ca75112f2485b22f1f1a5fcaeafd44846bb24c654dd6a41941" origin="Generated by Gradle">
-               <also-trust value="96654879781b1e9d96689c2dcb0b4c1b20f7e26235b7b1ed85d8590435cb49ee"/>
-               <also-trust value="56a238a3d0d0918039875a42eb7f1fd1f50a0413436f5d26f9456695a8a71f12"/>
-               <also-trust value="6e69ec367379e6b8b74ebf4de75e6aa85ce06304413b33d3d1967bcb4941b428"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-loot-api-v3-37f46004-common-1.0.3+3f89f5a519.pom">
             <sha256 value="ce280664465b62cb845d85092794417eef7991412ad20c284e3946f5d8eb9d6d" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-message-api-v1-37f46004-client" version="6.0.14+8aaf3aca19">
-         <artifact name="fabric-message-api-v1-37f46004-client-6.0.14+8aaf3aca19.jar">
-            <sha256 value="41d89fca1fc33ff0f886b69333d8805cbd16054c40887a6eb97d9fd377dbee19" origin="Generated by Gradle">
-               <also-trust value="a022a3b79cedf62f1ac56cdcd8a5ec2217b11807e85e8ced7368a2934dfc9e3e"/>
-               <also-trust value="0b0cb91c169e3856d36fb86238ffc2d64f34b707536bb5b3dc55ba2810aca1f8"/>
-               <also-trust value="915a0944278b05e8453a7dd2f817cb3c96b736b298a577b38d67aec44b287d8e"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-message-api-v1-37f46004-client-6.0.14+8aaf3aca19.pom">
             <sha256 value="7ac746daf8081419b6b0c2d5b0c721b8efce7eae83dfb2559f7fd62d6844e571" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-message-api-v1-37f46004-common" version="6.0.14+8aaf3aca19">
-         <artifact name="fabric-message-api-v1-37f46004-common-6.0.14+8aaf3aca19.jar">
-            <sha256 value="9446d8fe0647a01984e0447d1f5b5737ca1d6e0edf4af982332e2066b8fbfe3d" origin="Generated by Gradle">
-               <also-trust value="2935dbb62db6dab9474005ebf4e2ebe779c6a04682d6221d31c251bcf6844778"/>
-               <also-trust value="9aa22bd0448e302585b3404dc1b8db3dd0405c4c222277ca0a11b2b5271822f2"/>
-               <also-trust value="847df0b8dd429a1a789dd8ea5fefff7b31f889faabc5cdf7a32cd9e29e34c7d4"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-message-api-v1-37f46004-common-6.0.14+8aaf3aca19.pom">
             <sha256 value="5d5fe52341fedb0d0b203534efa4811f818d56e8d5dd0b3f6840f74a2fd9cf46" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-model-loading-api-v1-37f46004-client" version="2.1.0+b4d813fc19">
-         <artifact name="fabric-model-loading-api-v1-37f46004-client-2.1.0+b4d813fc19.jar">
-            <sha256 value="646171e9f0d361670746f598f8400a1d22363ebf1810a582560745180b46201e" origin="Generated by Gradle">
-               <also-trust value="b994a7cbd8a83cd685deb5e0fd8be4d5bb5acdaf13c32343eecdfc07d8ef29f1"/>
-               <also-trust value="4aa418c66215472ab05425b4457548440603f07c29e91a69588790399ae5cea7"/>
-               <also-trust value="144ce764b90037dca03bbeb27d9b51230d56b98ac3835db9e4e8d82419e7b3ff"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-model-loading-api-v1-37f46004-client-2.1.0+b4d813fc19.pom">
             <sha256 value="b930b8d46fce11cba9a8fc5de6f1f8bbf4e00735bc106012ff2f5f4ca98c48df" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-networking-api-v1-37f46004-client" version="4.3.1+d30f6a7919">
-         <artifact name="fabric-networking-api-v1-37f46004-client-4.3.1+d30f6a7919.jar">
-            <sha256 value="03718e8f0db651b12d1a5ff607b7e96e6283366d666aa63ab7e1eabf78cdb55c" origin="Generated by Gradle">
-               <also-trust value="5b7bfdf15568f3f1d677e848ee4037978b4dd06337731bfea255075c1c8d06c8"/>
-               <also-trust value="28ae9b212966938759c58ec7d4b76d504be758e8103f6ffdc27fe4fd5772371f"/>
-               <also-trust value="005b5b09490fc1b08e40d5ee42fd1ebb6ef8ad5dba6620ce5a1a3e544c3c41d2"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-networking-api-v1-37f46004-client-4.3.1+d30f6a7919.pom">
             <sha256 value="ac663dc52fc9b0fb62f328864bab0f05aca92c18ffd445e4f048b21c96c5007f" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-networking-api-v1-37f46004-common" version="4.3.1+d30f6a7919">
-         <artifact name="fabric-networking-api-v1-37f46004-common-4.3.1+d30f6a7919.jar">
-            <sha256 value="a63fd8ec949b894aefb7591efe96706792b1fcf1d8499ff26b67b660bbda6774" origin="Generated by Gradle">
-               <also-trust value="0b848c0c4585f0942cf6906bb3386443f0559cd564184d3fc23093a02ae6a2f7"/>
-               <also-trust value="8b6269bdbf7beae0732ea0268dcd791332b901ead059a2f72726a92dc8c9663e"/>
-               <also-trust value="9b42928107bc3cdb7e4f55f0e47eafc5b17053b9666246d7ae0012a9b448369a"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-networking-api-v1-37f46004-common-4.3.1+d30f6a7919.pom">
             <sha256 value="d9b2a70487f7a9e85bd30ded8ec6a4c28bd523db4c9e276578468966b9710834" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-object-builder-api-v1-37f46004-client" version="15.2.1+40875a9319">
-         <artifact name="fabric-object-builder-api-v1-37f46004-client-15.2.1+40875a9319.jar">
-            <sha256 value="4f099596f328241609e28663f772c9c36c15f273ea7643df20347f207d31f0b0" origin="Generated by Gradle">
-               <also-trust value="4c3c8df8db59c192501b1197b23df199755bd6448481ea630243422f6cf17b35"/>
-               <also-trust value="b0d7c0706a85193a9bb86b67b05a85bdc303ed43fbaf6a1d16952f399e4f8cef"/>
-               <also-trust value="126e0e9f4fefee925b9176072f94adfc95bc12cc3f1b328b88c2c40a21bfb517"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-object-builder-api-v1-37f46004-client-15.2.1+40875a9319.pom">
             <sha256 value="ef59e8d48bae6ea723c8f38dbb268054a2846b53dc640ddf3d45eb741d8262f2" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-object-builder-api-v1-37f46004-common" version="15.2.1+40875a9319">
-         <artifact name="fabric-object-builder-api-v1-37f46004-common-15.2.1+40875a9319.jar">
-            <sha256 value="489178a2798dc05b570c3a8641900b3f58127c3ddac56c5f62802ff2e5e8af2b" origin="Generated by Gradle">
-               <also-trust value="30b8590e71e9770a60dd914c9a382ca5fcea66f36d8605feed9f0cd1fae7108b"/>
-               <also-trust value="78311b2f4d310096a213e3c302b53d0a37191a95e5a547809c80df343c792fcf"/>
-               <also-trust value="6ab61d974c7ec720886247e0398237b17b11221f629e5a4c079626098733980b"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-object-builder-api-v1-37f46004-common-15.2.1+40875a9319.pom">
             <sha256 value="ef48e6eff69ed7d5acd31d31dee89b4891c64ab53939d73e7ead05d1608dffd0" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-particles-v1-37f46004-client" version="4.0.2+6573ed8c19">
-         <artifact name="fabric-particles-v1-37f46004-client-4.0.2+6573ed8c19.jar">
-            <sha256 value="cd8584d8e56b998edf0410cd1d34b428491abc60aceb6fd66e3752451a295768" origin="Generated by Gradle">
-               <also-trust value="6385b8cc1390ee24bbdb28d597a9c574278ea7a8fbf44fd0f89cb23e02946654"/>
-               <also-trust value="bcbae0ad9a780ddaa5a772811ddf5aed81ec181bb2b0dc13fa9c46fcc9f529e3"/>
-               <also-trust value="64ab7a97836f80691cf50b1feab3930208b91f5fea824d9dc8a66be3ab673595"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-particles-v1-37f46004-client-4.0.2+6573ed8c19.pom">
             <sha256 value="06c8f52a2a40c06834bfaa985883c4e4335df5a3f3aff15610c8f850be26062b" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-particles-v1-37f46004-common" version="4.0.2+6573ed8c19">
-         <artifact name="fabric-particles-v1-37f46004-common-4.0.2+6573ed8c19.jar">
-            <sha256 value="ea20e16dbdedd5b88faf129ea47a4d7c8fe122837c487b881d1dd9b43d1f4fc7" origin="Generated by Gradle">
-               <also-trust value="ccba86d250db52fbd3ec641f9ee224c9656c71385938638507c672edeedad804"/>
-               <also-trust value="892bda385b21ca2a5fd6bc0d4e540a25dd90505a05e3a897a9fb020dc69520c6"/>
-               <also-trust value="1c90c28ac608fa44ccd8111ec67df5373b883540e9ffe950a03a72ba18b11d51"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-particles-v1-37f46004-common-4.0.2+6573ed8c19.pom">
             <sha256 value="3dd95a58e34fd3d9c848ee8caf15844a2d78b54242e83c5026a3302bc59ce85a" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-recipe-api-v1-37f46004-client" version="5.0.16+2475392c19">
-         <artifact name="fabric-recipe-api-v1-37f46004-client-5.0.16+2475392c19.jar">
-            <sha256 value="a5fd3c07608de124edd7212a55f9346585a0aabb6070664873ac125616783bc0" origin="Generated by Gradle">
-               <also-trust value="05581bf80e537599edfbf9728b39213022a0bde563ce4c3f6cc9bde6303fea76"/>
-               <also-trust value="2b626b0029bdb3df574224baa43ac9449f3533994c88df1415677140c0b793cf"/>
-               <also-trust value="8500238ecfe74ac065de78e7ceabdd58b64c55fce573402c3f5afe1865c417fd"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-recipe-api-v1-37f46004-client-5.0.16+2475392c19.pom">
             <sha256 value="bc82fa2bc3211a378b44409d0d0dcf7b5f43da89b5fb4670fa61f5a16c551464" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-recipe-api-v1-37f46004-common" version="5.0.16+2475392c19">
-         <artifact name="fabric-recipe-api-v1-37f46004-common-5.0.16+2475392c19.jar">
-            <sha256 value="040e822bb32fe152d0f1af1243fed04e0128401ce6d12bf390cc7270ebb2fde8" origin="Generated by Gradle">
-               <also-trust value="d91ef0368d1ef2d115a2f2b80c6c369d15cfb3b187cbadc09c47a3ef75567e82"/>
-               <also-trust value="f64410aabc1c9c3eb74c52e2acbfac4aadcbcb7178872ee853a885d840489b40"/>
-               <also-trust value="c013cbc8ec585a2df1b54e3bb3b23861d4d4375a55051fde1edb7867753c7be2"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-recipe-api-v1-37f46004-common-5.0.16+2475392c19.pom">
             <sha256 value="7eb18f575b02fe55a9d3cbb6552b440c5f5fe5939d334240571eeb445f44ab53" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-registry-sync-v0-37f46004-client" version="5.3.2+e3eddc2119">
-         <artifact name="fabric-registry-sync-v0-37f46004-client-5.3.2+e3eddc2119.jar">
-            <sha256 value="c0de6357b9f2f341ecdca0d4ed4ddb4988908583b2b20bf86a5383da0e3f030c" origin="Generated by Gradle">
-               <also-trust value="e6f4a6769f398d8cc2de85527aa00104794160fc7d3d55064596b45723a7a546"/>
-               <also-trust value="721f634841f6985a8f329078b5b9543dfbb19fba77e45257909e888706eb0dfe"/>
-               <also-trust value="42b7ab4627b51935859c0c31b21a5c02f3e049b85b292a7730cf4eb44155a743"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-registry-sync-v0-37f46004-client-5.3.2+e3eddc2119.pom">
             <sha256 value="169cce65450c9ae5debddb6e0a79bd87ec46ae30ec8c523155e43bfdb850e1b4" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-registry-sync-v0-37f46004-common" version="5.3.2+e3eddc2119">
-         <artifact name="fabric-registry-sync-v0-37f46004-common-5.3.2+e3eddc2119.jar">
-            <sha256 value="960be4fcb37e167fe01e5603c882ec38bc240c80bf9e3311b7db25f9743ce184" origin="Generated by Gradle">
-               <also-trust value="3aeb8acd45056925c9fd70533ca5b95cce578ca8995c5b0e4c57b0677d040c7b"/>
-               <also-trust value="3b7c2437fbf3b037f0e890086bcd969e18675cbd2ff33fee1ab9b96746bf31ef"/>
-               <also-trust value="d2a0913bd391c48c43b6cb5d4aa889f4511cc124f2d16d73aea26b48ed1162ec"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-registry-sync-v0-37f46004-common-5.3.2+e3eddc2119.pom">
             <sha256 value="28e2ead4b0e7fccbef46286ce280ae4e92b3492a7b502c25fa6e20b8765eac92" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-renderer-api-v1-37f46004-client" version="3.4.1+b4d813fc19">
-         <artifact name="fabric-renderer-api-v1-37f46004-client-3.4.1+b4d813fc19.jar">
-            <sha256 value="157f54fb090481328739f3e5a6bac8c1120bed591d280cbe27a61e93e32d1858" origin="Generated by Gradle">
-               <also-trust value="50130731c6fbd13a9f1913186fb94542df1a0a442609292593415480df29f9c9"/>
-               <also-trust value="4659e811025af4b68405cf133b6fdd9e70eec1f4135a3bfcf5514f5f0a3425b5"/>
-               <also-trust value="865285003c4a606659c36d261fa664d625204d921e67e2e34a4b338e6c11774c"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-renderer-api-v1-37f46004-client-3.4.1+b4d813fc19.pom">
             <sha256 value="3e0ea988c8645be8ef5316dfd10bd21844238c2cc52889336fe552d6118e3a72" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-renderer-indigo-37f46004-client" version="1.7.1+c705a49c19">
-         <artifact name="fabric-renderer-indigo-37f46004-client-1.7.1+c705a49c19.jar">
-            <sha256 value="298c6dee48c8a9c3437f69386e42a7628cbff6125e18fabedf0d4f988f3bbb88" origin="Generated by Gradle">
-               <also-trust value="b4d5049c7552103d1389cdec99371015720b3d06bb2b2a5d476de483a8b8f1e9"/>
-               <also-trust value="fd93396e348a00474a6acdd448da70964068a3e768ae3e953e70c4ef2125f0ca"/>
-               <also-trust value="f94bdbd3532de0635c1308d323e114143c83c9c8ab25add51e87aee9e8e12e3f"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-renderer-indigo-37f46004-client-1.7.1+c705a49c19.pom">
             <sha256 value="c683a913687da20c39e6279ff4b2d97084ac3e9be467ef00ee61546a595e24ae" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-renderer-registries-v1-37f46004-client" version="3.2.69+df3654b319">
-         <artifact name="fabric-renderer-registries-v1-37f46004-client-3.2.69+df3654b319.jar">
-            <sha256 value="cedbb56363bab4a59629943d8a5bbbebf2bc061602598cdf93c2d1dc708f07b2" origin="Generated by Gradle">
-               <also-trust value="dd5559311ff4022753984809e3ffcb38656718b01687d1b04b715c061af9d911"/>
-               <also-trust value="9fb971fc39d211b9f310e27b3be04322425567bed28a063edf6030111ff7211f"/>
-               <also-trust value="304822bd3edd4d3b1c2dc861aa618d3eb08810946091009b14d993c874642d22"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-renderer-registries-v1-37f46004-client-3.2.69+df3654b319.pom">
             <sha256 value="13e8637517219e95ebb8e6a2a6e99d538282ff80464e501361c0440961e45555" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-rendering-data-attachment-v1-37f46004-client" version="0.3.49+73761d2e19">
-         <artifact name="fabric-rendering-data-attachment-v1-37f46004-client-0.3.49+73761d2e19.jar">
-            <sha256 value="45794a8473774686d91dbba1150343dd196d3be76ce069d673311d90bb3944ef" origin="Generated by Gradle">
-               <also-trust value="21f4118e6199961e45cd52535d54857fd1a72db3cbb0d6469f3e557867c53ac2"/>
-               <also-trust value="6c32bf530ac7d7c6403b2e43c7141d4a0afc7478958ea84f88e87b4c67e02d69"/>
-               <also-trust value="ed207fde97c4f9c7132fb438719a4ee60cd5242f464505c4b226679d2ee94c33"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-rendering-data-attachment-v1-37f46004-client-0.3.49+73761d2e19.pom">
             <sha256 value="fd646e5ba9d385c96b970c6d38ca2241c6bed264061baef2f50965e748bddf02" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-rendering-data-attachment-v1-37f46004-common" version="0.3.49+73761d2e19">
-         <artifact name="fabric-rendering-data-attachment-v1-37f46004-common-0.3.49+73761d2e19.jar">
-            <sha256 value="61061c706f3963f14e0b8c1095aeb03dcf8e9132c5e39a10cdfb89fcd3d2e602" origin="Generated by Gradle">
-               <also-trust value="9e6225c87a903fa1e5b02079951523ffb398181678de6058cb06e1196f847b76"/>
-               <also-trust value="7a5fa6dcf87614b816de3974feb155299e7239f4ef4232a3ce873fddae9ba3ea"/>
-               <also-trust value="af0fcafae8b12fc3f97c15a1b6bf0637a09b5d8393c4272540b2eb130f59b3da"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-rendering-data-attachment-v1-37f46004-common-0.3.49+73761d2e19.pom">
             <sha256 value="96f0cb0fb331844a7fc3328a1d0905d9114286a2e4fee5534025076442c1746d" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-rendering-fluids-v1-37f46004-client" version="3.1.6+1daea21519">
-         <artifact name="fabric-rendering-fluids-v1-37f46004-client-3.1.6+1daea21519.jar">
-            <sha256 value="c6bd3dc86d9be02cb7c456d31a24203cb2b22a6504de994cd025380696849562" origin="Generated by Gradle">
-               <also-trust value="af3750228c0fc5f0b76524eb74710afbe614b6bfaba51902c5b545d071719e33"/>
-               <also-trust value="45a47623696d44c170ba94d15b6db52e5417ed24a9538121d8eb11f9c409aafd"/>
-               <also-trust value="3abe702343689bd10ef21995461549a9ecfd1c4fb8a7049ffa105bee03814df8"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-rendering-fluids-v1-37f46004-client-3.1.6+1daea21519.pom">
             <sha256 value="ac0e26ba9ccb5e29866b6b5a7fa67635acc1f2985f58646547b81f8fc0faedd6" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-rendering-fluids-v1-37f46004-common" version="3.1.6+1daea21519">
-         <artifact name="fabric-rendering-fluids-v1-37f46004-common-3.1.6+1daea21519.jar">
-            <sha256 value="aac206890eb77569dbdc1e2c967d871f37ee012198035860e78e91458a23b410" origin="Generated by Gradle">
-               <also-trust value="17e8290a0090f9829e5bfd1cf4ad6a5ba58c8b40c9dfd46aadf9c3924e2b911a"/>
-               <also-trust value="ae2b11a5f7756c82aa5f6d985abae2b3f2b6a123eaec5f6c47491371da88fa08"/>
-               <also-trust value="c5e2fa2fbafe2fc77df3f5a95cc24d6a3fd18e6b1b8b3b8a837117860e0ff6c7"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-rendering-fluids-v1-37f46004-common-3.1.6+1daea21519.pom">
             <sha256 value="28e0961b2aa031801ca16dcd878052b0f6ab958accab421ea5f44d1d26e20185" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-rendering-v0-37f46004-client" version="1.1.72+df3654b319">
-         <artifact name="fabric-rendering-v0-37f46004-client-1.1.72+df3654b319.jar">
-            <sha256 value="70b6e308d8888da1b8bf7e7f5425fc8accf618b985d4bdc037b7b96cb40116d6" origin="Generated by Gradle">
-               <also-trust value="bf473f51c9d73235c5bba29bb8e49e2ba50227dcf3f0b43b3e0dd2dcc45eaa7e"/>
-               <also-trust value="fe6407b3678d1cb21454f1b77558769c7a061c6f0380591e6d3097e8d987ef7f"/>
-               <also-trust value="784cae5af113f6e5bae0a375a07de2031cc0f068fffb5ca421b468bd39babc75"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-rendering-v0-37f46004-client-1.1.72+df3654b319.pom">
             <sha256 value="97881b80c76fa97ac45bb5811a83b97c732df127ec3a23e42da2239dd8f59276" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-rendering-v1-37f46004-client" version="5.1.0+ab4c25a019">
-         <artifact name="fabric-rendering-v1-37f46004-client-5.1.0+ab4c25a019.jar">
-            <sha256 value="28aa5b85205661d7b3609a909d4bd04ae46e780e3159630676817b0089ba1746" origin="Generated by Gradle">
-               <also-trust value="9027091192eed44db6d12461fb5286aa2b3050bd1b469fdd1b7a66e315756694"/>
-               <also-trust value="3111307316ad0680633d2cfed25305ea44b032e35d44ba2d8629d19a53d4fb04"/>
-               <also-trust value="4c3a0937abca05ae0d44522d027f0e1ee432684c0d97578d7d7abcbf03449e13"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-rendering-v1-37f46004-client-5.1.0+ab4c25a019.pom">
             <sha256 value="bcdfeee035b54c1dd79efb5531fbd1c5cc77537701e95734345eafb4c5df21a0" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-resource-conditions-api-v1-37f46004-common" version="4.3.0+8dc279b119">
-         <artifact name="fabric-resource-conditions-api-v1-37f46004-common-4.3.0+8dc279b119.jar">
-            <sha256 value="456ee31c9b05facf18377e7ad25eca2fd2570c304a4fb8267137420b12bf9dad" origin="Generated by Gradle">
-               <also-trust value="3a6669a3111524725f5e6b64c0ebfabd7449e8293ba32f96832cd9b9672a7962"/>
-               <also-trust value="1f4c31563cc53935c82dc8b0a45291793488b78f0fb5d51db19584e9e8d4fa42"/>
-               <also-trust value="5c465ca4da833cbbdf295de5df77c0b8b7addfb2778874619d93e5982cda5f25"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-resource-conditions-api-v1-37f46004-common-4.3.0+8dc279b119.pom">
             <sha256 value="8020dec94592eecbdecc5e1a0c69afa2808ce6e7c75735fa2b4f24230a4d4942" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-resource-loader-v0-37f46004-client" version="1.3.1+5b5275af19">
-         <artifact name="fabric-resource-loader-v0-37f46004-client-1.3.1+5b5275af19.jar">
-            <sha256 value="c73621c6b456075482e6be38a07ee94779ecb2899de5c1f682ddbec5dfcfa91f" origin="Generated by Gradle">
-               <also-trust value="a6b72f0f2dcea7a030be44f8e9a48761f278ae12ce8e698bfde95442dcd24344"/>
-               <also-trust value="7305e4d728595079ea1c824e0bab309b234462d38a2ef40a8979c0a7b9c80521"/>
-               <also-trust value="e49c4a337111aa3b247531e263006a19cd433eb1c2ec271eb5e8e16ee754ee40"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-resource-loader-v0-37f46004-client-1.3.1+5b5275af19.pom">
             <sha256 value="759bb2b916912cb9e2156fc5a3756c9dd8c341e78b60527d85c4a095031b7869" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-resource-loader-v0-37f46004-common" version="1.3.1+5b5275af19">
-         <artifact name="fabric-resource-loader-v0-37f46004-common-1.3.1+5b5275af19.jar">
-            <sha256 value="1781b19af490d7bd91f9a879f906779de6461fca4716d55923ff5fb1fab78610" origin="Generated by Gradle">
-               <also-trust value="1bcac00aac38f80de00920a70f96583a1d47946ae33934069b75d9d6535153ab"/>
-               <also-trust value="590bb4d2b89f5fc65fe2b1a263aeeb97fd641684349db6bff10bf376d924c6dd"/>
-               <also-trust value="d493bc745a83abc679499a07edeabe7794e7b39b84a5ad71edaaf2a4a73ee328"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-resource-loader-v0-37f46004-common-1.3.1+5b5275af19.pom">
             <sha256 value="77642b665644fd96f07d25a5984da6efadf2aace69938db8023c58cb8bd6311b" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-screen-api-v1-37f46004-client" version="2.0.26+639b4c0719">
-         <artifact name="fabric-screen-api-v1-37f46004-client-2.0.26+639b4c0719.jar">
-            <sha256 value="df4d0f218845f9fce495a3f5717c6d3299239135a2862e400ddfd581f9521f0d" origin="Generated by Gradle">
-               <also-trust value="e27463637c19b7b3462d3dca5fcb456b2598a420b2c8b5362f09409de8250af5"/>
-               <also-trust value="907bf864cbf9b63206563552bb8bb59ac3d5c3f667c8dc9c4fea2b2ff5abee2f"/>
-               <also-trust value="f8cbe5fdaff18c75da718b7f1b4d05af904b7eede44a6b857197e8fbb04d0913"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-screen-api-v1-37f46004-client-2.0.26+639b4c0719.pom">
             <sha256 value="93f2a85c91998b1f72f71599498f5acd8ed564655092a4595e8d7615289e68a5" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-screen-handler-api-v1-37f46004-client" version="1.3.91+b559734419">
-         <artifact name="fabric-screen-handler-api-v1-37f46004-client-1.3.91+b559734419.jar">
-            <sha256 value="ed69e9f3e6ddba4006ab82c1d41ff77b94fc208a3476932d9a664b1d1d46e5e9" origin="Generated by Gradle">
-               <also-trust value="cbbc4163403c1fd7c8d96164c5b1190a6f0442c653822401aadc6c50ddec1359"/>
-               <also-trust value="6a202c00cd492db3ca3673f4bf9b10c2cde82132ae5cfb2dc838272c3268be64"/>
-               <also-trust value="eaf38e600afc20b0f95403198239f92b64999a2b35c27f685d2930de07ab5f79"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-screen-handler-api-v1-37f46004-client-1.3.91+b559734419.pom">
             <sha256 value="605545dad5909de08b7ee23781a5449d49571b6a4d60d02326aec144c0091bc1" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-screen-handler-api-v1-37f46004-common" version="1.3.91+b559734419">
-         <artifact name="fabric-screen-handler-api-v1-37f46004-common-1.3.91+b559734419.jar">
-            <sha256 value="a9ffbbec3952260cb0cf8a65ead36e01f09bb7cf25dba6c349a01365bfb04d1b" origin="Generated by Gradle">
-               <also-trust value="5bf4e0445e5edebe5fac21c584ff8cb4feb8897add56f3884e50af96c78476bc"/>
-               <also-trust value="0dab5ed92ce9fc6318ee11e7c805010513f0d75d29c6ea57dd498be95753b241"/>
-               <also-trust value="32fe8203053197a924bafc3243f2a094c1ea63b35e5534bd013fbe0d02aa1ec0"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-screen-handler-api-v1-37f46004-common-1.3.91+b559734419.pom">
             <sha256 value="8d38652e6b56ea169ac542e9bdbe23943a05d1e51622c7e75d47264f294711d6" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-sound-api-v1-37f46004-client" version="1.0.23+6573ed8c19">
-         <artifact name="fabric-sound-api-v1-37f46004-client-1.0.23+6573ed8c19.jar">
-            <sha256 value="e99d00d8361ca4323ff2a12092fabcb47e1a6265c6a7bdb70d42e986bb109767" origin="Generated by Gradle">
-               <also-trust value="4d6dfbf3eafeefce6dde3376ae6a261fe7cc1ff419626dce719981c8bb92cf62"/>
-               <also-trust value="f25f01bdb897bd6febc4da83eaa0613d807d157e43d1f9ac5aa913bbf5fc03ca"/>
-               <also-trust value="1dc4b485fcc4ba020d6cbbfe17cbbd3df0ffd6947c22c8d40465a41580b5e55e"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-sound-api-v1-37f46004-client-1.0.23+6573ed8c19.pom">
             <sha256 value="d46c08eace4f0821a6e0e9ab15fea86011c986c7f515fdd52eff9133a69960e7" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-tag-api-v1-37f46004-common" version="1.3.0+1eb36c0719">
-         <artifact name="fabric-tag-api-v1-37f46004-common-1.3.0+1eb36c0719.jar">
-            <sha256 value="0bd4b729396a2a522a4c515a2bc88b0b58c8377739371a3346fbc982a6a42e4c" origin="Generated by Gradle">
-               <also-trust value="bafd03b95f0d4cb46bc9f2fd48fc9fd6c39be54f0fb4198063231a16c1418030"/>
-               <also-trust value="4093e63289d99db5aadf190dae43fee0d664379f6c8a858cbcd2dd40a2b708b4"/>
-               <also-trust value="ca8f5e6dcf855f8f825396cc6062c39323ff69ad1d3cf992fc93ab713c46dc24"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-tag-api-v1-37f46004-common-1.3.0+1eb36c0719.pom">
             <sha256 value="cae3d91a9ee963a90c76d53ae72d9aa2cea5f5b8ef1d2401cf74a8cccc7b2965" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-transfer-api-v1-37f46004-client" version="5.4.4+7b3d111d19">
-         <artifact name="fabric-transfer-api-v1-37f46004-client-5.4.4+7b3d111d19.jar">
-            <sha256 value="44b8914fd369bf8fabf0c7517c20b0d947085a9c264e75bacbfed2e354298af8" origin="Generated by Gradle">
-               <also-trust value="aa923ac1fa56c7570cac0de9c1b431240d9f7fb0fc8fa1d74ffff6136a95512b"/>
-               <also-trust value="ddb4cccc09cfdff61653745778e8b8ed6d4f22cdc2d01426080b9773f7e426c7"/>
-               <also-trust value="1ba39f280171c148b729887925b764a5b49366584acf746f1c8b3083b103c9c6"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-transfer-api-v1-37f46004-client-5.4.4+7b3d111d19.pom">
             <sha256 value="7004b76c7ca9ec181680ff5a3e77419e1687e0c23e5170b2e8c274ada9ffa354" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-transfer-api-v1-37f46004-common" version="5.4.4+7b3d111d19">
-         <artifact name="fabric-transfer-api-v1-37f46004-common-5.4.4+7b3d111d19.jar">
-            <sha256 value="8c288c38a38c358506b6637f6c21d6ba764aa2b0cefe4f64550c4d8c9c4ccc5c" origin="Generated by Gradle">
-               <also-trust value="c630e8b7ce8047aea999ceac71b50aa77bf03bb628bacc22df2b055dc8714433"/>
-               <also-trust value="02e5777152438d6568c8e2420b8d9a17a5b0a7930ddeb6c608513fc85ced6a32"/>
-               <also-trust value="4972585a4d140a9a105b12f7b20d611d7942f7daa381be2e002c71ae9baa29db"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-transfer-api-v1-37f46004-common-5.4.4+7b3d111d19.pom">
             <sha256 value="37e84d6dd6defe9681a20c1dccbd7deaaa169d2c269c25772f7e312e437dd2b4" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.net.fabricmc.fabric-api" name="fabric-transitive-access-wideners-v1-37f46004-common" version="6.2.0+45b9699719">
-         <artifact name="fabric-transitive-access-wideners-v1-37f46004-common-6.2.0+45b9699719.jar">
-            <sha256 value="6fbf894982f818c8bfcf60ac284d36365880470274834c02f862f88a85f8c9c9" origin="Generated by Gradle">
-               <also-trust value="21de8a354b595a1e1c44af873346100c45386855ba977a77e59aee6e147e8e17"/>
-               <also-trust value="b2d38b6fce47b3620aadeab579b1263ebcb93216d8d22699baf699b841564b51"/>
-               <also-trust value="b462cf0a3234fbda777d8ed93a00431ada11e49db8c47104cf689b3c07b4ab9c"/>
-            </sha256>
-         </artifact>
          <artifact name="fabric-transitive-access-wideners-v1-37f46004-common-6.2.0+45b9699719.pom">
             <sha256 value="f2dc55b239b49b568794f453691eb08809f48d576fa3a8e955fb887f5676fe6a" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="remapped.unspecified" name="[FTB 团队] ftb-teams-fabric-2101.1.10-37f46004" version="bc398b9f78">
-         <artifact name="[FTB 团队] ftb-teams-fabric-2101.1.10-37f46004-bc398b9f78.jar">
-            <sha256 value="355919647f40faa7fbd378f13414c51b198f517b6c76f7c1cb9185d67aea7b68" origin="Loom local remap of the SHA-verified [FTB 团队] ftb-teams-fabric-2101.1.10.jar">
-               <also-trust value="286d883cd626c2b945d60673c6e3eaad00d6fbdbdeb378d48eb055f2a2b2a839"/>
-               <also-trust value="37f6d3d7edb24e3cabb9b03e54fda76732ad62377746fa9646b04eec1e5765a5"/>
-               <also-trust value="0a28afa1f7694643b597363bef145e29118dbcdd06f10ce84631fd786e132ac5"/>
-            </sha256>
-         </artifact>
          <artifact name="[FTB 团队] ftb-teams-fabric-2101.1.10-37f46004-bc398b9f78.pom">
             <sha256 value="fd2a6fe231d01b6d77595ca7c9ea0cb47cfa133dd3a275ed03120ea50165dc27" origin="Loom synthesized pom for the local ftb-teams file dependency"/>
          </artifact>
       </component>
       <component group="remapped.unspecified" name="[FTB任务] ftb-quests-fabric-2101.1.24-37f46004" version="dcdc4ac4fb">
-         <artifact name="[FTB任务] ftb-quests-fabric-2101.1.24-37f46004-dcdc4ac4fb.jar">
-            <sha256 value="84d7636d9c10e74f844eba7ffeb6044f0d929e35e7f7e6f21c24421967f52130" origin="Loom local remap of the SHA-verified [FTB任务] ftb-quests-fabric-2101.1.24.jar">
-               <also-trust value="cabd8629deda282f4891b20c3c20480c23d1be8ddf105a9424477aee16b429d4"/>
-               <also-trust value="e35d3be3cc534e17c49aa9d0706b89ff1abe88a8537dc05ddeb4468130cdf768"/>
-               <also-trust value="3739aaebba4268e3b8714d53678a8bff9597acfe50391f7ac35936d177897b0c"/>
-            </sha256>
-         </artifact>
          <artifact name="[FTB任务] ftb-quests-fabric-2101.1.24-37f46004-dcdc4ac4fb.pom">
             <sha256 value="a5be861da625ffeb54d276629b11c13edc60ce090d13bac64edbb902c29fcd03" origin="Loom synthesized pom for the local ftb-quests file dependency"/>
          </artifact>
       </component>
       <component group="remapped.unspecified" name="architectury-13.0.8-fabric-37f46004" version="10cbbb6f5f">
-         <artifact name="architectury-13.0.8-fabric-37f46004-10cbbb6f5f.jar">
-            <sha256 value="655489f026d44ab0a66ed55d3a2dacdeaff14646d39b2e98dbad4273976abfe0" origin="Loom local remap of the SHA-verified architectury-13.0.8-fabric.jar">
-               <also-trust value="a34f3cd08e38e0a4ae217e694faaa52d662956bc884de98861c01d62110c7f60"/>
-               <also-trust value="ce4ea2fe06399167d2ada655fc81146d417c9674910f0c2b915c1169433033e9"/>
-               <also-trust value="5a1638735807ed75839d49cbce0f16f050e7951328560bc7da3071be763b5548"/>
-            </sha256>
-         </artifact>
          <artifact name="architectury-13.0.8-fabric-37f46004-10cbbb6f5f.pom">
             <sha256 value="37a9f0b283d76b4bb437ba252bcb45248ac46543d37adab7cde0548840bea84b" origin="Loom synthesized pom for the local architectury file dependency"/>
          </artifact>
@@ -2707,13 +2241,6 @@
          </artifact>
       </component>
       <component group="remapped.unspecified" name="ftb-library-fabric-2101.1.31-37f46004" version="34f11f4a1a">
-         <artifact name="ftb-library-fabric-2101.1.31-37f46004-34f11f4a1a.jar">
-            <sha256 value="14e047dbe01f97023e0cc647ec54667948960ee3bdf325b4b03fc5da88decf2e" origin="Loom local remap of the SHA-verified ftb-library-fabric-2101.1.31.jar">
-               <also-trust value="b384d24683ab56871b5531bd864209d91b6c242ba072b7a859a606c583390d15"/>
-               <also-trust value="7f9e1532f9cf726d15631b06618f0519b172295026d4e538346c5ac466c398b1"/>
-               <also-trust value="ad1fd9e26a51521e5d816b868e2c974b6fa79885e395290050fef437ce32ac4d"/>
-            </sha256>
-         </artifact>
          <artifact name="ftb-library-fabric-2101.1.31-37f46004-34f11f4a1a.pom">
             <sha256 value="ae9f9211e08dd2b4e274f5f9a2ac164119ee36744c97e3bd9317ef81e53be5d3" origin="Loom synthesized pom for the local ftb-library file dependency"/>
          </artifact>
@@ -2729,31 +2256,23 @@
          </artifact>
       </component>
       <component group="remapped.unspecified" name="[模组菜单] modmenu-11.0.4-37f46004" version="a88e0d67c8">
-         <artifact name="[模组菜单] modmenu-11.0.4-37f46004-a88e0d67c8.jar">
-            <sha256 value="e8305bbfb310db4fb0f86d9eb59241bfc4994ff65795936eed28475a9263be14" origin="Reviewed local Loom output of independently verified local menu input, 2026-12-17"/>
-         </artifact>
          <artifact name="[模组菜单] modmenu-11.0.4-37f46004-a88e0d67c8.pom">
             <sha256 value="39c767148dc4bd8b37da47aae70ce9a4bd8901fd6d23ceb8bf21b72224d1fd14" origin="Reviewed local Loom output of independently verified local menu input, 2026-12-17"/>
          </artifact>
       </component>
       <component group="remapped.unspecified" name="basic-math-0.6.1-37f46004" version="2527eb0439">
-         <artifact name="basic-math-0.6.1-37f46004-2527eb0439.jar">
-            <sha256 value="7562a6850bef011bfd5b459e0b4ab984e3d7a79ee36e65a41ee5ad2f562a2014" origin="Reviewed local Loom output of independently verified local menu input, 2026-12-17">
-               <also-trust value="d422e75fa19192c586628799555a4e123bad3013e5ee566b8c1cda2e3a3d4f3d"/>
-            </sha256>
-         </artifact>
          <artifact name="basic-math-0.6.1-37f46004-2527eb0439.pom">
             <sha256 value="f6f28068176db55451ec0340531b2e07c0aea25e9503b84068f37f574d5dd40e" origin="Reviewed local Loom output of independently verified local menu input, 2026-12-17"/>
          </artifact>
       </component>
       <component group="remapped.unspecified" name="cloth-config-15.0.140-fabric-37f46004" version="33894e95da">
-         <artifact name="cloth-config-15.0.140-fabric-37f46004-33894e95da.jar">
-            <sha256 value="e6b0d4e949f96c7b1dcb6357fa89854460e1d56a8f3b209f0a22fc942349fcad" origin="Reviewed local Loom output of independently verified local menu input, 2026-12-17">
-               <also-trust value="16402eb0b840ea3dd1151457b7183a3e006e8a843744cdf605322e5e5ee5e7b2"/>
-            </sha256>
-         </artifact>
          <artifact name="cloth-config-15.0.140-fabric-37f46004-33894e95da.pom">
             <sha256 value="d47f701504e7c8188978135506b5a893dc346df86e71f33cf32f8b1b53ad269f" origin="Reviewed local Loom output of independently verified local menu input, 2026-12-17"/>
+         </artifact>
+      </component>
+      <component group="remapped.unspecified" name="roadweaver-api-fabric-devmod-37f46004" version="d2d7644ecd">
+         <artifact name="roadweaver-api-fabric-devmod-37f46004-d2d7644ecd.pom">
+            <sha256 value="706ec4daf57c2750381664e87c2f41040db4dcad783d5c3677acf5536b31c254" origin="公共 API cbd998d 开发包坐标"/>
          </artifact>
       </component>
       <component group="remapped.unspecified" name="roadweaver-api-fabric-devmod-37f46004" version="ddcdd5f523">
@@ -2778,9 +2297,6 @@
       <component group="remapped.unspecified" name="modmenu-11.0.4-37f46004" version="a88e0d67c8">
          <artifact name="modmenu-11.0.4-37f46004-a88e0d67c8.pom">
             <sha256 value="c4c3999040028f824e00063892b1b7c3707f4d10b29e09f00777e43a53669dc1" origin="2026-12-19 核对本地派生坐标且无新增依赖"/>
-         </artifact>
-         <artifact name="modmenu-11.0.4-37f46004-a88e0d67c8.jar">
-            <sha256 value="d89128358a03c95a6ce1b9b08ac66ad882612c42aa05b2f94db2f5bc8c24667c" origin="2026-12-19 核对冻结输入与 Loom 派生结果"/>
          </artifact>
       </component>
    </components>

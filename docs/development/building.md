@@ -36,7 +36,7 @@
 ### 完整严格校验构建（推荐）
 
 ```powershell
-./gradlew test compileClientJava compileGametestJava interopJar remapJar --dependency-verification=strict
+./gradlew test compileClientJava compileServerSmokeJava compileGametestJava interopJar remapJar --offline --dependency-verification=strict
 ```
 
 常用输出产物：
@@ -45,7 +45,7 @@
 
 ### 离线构建客户端菜单依赖覆盖
 
-默认情况下，Mod Menu（`11.0.4`）与 Cloth Config（`15.0.140`）由 Maven 解析。当前锁文件对应本地菜单依赖。若出现 `modClientCompileOnly` 的依赖不在锁内，使用已核验的三个本地 JAR，保留严格校验。PowerShell 请将整个 `-P` 参数放在引号内，避免截断扩展名。
+构建从 `gradle/local-inputs.json` 的 `sourceInstance/mods` 查找 Mod Menu 11.0.4 和 Cloth Config 15.0.140，核对原包摘要并从 Cloth 内读取 basic-math 0.6.1。缺少本地包时会尝试 Maven，当前离线锁对应本地输入。更换存放目录时可显式传入文件，第三个参数可省略。
 
 ```powershell
 ./gradlew test compileClientJava compileGametestJava remapJar interopJar --offline --dependency-verification=strict `
@@ -61,10 +61,10 @@
 > [!WARNING]
 > **跨机器构建注意**：当前仓库内的 `gradle/local-inputs.json` 记录了原开发环境的绝对路径。在其他机器或 CI 环境进行完整构建时，**需要将该 JSON 中的本地文件 `path` 适配为你本机对应的 FTB 依赖路径**（并确保 SHA-256 与 `gradle/verification-metadata.xml` 匹配），否则 Gradle 会报 `Optional S3 quest ABI '...' is missing`。
 
-## 4. 关于根目录 `build.ps1`
+## 4. 离线入口与派生包校验
 
-仓库根目录附带了一个历史辅助脚本 `build.ps1`，当前已部分过时：
-- 它通过 `GRADLE_OPTS` 强制关闭了 `--dependency-verification=off`；
-- 其末行仍检查旧文件名 `plaincraft-great-wall-0.1.0.jar`。
+根目录 `./build.ps1` 默认离线严格执行 `test remapJar`，按 `gradle.properties` 中的归档名和版本报告成品摘要。直接调用 Wrapper 也会加载相同的内容校验。
 
-**建议直接使用上方的 `./gradlew ... --dependency-verification=strict` 命令**，不要依赖旧 `build.ps1` 的输出校验。
+Gradle 对外部依赖及 POM 执行原始文件校验。Loom 重建缓存时会更改 ZIP 时间。仅对元数据中精确匹配组、模块、版本和文件名的本地派生 JAR，Gradle 将整包校验交给 `gradle/loom-content.gradle`。解析阶段要求文件位于项目或共享 Loom 缓存，并校验按条目名排序的内容。每项依次写入 UTF-8 名称、零字节和内容 SHA-256，再计算总 SHA-256，与 `reason` 中的值比对。重复文件名会使构建失败。
+
+升级工具、映射、访问扩展或前置包后，先核对原始输入，再比较新旧归档内的条目与类文件，确认差异来源后更新对应规则和 POM。`verifyLoomContent` 覆盖重排、时间变化、改名和内容修改。`writeLocalVerification` 仅向 `build/reports/local-verification.xml` 导出候选记录。

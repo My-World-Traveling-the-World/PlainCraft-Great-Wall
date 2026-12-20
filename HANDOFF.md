@@ -1,6 +1,16 @@
 # 万里长城开发指南与交接
 
-## 2026-12-20 W22 段内宽湖绕行与 W25 扫描线程复用
+## 2026-12-20 GW-BLD-01 严格离线构建已复测
+
+上次 44 项集中在 common 编译类路径。Loom 重新生成映射和重映射 JAR 时，ZIP 时间等封装信息可以改变。缓存重建前后独立比对 83 组派生包，整包 SHA-256 全部变化，排序后条目名和解压内容摘要逐一相同。此前的整包校验记录因此会在重建后失效。
+
+`gradle/verification-metadata.xml` 列出 84 条精确规则，包含 Mod Menu 两种文件名对应的坐标。`gradle/loom-content.gradle` 在配置解析时逐一核实来源、文件名和内容，覆盖临时映射配置。新增依赖或变更版本仍需核对原始来源。取证任务 `writeLocalVerification` 只导出到 `build/reports/local-verification.xml`。入口与输入见[构建指南](docs/development/building.md)。
+
+JDK 21 使用 `./build.ps1 test compileClientJava compileServerSmokeJava compileGametestJava interopJar remapJar --rerun-tasks --max-workers=2 --console=plain`。默认严格校验，226 份 XML 共 1257 项全部通过。正式包 3893359 字节，SHA-256 `D7C7825FC3308F9A8BED8E0876448D44C0E68B1D0AFC1798F2E5AEA7B61128EF`。对接包 2615 字节，SHA-256 `3B5CAFA6FA874DFEF246BD170B5323D792D7054CBECFFEC83DD16E2F354372FA`。两个归档都通过完整性检查。
+
+本机日志位于 `build/`。缓存重建见 `loom-rebuild.log`，最终复测见 `loom-strict-release.log`。故意给出错误摘要时，映射在配置阶段被拒，Fabric 在编译解析时被拒，分别见 `loom-mapping-negative.log`、`loom-fabric-negative.log`。内置 `verifyLoomContent` 覆盖改名、改内容、改时间和重排条目。GameTest 仅编译，隔离服暂停，客户端未部署。后续按[当前任务](TASKS.md)执行。
+
+## 2026-12-20 W22 段内宽湖绕行与 W25 扫描线程复用（严格复测前）
 
 历史约 700 格横向湖区夹具此前因段内横移可达上限而在湖岸入水。LandCorridor 在选线时允许更快地横向转向，并对较大转向段使用线性插值，使路线朝向仍满足现有约束。原横向单侧湖测试、双侧宽湖、窄水坑、未知采样以及平地用例一并通过。另增跨段 700 格湖夹具，确认相邻段选取相同接缝并沿干地绕行。较窄湖的绕行上限回归从 2150 调至 2250 格，当前单侧样本约 2190 格。
 

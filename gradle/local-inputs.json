@@ -3,6 +3,16 @@
   "collectedAt": "2026-09-29T00:12:36.1799335+08:00",
   "sourceInstance": "D:\\minecraft\\Plain Craft Launcher 2\\.minecraft\\versions\\【云游四海】WAYFARING",
   "buildsAreOffline": true,
+  "clientCompile": {
+    "modMenu": {
+      "file": "[模组菜单] modmenu-11.0.4.jar",
+      "sha256": "a88e0d67c82b0434cbf56776c482587c275ed660f635d33f53ba485dfa30dcc3"
+    },
+    "clothConfig": {
+      "file": "cloth-config-15.0.140-fabric.jar",
+      "sha256": "33894e95da3af59014b39d126586d5241e07ea39f8618763e30dab637405f95f"
+    }
+  },
   "runtimeCompatibilityVerified": false,
   "minecraftPackVersions": {
     "resource": 34,

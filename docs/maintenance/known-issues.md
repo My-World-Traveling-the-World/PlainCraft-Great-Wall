@@ -44,8 +44,8 @@
 1. **许可证与作者元数据缺失**：
    - 仓库根目录当前**没有 `LICENSE` 文件**；
    - `src/main/resources/fabric.mod.json` 尚未声明 `authors`、`contact` 或 `license` 字段。
-2. **过时的 `build.ps1`**：
-   - `build.ps1` 仍禁用依赖校验（`-Dorg.gradle.dependency.verification=off`）并校验旧版本文件名 `plaincraft-great-wall-0.1.0.jar`，已被标准 `./gradlew ... --dependency-verification=strict` 流程取代。
+2. **构建输入迁移**
+   - `build.ps1` 已启用离线严格校验。换机时本地菜单路径、前置契约版本或 Loom 生成坐标可能不同，按[构建指南](../development/building.md)核对输入。
 3. **`gradle/local-inputs.json` 硬编码本地路径**：
    - 当前文件内的 FTB Quests/Library/Teams 与 Architectury 本地 JAR 路径指向原开发环境路径，跨机移植或 CI 构建 FTB 集成时需要按目标环境替换路径。
 4. **残留历史日志与语言文案瑕疵**：

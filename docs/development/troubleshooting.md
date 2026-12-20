@@ -12,10 +12,9 @@
 - **原因**：`gradle/ftb-quests.gradle` 读取 `gradle/local-inputs.json` 中记录的本机文件路径，但当前机器该路径下无对应 FTB JAR。
 - **解决**：更新 `gradle/local-inputs.json` 中 `ftbquests`、`ftblibrary`、`ftbteams`、`architectury` 的本地文件路径为本机实际路径（且 SHA-256 须与 `verification-metadata.xml` 一致）。
 
-### 3. `build.ps1` 执行失败或找不到 `plaincraft-great-wall-0.1.0.jar`
+### 3. Loom 派生包内容校验失败
 
-- **原因**：`build.ps1` 仍是早期 `0.1.0` 时期脚本，路径检查未更新且强制关闭了依赖校验。
-- **解决**：直接使用 `./gradlew test compileClientJava compileGametestJava interopJar remapJar --dependency-verification=strict`。
+先查看报错中的坐标、文件名和摘要。映射错误在配置阶段出现，其他派生包在对应类路径解析时检查。单纯重封装已由内容校验处理。若内容摘要变化，核对原包、映射、访问扩展和前置契约版本，比较归档内变动的文件后再决定是否更新基线。详见[构建指南](building.md)。
 
 ---
 
