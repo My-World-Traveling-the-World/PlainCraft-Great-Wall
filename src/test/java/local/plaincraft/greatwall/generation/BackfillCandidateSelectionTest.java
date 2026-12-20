@@ -12,6 +12,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import local.plaincraft.greatwall.model.WallTypes.ChunkKey;
 import org.junit.jupiter.api.Test;
 
@@ -58,7 +60,7 @@ class BackfillCandidateSelectionTest {
         var started = new ArrayList<ChunkKey>();
         var reads = new LinkedHashSet<ChunkKey>();
         for (int round = 0; round < 3; round++) {
-            var candidates = selection.next(pending, 64, true, 8, 8);
+            var candidates = selection.next(pending, 64, true, 8, 8, () -> false);
             int inspected = selection.inspect(candidates, () -> false, key -> {
                 if (key.x() < 64) return false;
                 if (key.x() < 128) {
@@ -78,7 +80,7 @@ class BackfillCandidateSelectionTest {
         selection.ready(key(80));
         selection.ready(key(9));
         assertEquals(List.of(key(9), key(80), key(129), key(130)),
-                selection.next(pending, 64, true, 8, 8), "已加载和计划回执可立即恢复就近优先");
+                selection.next(pending, 64, true, 8, 8, () -> false), "已加载和计划回执可立即恢复就近优先");
     }
 
     @Test void withoutPlayersTheSixtyFifthChunkStillGetsAChance() {
@@ -86,7 +88,7 @@ class BackfillCandidateSelectionTest {
         var pending = corridor(65);
         var checked = new LinkedHashSet<ChunkKey>();
         for (int i = 0; i < 2; i++) {
-            var candidates = selection.next(pending, 64, false, 0, 0);
+            var candidates = selection.next(pending, 64, false, 0, 0, () -> false);
             selection.inspect(candidates, () -> false, key -> {
                 assertTrue(checked.add(key));
                 return key.x() == 64;
@@ -94,38 +96,73 @@ class BackfillCandidateSelectionTest {
         }
         assertEquals(pending, checked);
         pending.remove(key(64));
-        assertEquals(64, selection.next(pending, 64, false, 0, 0).size(), "一轮结束后缺项可重试");
+        assertEquals(64, selection.next(pending, 64, false, 0, 0, () -> false).size(), "一轮结束后缺项可重试");
     }
 
     @Test void exhaustedTimeDefersOnlyCheckedKeysAndReopenRebuildsPriority() {
         var selection = new BackfillCandidateSelection();
         var pending = corridor(130);
-        var first = selection.next(pending, 64, true, 8, 8);
+        var first = selection.next(pending, 64, true, 8, 8, () -> false);
         assertEquals(0, selection.inspect(first, () -> true, key -> fail("预算耗尽后不得查块")));
-        assertEquals(first, selection.next(pending, 64, true, 8, 8));
+        assertTrue(selection.hasContinuation());
+        assertEquals(first, selection.next(pending, 64, true, 8, 8, () -> fail("已排序不得重扫")));
+        assertFalse(selection.hasContinuation());
         var checked = new ArrayList<ChunkKey>();
         assertEquals(3, selection.inspect(first, () -> checked.size() == 3, key -> {
             checked.add(key);
             return false;
         }));
         assertEquals(first.subList(0, 3), checked);
-        assertEquals(key(3), selection.next(pending, 64, true, 8, 8).getFirst());
-        assertEquals(key(129), selection.next(pending, 64, true, 129 * 16 + 8, 8).getFirst(),
+        assertEquals(key(3), selection.next(pending, 64, true, 8, 8, () -> false).getFirst());
+        assertEquals(key(129), selection.next(pending, 64, true, 129 * 16 + 8, 8, () -> false).getFirst(),
                 "玩家移动后按新位置选择未检查的区块");
         var reopened = new BackfillCandidateSelection();
-        assertEquals(first, reopened.next(pending, 64, true, 8, 8), "重开时从待建实况重新排序");
+        assertEquals(first, reopened.next(pending, 64, true, 8, 8, () -> false), "重开时从待建实况重新排序");
     }
 
     @Test void smallQueuesCycleEvenWhenNoPlanReturns() {
         var selection = new BackfillCandidateSelection();
         var pending = corridor(5);
-        var first = selection.next(pending, 64, true, 8, 8);
+        var first = selection.next(pending, 64, true, 8, 8, () -> false);
         for (int i = 0; i < 3; i++) {
-            var batch = selection.next(pending, 64, true, 8, 8);
+            var batch = selection.next(pending, 64, true, 8, 8, () -> false);
             assertEquals(first, batch);
             assertFalse(batch.isEmpty());
             assertEquals(5, selection.inspect(batch, () -> false, key -> false));
         }
+    }
+
+    @Test void scanResumesAtBudgetBoundaryWithoutChangingTheNearestPrefix() {
+        var selection = new BackfillCandidateSelection();
+        var pending = corridor(4096);
+        var expected = BackfillCandidateSelection.select(pending, 64, true, 30000, 8);
+        for (int tick = 0; tick < 64; tick++) {
+            var checks = new AtomicInteger();
+            var batch = selection.next(pending, 64, true, 30000 + tick * 100, 8,
+                    () -> checks.getAndIncrement() >= 1);
+            assertEquals(tick < 63, selection.hasContinuation());
+            assertEquals(tick < 63 ? List.of() : expected, batch);
+        }
+        assertEquals(key(0), selection.next(pending, 64, true, 8, 8, () -> false).getFirst(),
+                "下轮跟随玩家新位置");
+    }
+
+    @Test void resumedBatchExcludesRetiredKeysAndNextRoundSeesNewOwners() {
+        var selection = new BackfillCandidateSelection();
+        Set<ChunkKey> pending = ConcurrentHashMap.newKeySet();
+        pending.addAll(corridor(256));
+        var retired = pending.iterator().next();
+        var checks = new AtomicInteger();
+        var first = selection.next(pending, 64, true, retired.x() * 16 + 8, 8,
+                () -> checks.incrementAndGet() > 1);
+        assertTrue(first.isEmpty());
+        assertTrue(selection.hasContinuation());
+        pending.remove(retired);
+        pending.add(key(-1));
+        var resumed = selection.next(pending, 64, true, 0, 0, () -> false);
+        assertFalse(resumed.isEmpty());
+        assertFalse(resumed.contains(retired));
+        assertEquals(key(-1), selection.next(pending, 64, true, -8, 8, () -> false).getFirst());
     }
 
     private static Set<ChunkKey> corridor(int size) {

@@ -1,5 +1,19 @@
 # 万里长城开发指南与交接
 
+## 2026-12-20 W24–W26 补建状态、逐刻预算和道路放行
+
+`BackfillHints` 管理 `backfilled.txt`，每 64 条提交一次。重新排队时先撤销内存中的待写提示，只有撤销已落盘记录才原子替换文件。读取失败会保留原文件并向保护恢复报告失败。切换存档会清空本轮的待写集合，即使最后一次刷盘失败也能隔离新存档。实际完工由区块内的计划章确认。
+
+`WallBodyBackfill.drain` 从轮询票据起计时。`BackfillCandidateSelection` 每扫描 64 个候选检查一次额度，保留迭代位置和按本轮玩家中心计算的最近候选。如果排序结束时已经耗尽额度，下刻先复核这批候选是否仍待建。新一轮再更新玩家中心。确定性测试把 4096 个候选分成 64 次扫描，与单次完整排序选出的最近 64 块一致。4 毫秒是主动让步的软预算，单次世界调用、磁盘写入和生产整刻峰值仍需 R7 测量。
+
+`PrewarmProgress.request()` 只登记请求。河流回调和世界准备重复到达时，已发布的长城计划仍可供保护恢复和远段预取使用。正式开始选址或分段时清理上一轮状态，提前进入等待的线程继续等待本轮结果。河流完成后长城开始，长城发布并恢复保护后才允许道路进入。分段完成或失败只结束内部等待。`StrictWallStartupGateTest` 的重复通知和再次选址用例在修复前均已复现，日志为 `build/verification-w26-gate-before-20261220.log`。
+
+严格全量日志见 `build/verification-w25-w26-final-20261220.log`。JDK 21 重跑 1285 项，227 份 XML，失败、错误、跳过均为 0。客户端、服务端烟测与 GameTest 源码编译、`interopJar` 和 `remapJar` 成功。GameTest 仍有两处 `makeMockServerPlayerInLevel()` 弃用警告。此次仅在本地构建，隔离服与 GameTest 运行验证继续暂停。
+
+| 正式构件 | 大小 | SHA-256 |
+| --- | ---: | --- |
+| `plaincraft-great-wall-0.7.156-api-standardization.jar` | 3,906,167 字节 | `16F939BEF7AA12FE965809BDD4F79BD5467D1ABD27E75CE1D5FEA3F8AC8E6F3C` |
+
 ## 2026-12-20 W24 断点续建回放与严格全量验证
 
 `LegacyWallContinuationTest.interruptedSliceResumesAfterDiskReopenAndKeepsCompletedNeighbourEdits` 将半施工中断、真实证据计划写盘、保存后重开、邻区玩家改动保留和再次重开幂等放进同一次离线回放。预算耗尽的区块保持未完成状态，已完成邻区的玩家方块不被重写，后续重开不会重复写入已满足的位置。

@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 import local.plaincraft.greatwall.GreatWallMod;
 import local.plaincraft.greatwall.model.WallTypes.ChunkKey;
 import local.plaincraft.greatwall.model.WallTypes.ChunkWritePlan;
@@ -45,9 +46,9 @@ public final class WallBodyBackfill {
     /** 切换存档时一并更换计划读取器和完工提示，避免沿用上一世界的记录。 */
     public static void installIfAbsent(java.nio.file.Path greatWallRoot) {
         if (planStore != null && greatWallRoot.equals(installedRoot)) return;
-        flushDone();
         var evidence = local.plaincraft.greatwall.persistence.ChunkEvidenceStore
                 .production(greatWallRoot.resolve("evidence"));
+        HINTS.open(greatWallRoot);
         install(new PlanStore() {
             @Override public java.util.Optional<ChunkWritePlan> read(ChunkKey owner) throws java.io.IOException {
                 return evidence.readPlan(owner);
@@ -57,7 +58,6 @@ public final class WallBodyBackfill {
             }
         });
         installedRoot = greatWallRoot;
-        loadDone(greatWallRoot);
         GreatWallMod.LOGGER.info("[GreatWall:S1C] WALL_BACKFILL_STORE_INSTALLED root={}", greatWallRoot);
     }
 
@@ -69,16 +69,7 @@ public final class WallBodyBackfill {
         String dimension = level.dimension().location().toString();
         // 完工提示只由主世界长城写入，没有维度字段；即使计划目录丢了也保留已施工线索。
         if (level.dimension().equals(net.minecraft.world.level.Level.OVERWORLD)) {
-            for (String token : DONE) {
-                int split = token.indexOf('_');
-                if (split <= 0) continue;
-                try {
-                    state.doneHint.add(new ChunkKey(dimension, Integer.parseInt(token.substring(0, split)),
-                            Integer.parseInt(token.substring(split + 1))));
-                } catch (NumberFormatException ignored) {
-                    // 不把非法坐标伪造成某个区块。
-                }
-            }
+            HINTS.seed(dimension, state.doneHint);
         }
         try {
             var store = local.plaincraft.greatwall.persistence.ChunkEvidenceStore.production(evidence);
@@ -199,9 +190,9 @@ public final class WallBodyBackfill {
     }
 
     /** 多人时按玩家平均位置排序，无人时按队列顺序检查自然加载的区块。 */
-    private static List<ChunkKey> nearestFirst(ServerLevel level, State state, int limit) {
+    private static List<ChunkKey> nearestFirst(ServerLevel level, State state, int limit, BooleanSupplier expired) {
         var players = level.players();
-        if (players.isEmpty()) return state.candidates.next(state.pending, limit, false, 0, 0);
+        if (players.isEmpty()) return state.candidates.next(state.pending, limit, false, 0, 0, expired);
         double cx = 0.0D;
         double cz = 0.0D;
         for (var player : players) {
@@ -210,7 +201,7 @@ public final class WallBodyBackfill {
         }
         cx /= players.size();
         cz /= players.size();
-        return state.candidates.next(state.pending, limit, true, cx, cz);
+        return state.candidates.next(state.pending, limit, true, cx, cz, expired);
     }
 
     /** 启动阶段只处理内存中的区块，区块源尚未开始逐刻推进。返回实际写入的方块数。 */
@@ -240,7 +231,7 @@ public final class WallBodyBackfill {
                 if (plan != null) voxels += plan.voxels().size();
                 if (sweep.status() != Status.SETTLED) continue;
                 written += sweep.written();
-                markDone(key);
+                HINTS.record(key);
                 state.pending.remove(key);
                 state.candidates.ready(key);
                 state.completed.record(key, sweep.planHash());
@@ -258,62 +249,6 @@ public final class WallBodyBackfill {
         return written;
     }
 
-
-    /** 首次建档尚无完工提示文件。 */
-    private static void loadDone(java.nio.file.Path greatWallRoot) {
-        doneFile = greatWallRoot.resolve("backfilled.txt");
-        DONE.clear();
-        doneReadFailed = false;
-        if (java.nio.file.Files.notExists(doneFile)) return;
-        try {
-            for (String line : java.nio.file.Files.readAllLines(doneFile)) {
-                if (line != null && !line.isBlank()) DONE.add(line.trim());
-            }
-            GreatWallMod.LOGGER.info("[GreatWall:S1C] WALL_BACKFILL_DONE_LOADED chunks={}", DONE.size());
-        } catch (java.io.IOException | RuntimeException unreadable) {
-            doneReadFailed = true;
-            GreatWallMod.LOGGER.warn("[GreatWall:S1C] WALL_BACKFILL_DONE_LOAD_FAILED reason={}",
-                    unreadable.toString());
-        }
-    }
-
-    /** 完工后追加恢复提示；真正的完成证据仍然是区块的持久完成章。 */
-    private static void markDone(ChunkKey key) {
-        String token = key.x() + "_" + key.z();
-        if (!DONE.add(token)) return;
-        synchronized (DONE_WRITE_LOCK) {
-            if (doneFile == null) return;
-            DONE_BUFFER.add(token);
-            if (DONE_BUFFER.size() >= DONE_FLUSH_THRESHOLD) {
-                flushDoneLocked();
-            }
-        }
-    }
-
-    /** 批量追加完工提示，避免每完成一个区块就同步打开一次文件。 */
-    private static void flushDoneLocked() {
-        java.nio.file.Path file = doneFile;
-        if (file == null || DONE_BUFFER.isEmpty()) return;
-        String text = String.join(System.lineSeparator(), DONE_BUFFER) + System.lineSeparator();
-        try {
-            java.nio.file.Files.writeString(file, text,
-                    java.nio.charset.StandardCharsets.UTF_8,
-                    java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
-            DONE_BUFFER.clear();
-        } catch (java.io.IOException | RuntimeException unwritable) {
-            if (DONE_PENDING.incrementAndGet() % 64 == 1) {
-                GreatWallMod.LOGGER.warn("[GreatWall:S1C] WALL_BACKFILL_DONE_WRITE_FAILED batch={} reason={}",
-                        DONE_BUFFER.size(), unwritable.toString());
-            }
-        }
-    }
-
-    /** 停服或切换存档前强制写完内存中的完工提示。 */
-    private static void flushDone() {
-        synchronized (DONE_WRITE_LOCK) {
-            flushDoneLocked();
-        }
-    }
 
     public static void install(PlanStore store) {
         planStore = store;
@@ -375,13 +310,7 @@ public final class WallBodyBackfill {
     public static void clearAll() {
         STATES.keySet().forEach(WallBodyBackfill::retire);
         FORCE_REPAIR.clear();
-        synchronized (DONE_WRITE_LOCK) {
-            flushDoneLocked();
-            DONE.clear();
-            DONE_BUFFER.clear();
-            doneFile = null;
-        }
-        doneReadFailed = false;
+        HINTS.close();
         installedRoot = null;
         planStore = null;
         gateDeferredAtNanos = 0L;
@@ -406,7 +335,7 @@ public final class WallBodyBackfill {
             state.knownOwners.add(key);
             if (state.completed.matches(key, entry.getValue())) continue;
             boolean replaced = state.completed.forget(key);
-            if (!replaced && DONE.contains(key.x() + "_" + key.z())
+            if (!replaced && HINTS.contains(key)
                     && level.getChunkSource().getChunkNow(key.x(), key.z()) == null) {
                 // 未加载的旧完工区块等自然加载验证，不为重新核对强拉整条旧走廊。
                 state.doneHint.add(key);
@@ -486,22 +415,22 @@ public final class WallBodyBackfill {
             }
             if (++state.tick < DRAIN_INTERVAL_TICKS) return;
             state.tick = 0;
+            long startedAt = System.nanoTime();
             pollDrainRequests(level, state);
             if (state.pending.isEmpty()) {
                 openGateIfDrained(level, state);
                 return;
             }
 
-            long startedAt = System.nanoTime();
-            List<ChunkKey> candidates = nearestFirst(level, state, MAX_DRAIN_CHECKS);
+            // 票据、候选排序、查块和落块共用本刻额度，扫描到期时保留迭代位置与最近候选。
+            BooleanSupplier expired = () -> System.nanoTime() - startedAt >= DRAIN_BUDGET_NANOS;
+            List<ChunkKey> candidates = nearestFirst(level, state, MAX_DRAIN_CHECKS, expired);
             long selectionNanos = BACKFILL_TIMINGS ? System.nanoTime() - startedAt : 0L;
-            // 选择开销单独计时，否则大队列选候选超时会导致每一轮都不检查区块。
-            long scanStartedAt = System.nanoTime();
             boolean mayLoadChunks = FORCE_LOAD.get() && !level.players().isEmpty();
-            int inspected = state.candidates.inspect(candidates,
-                    () -> System.nanoTime() - scanStartedAt >= DRAIN_BUDGET_NANOS,
+            int inspected = state.candidates.inspect(candidates, expired,
                     key -> tryStart(level, state, key, mayLoadChunks));
-            if (state.active != null) advanceActive(level, state, scanStartedAt);
+            if (state.candidates.hasContinuation()) state.tick = DRAIN_INTERVAL_TICKS - 1;
+            if (state.active != null) advanceActive(level, state, startedAt);
             if (!state.pending.isEmpty() && ++drainsSinceLog >= 200) {
                 drainsSinceLog = 0;
                 GreatWallMod.LOGGER.info("[GreatWall:施工] 长城补建进度 pending={} settled={} totalWritten={} alreadyBuilt={}",
@@ -571,7 +500,7 @@ public final class WallBodyBackfill {
                     state.pending.remove(key);
                     state.attempts.remove(key);
                     FORCE_REPAIR.remove(key);
-                    markDone(key);
+                    HINTS.record(key);
                     // 已有进展时下一 tick 可选新块；只有等区块或读盘时才节流。
                     state.tick = DRAIN_INTERVAL_TICKS - 1;
                     if (state.pending.isEmpty()) {
@@ -620,14 +549,14 @@ public final class WallBodyBackfill {
     /** 预热阶段先按计划登记墙体占地，使道路在实际落块前就能避让。 */
     public static WallRoadRecovery.Report seedRoadGuardFromPlans(ServerLevel level) {
         State state = level == null ? null : STATES.get(level);
-        if (state == null) return new WallRoadRecovery.Report(0, 0, 0, 0, 0, 0, doneReadFailed);
+        if (state == null) return new WallRoadRecovery.Report(0, 0, 0, 0, 0, 0, HINTS.readFailed());
         java.util.Set<ChunkKey> keys = new java.util.LinkedHashSet<>(state.pending);
         keys.addAll(state.completed.keys());
         keys.addAll(state.doneHint);
         // 已完工区块也需恢复保护；否则旧档漏墙列却能通过只看待办的检查。
         PlanStore store = planStore;
         var services = local.plaincraft.greatwall.lifecycle.WorldServices.find(level.getServer());
-        return WallRoadRecovery.restore(keys, state.inventoryFailed || doneReadFailed,
+        return WallRoadRecovery.restore(keys, state.inventoryFailed || HINTS.readFailed(),
                 key -> WallWorldgenPlanCache.get(level, key),
                 key -> store == null ? null : store.read(key).orElse(null),
                 plan -> WallWorldgenPlanCache.put(level, plan),
@@ -781,17 +710,9 @@ public final class WallBodyBackfill {
     private static final java.util.concurrent.atomic.AtomicBoolean FORCE_LOAD =
             new java.util.concurrent.atomic.AtomicBoolean(Boolean.parseBoolean(
                     System.getProperty("greatwall.backfillForceLoad", "true")));
-    /** 完工提示按 x_z 逐行保存，重开后以实际区块完成章为准。 */
-    private static final java.util.Set<String> DONE = java.util.concurrent.ConcurrentHashMap.newKeySet();
-    /** 完工台账按批次追加，降低施工线程的同步文件 I/O 次数。 */
-    private static final int DONE_FLUSH_THRESHOLD = 64;
-    private static final Object DONE_WRITE_LOCK = new Object();
-    private static final java.util.Set<String> DONE_BUFFER = new java.util.LinkedHashSet<>();
-    private static volatile java.nio.file.Path doneFile;
-    private static volatile boolean doneReadFailed;
+    private static final BackfillHints HINTS = new BackfillHints();
     /** 安装读取器时采用的存档目录。 */
     private static volatile java.nio.file.Path installedRoot;
-    private static final java.util.concurrent.atomic.AtomicInteger DONE_PENDING = new java.util.concurrent.atomic.AtomicInteger();
 
     /** 带上原计划的标识，因为完工台账必须登记实际落块的版本。 */
     private record ActiveBackfill(ChunkKey key, String hash, WallSettlementCursor<BlockState> cursor) {}
@@ -829,18 +750,12 @@ public final class WallBodyBackfill {
         }
         for (ChunkKey k : back) {
             state.completed.forget(k);
+            state.doneHint.remove(k);
             state.pending.add(k);
+            state.candidates.ready(k);
             FORCE_REPAIR.add(k);
-            DONE.remove(k.x() + "_" + k.z());
         }
-        java.nio.file.Path file = doneFile;
-        if (file != null) {
-            try {
-                java.nio.file.Files.write(file, DONE, java.nio.charset.StandardCharsets.UTF_8);
-            } catch (java.io.IOException | RuntimeException unwritable) {
-                GreatWallMod.LOGGER.warn("[GreatWall:S1C] WALL_REPAINT_LEDGER_FAILED reason={}", unwritable.toString());
-            }
-        }
+        HINTS.forget(back);
         GreatWallMod.LOGGER.info("[GreatWall:S1C] WALL_REPAINT_REQUEUED chunks={} center={},{} radius={}",
                 back.size(), centerChunkX, centerChunkZ, radiusChunks);
         return back.size();

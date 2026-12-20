@@ -140,36 +140,36 @@ public final class PrewarmProgress {
         setSubProgress(STAGE.get(), done, total);
     }
 
-    /** 登记预热请求，等待当前会话发布新计划。 */
+    /** 河流就绪和准备世界可能重复通知。登记请求时保留已经发布、正在恢复保护的整窗。 */
     public static void request() {
         REQUESTED.set(true);
+    }
+
+    /** 选址或直接分段都能开始一轮。保留提前到达的等待者，只替换上一轮已放行的闩锁。 */
+    private static void beginPhase() {
+        endedAtNanos = 0L;
+        FINISHED.set(false);
+        FAILED.set(false);
         PUBLISHED.set(false);
+        synchronized (LATCH_LOCK) {
+            if (settled.getCount() == 0L) settled = new CountDownLatch(1);
+            if (worldgenReady.getCount() == 0L) worldgenReady = new CountDownLatch(1);
+        }
+        REQUESTED.set(true);
+        EVER_STARTED.set(true);
+        STATE.clear();
     }
 
     /** 进入分段预热，登记目标段数与工作通道数。 */
     public static synchronized void begin(int totalSegments, int lanes) {
-        endedAtNanos = 0L;
-        FINISHED.set(false);
-        REQUESTED.set(true);
-        synchronized (LATCH_LOCK) {
-            // 只替换已放行的闩锁。提前到达的等待者仍持有尚未放行的旧引用。
-            if (settled == null || settled.getCount() == 0L) {
-                settled = new CountDownLatch(1);
-            }
-            if (worldgenReady == null || worldgenReady.getCount() == 0L) {
-                worldgenReady = new CountDownLatch(1);
-            }
-        }
+        beginPhase();
         TOTAL_SEGMENTS.set(Math.max(0, totalSegments));
         COMPLETED_SEGMENTS.set(0);
         LANES.set(Math.max(1, lanes));
         STARTED_AT_NANOS.set(System.nanoTime());
-        FAILED.set(false);
-        STATE.clear();
         // 选址和结构筛查可能先于分段预热开始，沿用已有计时。
         if (stageSinceNanos == 0L) resetStageAccount();
         ACTIVE.set(totalSegments > 0);
-        EVER_STARTED.set(true);
     }
 
     public static void enterRootSearch() {
@@ -178,29 +178,17 @@ public final class PrewarmProgress {
 
     /** 选址时段数尚未确定，先启用加载界面并记录本次启动的计时起点。 */
     public static synchronized void beginRootSearch(int lanes) {
-        endedAtNanos = 0L;
+        beginPhase();
         PEAK_OVERALL_PERCENT.set(0);
         fineSlicesDone = fineSliceLimit = 0;
-        synchronized (LATCH_LOCK) {
-            if (settled == null || settled.getCount() == 0L) {
-                settled = new CountDownLatch(1);
-            }
-            if (worldgenReady == null || worldgenReady.getCount() == 0L) {
-                worldgenReady = new CountDownLatch(1);
-            }
-        }
         SESSION_START_NANOS.set(0L);
         TOTAL_SEGMENTS.set(0);
         COMPLETED_SEGMENTS.set(0);
         LANES.set(Math.max(1, lanes));
         STARTED_AT_NANOS.set(System.nanoTime());
-        FAILED.set(false);
-        STATE.clear();
         STATE.put("root-search", true);
         resetStageAccount();
         ACTIVE.set(true);
-        REQUESTED.set(true);
-        EVER_STARTED.set(true);
     }
 
     public static void enterPlanning() {
