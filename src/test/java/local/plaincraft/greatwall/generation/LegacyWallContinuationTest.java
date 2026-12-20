@@ -82,6 +82,67 @@ class LegacyWallContinuationTest {
         assertTrue(before>0);
     }
 
+    @Test
+    void interruptedSliceResumesAfterDiskReopenAndKeepsCompletedNeighbourEdits() throws Exception {
+        var chunkPlans = plans();
+        assertTrue(chunkPlans.size() >= 3, "必须覆盖多个相邻区块");
+
+        var evidenceStore = ChunkEvidenceStore.production(root.resolve("evidence"));
+        for (var plan : chunkPlans) {
+            evidenceStore.persistPlan(plan);
+        }
+
+        var interruptedPlan = chunkPlans.getFirst();
+        var worldBeforeRestart = new World();
+        worldBeforeRestart.current = interruptedPlan;
+        var cursor = new PublishedPlanCursor<>(interruptedPlan, worldBeforeRestart);
+
+        assertFalse(cursor.advance(64, () -> false), "预算耗尽时区块仍未结案");
+        assertEquals(PublishedPlanCursor.State.RUNNING, cursor.state());
+        assertFalse(worldBeforeRestart.markers.containsKey(interruptedPlan.owner()),
+                "中断的区块不能写完成标记");
+        assertTrue(worldBeforeRestart.writes > 0, "中断前应有真实墙体体素落地");
+
+        var completedNeighbour = chunkPlans.get(1);
+        assertTrue(replay(completedNeighbour, worldBeforeRestart, false).complete());
+        var editedPosition = completedNeighbour.voxels().stream()
+                .filter(voxel -> voxel.kind() == IntentKind.SOLID)
+                .findFirst()
+                .orElseThrow()
+                .pos();
+        worldBeforeRestart.blocks.put(editedPosition, "minecraft:diamond_block");
+        save(worldBeforeRestart);
+
+        var reopenedWorld = load();
+        var reopenedStore = ChunkEvidenceStore.production(root.resolve("evidence"));
+        for (var originalPlan : chunkPlans) {
+            var restoredPlan = reopenedStore.readPlan(originalPlan.owner()).orElseThrow();
+            assertEquals(originalPlan, restoredPlan, "重开后继续消费已经发布的计划");
+            assertTrue(replay(restoredPlan, reopenedWorld, false).complete());
+        }
+
+        assertEquals("minecraft:diamond_block", reopenedWorld.blocks.get(editedPosition),
+                "已完工邻区的玩家修改必须保留");
+        for (var plan : chunkPlans) {
+            var marker = reopenedWorld.markers.get(plan.owner());
+            assertTrue(marker.complete());
+            assertEquals(plan.hash(), marker.planHash());
+            for (var voxel : plan.voxels()) {
+                if (!voxel.pos().equals(editedPosition)) {
+                    assertEquals(state(voxel.state()), reopenedWorld.read(voxel.pos()));
+                }
+            }
+        }
+
+        save(reopenedWorld);
+        var reopenedAgain = load();
+        for (var plan : chunkPlans) {
+            var restoredPlan = reopenedStore.readPlan(plan.owner()).orElseThrow();
+            assertEquals(0, replay(restoredPlan, reopenedAgain, false).written());
+        }
+        assertEquals(0, reopenedAgain.writes, "再次重开后完整计划不得重复落块");
+    }
+
     @Test void incompleteMarkerSurvivesDiskAndCannotHideMissingBlocks() throws Exception {
         var plan=plans().get(1);var world=new World();
         world.reject=plan.voxels().getFirst().pos();

@@ -1,5 +1,17 @@
 # 万里长城开发指南与交接
 
+## 2026-12-20 W24 断点续建回放与严格全量验证
+
+`LegacyWallContinuationTest.interruptedSliceResumesAfterDiskReopenAndKeepsCompletedNeighbourEdits` 将半施工中断、真实证据计划写盘、保存后重开、邻区玩家改动保留和再次重开幂等放进同一次离线回放。预算耗尽的区块保持未完成状态，已完成邻区的玩家方块不被重写，后续重开不会重复写入已满足的位置。
+
+严格构建日志位于 `build/verification-w24-resume-final-20261220.log`。JDK 21 全量验证为 `1277` 项，`227` 份 XML，失败、错误、跳过均为 `0`。客户端、服务端烟测、GameTest 源码编译、`interopJar` 与 `remapJar` 全部成功。GameTest 源码编译报告两条 `makeMockServerPlayerInLevel()` 弃用警告。GameTest runtime、Minecraft 和隔离服均未启动。
+
+| 本轮正式构件 | 大小 | SHA-256 |
+| --- | ---: | --- |
+| 长城正式 JAR | 3,901,900 字节 | `37EB92D2703664B9100DBA12367520D1D7A1AAE3CD4191A31383461740BBCE0D` |
+
+本轮 JAR 已构建但没有部署客户端。此测试使用确定性合成计划与真实持久化存储，不代表真实远段落块或玩家世界实测。
+
 ## 2026-12-20 W21/W25 全量验证与启用包部署
 
 W21/W25 相邻远端候选缓存保留了此前实现。本批 JDK 21 严格离线完整验证通过：JUnit `1276` 项，`227` 份 XML，失败/错误/跳过均为 `0`；客户端、服务端烟测和 GameTest 源码编译、`interopJar`、`remapJar` 全部成功。GameTest runtime 和隔离服未启动。
