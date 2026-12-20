@@ -242,7 +242,7 @@ final class ProductionSession implements AutoCloseable {
 
     /** 结构扫描器按配方和走廊缓存完整结果，主线程只安装已完成的障碍索引。 */
     private void startStructureScanAndPrewarm(ServerLevel level, WorldRecipe recipe, PlannerScheduler planner) {
-        // 扫描宽度覆盖全部可选侧移，再为结构外沿留出 64 格。
+        // 常规选线走廊向两侧各留 64 格结构余量。宽湖绕岸可走到该范围外。
         int corridorHalfWidth = recipe.config().corridorHalfWidth() + 64;
         var range = planner.startupRange();
         if (range.segments() == 0) {
@@ -256,7 +256,7 @@ final class ProductionSession implements AutoCloseable {
             GreatWallMod.LOGGER.info("[GreatWall:预热] 本次开局规划 {} 段（请求 {}，总段数 {}），结构扫描 {} 格",
                     range.segments(), range.requestedSegments(), range.configuredSegments(), lengthBlocks);
         }
-        structureScanner = new CorridorStructureScanner();
+        structureScanner = new CorridorStructureScanner(range);
         PrewarmProgress.setStage(PrewarmProgress.Stage.STRUCTURE_SCAN);
         PrewarmProgress.setSubProgress(0, 0);
         String scanKey = recipe.recipeHash() + "-l" + lengthBlocks;

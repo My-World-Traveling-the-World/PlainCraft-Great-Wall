@@ -1,6 +1,5 @@
 package local.plaincraft.greatwall.generation;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Callable;
@@ -13,8 +12,15 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
+import java.util.function.IntConsumer;
 import local.plaincraft.greatwall.GreatWallMod;
+import local.plaincraft.greatwall.generation.CorridorStructureScan.Candidate;
+import local.plaincraft.greatwall.generation.CorridorStructureScan.OwnedBox;
+import local.plaincraft.greatwall.planning.StartupWallRange;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
 
 /**
  * 使用独立工作池完成规划期走廊结构扫描。
@@ -29,6 +35,7 @@ public final class CorridorStructureScanner implements AutoCloseable {
     private final int workParallelism;
     private final AtomicBoolean closed = new AtomicBoolean();
     private final Set<CompletableFuture<?>> pending = ConcurrentHashMap.newKeySet();
+    private final StructureCandidateCache candidateCache;
 
     public CorridorStructureScanner() {
         // 外层限制同时扫描的走廊数，单次扫描的拼装并发也按硬件能力分配。
@@ -36,6 +43,17 @@ public final class CorridorStructureScanner implements AutoCloseable {
     }
 
     public CorridorStructureScanner(int threads) {
+        this(threads, true);
+    }
+
+    /** 有限墙一次扫完全部可规划段，无需持有后续窗口专用的候选缓存。 */
+    public CorridorStructureScanner(StartupWallRange range) {
+        this(CorridorStructureScan.adaptiveScanWorkers(), range.configuredSegments() == 0);
+    }
+
+    private CorridorStructureScanner(int threads, boolean hasRemoteSegments) {
+        // 历史 16384 格开局共约 3.4 万个候选及部件，按两个远段窗口的量级保留最近结果。
+        candidateCache = hasRemoteSegments ? new StructureCandidateCache(32_768) : null;
         pool = Executors.newFixedThreadPool(Math.max(1, threads), task -> {
             Thread thread = new Thread(task, "pgw-corridor-scan");
             thread.setDaemon(true);
@@ -107,19 +125,19 @@ public final class CorridorStructureScanner implements AutoCloseable {
             }
             // 候选筛选与原版拼装的成本不同，分开计时才能决定下一步该优化哪一段。
             long predictStarted = System.nanoTime();
+            var state = level.getChunkSource().getGeneratorState();
             var candidates = CorridorStructureScan.predictCandidates(
-                    level, minChunkX, minChunkZ, maxChunkX, maxChunkZ, corridor, workPool, workParallelism);
+                    state, minChunkX, minChunkZ, maxChunkX, maxChunkZ, corridor, workPool, workParallelism);
             long resolveStarted = System.nanoTime();
             // 开局进度按候选数推进；后台续段不覆盖已经完成的开局进度。
             if (reportProgress) local.plaincraft.greatwall.lifecycle.PrewarmProgress.setSubProgress(
                     local.plaincraft.greatwall.lifecycle.PrewarmProgress.Stage.STRUCTURE_SCAN,
                     0, candidates.size());
-            var boxes = CorridorStructureScan.resolveBoxes(level, candidates,
-                    done -> {
-                        if (reportProgress) local.plaincraft.greatwall.lifecycle.PrewarmProgress.setSubProgress(
-                                local.plaincraft.greatwall.lifecycle.PrewarmProgress.Stage.STRUCTURE_SCAN,
-                                done, candidates.size());
-                    }, workPool, workParallelism);
+            var assembly = assemble(state, candidates, CorridorStructureScan.generator(level, state, candidates),
+                    reportProgress ? done -> local.plaincraft.greatwall.lifecycle.PrewarmProgress.setSubProgress(
+                            local.plaincraft.greatwall.lifecycle.PrewarmProgress.Stage.STRUCTURE_SCAN,
+                            done, candidates.size()) : null);
+            var boxes = assembly.boxes();
             long resolveFinished = System.nanoTime();
             // 完成时仍按候选数结算，避免改报较小的结构盒数量导致进度倒退。
             if (reportProgress) local.plaincraft.greatwall.lifecycle.PrewarmProgress.setSubProgress(
@@ -129,16 +147,37 @@ public final class CorridorStructureScanner implements AutoCloseable {
             long[] filter = CorridorStructureScan.filterYield();
             GreatWallMod.LOGGER.info(
                     "[GreatWall:corridor] 结构扫描完成 corridor=[{},{}]..[{},{}] candidates={} boxes={} "
-                            + "starts={} emptyCandidates={} pieces={} filterWouldSkip={}/{} elapsedMs={} predictMs={} resolveMs={}",
+                            + "starts={} emptyCandidates={} pieces={} filterWouldSkip={}/{} elapsedMs={} predictMs={} resolveMs={} "
+                            + "resolvedCandidates={} reusedCandidates={}",
                     minChunkX, minChunkZ, maxChunkX, maxChunkZ, candidates.size(), boxes.size(),
                     yield[0], yield[1], yield[2], filter[1], filter[0],
                     (resolveFinished - startedAt) / 1_000_000L,
                     (resolveStarted - predictStarted) / 1_000_000L,
-                    (resolveFinished - resolveStarted) / 1_000_000L);
-            if (closed.get()) throw new CancellationException("结构扫描已关闭");
+                    (resolveFinished - resolveStarted) / 1_000_000L,
+                    assembly.resolved(), candidates.size() - assembly.resolved());
+            if (closed.get() || Thread.currentThread().isInterrupted()) throw new CancellationException("结构扫描已关闭");
             StructureScanCache.store(level, cacheKey, boxes);
             return boxes;
         });
+    }
+
+    /** 每个窗口独立记录实际拼装过的候选数，含拼装后没有任何结构的起点。 */
+    record Assembly(List<OwnedBox> boxes, int resolved) {}
+
+    Assembly assemble(ChunkGeneratorStructureState state, List<Candidate> candidates,
+                      Function<Candidate, List<OwnedBox>> generate, IntConsumer progress) {
+        if (candidateCache == null) {
+            var boxes = CorridorStructureScan.resolveCandidates(candidates, progress, workPool, workParallelism, generate);
+            return new Assembly(boxes, candidates.size());
+        }
+        var resolved = new AtomicInteger();
+        Function<Candidate, List<OwnedBox>> counted = candidate -> {
+            resolved.incrementAndGet();
+            return generate.apply(candidate);
+        };
+        var boxes = CorridorStructureScan.resolveCandidates(candidates, progress, workPool, workParallelism,
+                candidate -> candidateCache.resolve(state, candidate, counted));
+        return new Assembly(boxes, resolved.get());
     }
 
     <T> CompletableFuture<T> submit(Callable<T> scan) {
@@ -179,6 +218,7 @@ public final class CorridorStructureScanner implements AutoCloseable {
     @Override
     public void close() {
         if (!closed.compareAndSet(false, true)) return;
+        if (candidateCache != null) candidateCache.close();
         pending.forEach(future -> future.cancel(false));
         pool.shutdownNow();
         workPool.shutdownNow();

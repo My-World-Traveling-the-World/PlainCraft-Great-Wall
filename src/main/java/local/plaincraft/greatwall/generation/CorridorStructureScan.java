@@ -12,6 +12,9 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.function.Function;
+import java.util.function.IntConsumer;
 import local.plaincraft.greatwall.GreatWallMod;
 import net.minecraft.core.Holder;
 import net.minecraft.server.level.ServerLevel;
@@ -27,18 +30,8 @@ import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStruct
 import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement;
 
 /**
- * Two-stage corridor structure scan, planning-only and never loading a physical chunk.
- *
- * <h2>Why two stages</h2>
- * A structure's exact footprint (its {@link BoundingBox} pieces) cannot be derived from placement
- * math alone: surface structures use the jigsaw system, so their true boxes are decided by runtime
- * template assembly. {@link #predictCandidates} narrows the corridor to a handful of <em>locate
- * points</em> purely from seed math (zero chunk work); {@link #resolveBoxes} then runs the vanilla
- * {@code Structure.generate} on each point in memory, which yields the real {@link StructureStart}
- * and its pieces <em>without</em> allocating a {@code ProtoChunk}, adding a ticket, or entering the
- * chunk pipeline. That is exactly the RoadWeaver path ({@code StructurePredictor} + {@code
- * resolvePredictedStructureSetBoxes}) and it is safe while the server thread is parked in the
- * prewarm's managed block.
+ * 先用种子和放置规则筛选长城走廊中的起点，再在内存里拼装结构，避免为预热加载实体区块。
+ * 拼图结构的边界依赖拼装结果，单靠定位点无法确定墙体需要避让的范围。
  */
 public final class CorridorStructureScan {
     private static final boolean TRACE_OVERLAP = Boolean.getBoolean("plaincraft.structureScanOverlap");
@@ -53,39 +46,27 @@ public final class CorridorStructureScan {
     public record Candidate(ChunkPos startChunk, Holder<StructureSet> structureSet) {
     }
 
-    /** One resolved structure-piece box with its owner identity. */
+    /** 单个结构部件的边界及其所属起点。 */
     public record OwnedBox(String structureId, long startChunkKey, BoundingBox box) {
     }
 
-    /**
-     * Stage 1: seed-math locate points inside {@code [minChunkX..maxChunkX] x [minChunkZ..maxChunkZ]}.
-     *
-     * <p>Mirrors RoadWeaver {@code StructurePredictor.predictAvoidanceStructuresInRect}. Underground
-     * or dimension-incompatible sets are skipped so the scan cannot balloon into tens of thousands of
-     * candidates for a surface wall.
-     */
+    /** 以区块坐标为包含端点的矩形边界，筛选对地表选线有影响的起点。 */
     public static List<Candidate> predictCandidates(ServerLevel level, int minChunkX, int minChunkZ,
             int maxChunkX, int maxChunkZ) {
         return predictCandidates(level, minChunkX, minChunkZ, maxChunkX, maxChunkZ, null);
     }
 
-    /**
-     * Predict with an optional wall corridor segment {@code (ox,oz)->(ex,ez)} in block coords and
-     * a half-width; candidates farther than {@code corridorHalfWidth} from the segment are
-     * dropped. This trims the AABB's 3.5× overscan when the wall runs at an angle, so only chunks
-     * the wall can actually reach are generated.
-     */
+    /** 斜向走廊的外接矩形较大，按方块坐标的定位点与轴线距离进一步裁剪。 */
     public static List<Candidate> predictCandidates(ServerLevel level, int minChunkX, int minChunkZ,
             int maxChunkX, int maxChunkZ, Corridor corridor) {
-        return predictCandidates(level, minChunkX, minChunkZ, maxChunkX, maxChunkZ, corridor,
-                null, adaptiveScanWorkers());
+        if (level == null || !Level.OVERWORLD.equals(level.dimension())) return List.of();
+        return predictCandidates(level.getChunkSource().getGeneratorState(), minChunkX, minChunkZ,
+                maxChunkX, maxChunkZ, corridor, null, adaptiveScanWorkers());
     }
 
     /** 会话内复用独立工作池，外层扫描线程不占用这里的候选解析槽位。 */
-    static List<Candidate> predictCandidates(ServerLevel level, int minChunkX, int minChunkZ,
+    static List<Candidate> predictCandidates(ChunkGeneratorStructureState state, int minChunkX, int minChunkZ,
             int maxChunkX, int maxChunkZ, Corridor corridor, ExecutorService sharedPool, int parallelism) {
-        if (level == null || !Level.OVERWORLD.equals(level.dimension())) return List.of();
-        ChunkGeneratorStructureState state = level.getChunkSource().getGeneratorState();
         List<Candidate> result = new ArrayList<>();
         for (Holder<StructureSet> holder : state.possibleStructureSets()) {
             if (!isSurfaceRelevant(holder)) continue;
@@ -197,7 +178,7 @@ public final class CorridorStructureScan {
         }
     }
 
-    /** The wall corridor segment in block coords plus its half-width; null means no trimming. */
+    /** 走廊的起止点与半宽均以方块为单位。 */
     public record Corridor(int originX, int originZ, int endX, int endZ, int halfWidth) {
         /** 保留原来向零取整的投影，再判断点是否落入走廊。 */
         boolean within(int x, int z) {
@@ -223,79 +204,100 @@ public final class CorridorStructureScan {
         }
     }
 
-    /**
-     * Stage 2: exact piece boxes via in-memory {@code Structure.generate}.
-     *
-     * <p>Only chunks that pass {@code placement.isStructureChunk} reach {@code generate}; the
-     * weighted structure selection mirrors vanilla {@code ChunkGenerator.createStructures}. This
-     * never touches {@code ChunkMap}, {@code distanceManager}, or a real chunk future.
-     */
+    /** 对通过放置规则的候选调用原版拼装，取得每个部件的真实边界。 */
     public static List<OwnedBox> resolveBoxes(ServerLevel level, List<Candidate> candidates) {
         return resolveBoxes(level, candidates, null);
     }
 
-    /** Resolve with an optional per-candidate progress sink (done count). */
+    /** 进度按处理完的候选累计计数，包含无结构的起点。 */
     public static List<OwnedBox> resolveBoxes(ServerLevel level, List<Candidate> candidates,
-                                              java.util.function.IntConsumer progress) {
-        return resolveBoxes(level, candidates, progress, null, adaptiveScanWorkers());
+                                              IntConsumer progress) {
+        if (level == null || candidates == null || candidates.isEmpty()) return List.of();
+        return resolveCandidates(candidates, progress, null, adaptiveScanWorkers(),
+                generator(level, level.getChunkSource().getGeneratorState(), candidates));
     }
 
-    /** 使用会话工作池解析候选，调用结束后保留工作池供后续走廊复用。 */
-    static List<OwnedBox> resolveBoxes(ServerLevel level, List<Candidate> candidates,
-            java.util.function.IntConsumer progress, ExecutorService sharedPool, int workerParallelism) {
-        if (level == null || candidates == null || candidates.isEmpty()) return List.of();
-        // Hardware-scaled parallelism, mirroring RoadWeaver's StartupHardwareProfile.nativeWorkers:
-        // each candidate's Structure.generate is read-only here (frozen registries, generator and
-        // structure manager), and RoadWeaver runs the same call in a parallel native-structure pool,
-        // so the corridor scan uses the same adaptive budget instead of a fixed small pool.
-        int parallelism = Math.max(1, workerParallelism);
-        // 维度级群系交集只取决于结构集，与候选坐标无关；保留观察口径但不逐候选重查注册表。
-        var impossibleInDimension = impossibleSets(level, candidates);
-        if (parallelism <= 1 || candidates.size() < 64) {
-            return resolveBoxesSerial(level, candidates, impossibleInDimension, progress);
+    /** 先保留每个起点的完整结果，再去重。相邻窗口可能只包含两个重叠起点中的一个。 */
+    static List<OwnedBox> resolveCandidates(List<Candidate> candidates, IntConsumer progress,
+            ExecutorService sharedPool, int parallelism, Function<Candidate, List<OwnedBox>> resolve) {
+        if (candidates.isEmpty()) return List.of();
+        boolean parallel = parallelism > 1 && candidates.size() >= 64;
+        // 线程只填自己领取的下标，全部结束后按原候选顺序合并，重复盒的归属与完成先后无关。
+        var results = new AtomicReferenceArray<List<OwnedBox>>(candidates.size());
+        if (parallel) {
+            resolveParallel(candidates, progress, sharedPool, parallelism, resolve, results);
+        } else {
+            for (int index = 0; index < candidates.size(); index++) {
+                if (Thread.currentThread().isInterrupted()) throw new CancellationException("结构扫描已取消");
+                results.set(index, resolve.apply(candidates.get(index)));
+                int done = index + 1;
+                if (progress != null && (done % 8 == 0 || done == candidates.size())) progress.accept(done);
+            }
         }
+        record Piece(String id, BoundingBox box) {}
+        Set<Piece> seen = new HashSet<>();
+        List<OwnedBox> merged = new ArrayList<>();
+        for (int i = 0; i < results.length(); i++) {
+            for (var owned : results.get(i)) {
+                if (seen.add(new Piece(owned.structureId(), owned.box()))) {
+                    // BoundingBox 可被下游原地移动，窗口只取得副本。
+                    merged.add(new OwnedBox(owned.structureId(), owned.startChunkKey(), owned.box().moved(0, 0, 0)));
+                }
+            }
+        }
+        if (parallel) {
+            merged.sort(java.util.Comparator.comparing(OwnedBox::structureId)
+                    .thenComparingInt(box -> box.box().minX())
+                    .thenComparingInt(box -> box.box().minY())
+                    .thenComparingInt(box -> box.box().minZ())
+                    .thenComparingInt(box -> box.box().maxX())
+                    .thenComparingInt(box -> box.box().maxY())
+                    .thenComparingInt(box -> box.box().maxZ()));
+        }
+        return List.copyOf(merged);
+    }
+
+    private static void resolveParallel(List<Candidate> candidates, IntConsumer progress, ExecutorService sharedPool,
+            int parallelism, Function<Candidate, List<OwnedBox>> resolve,
+            AtomicReferenceArray<List<OwnedBox>> results) {
         var done = new java.util.concurrent.atomic.AtomicInteger();
-        List<List<OwnedBox>> seedParts;
-        var parts = new ArrayList<Callable<List<OwnedBox>>>(parallelism);
+        var parts = new ArrayList<Callable<Void>>(parallelism);
         var executor = sharedPool != null ? sharedPool : Executors.newFixedThreadPool(parallelism, task -> {
             Thread thread = new Thread(task, "pgw-corridor-resolve");
             thread.setDaemon(true);
             return thread;
         });
         try {
-            // Dynamic work stealing, not static contiguous slices.
-            //
-            // The candidate list is grouped by structure set (predictCandidates walks
-            // possibleStructureSets in registry order) and one Structure.generate spans orders of
-            // magnitude in cost - a simple scatter versus a jigsaw village. Static slices therefore
-            // hand one worker the cheap candidates and another all the expensive ones, and the tail
-            // then runs on a single thread: a measured session finished the scan with the CPU at
-            // ~2.5 cores of 8 while the last slice ground on alone. Batches stay small so the tail is
-            // bounded by one batch instead of one slice.
+            // 原版结构集按注册顺序聚在一起，村庄等重候选用小批次动态领取，减少尾段空等。
             int batch = Math.max(1, Math.min(32, candidates.size() / (parallelism * 8) + 1));
             var cursor = new java.util.concurrent.atomic.AtomicInteger();
             var tailStart = TRACE_TAIL ? new java.util.concurrent.atomic.AtomicLong() : null;
             int tailThreshold = candidates.size() - Math.max(1, candidates.size() / 100);
             for (int p = 0; p < parallelism; p++) {
                 parts.add(() -> {
-                    List<OwnedBox> collected = new ArrayList<>();
                     while (true) {
                         int from = cursor.get();
                         if (from >= candidates.size()) break;
                         int to = from + scanBatchSize(candidates.size() - from, parallelism, batch);
                         if (!cursor.compareAndSet(from, to)) continue;
-                        collected.addAll(resolveBoxesSerial(level, candidates.subList(from, to), impossibleInDimension, count -> {
-                            int d = done.addAndGet(count);
-                            if (tailStart != null && d >= tailThreshold && d - count < tailThreshold) {
+                        int reported = from;
+                        for (int index = from; index < to; index++) {
+                            if (Thread.currentThread().isInterrupted()) throw new CancellationException("结构扫描已取消");
+                            results.set(index, resolve.apply(candidates.get(index)));
+                            int count = index + 1 - reported;
+                            if (count < 8 && index + 1 != to) continue;
+                            reported = index + 1;
+                            int total = done.addAndGet(count);
+                            if (tailStart != null && total >= tailThreshold && total - count < tailThreshold) {
                                 tailStart.compareAndSet(0L, System.nanoTime());
                             }
-                            if (progress != null) progress.accept(d);
-                        }));
+                            if (progress != null) progress.accept(total);
+                        }
                     }
-                    return collected;
+                    return null;
                 });
             }
-            seedParts = runScanTasks(executor, parts);
+            runScanTasks(executor, parts);
             if (tailStart != null && tailStart.get() != 0) {
                 GreatWallMod.LOGGER.info("[GreatWall:结构尾段] 已完成={} 尾段候选={} 等待毫秒={}",
                         done.get(), candidates.size() - tailThreshold, (System.nanoTime() - tailStart.get()) / 1_000_000L);
@@ -303,29 +305,6 @@ public final class CorridorStructureScan {
         } finally {
             if (sharedPool == null) executor.shutdownNow();
         }
-        // Merge per-slice results with a global seen pass (each slice already deduped internally,
-        // but the same structure box can straddle two slices' corridor edge).
-        Set<String> seen = new HashSet<>();
-        List<OwnedBox> merged = new ArrayList<>();
-        for (var sliceResult : seedParts) {
-            for (var box : sliceResult) {
-                String key = box.structureId() + ":" + box.box().minX() + "," + box.box().minY() + ","
-                        + box.box().minZ() + ":" + box.box().maxX() + "," + box.box().maxY() + ","
-                        + box.box().maxZ();
-                if (seen.add(key)) merged.add(box);
-            }
-        }
-        // Deterministic order. seedParts is appended in completion order, so the merged list would
-        // otherwise depend on thread scheduling: the same world could hand downstream planning a
-        // differently ordered obstacle list on every run. Sort by identity, then geometry.
-        merged.sort(java.util.Comparator.<OwnedBox, String>comparing(OwnedBox::structureId)
-                .thenComparingInt(box -> box.box().minX())
-                .thenComparingInt(box -> box.box().minY())
-                .thenComparingInt(box -> box.box().minZ())
-                .thenComparingInt(box -> box.box().maxX())
-                .thenComparingInt(box -> box.box().maxY())
-                .thenComparingInt(box -> box.box().maxZ()));
-        return List.copyOf(merged);
     }
 
     static int scanBatchSize(int remaining, int workers, int batch) {
@@ -334,16 +313,7 @@ public final class CorridorStructureScan {
         return Math.min(batch, remaining <= workers * batch ? 4 : remaining);
     }
 
-    /**
-     * Hardware-scaled scan budget, mirroring RoadWeaver's {@code StartupHardwareProfile.resolve}:
-     * reserve cores on big machines, cap by heap so a small JVM cannot over-subscribe, and stay
-     * aggressive for startup prewarm while bounded so a huge world cannot queue unbounded work.
-     *
-     * <p>The heap tiers are deliberately generous at 16 GiB and up: a scan worker holds chunk leases
-     * and parses structure references in short-lived allocations, so the scan's own footprint is far
-     * smaller than the walk phases that run around it. Measured on the 8-core/16-thread pack machine
-     * with a 16 GiB heap, the 8-worker cap left the scan at 148-186 s while the CPU had room.
-     */
+    /** 并发上限同时受核心数和堆容量约束。 */
     static int adaptiveScanWorkers() {
         int processors = Math.max(1, Runtime.getRuntime().availableProcessors());
         long heapGiB = Math.max(1L, Math.max(512L, Runtime.getRuntime().maxMemory() / (1024L * 1024L)) / 1024L);
@@ -356,33 +326,20 @@ public final class CorridorStructureScan {
         return Math.max(2, Math.min(16, Math.min(cpuBudget, memoryBudget)));
     }
 
-    /**
-     * Scan yield counters, summed over every slice: candidates that produced at least one piece, candidates
-     * that produced none, and the piece total. The scanner logs them next to its candidate/box counts, which
-     * is what makes "how much of the 128 s is wasted on candidates that die inside structure.generate" a
-     * measurement instead of a guess.
-     */
+    /** 累计原版拼装得到的有效结构、空候选和部件数。复用完整候选时不重复记账。 */
     private static final java.util.concurrent.atomic.LongAdder STARTS = new java.util.concurrent.atomic.LongAdder();
     private static final java.util.concurrent.atomic.LongAdder EMPTY_CANDIDATES = new java.util.concurrent.atomic.LongAdder();
     private static final java.util.concurrent.atomic.LongAdder PIECES = new java.util.concurrent.atomic.LongAdder();
-    /**
-     * DRY_RUN counters for a dimension-level biome filter: candidates tested, and how many of them hold no
-     * structure whose biome set intersects the biome source's possible biomes.
-     *
-     * <p>Such a candidate cannot produce a piece anywhere in this dimension, so `structure.generate` is pure
-     * waste on it. The filter is exact - it uses the same set the generator samples from - but enabling it
-     * changes the scan's cost model on every world, so the count is measured first: a filter that removes
-     * almost nothing is not worth a new failure mode that can silently drop a structure.
-     */
+    /** 维度群系过滤只记录潜在跳过量，不影响原版加权选择。 */
     private static final java.util.concurrent.atomic.LongAdder FILTER_TESTED = new java.util.concurrent.atomic.LongAdder();
     private static final java.util.concurrent.atomic.LongAdder FILTER_WOULD_SKIP = new java.util.concurrent.atomic.LongAdder();
 
-    /** {@return {starts, emptyCandidates, pieces} accumulated since the process started} */
+    /** 进程启动以来的有效结构、空候选和部件数。 */
     public static long[] scanYield() {
         return new long[] {STARTS.sum(), EMPTY_CANDIDATES.sum(), PIECES.sum()};
     }
 
-    /** {@return {filterTested, filterWouldSkip} for the dimension-level biome filter dry run} */
+    /** 群系过滤试算中已检查的候选数和可跳过的候选数。 */
     public static long[] filterYield() {
         return new long[] {FILTER_TESTED.sum(), FILTER_WOULD_SKIP.sum()};
     }
@@ -401,39 +358,30 @@ public final class CorridorStructureScan {
         return Set.copyOf(impossible);
     }
 
-    private static List<OwnedBox> resolveBoxesSerial(ServerLevel level, List<Candidate> candidates,
-                                                      Set<Holder<StructureSet>> impossibleInDimension,
-                                                      java.util.function.IntConsumer sliceProgress) {
-        if (level == null || candidates == null || candidates.isEmpty()) return List.of();
-        var generatorState = level.getChunkSource().getGeneratorState();
+    /** 生成器和群系交集在窗口内固定。缓存键按单个起点划分，先收全其部件再交给走廊做去重。 */
+    static Function<Candidate, List<OwnedBox>> generator(ServerLevel level, ChunkGeneratorStructureState generatorState,
+                                                       List<Candidate> candidates) {
+        var impossibleInDimension = impossibleSets(level, candidates);
         var generator = level.getChunkSource().getGenerator();
         var structureManager = level.getStructureManager();
         long seed = generatorState.getLevelSeed();
-        List<OwnedBox> result = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
-        int processed = 0;
-        for (Candidate candidate : candidates) {
-            if (Thread.currentThread().isInterrupted()) throw new CancellationException("结构扫描已取消");
-            int boxesBefore = result.size();
+        return candidate -> {
             Holder<StructureSet> setHolder = candidate.structureSet();
             StructureSet structureSet = setHolder.value();
             // 候选已用原始区块通过放置规则，这里沿用同一区块；再查一次只会重复排斥区计算。
             ChunkPos pos = candidate.startChunk();
             List<StructureSet.StructureSelectionEntry> entries = structureSet.structures();
-            if (entries.isEmpty()) {
-                if (sliceProgress != null && (++processed % 8) == 0) sliceProgress.accept(8);
-                continue;
-            }
+            if (entries.isEmpty()) return List.of();
             // 整合包实测命中为零，暂只记账，不改变原生加权选择或跳过任何结构。
             FILTER_TESTED.increment();
             if (impossibleInDimension.contains(setHolder)) FILTER_WOULD_SKIP.increment();
             long scanStarted = TRACE_OVERLAP ? System.nanoTime() : 0;
-            boolean present = false;
             ArrayList<StructureSet.StructureSelectionEntry> remaining =
                     entries.size() == 1 ? null : new ArrayList<>(entries);
             var random = STRUCTURE_SELECTION_RANDOM.get();
             random.setLargeFeatureSeed(seed, pos.x, pos.z);
             while (remaining == null || !remaining.isEmpty()) {
+                if (Thread.currentThread().isInterrupted()) throw new CancellationException("结构扫描已取消");
                 List<StructureSet.StructureSelectionEntry> candidates1 =
                         remaining == null ? entries : remaining;
                 int totalWeight = 0;
@@ -463,35 +411,23 @@ public final class CorridorStructureScan {
                         level,
                         structure.biomes()::contains);
                 if (start != null && start.isValid()) {
-                    present = true;
                     traceOverlap(level, setHolder, pos, scanStarted, "present");
                     String id = structureId(level, structure);
                     STARTS.increment();
+                    var result = new ArrayList<OwnedBox>(start.getPieces().size());
                     for (var piece : start.getPieces()) {
-                        var box = piece.getBoundingBox();
-                        PIECES.increment();
-                        String key = id + ":" + box.minX() + "," + box.minY() + "," + box.minZ()
-                                + ":" + box.maxX() + "," + box.maxY() + "," + box.maxZ();
-                        if (seen.add(key)) result.add(new OwnedBox(id, pos.toLong(), box));
+                        result.add(new OwnedBox(id, pos.toLong(), piece.getBoundingBox()));
                     }
-                    break;
+                    PIECES.add(result.size());
+                    return result;
                 }
                 if (remaining == null) break;
                 remaining.remove(selectedIndex);
             }
-            if (!present) traceOverlap(level, setHolder, pos, scanStarted, "empty");
-            // Every path that got here without adding a box died inside structure.generate: the placement
-            // test, the biome filter, the height check, or a valid start with no pieces. Counting those tells
-            // a pre-filter's expected yield - the one number that decides whether the 128 s scan can be cut
-            // down - and it costs nothing.
-            if (result.size() == boxesBefore) EMPTY_CANDIDATES.increment();
-            // 之前在第八个候选刚开始就报八个完成，会把最慢候选从尾段进度里抹掉。
-            if (sliceProgress != null && (++processed % 8) == 0) sliceProgress.accept(8);
-        }
-        // 分片末尾的余数上报（前面的按 8 批量已上报，这里补最后一段）
-        int remainder = processed % 8;
-        if (sliceProgress != null && remainder > 0) sliceProgress.accept(remainder);
-        return List.copyOf(result);
+            traceOverlap(level, setHolder, pos, scanStarted, "empty");
+            EMPTY_CANDIDATES.increment();
+            return List.of();
+        };
     }
 
     /** 与道路使用同一维度和结构起点键，只计完成的原生解析，不共享结果或过滤候选。 */
@@ -523,8 +459,7 @@ public final class CorridorStructureScan {
         if (structureSet == null) return false;
         String id = structureSet.unwrapKey().map(key -> key.location().toString()).orElse("")
                 .toLowerCase(Locale.ROOT);
-        // Blacklist underground and underwater structures: they never touch the wall's surface
-        // ridge, so generating their boxes wastes scan time and can wrongly deflect the ridge.
+        // 地下和水下结构沿用原有排除表，避免墙体为地表以外的结构偏移。
         return !id.contains("monster_room") && !id.contains("nether_fossil")
                 && !id.contains("mineshaft") && !id.contains("ancient_city")
                 && !id.contains("stronghold") && !id.contains("trial_chambers")
