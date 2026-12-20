@@ -124,6 +124,34 @@ class LandCorridorTest {
         assertDry(second, terrain);
     }
 
+    @Test void unknownShoreColumnsDoNotReplaceTheCertifiedBank() {
+        var unknown = new ColumnSample(64, OptionalInt.empty(), OptionalInt.empty(),
+                "minecraft:plains", Quality.CENSORED, true);
+        BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) -> {
+            if (x < 2800 || x >= 5000) return PLAINS;
+            int across = Math.abs(z);
+            if (across < 640) return WATER;
+            if (across < 672) return unknown;
+            return PLAINS;
+        };
+        var first = plan(0, terrain, 64, 18_000);
+        var second = plan(1, terrain, 1, 18_000);
+        assertEquals(first.end(), second.start());
+        assertEquals(696L * 256, Math.abs(first.end().point().zQ8()),
+                "缺证岸带不能作为干岸，接缝应延续到下一处已认证岸线 " + first.end());
+        assertDry(first, terrain);
+        assertDry(second, terrain);
+        for (var route : List.of(first, second)) {
+            for (var point : route.points()) {
+                int x = FixedMath.floorBlock(point.xQ8());
+                int z = FixedMath.floorBlock(point.zQ8());
+                var sample = terrain.apply(x, z);
+                assertEquals(Quality.REFERENCE, sample.quality(), () -> "路线经过缺证地形 " + point);
+                assertFalse(sample.upperCensored(), () -> "路线经过截顶地形 " + point);
+            }
+        }
+    }
+
     @Test void takesTheDryBankAroundTheRecordedWideLakeSample() {
         BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) ->
                 x >= 1650 && x < 2020 && Math.abs(z) < 350 ? WATER : PLAINS;
