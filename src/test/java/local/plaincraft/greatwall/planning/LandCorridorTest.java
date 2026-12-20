@@ -100,6 +100,18 @@ class LandCorridorTest {
         assertDry(second, terrain);
     }
 
+    @Test void carriesTheSharedSeamToASixHundredFortyBlockBank() {
+        BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) ->
+                x >= 2800 && x < 5000 && Math.abs(z) < 640 ? WATER : PLAINS;
+        var first = plan(0, terrain, 64, 16_000);
+        var second = plan(1, terrain, 1, 16_000);
+        assertEquals(first.end(), second.start());
+        assertTrue(Math.abs(first.end().point().zQ8()) >= 640L * 256,
+                "跨段接缝应延续已认证的640格干岸，而非落回水体中 " + first.end());
+        assertDry(first, terrain);
+        assertDry(second, terrain);
+    }
+
     @Test void takesTheDryBankAroundTheRecordedWideLakeSample() {
         BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) ->
                 x >= 1650 && x < 2020 && Math.abs(z) < 350 ? WATER : PLAINS;
@@ -152,6 +164,11 @@ class LandCorridorTest {
     }
 
     private static RouteShape plan(int segment, BiFunction<Integer, Integer, ColumnSample> terrain, int slice) {
+        return plan(segment, terrain, slice, 12_000);
+    }
+
+    private static RouteShape plan(int segment, BiFunction<Integer, Integer, ColumnSample> terrain, int slice,
+                                   int maximumSamples) {
         var planner = new RidgePlanner(RECIPE, new AnchorField(RECIPE));
         var key = new SegmentKey(RECIPE.recipeHash(), RECIPE.dimension(), segment);
         try (var oracle = new AnalyticTerrainOracle(terrain, slice > 1)) {
@@ -160,7 +177,7 @@ class LandCorridorTest {
             var route = planner.finish(cursor);
             assertEquals(0, route.degradation());
             assertEquals(2049, route.points().size());
-            assertTrue(oracle.begun() < 12_000);
+            assertTrue(oracle.begun() < maximumSamples, () -> "terrain samples=" + oracle.begun());
             return route;
         }
     }

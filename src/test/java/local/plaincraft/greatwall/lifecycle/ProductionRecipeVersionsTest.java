@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class ProductionRecipeVersionsTest {
     @Test void newWorldUsesRealTemplatesAndLegacyDigestRemainsIdentical() throws Exception {
         // 独立钉住正式入口，否则新算法可能只在手工构造的夹具中运行。
-        assertEquals(4, ProductionRecipeVersions.newWorld().algorithmVersion());
+        assertEquals(5, ProductionRecipeVersions.newWorld().algorithmVersion());
         assertEquals(3, ProductionRecipeVersions.newWorld().templateVersion());
         assertEquals(1, WorldBootstrap.defaultConfig().templateVersion());
         assertEquals(WorldRecipeGuard.fingerprint(Map.of("templateVersion", new JsonPrimitive(1))),
