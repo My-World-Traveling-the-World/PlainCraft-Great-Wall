@@ -9,7 +9,7 @@ final class LandSeam {
     private static final int OBSTACLE_COST = (MAX_STATIONS + 1) * CENTER_COST;
     // 即使两端分别偏向相反方向，扣掉接缝直线后，也有足够的距离转向。
     private static final int[] DISTANCES = {0, 16, 32, 48, 64, 96, 128, 160, 192, 256, 320, 384, 448, 496,
-            544, 592, 640};
+            544, 592, 640, 696};
 
     private final int[] stations = {0, -8, 8, -16, 16, 0, 0};
     private int stationCount = stations.length - 2;

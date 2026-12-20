@@ -112,6 +112,18 @@ class LandCorridorTest {
         assertDry(second, terrain);
     }
 
+    @Test void carriesTheSharedSeamToTheLastBankInsideTheEvidenceWindow() {
+        BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) ->
+                x >= 2800 && x < 5000 && Math.abs(z) < 696 ? WATER : PLAINS;
+        var first = plan(0, terrain, 64, 18_000);
+        var second = plan(1, terrain, 1, 18_000);
+        assertEquals(first.end(), second.start());
+        assertEquals(696L * 256, Math.abs(first.end().point().zQ8()),
+                "干岸中心、两翼和共享接缝必须留在704格证据窗口内 " + first.end());
+        assertDry(first, terrain);
+        assertDry(second, terrain);
+    }
+
     @Test void takesTheDryBankAroundTheRecordedWideLakeSample() {
         BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) ->
                 x >= 1650 && x < 2020 && Math.abs(z) < 350 ? WATER : PLAINS;
@@ -152,7 +164,8 @@ class LandCorridorTest {
         for (var column : List.of(PLAINS, sea)) {
             var route = plan(0, (x, z) -> column, 64);
             assertEquals(2048L * 256, route.localSQ8().getLast());
-            assertTrue(route.searchColumns() < 13_000);
+            // 新增696格边界取证后，全湿海域的横向探测仍保持在13100列内。
+            assertTrue(route.searchColumns() < 13_100, () -> "search columns=" + route.searchColumns());
         }
     }
 

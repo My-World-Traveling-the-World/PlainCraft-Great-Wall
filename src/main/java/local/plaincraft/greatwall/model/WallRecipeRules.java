@@ -9,7 +9,7 @@ public final class WallRecipeRules {
     public static final int AUTHORED = 2;
     public static final int INTACT = 3;
     private static final int FIRST_LAND_FIRST_PLANNING = 2;
-    public static final int LAND_FIRST_PLANNING = 5;
+    public static final int LAND_FIRST_PLANNING = 6;
 
     private WallRecipeRules() {}
 
