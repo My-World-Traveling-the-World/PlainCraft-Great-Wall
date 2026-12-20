@@ -107,6 +107,20 @@ class LandCorridorTest {
         assertDry(route, terrain);
     }
 
+    @Test void surveysTheDryBankBeyondTheFormerFiveHundredTwelveBlockSearchLimit() {
+        var corridor = new LandCorridor(local.plaincraft.greatwall.config.GreatWallConfig.parameters(), 0, 0);
+        int maximumAcross = 0;
+        boolean done = false;
+        while (!done) {
+            int along = corridor.along();
+            int across = corridor.across();
+            maximumAcross = Math.max(maximumAcross, Math.abs(across));
+            boolean wet = along >= 640 && Math.abs(across) < 640;
+            done = corridor.accept(64, false, wet);
+        }
+        assertTrue(maximumAcross >= 640, "宽水取证没有越过原512格搜索边界");
+    }
+
     @ParameterizedTest
     @CsvSource({"-35,4", "20,4", "-139,64", "137,64"})
     void aDrySeamStillAllowsRoomToTurnPastNearbyWater(int offset, int halfWidth) {

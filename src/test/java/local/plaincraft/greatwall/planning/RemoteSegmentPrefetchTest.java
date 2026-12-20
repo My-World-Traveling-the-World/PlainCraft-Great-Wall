@@ -25,6 +25,13 @@ class RemoteSegmentPrefetchTest {
         assertEquals(5, RemoteSegmentPrefetch.target(reverse, 1000, -8192));
     }
 
+    @Test void acceptsTheRemoteLateralBoundaryAndRejectsTheNextColumn() {
+        var axis = PlanningFixtures.recipe(0).axis();
+        int boundary = 512 + 512 + 96 + 512;
+        assertEquals(1, RemoteSegmentPrefetch.target(axis, 1000, boundary));
+        assertEquals(-1, RemoteSegmentPrefetch.target(axis, 1000, boundary + 1));
+    }
+
     @Test void failedSegmentRetriesBeforeTheNextAndStopsAtTheRequestedLimit() {
         var prefetch = new RemoteSegmentPrefetch(1);
         var state = new HashMap<String, Long>();

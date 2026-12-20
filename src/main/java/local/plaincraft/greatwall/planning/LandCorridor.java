@@ -11,12 +11,18 @@ final class LandCorridor {
     private static final int STEP = 8;
     private static final int LAST = 2048 / STEP;
     private static final int TURN = 6;
+    // 让路线在水面前按已证实的岸线提前横移。每格奖励保持低于硬障碍冲突，
+    // 只改变候选顺序，不放宽转向上限和水体判定。
+    private static final int BANK_PULL_WEIGHT = 128;
     private static final int WING = 8;
-    private static final int[] BANKS = {16, 24, 32, 48, 64, 96, 128, 160, 192, 224, 256, 320, 384, 448, 504};
+    // 宽水绕行允许走出旧的 512 格侧向边界。这里只扩大可证据化的采样走廊，
+    // 不改变水体判定，也不把缺证列直接当作可施工陆地。
+    private static final int[] BANKS = {16, 24, 32, 48, 64, 96, 128, 160, 192, 224, 256, 320, 384, 448, 504,
+            640};
     private static final int[] NEAR = {0, -4, 4, -8, 8, -12, 12};
     private static final int[] CROSS = {0, -WING, WING, -4, 4};
     private static final int[] SURVEY = {0, -WING, WING};
-    private static final int EDGE = 512 + WING;
+    private static final int EDGE = 704;
     private static final int ROW_SIZE = EDGE * 2 + 1;
 
     private final GreatWallConfig.Semantic parameters;
@@ -31,6 +37,8 @@ final class LandCorridor {
     private final int[] heights = new int[ROW_SIZE];
     private final boolean[] obstacles = new boolean[ROW_SIZE], water = new boolean[ROW_SIZE];
     private int station, probe, side, bank, count, columnCount;
+    private int maximumCertifiedShore;
+    private boolean seamFlat;
     private boolean wetCenter, wetLeft, wetRight, routing;
 
     LandCorridor(GreatWallConfig.Semantic parameters, int start, int end) {
@@ -58,11 +66,29 @@ final class LandCorridor {
         probe = 0;
         for (int i = 0; i < count; i++) current[i] = bestArrival(candidates[i]);
         if (station == LAST) {
-            // 末截面只允许落在已约定的接缝。以回溯链恢复从首段到末段的全部控制点。
-            Path path = current[0];
+            // 末截面优先选择可行的干岸路径，再在同等结果中贴近接缝。
+            // 宽水可能需要把接缝带到下一段，不能再假设候选零号就是唯一终点。
+            Path path = maximumCertifiedShore > 512 ? null : current[0];
+            if (maximumCertifiedShore > 512) {
+                for (int i = 0; i < count; i++) {
+                    if (current[i] != null && terminalBetter(current[i], path)) path = current[i];
+                }
+            }
+            if (path == null) return false;
             for (int i = LAST; i >= 0; i--, path = path.previous) {
                 offsets[i] = path.offset;
                 ground[i] = path.ground;
+            }
+            int terminal = Math.clamp(end, -EDGE, EDGE);
+            if (maximumCertifiedShore > 512 && Math.abs(offsets[LAST] - terminal) <= TURN) {
+                offsets[LAST] = terminal;
+                ground[LAST] = heights[slot(terminal)];
+                if (Math.abs(offsets[LAST - 1] - terminal) <= TURN
+                        && Math.abs(offsets[LAST - 2] - terminal) <= TURN) {
+                    seamFlat = true;
+                    offsets[LAST - 1] = terminal;
+                    offsets[LAST - 2] = terminal;
+                }
             }
             return true;
         }
@@ -73,6 +99,18 @@ final class LandCorridor {
         station++;
         prepareCandidates();
         return false;
+    }
+
+    private boolean terminalBetter(Path candidate, Path current) {
+        if (current == null) return true;
+        if (candidate.conflicts != current.conflicts) return candidate.conflicts < current.conflicts;
+        if (candidate.wet != current.wet) return candidate.wet < current.wet;
+        if (candidate.longest != current.longest) return candidate.longest < current.longest;
+        if (candidate.wings != current.wings) return candidate.wings < current.wings;
+        int candidateDistance = Math.abs(candidate.offset - end);
+        int currentDistance = Math.abs(current.offset - end);
+        if (candidateDistance != currentDistance) return candidateDistance < currentDistance;
+        return candidate.score > current.score;
     }
 
     private void survey(boolean unsafe) {
@@ -95,6 +133,7 @@ final class LandCorridor {
                 int[] shore = side < 0 ? left : right;
                 // 曲线插值会在抵岸前消耗转向空间，预留六个控制点的安全余量。
                 shore[station] = Math.min(EDGE - WING, BANKS[bank] + WING + 48);
+                maximumCertifiedShore = Math.max(maximumCertifiedShore, shore[station]);
             } else if (++bank < BANKS.length) return;
             bank = 0;
             side = side < 0 && wetRight ? 1 : 0;
@@ -119,8 +158,28 @@ final class LandCorridor {
         int to = Math.max(0, LAST - 2 - station) * TURN;
         int low = Math.max(start - from, end - to);
         int high = Math.min(start + from, end + to);
+        // 已经找到干岸但段尾剩余距离不足以回到中轴时，不能把可行岸线裁掉，
+        // 否则路线会在宽水边界被迫入水。允许已证实的横移带到下一段接缝，
+        // 下一段会以这个实际接缝继续规划；没有干岸证据时仍使用原端点边界。
+        int certifiedShore = Math.max(left[station], right[station]);
+        if (maximumCertifiedShore > 512 && certifiedShore > 0) {
+            certifiedShore = Math.max(certifiedShore, maximumCertifiedShore);
+        }
+        if (maximumCertifiedShore > 512 && certifiedShore > 0) {
+            low = Math.min(low, -certifiedShore);
+            high = Math.max(high, certifiedShore);
+        }
         count = columnCount = 0;
+        add(Math.clamp(end, low, high));
         for (int near : NEAR) add(Math.clamp(near, low, high));
+        Path guide = guidingPath();
+        if (maximumCertifiedShore > 512 && guide != null) {
+            int target = preferredDryOffset(guide.offset);
+            if (target != 0) {
+                int delta = Math.clamp(target - guide.offset, -TURN, TURN);
+                add(Math.clamp(guide.offset + delta, low, high));
+            }
+        }
         add(Math.clamp(-left[station], low, high));
         add(Math.clamp(right[station], low, high));
     }
@@ -130,6 +189,7 @@ final class LandCorridor {
 
     private void add(int offset) {
         for (int i = 0; i < count; i++) if (candidates[i] == offset) return;
+        if (count == candidates.length) return;
         candidates[count++] = offset;
         for (int across : CROSS) {
             int index = slot(offset + across);
@@ -149,10 +209,29 @@ final class LandCorridor {
         for (var prior : previous) {
             if (prior == null || Math.abs(prior.offset - offset) > TURN) continue;
             int run = water[center] ? prior.run + 1 : 0;
+            int bankTarget = maximumCertifiedShore > 512 ? preferredDryOffset(prior.offset) : 0;
+            long bankPull = bankTarget == 0 ? 0 : -Math.abs((long) offset - bankTarget) * BANK_PULL_WEIGHT;
             var path = new Path(prior, offset, ground, prior.conflicts + (obstacles[center] ? 1 : 0),
                     prior.wet + (water[center] ? 1 : 0), run, Math.max(prior.longest, run),
-                    prior.wings + wetWings, prior.score + terrainScore(prior, offset, ground));
+                    prior.wings + wetWings, prior.score + terrainScore(prior, offset, ground) + bankPull);
             if (best == null || path.betterThan(best)) best = path;
+        }
+        return best;
+    }
+
+    private int preferredDryOffset(int priorOffset) {
+        int leftTarget = left[station] > 0 ? -left[station] : 0;
+        int rightTarget = right[station] > 0 ? right[station] : 0;
+        if (leftTarget == 0) return rightTarget;
+        if (rightTarget == 0) return leftTarget;
+        return Math.abs(priorOffset - leftTarget) <= Math.abs(priorOffset - rightTarget)
+                ? leftTarget : rightTarget;
+    }
+
+    private Path guidingPath() {
+        Path best = null;
+        for (Path path : previous) {
+            if (path != null && (best == null || path.betterThan(best))) best = path;
         }
         return best;
     }
@@ -182,11 +261,17 @@ final class LandCorridor {
 
     /** 同向缓弯保留切线，较大的控制点间距改用线性插值以限制横坡。 */
     long offsetQ8(int u) {
+        if (u <= 0) return offsets[0] * 256L;
+        if (u >= LAST * STEP) return offsets[LAST] * 256L;
+        if (seamFlat && u >= LAST * STEP - 16) return offsets[LAST] * 256L;
         int i = u / STEP, t = u % STEP;
         long base = offsets[i] * 256L;
         if (t == 0) return base;
         int delta = offsets[i + 1] - offsets[i];
         if (delta == 0) return base;
+        if (i == 0 || i >= LAST - 1) {
+            return base + FixedMath.roundDiv((long) delta * t * 256, STEP);
+        }
         if (Math.abs(delta) > 4) return base + FixedMath.roundDiv((long) delta * t * 256, STEP);
         int first = offsets[i] - offsets[i - 1] == delta ? delta : 0;
         int last = offsets[i + 2] - offsets[i + 1] == delta ? delta : 0;
