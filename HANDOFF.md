@@ -1,5 +1,22 @@
 # 万里长城开发指南与交接
 
+## 2026-12-20 W22 横断面地形缓存隔离
+
+复核上一轮宽湖绕行修改时，发现 `LandCorridor` 用转向额度计算缓存槽。转向额度升至六格后，仍按四格间隔查询的侧翼列会与中线共槽。例如中心为水、负四格为唯一干岸时，干岸会读取中心水域结果而被丢弃。现在用真实横向整数偏移索引，每列独立保存高度与水域证据。当前行缓存从 173 项变为 1041 项，增加约 10 KB。恢复被错误合并掉的真实采样后，整轮开销需要重新对照。
+
+新增两项回归分别核对中线与四个侧翼列完整取证、唯一负四格干岸能被采用。原实现两项分别失败，修复后 LandCorridor 17 项、连续水文 8 项、配方指纹 4 项和生产版本 1 项全部通过。定向日志 `build/verification-w22-column-isolation-green-20261220.log`，先红日志为同目录 `verification-w22-column-isolation-red-20261220.log` 和 `verification-w22-dry-lane-red-20261220.log`。
+
+新建配方算法 `LAND_FIRST_PLANNING` 从 3 升至 4，几何修正进入配方与缓存身份。W21-03/W25-06 邻段路线仍有水文和楼址消费者，待分离边界证据后继续减少完整结构扫描。更宽水体、横移边缘、远段高程、保护边界及外部驻军移除仍按[任务清单](TASKS.md)推进。
+
+JDK 21 通过 `./build.ps1` 默认严格校验，强制重跑 `test compileClientJava compileServerSmokeJava compileGametestJava interopJar remapJar --rerun-tasks --max-workers=2 --console=plain`。全量 226 份 XML、1259 项全部通过，失败、错误和跳过均为零。日志 `build/verification-w22-column-final-20261220.log`。两份归档完整性检查通过。GameTest 编译有两处既有模拟玩家 API 弃用警告。
+
+| 当前构件 | 大小 | SHA-256 |
+| --- | ---: | --- |
+| 长城正式 JAR | 3893362 字节 | `17B04F4697BF796DF95F964F73C5BA6E1BC9EEE83749BA1A821D4F6EF2BB63F0` |
+| 长城 interop JAR | 2615 字节 | `3B5CAFA6FA874DFEF246BD170B5323D792D7054CBECFFEC83DD16E2F354372FA` |
+
+运行期保持河流 → 长城保护发布 → 道路严格串行。隔离服与 R7 暂停，GameTest 运行验证待安排，客户端沿用当前启用包。
+
 ## 2026-12-20 GW-BLD-01 严格离线构建已复测
 
 上次 44 项集中在 common 编译类路径。Loom 重新生成映射和重映射 JAR 时，ZIP 时间等封装信息可以改变。缓存重建前后独立比对 83 组派生包，整包 SHA-256 全部变化，排序后条目名和解压内容摘要逐一相同。此前的整包校验记录因此会在重建后失效。

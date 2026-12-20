@@ -21,6 +21,33 @@ class LandCorridorTest {
     private static final ColumnSample PLAINS = AnalyticTerrainOracle.dry(64);
     private static final ColumnSample WATER = AnalyticTerrainOracle.water(63, 30);
 
+    @Test void adjacentShoulderColumnsKeepTheirOwnTerrainEvidence() {
+        var corridor = new LandCorridor(local.plaincraft.greatwall.config.GreatWallConfig.parameters(), 0, 0);
+        var shoulders = new java.util.HashSet<Integer>();
+        boolean surveyed = false;
+        boolean done = false;
+        while (!done) {
+            int along = corridor.along(), across = corridor.across();
+            if (surveyed && along == 0) shoulders.add(across);
+            if (along == 2048) surveyed = true;
+            done = corridor.accept(64, false, false);
+        }
+        // 四格间隔的两翼与中线都必须独立取证，转向限额不能改变缓存横坐标分辨率。
+        assertEquals(java.util.Set.of(0, -8, 8, -4, 4), shoulders);
+    }
+
+    @Test void selectsTheDryLaneFourBlocksFromAWetCenter() {
+        var corridor = new LandCorridor(local.plaincraft.greatwall.config.GreatWallConfig.parameters(), 0, 0);
+        boolean done = false;
+        while (!done) {
+            int along = corridor.along(), across = corridor.across();
+            boolean wet = along >= 800 && along <= 1000 && (across < -7 || across >= -1);
+            done = corridor.accept(64, false, wet);
+        }
+        // 唯一近岸干地在负四格处，不能借用零格处的水域记录而把可行岸线丢掉。
+        assertEquals(-4L * 256, corridor.offsetQ8(960));
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {1800, 1801, 1806, 1812})
     void avoidsTenWetBlocksEvenBetweenTwoOldControlPoints(int first) {

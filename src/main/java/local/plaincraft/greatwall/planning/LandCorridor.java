@@ -17,7 +17,7 @@ final class LandCorridor {
     private static final int[] CROSS = {0, -WING, WING, -4, 4};
     private static final int[] SURVEY = {0, -WING, WING};
     private static final int EDGE = 512 + WING;
-    private static final int ROW_SIZE = EDGE * 2 / TURN + 1;
+    private static final int ROW_SIZE = EDGE * 2 + 1;
 
     private final GreatWallConfig.Semantic parameters;
     private final int start, end;
@@ -125,7 +125,8 @@ final class LandCorridor {
         add(Math.clamp(right[station], low, high));
     }
 
-    private static int slot(int offset) { return (offset + EDGE) / TURN; }
+    // 逐格区分横坐标；侧翼相隔四格，不能按六格转向额度压缩到同一个缓存槽。
+    private static int slot(int offset) { return offset + EDGE; }
 
     private void add(int offset) {
         for (int i = 0; i < count; i++) if (candidates[i] == offset) return;
