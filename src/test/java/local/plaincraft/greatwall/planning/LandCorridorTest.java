@@ -152,6 +152,20 @@ class LandCorridorTest {
         assertDry(second, terrain);
     }
 
+    @Test void carriesTheSharedSeamAroundAThreeThousandBlockLake() {
+        BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) ->
+                x >= 3200 && x < 6200 && Math.abs(z) < 1500 ? WATER : PLAINS;
+        var first = plan(0, terrain, 64, 40_000);
+        var second = plan(1, terrain, 1, 40_000);
+        assertEquals(first.end(), second.start());
+        assertTrue(Math.abs(first.end().point().zQ8()) >= 1500L * 256,
+                () -> "3000格湖的接缝必须到达已认证岸地 " + first.end()
+                        + " 最大横移=" + first.points().stream().mapToLong(p -> Math.abs(p.zQ8())).max().orElse(0) / 256
+                        + " 采样=" + first.searchColumns());
+        assertDry(first, terrain);
+        assertDry(second, terrain);
+    }
+
     @Test void unknownWaterEdgeDoesNotReplaceTheCertifiedWideLakeBank() {
         var unknown = new ColumnSample(64, OptionalInt.empty(), OptionalInt.empty(),
                 "minecraft:plains", Quality.CENSORED, true);
@@ -264,8 +278,8 @@ class LandCorridorTest {
         for (var column : List.of(PLAINS, sea)) {
             var route = plan(0, (x, z) -> column, 64, 16_000);
             assertEquals(2048L * 256, route.localSQ8().getLast());
-            // 扩到1024格岸地候选后，全湿海域仍受固定搜索上限约束。
-            assertTrue(route.searchColumns() < 16_000, () -> "search columns=" + route.searchColumns());
+            // 扩到1536格岸地候选后，全湿海域仍受固定搜索上限约束。
+            assertTrue(route.searchColumns() < 18_000, () -> "search columns=" + route.searchColumns());
         }
     }
 

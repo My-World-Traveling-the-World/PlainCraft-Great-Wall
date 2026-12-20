@@ -18,11 +18,11 @@ final class LandCorridor {
     // 宽水绕行允许走出旧的 512 格侧向边界。这里只扩大可证据化的采样走廊，
     // 不改变水体判定，也不把缺证列直接当作可施工陆地。
     private static final int[] BANKS = {16, 24, 32, 48, 64, 96, 128, 160, 192, 224, 256, 320, 384, 448, 504,
-            640, 696, 768, 832, 896, 960, 1024};
+            640, 696, 768, 832, 896, 960, 1024, 1152, 1280, 1536};
     private static final int[] NEAR = {0, -4, 4, -8, 8, -12, 12};
     private static final int[] CROSS = {0, -WING, WING, -4, 4};
     private static final int[] SURVEY = {0, -WING, WING};
-    private static final int EDGE = 1088;
+    private static final int EDGE = 1600;
     private static final int ROW_SIZE = EDGE * 2 + 1;
 
     private final GreatWallConfig.Semantic parameters;
@@ -146,7 +146,7 @@ final class LandCorridor {
         prepareCandidates();
     }
 
-    /** 每前进八格最多横移六格，给近岸湖泊留出更短的转向距离。 */
+    /** 每前进八格最多横移六格，保证转向斜率保持在墙体方向限制内。 */
     private static void spread(int[] shore) {
         for (int i = 1; i <= LAST; i++) shore[i] = Math.max(shore[i], shore[i - 1] - TURN);
         for (int i = LAST - 1; i >= 0; i--) shore[i] = Math.max(shore[i], shore[i + 1] - TURN);
