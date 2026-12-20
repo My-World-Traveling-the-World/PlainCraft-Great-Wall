@@ -112,14 +112,72 @@ class LandCorridorTest {
         assertDry(second, terrain);
     }
 
-    @Test void carriesTheSharedSeamToTheLastBankInsideTheEvidenceWindow() {
+    @Test void carriesTheSharedSeamPastTheLastPreviouslyCertifiedBank() {
         BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) ->
                 x >= 2800 && x < 5000 && Math.abs(z) < 696 ? WATER : PLAINS;
         var first = plan(0, terrain, 64, 18_000);
         var second = plan(1, terrain, 1, 18_000);
         assertEquals(first.end(), second.start());
-        assertEquals(696L * 256, Math.abs(first.end().point().zQ8()),
-                "干岸中心、两翼和共享接缝必须留在704格证据窗口内 " + first.end());
+        assertEquals(704L * 256, Math.abs(first.end().point().zQ8()),
+                "接缝中心和两翼都要离开696格水面，且必须落在已取证的扩展窗口内 " + first.end());
+        assertDry(first, terrain);
+        assertDry(second, terrain);
+    }
+
+    @Test void carriesTheSharedSeamBeyondThePreviousEvidenceWindow() {
+        BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) ->
+                x >= 2800 && x < 5000 && Math.abs(z) < 880 ? WATER : PLAINS;
+        var first = plan(0, terrain, 64, 22_000);
+        var second = plan(1, terrain, 1, 22_000);
+        assertEquals(first.end(), second.start());
+        assertTrue(Math.abs(first.end().point().zQ8()) >= 880L * 256,
+                () -> "超过旧采样边界的水面需要携带新认证岸线 " + first.end()
+                        + " 最大横移=" + first.points().stream().mapToLong(p -> Math.abs(p.zQ8())).max().orElse(0) / 256
+                        + " 采样=" + first.searchColumns());
+        assertDry(first, terrain);
+        assertDry(second, terrain);
+    }
+
+    @Test void unknownWaterEdgeDoesNotReplaceTheCertifiedWideLakeBank() {
+        var unknown = new ColumnSample(64, OptionalInt.empty(), OptionalInt.empty(),
+                "minecraft:plains", Quality.CENSORED, true);
+        BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) -> {
+            if (x < 2800 || x >= 5000) return PLAINS;
+            int across = Math.abs(z);
+            if (across < 840) return WATER;
+            if (across < 872) return unknown;
+            return PLAINS;
+        };
+        var first = plan(0, terrain, 64, 22_000);
+        var second = plan(1, terrain, 1, 22_000);
+        assertEquals(first.end(), second.start());
+        assertTrue(Math.abs(first.end().point().zQ8()) >= 880L * 256,
+                "未知岸带不能作为可施工岸线 " + first.end());
+        assertDry(first, terrain);
+        assertDry(second, terrain);
+        for (var route : List.of(first, second)) {
+            for (var point : route.points()) {
+                var sample = terrain.apply(FixedMath.floorBlock(point.xQ8()), FixedMath.floorBlock(point.zQ8()));
+                assertEquals(Quality.REFERENCE, sample.quality(), () -> "路线经过缺证地形 " + point);
+                assertFalse(sample.upperCensored(), () -> "路线经过截顶地形 " + point);
+            }
+        }
+    }
+
+    @Test void choosesTheLowerCertifiedBankWhenShoreHeightsDiffer() {
+        BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) -> {
+            if (x >= 2800 && x < 5000 && Math.abs(z) < 640) return WATER;
+            if (x >= 2800 && x < 5000 && z < -640) return AnalyticTerrainOracle.dry(88);
+            return PLAINS;
+        };
+        var first = plan(0, terrain, 64, 18_000);
+        var second = plan(1, terrain, 1, 18_000);
+        assertEquals(first.end(), second.start());
+        int seamX = FixedMath.floorBlock(first.end().point().xQ8());
+        int seamZ = FixedMath.floorBlock(first.end().point().zQ8());
+        assertEquals(64, terrain.apply(seamX, seamZ).groundTopY(),
+                "同样干燥的岸线应优先选择低高差一侧 " + first.end());
+        assertEquals(84, first.end().walkY(), "低岸接缝保留二十格墙体净空");
         assertDry(first, terrain);
         assertDry(second, terrain);
     }
@@ -190,10 +248,10 @@ class LandCorridorTest {
         var sea = new ColumnSample(30, OptionalInt.of(63), OptionalInt.of(30),
                 "pack:deep_sea", Quality.REFERENCE, false);
         for (var column : List.of(PLAINS, sea)) {
-            var route = plan(0, (x, z) -> column, 64);
+            var route = plan(0, (x, z) -> column, 64, 16_000);
             assertEquals(2048L * 256, route.localSQ8().getLast());
-            // 新增696格边界取证后，全湿海域的横向探测仍保持在13100列内。
-            assertTrue(route.searchColumns() < 13_100, () -> "search columns=" + route.searchColumns());
+            // 扩到896格岸地候选后，全湿海域仍受固定搜索上限约束。
+            assertTrue(route.searchColumns() < 15_000, () -> "search columns=" + route.searchColumns());
         }
     }
 

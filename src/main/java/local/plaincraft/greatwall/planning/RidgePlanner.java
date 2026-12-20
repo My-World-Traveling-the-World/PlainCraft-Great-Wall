@@ -156,13 +156,15 @@ public final class RidgePlanner {
         var point = AnchorField.onAxis(recipe.axis(), u * 256, c.seam.across() * 256L);
         boolean blocked = !inside(point);
         boolean wet = false;
+        int ground = c.previousHeight;
         if (!blocked) {
             var sample = c.column == null ? beginSample(c, point, false) : continueSample(c);
             if (sample == null) return;
+            ground = sample.groundTopY();
             blocked = blocked(c, point, sample.groundTopY());
             wet = wet(sample);
         }
-        if (!c.seam.accept(blocked, wet)) return;
+        if (!c.seam.accept(ground, blocked, wet)) return;
         c.seamOffset = c.seam.result();
         var chosen = new Anchor(anchor.index(), shift(anchor.point(), c.seamOffset * 256L), c.seamOffset * 256L, 0);
         if (c.boundaryIndex == 0) c.first = chosen;
