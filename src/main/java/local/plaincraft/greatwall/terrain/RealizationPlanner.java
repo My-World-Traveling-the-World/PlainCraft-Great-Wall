@@ -12,19 +12,19 @@ import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.diagnostics.CompiledAllocation;
 
-/** Whole-cell decisions use only immutable contracts/T0, never the owner currently asking for them. */
+/** 根据冻结计划、地形证据和构件契约裁决整个单元，供各归属区块共用。 */
 public final class RealizationPlanner {
-    /** Ends whose ground exit could not be proven; the wall ends flush instead of with a cap. */
+    /** 无可用收口候选的端点数，此时保留平直墙端。 */
     private long capsDegraded;
-    /** Cap pairs whose reserved spans overlapped, so neither was kept (see {@link #addCap}). */
+    /** 预留范围相交而同时撤销的收口对数，见 {@link #addCap}。 */
     private long capsMutual;
-    /** A cap already committed to a cell: the span it reserves plus the component that owns the voxels. */
+    /** 已接受收口的预留范围、实际端点和体素构件。 */
     private record CapPlacement(long fromQ8,long toQ8,long edgeQ8,ComponentVoxels voxels){}
     public record Input(CellKey key,PlanWindow plans,Map<TerrainTile.Key,TerrainTile> tiles,
             Map<Point3i,SurfaceProbe.ColumnView> columns,List<Bounds> protectedBounds,Map<GateId,Integer> frozenGateY,
             long gateRevision,String protectionHash,Map<Long,Integer> foundationFloor,
             List<local.plaincraft.greatwall.planning.WallFoundationPlanner.ColumnFoundation> foundations) {
-        /** Compatibility for analytic/tests without a foundation decision. */
+        /** 供尚无地基裁决的解析夹具和测试使用。 */
         public Input(CellKey key,PlanWindow plans,Map<TerrainTile.Key,TerrainTile> tiles,
                 Map<Point3i,SurfaceProbe.ColumnView> columns,List<Bounds> protectedBounds,Map<GateId,Integer> frozenGateY,
                 long gateRevision,String protectionHash) {
@@ -46,23 +46,17 @@ public final class RealizationPlanner {
     private final Map<SiteKind,ComponentTemplate> templates;
     private final WorldRecipe recipe;
     private final local.plaincraft.greatwall.decay.BiomePaletteIndex biomeIndex;
-    /** Memo for {@link #wallMaterials}: the ribbon is constant for a wall. */
+    /** 缓存当前实现器首次通过 {@link #wallMaterials} 解析的统一材料带。 */
     private volatile List<local.plaincraft.greatwall.decay.PaletteTypes.BiomeStation> wallMaterialCache;
 
-    /**
-     * Set once the root fort has been reported as unrealizable.
-     *
-     * <p>Static because a planner is constructed per cell and the condition belongs to
-     * the run, not to a cell; every planner in a session must observe the same answer.
-     * Cleared at the start of each run so a fresh world is not marked by a previous one.
-     */
+    /** 根堡垒实现失败时置位的共享诊断标记，由 {@link #resetRootDegraded} 显式清除。 */
     private static final java.util.concurrent.atomic.AtomicBoolean ROOT_DEGRADED =
             new java.util.concurrent.atomic.AtomicBoolean();
 
-    /** True when the root fort was skipped this run; diagnostics read it. */
+    /** 返回根堡垒退化诊断标记。 */
     public static boolean rootDegraded() { return ROOT_DEGRADED.get(); }
 
-    /** Clears the degraded flag so a new run starts clean. */
+    /** 清除退化标记，重置时机由调用方决定。 */
     public static void resetRootDegraded() { ROOT_DEGRADED.set(false); }
 
     public RealizationPlanner(SurfaceProbe probe,Map<SiteKind,ComponentTemplate> templates){this(null,probe,templates);}
@@ -118,15 +112,7 @@ public final class RealizationPlanner {
         return memos.waters(plan,()->waters(plans));
     }
 
-    /**
-     * {@link WallSection#contract} memoised per plan instance and column.
-     *
-     * <p>The contract is a pure function of the station ribbon and the column's block coordinate, and the
-     * compile resolves the same cell's columns once per owner - a cell has about ninety owners, so every
-     * column paid the full ribbon walk about ninety times. That walk is the single largest item of a real
-     * owner: ~67 us over the opening segment's ~2048 stations, ~23k columns per cell, so ~1.5 s per owner
-     * of work that only varies with the column.
-     */
+    /** 单计划窗口按计划实例和 XZ 列缓存 {@link WallSection#contract}，供各归属区块复用。 */
     private WallSection.ColumnContract contractFor(Input input, List<Station> stations, int x, int z) {
         if (memos == null || input.plans().plans().size() != 1) return WallSection.contract(stations, x, z);
         var plan = input.plans().plans().getFirst();
@@ -134,15 +120,7 @@ public final class RealizationPlanner {
         return memos.contract(plan,key,()->WallSection.contract(stations,x,z));
     }
 
-    /**
-     * {@link #evidenceHash} memoised per plan instance and cell.
-     *
-     * <p>The digest is taken over the cell key, the plan hashes, the tiles, every sampled column with its
-     * digest, the protection hash and the gate revision - every one of which the compiler builds
-     * identically for all owners of a cell. Recomputing it per owner meant sorting and hashing the whole
-     * column list (about 27k entries, each contributing a 64-character digest) once per owner instead of
-     * once per cell: the difference measured in gigabytes of transient strings for one window.
-     */
+    /** 单计划窗口按计划实例和单元键缓存取证摘要，避免各归属区块重复排序与哈希同一份列证据。 */
     private String evidenceHashFor(Input input) {        if (memos == null || input.plans().plans().size() != 1) return evidenceHash(input);
         var plan = input.plans().plans().getFirst();
         return memos.evidence(plan,input.key(),()->evidenceHash(input));
@@ -150,7 +128,7 @@ public final class RealizationPlanner {
     public RealizationCell resolve(Input input) {
         return resolve(input,null,null,null);
     }
-    /** Production callers must obtain these certificates through the lock-external resolver first. */
+    /** 接收锁外解析器预先签发的地面出口证明。 */
     public RealizationCell resolve(Input input,List<GroundExitDecision> decisions) {
         Objects.requireNonNull(decisions);
         return resolve(input,List.copyOf(decisions),null,null);
@@ -223,10 +201,7 @@ public final class RealizationPlanner {
             if(inspection!=null)inspection.accept(inspection(input.key(),List.of(),List.of(),terminal(input.plans()),evidenceHashFor(input)));
             return result(input,breaks,accepted,t0);
         }
-        // A cell before the wall's first station is the mirror image of the "past the last station"
-        // case above: it has no wall to build, so it degrades to an empty cell instead of failing.
-        // Treating one side as empty and the other as a fatal MISSING_FEATURES_PLAN was asymmetric
-        // and stopped the server on an otherwise normal geometry boundary.
+        // 单元起点早于首站时，实物墙保留与路线相交的部分，其余情况返回空单元。
         if(from<stations.getFirst().globalSQ8()) {
             if(ImportedSiteGeometry.enabled(recipe)&&to>stations.getFirst().globalSQ8())from=stations.getFirst().globalSQ8();
             else {
@@ -305,31 +280,21 @@ public final class RealizationPlanner {
             long extent=siteExtent(site);
             if(extent==0&&!ImportedSiteGeometry.enabled(recipe))continue;
             if(site.globalSQ8()>=terminal)continue;
-            // Hydrology owns crossings. Site ordinals remain unchanged even when their body is suppressed.
+            // 非干地跨越段交给水文构件处理，跳过的楼体仍保留原站点编号。
             long siteFrom=Math.max(0,site.globalSQ8()-extent),siteTo=site.globalSQ8()+Math.max(256,extent);
             if(waters.stream().anyMatch(w->w.classification()!=WaterClass.DRY&&w.crossing().fromQ8()-8L*256<siteTo
                     &&w.crossing().toQ8()+8L*256>siteFrom))continue;
-            // An 11-column tower occupies [-5,6), not the symmetric 12-column planning guard.
-            // Preserve that guard for hydrology/exits, but do not remove the connecting wall column.
+            // 敌楼实际占地为 [-5,6)，替换墙体时保留接缝列，水文和出口仍使用原规划保护宽度。
             long replacementFrom=!ImportedSiteGeometry.enabled(recipe)&&site.id().kind()==SiteKind.ENEMY_TOWER
                     ?site.globalSQ8()-5L*256:site.globalSQ8()-extent;
             var replacement=new ArcInterval(Math.max(0,replacementFrom),
                     site.globalSQ8()+extent+(ImportedSiteGeometry.enabled(recipe)?256:0));
-            // All cells can vote on a site's full footprint; only its center cell publishes it.
+            // 各相关单元核对楼体完整占地，只有包含中心站的单元发布该构件。
             ComponentVoxels component=compile(site.id().kind(),()->componentInput(input,site,stations,
                     field.sample(site.globalSQ8(),PaletteFamily.STONE,List.of(site.globalSQ8())),List.of(),bounds,supported),input);
             if(component==null||component.voxels().isEmpty()){
                 occupied.add(replacement);
-                // fort0 is the wall's anchor, so its failure used to end the session. That
-                // made a single unsuitable entrance - terrain that passes the footprint and
-                // axis screens but cannot carry a level ground road - cost the entire run,
-                // including the ~22 minutes of prewarm that preceded it, and the same cost
-                // again on every retry.
-                //
-                // The wall does not depend on fort0 existing: every other component is
-                // placed from the axis and its own station, and fort0 is one site among
-                // many. Recording it as a realized break leaves the rest of the wall intact
-                // and reports the gap, which is strictly more useful than no wall at all.
+                // 根堡垒失败只记录自身缺口和退化诊断，其他站点继续按各自的轴线与高程实现。
                 if(site.id().kind()==SiteKind.FORT&&site.id().ordinal()==0){
                     breaks.add(new BreakInterval(new ArcInterval(Math.max(0,site.globalSQ8()-extent-8L*256),
                             site.globalSQ8()+extent+8L*256),BreakReason.CONFLICT,BreakScope.REALIZED));
@@ -396,7 +361,7 @@ public final class RealizationPlanner {
             return result(input,walkMerged,accepted,t0);
         }
         var capExclusions=new ArrayList<ArcInterval>();
-        // Caps committed so far, so the next one can tell whether it overlaps one already placed.
+        // 记录已接受收口的预留范围，供后续候选检查重叠。
         var capPlacements=new ArrayList<CapPlacement>();
         if(decisions==null)for(var gap:walkMerged){
             addCap(input,wall,gap.range().fromQ8(),false,from,to,terminal,stations,field,maintained,bounds,supported,accepted,capExclusions,capPlacements);
@@ -421,7 +386,7 @@ public final class RealizationPlanner {
                     accepted.add(compiled);
                 }
             }
-            // The final cut is shared, including cells hundreds of blocks before the failing endpoint.
+            // 各单元共用最终裁切范围，范围内已接受的楼体也一并撤回。
             accepted.removeIf(c->{
                 if(c.id().kind()==SiteKind.END_CAP)return false;
                 long center=c.id().kind()==SiteKind.WATER_GATE?waters.stream().filter(w->w.crossing().fromQ8()==c.id().ordinal())
@@ -440,11 +405,7 @@ public final class RealizationPlanner {
                 throw new WallFailure(FailureCode.OUT_OF_BOUNDS,"实物墙构件身份超出范围");
             long ordinal=ImportedSiteGeometry.enabled(recipe)?(segment<<32)|input.key().arcCell():input.key().arcCell();
             var site=site(wall,SiteKind.WALL,ordinal,input.key().arcCell()*64L*256+32L*256,stations);
-            // The wall body is the biggest component of every owner, and it was handed an EMPTY material
-            // ribbon: PaletteResolver refuses that, so every voxel of every wall section failed. The
-            // error surfaced as "material ribbon lacks the eight-block halo" before the check became an
-            // emptiness test, which is why 2176 of 2188 owners died and the wall published nothing - the
-            // halo was never the problem, the empty list was.
+            // 墙体沿用当前实现器的统一材料带，与楼体使用相同的材料解析入口。
             var candidate=new ComponentInput(site,stations,supported,field.sample(site.globalSQ8(),PaletteFamily.STONE,maintained),
                     PaletteFamily.STONE,false,List.of(),wallMaterials(input,stations),
                     ImportedSiteGeometry.enabled(recipe)?new GroundEntranceContract.Evidence(
@@ -464,16 +425,13 @@ public final class RealizationPlanner {
                                 s->field.sample(s,PaletteFamily.STONE,maintained),gateEndPlanes,sites);
                 if(ImportedSiteGeometry.enabled(recipe))component=ImportedConstructionGuard.validate(component,input,bounds);
             } catch (IllegalArgumentException outsideCell) {
-                // The template validates its own inputs (WallSection throws "build interval outside cell",
-                // "walkable interval outside cell", "height contract ..." as plain IllegalArgumentExceptions)
-                // and this call sits outside the WallFailure handling compile() uses, so such an interval used
-                // to escape as an anonymous owner failure that dropped EVERY component of the owner. Turn it
-                // into the same named break the WallFailure path records, so the failure keeps its reason and
-                // costs only this one component.
+                // 记录区间或高程契约拒绝的原因并跳过本段墙体，已接受的其他构件继续保留。
                 local.plaincraft.greatwall.GreatWallMod.LOGGER.warn(
                         "[GreatWall:corridor] WALL_SECTION_INTERVAL_REJECTED arc=[{},{}] reason={}",
                         from, to, outsideCell.getMessage());
-                breaks.add(new BreakInterval(new ArcInterval(from,to),BreakReason.STRUCTURE_CONFLICT,BreakScope.REALIZED));
+                var rejected=new ArrayList<>(walkMerged);
+                rejected.add(new BreakInterval(new ArcInterval(from,to),BreakReason.STRUCTURE_CONFLICT,BreakScope.REALIZED));
+                walkMerged=merge(rejected);
                 component=null;
             }
             if(component!=null&&!component.voxels().isEmpty())accepted.add(component);
@@ -636,11 +594,7 @@ public final class RealizationPlanner {
                 site.bounds(),site.state(),site.absorbedBy(),site.reason());}
         if(!(templates.get(SiteKind.END_CAP) instanceof EndCap template))throw new IllegalArgumentException("missing EndCap");
         var candidates=EndCap.candidates(site,stations);
-        // A candidate that cannot compile is silently skipped, so the DEGRADED line below could not say
-        // whether the thirty-three attempts threw or compiled to nothing. Those are different faults: a
-        // throw means the fine sample never covered the footprint (T0_MISSING) or the ownership graph
-        // refused it, while empty voxels mean the template itself resolved nothing. One line each, on the
-        // first occurrence only - 132 attempts per cap would otherwise bury the log.
+        // 编译拒绝与空体素分别计数，每类只记录首个候选的细节，避免多候选重复刷屏。
         int capFailed=0,capEmpty=0;
         FailureCode capFirstFailure=null;
         for(var attempt:candidates){
@@ -657,7 +611,7 @@ public final class RealizationPlanner {
             try{cap=CompiledAllocation.component(()->template.compileAt(componentInput(input,attempt,stations,
                     new DecaySample(DecayState.INTACT,0,20),List.of(),bounds,known)));}
             catch(WallFailure failure){
-                // Retry the next (more inward) candidate instead of failing the corridor: see compile().
+                // 归属冲突或缺列时继续尝试更靠内的候选，其余失败交回调用方。
                 if(failure.code()!=FailureCode.OWNERSHIP_CONFLICT&&failure.code()!=FailureCode.T0_MISSING)throw failure;
                 if(capFailed++==0){
                     capFirstFailure=failure.code();
@@ -675,12 +629,7 @@ public final class RealizationPlanner {
             }
             long actual=attempt.globalSQ8();
             var span=reverse?new ArcInterval(s,actual+30L*256):new ArcInterval(Math.max(0,actual-30L*256),s);
-            // A cap reserves +/-30 blocks of its own edge, so a pair closer together than one cap is long
-            // interpenetrates: the measured run had two caps 26 blocks apart whose exclusions unioned into a
-            // 34-block hole, and a whole cap's worth of corridor disappeared with it. That is not a boundary
-            // between neighbouring components. GroundExitResolver already answers the certified equivalent
-            // with "keepFrom > keepTo -> both caps void", so mirror it here: drop both and leave the wall
-            // continuous, rather than keeping one cap facing a gap it cannot close.
+            // 两个收口的预留范围相交时同时撤销，并释放对应裁切区间供普通墙体使用。
             CapPlacement clash=null;
             for(var earlier:caps){
                 if(earlier.toQ8()>span.fromQ8()&&span.toQ8()>earlier.fromQ8()){clash=earlier;break;}
@@ -702,10 +651,7 @@ public final class RealizationPlanner {
             if(s>=from&&(s<to||s==to&&s==stations.getLast().globalSQ8()))components.add(cap);
             return;
         }
-        // Degrade instead of failing the owner. 560 of 2185 owners died here in the measured
-        // session, and each one cost its whole window: the wall had missing chunks where it should
-        // merely have ended square. A cap is decoration on a flush end, so its absence costs a
-        // square end, not a hole.
+        // 无可用收口时保留平直墙端，只累计退化诊断。
         capsDegraded++;
         if(capsDegraded<=8||capsDegraded%512==0){
             local.plaincraft.greatwall.GreatWallMod.LOGGER.warn(
@@ -731,17 +677,10 @@ public final class RealizationPlanner {
             return template.compile(candidate);
             });
         }catch(WallFailure failure){
-            // A component that cannot be placed is one broken link, not a reason to abandon the whole
-            // corridor: the caller records the break and carries on (FORT0 logs FORT0_DEGRADED and the
-            // wall keeps its remaining segments). T0_MISSING belongs here too — it says this component's
-            // axis aligned world bounds reach terrain the fine sample never captured, which is exactly as
-            // site-local as an ownership conflict. It only happens for a corridor planned with a narrower
-            // band than this build uses (a saved plan) or a footprint wider than WallFinePlanner.LATERAL.
+            // 归属冲突或缺少地形证据只跳过本构件，调用方记录局部缺口；其他错误继续上抛。
             if(failure.code()!=FailureCode.OWNERSHIP_CONFLICT&&failure.code()!=FailureCode.T0_MISSING)throw failure;
             if(failure.code()==FailureCode.T0_MISSING||ImportedSiteGeometry.enabled(recipe)){
-                // Dropping a component is the safe cushion, but it is not allowed to be quiet: a hole in
-                // the fine sample means someone is planning with a band narrower than this build widens it
-                // to, and the gap in the wall is the only other symptom.
+                // 缺列及实物楼体拒绝都记录原因，便于区分采样覆盖与构件归属问题。
                 local.plaincraft.greatwall.GreatWallMod.LOGGER.warn(
                         "[GreatWall:S1C] COMPONENT_SKIPPED kind={} reason={}; the wall leaves a gap here",
                         kind, failure.getMessage());
@@ -749,15 +688,7 @@ public final class RealizationPlanner {
             return null;
         }
     }
-    /**
-     * One line per component footprint saying how much of it the fine sample actually covered.
-     *
-     * <p>{@code componentInput} throws on the first footprint column that is absent, and that message
-     * names a single point - which cannot distinguish "the placement reaches outside the sampled band"
-     * from "the sparse plan skipped this column" from "the column was probed and then dropped". This
-     * counts the gaps and their bounding box before the walk begins, and changes nothing else. Silent
-     * when the footprint is fully covered, so an ordinary run gains no noise.
-     */
+    /** 构件发现缺列后统计完整占地的覆盖数与缺列包围盒，完整覆盖时不输出。 */
     private static void logFootprintCoverage(SiteRecord site,Bounds world,Map<Point3i,SurfaceProbe.ColumnView> columns) {
         try {
             int width=world.maxXExclusive()-world.minX(),depth=world.maxZExclusive()-world.minZ();
@@ -770,11 +701,7 @@ public final class RealizationPlanner {
                 if(z<minZ)minZ=z; if(z>maxZ)maxZ=z;
             }
             if(missing==0)return;
-            // How far sideways this footprint reaches, measured in the wall's own frame. The fine sample
-            // hands out the wide band (+/-52) only near the planned gate and fort stations and the narrow
-            // one (+/-16) everywhere else, so a component whose lateral reach exceeds the band it happened
-            // to be sampled under loses the columns it needs - which is precisely what T0_MISSING means
-            // here. Printing the reach beside both band widths turns that from a guess into a number.
+            // 将占地横向需求与横截面采样常量一同输出，供排查缺列；实际缺列原因仍由采样证据判断。
             long nx=-(long)site.frame().tzQ30(),nz=(long)site.frame().txQ30();
             long cx8=site.frame().center().xQ8(),cz8=site.frame().center().zQ8();
             int lateralNeed=0;
@@ -806,7 +733,7 @@ public final class RealizationPlanner {
                 :Rasterizer.worldBounds(site.frame(),template.localBounds(provisional));
         long columns=Math.multiplyExact((long)world.maxXExclusive()-world.minX(),(long)world.maxZExclusive()-world.minZ());
         CompiledAllocation.charge(Math.addExact(1024,Math.multiplyExact(columns,256)));
-        // Templates only borrow their full authorized footprint, never the unrelated cell support table.
+        // 按构件完整授权占地建立支撑表，只复用相同坐标和行走高度的已有探测值。
         var supports=new HashMap<Point3i,ProbeResult>();
         for(int z=world.minZ();z<world.maxZExclusive();z++)for(int x=world.minX();x<world.maxXExclusive();x++) {
             var pos=new Point3i(x,0,z);var column=input.columns().get(pos);
@@ -851,20 +778,7 @@ public final class RealizationPlanner {
                 // 接引区不能被旧断头坡道反向占走，衰败从回到原路线之后再恢复。
                 && Math.abs(site.globalSQ8()-s)<=ImportedSiteGeometry.reach(site.id())*256L);
     }
-    /**
-     * The material ribbon for a component: one material for the whole wall.
-     *
-     * <p>The wall used to take its material from the biome around every voxel, blended over an
-     * eight-block window. That is not what a wall looks like - a real one is the same stone for
-     * hundreds of blocks, and in the west the same rammed earth - and it cost a blend per emitted
-     * voxel plus a ribbon whose edges no window could ever satisfy (a measured session rejected 2176
-     * of 2188 components with "material ribbon lacks the eight-block halo").
-     *
-     * <p>So the material is decided once, from the wall's own first station, and held constant. The
-     * first station is the wall's start, so every window of a segment derives the same material and
-     * the seams cannot disagree.
-     */
-    /** The wall's material, resolved once: every component of the wall shares it. */
+    /** 首次输入的群系材料带决定当前实现器的统一材料，后续墙段复用该结果。 */
     private List<local.plaincraft.greatwall.decay.PaletteTypes.BiomeStation> wallMaterials(
             Input input, List<Station> stations) {
         var cached = wallMaterialCache;
@@ -931,10 +845,7 @@ public final class RealizationPlanner {
         var values=new TreeMap<String,WaterEvidence>();
         for(var p:plans.plans())for(var w:p.geometry().water()){
             long start=p.prefix().lengthBeforeQ8()+w.crossing().fromQ8(),end=p.prefix().lengthBeforeQ8()+w.crossing().toQ8();
-            // A river crossing whose global arc coordinate falls before the wall's start is not part of
-            // this wall; drop it. It used to throw ROOT_NOT_FOUND, which is wrong twice over: it is a
-            // normal boundary case (not a missing ground exit), and reusing that code made resolveCell
-            // misclassify it as FORT0_DEGRADED.
+            // 跨水区间换算到全局弧长后若起点为负，则跳过该区间。
             if(start<0)continue;
             var range=new ArcInterval(start,end);
             String key=range+":"+w.waterTopY()+":"+w.banks();

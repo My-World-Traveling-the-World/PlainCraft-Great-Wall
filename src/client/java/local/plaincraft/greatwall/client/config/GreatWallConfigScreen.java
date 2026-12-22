@@ -96,7 +96,7 @@ public final class GreatWallConfigScreen {
                 .setMin(0).setMax(32)
                 .setSaveConsumer(conf::setObstacleMarginBlocks)
                 .build());
-        // 性能调度：只改「什么时候算、一次算多少、复用多少」，不改变任何采样结果，
+        // 性能调度只控制驱动间隔与每轮操作数，不改变采样结果，
         // 因此不进配方语义哈希 —— 改这些不会让已有世界 RECIPE_MISMATCH。
         perf.addEntry(eb
                 .startIntField(Component.translatable("config.plaincraft_great_wall.fine_sample_driver_interval_ms"),
@@ -113,14 +113,6 @@ public final class GreatWallConfigScreen {
                 .setTooltip(Component.translatable("config.plaincraft_great_wall.lane_batch_operations.tooltip"))
                 .setMin(1).setMax(256)
                 .setSaveConsumer(conf::setLaneBatchOperations)
-                .build());
-        perf.addEntry(eb
-                .startIntField(Component.translatable("config.plaincraft_great_wall.chunk_cache_limit"),
-                        conf.chunkCacheLimit())
-                .setDefaultValue(def.chunkCacheLimit())
-                .setTooltip(Component.translatable("config.plaincraft_great_wall.chunk_cache_limit.tooltip"))
-                .setMin(4).setMax(256)
-                .setSaveConsumer(conf::setChunkCacheLimit)
                 .build());
         return builder.build();
     }

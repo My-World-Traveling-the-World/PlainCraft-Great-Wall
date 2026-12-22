@@ -491,7 +491,9 @@ class BuildContractTest {
         assertTrue(inputs.contains("factory.close()"));
         assertTrue(session.contains("frozenInputs.close()"));
         assertTrue(oracle.contains("new CpuTerrainOracle(frozen,cache)"));
-        assertTrue(oracle.contains("fluidPicker,shared)"));
+        String compactOracle = oracle.replaceAll("\\s+", "");
+        assertTrue(compactOracle.contains(
+                "newNoiseSurfaceSampler(randomState,noise,settings,frozen.fluidPicker(),shared)"));
         assertTrue(sampler.contains("cache=ownsCache ? new SessionCellCache<>(CACHE_CELLS) : shared"));
         assertFalse(sampler.contains("identityHashCode"));
         assertFalse(sampler.contains("SHARED"));

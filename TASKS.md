@@ -1,5 +1,20 @@
 # 长城模组任务清单
 
+## 2026-12-22 维护项与公共 API 联合复测
+
+本批接续 `f28989e8`，与道路日志和公共 API 契约维护并行。河流 → 长城完成并发布保护 → 道路保持严格串行，隔离服和 GameTest runtime 保持暂停。
+
+- [x] GW-BLD-02 / GW-W19-01 / GW-B08-01 清退生产零消费的 `chunkCacheLimit` 配置、菜单和翻译，覆盖旧字段读入后保存清退。合并 14 处命令会话检查，修正受理回执与调试粒子能力说明，清理采样器退役字段和恒零计数。
+- [x] 菜单、FTB、C2ME 与烟测统一读取可由 `-PlocalInputsFile` 指定的输入清单，继续核对原包摘要。新公共 API 派生输入按实际内容与公开签名登记，严格依赖校验继续启用。
+- [x] 复核入口、配置、命令、采样器与调试缓存中文注释，并完成 `RealizationPlanner`、`RootSearchCache`、`PlanningColumnProvider`、`HydrologyClassifier`、`CoarseBandSampler`、`FineHeightIndex`、`CoarseHeightLattice` 和 `CorridorBoxes` 的语义整理。修正步数、数组共享、采样覆盖和恢复策略等失实说明。
+- [x] 墙段模板拒绝时，把本次实际缺口合并到最终单元，进入区块计划摘要，保留独立成功的楼体及原有断口。普通和已认证入口的两项反例先失败，修复后四组相关回归 `31/31` 通过。证据位于 `build/realization-rejection-regression/`，真实地形触发频率继续由 R7 记录。
+- [x] 水文强制结案诊断统一使用 Q8 弧长比较和日志字段。真实预算耗尽入口覆盖 49、50、51 格边界，确认回退结果与连续墙拒绝语义，相关 `26/26` 回归通过。先红后绿日志为 `build/verification-hydrology-diagnostic-red-20261222.log` 和 `build/verification-hydrology-diagnostic-20261222.log`。
+- [ ] W26 继续按[内部路线图](docs/maintenance/roadmap.md)复核其余生产、客户端及测试源码的英文说明，结合实际消费者整理中文注释。
+- [x] 更新公共 API 构件后，JDK 21、离线、严格依赖校验强制重跑全部任务。JUnit `1292/1292`、`227` 份 XML，失败、错误、跳过均为 `0`，新增六项缺口与水文回归均进入最终结果。客户端、两类烟测、GameTest 源码编译及 `interopJar`、`remapJar` 成功。
+- [x] 正式包为 `3,905,062` 字节，SHA-256 `5C21E7143D0DBB5417C7DC6801967C5819B8C3B488734628242D77FC4A3C4EAA`。接口包为 `2,615` 字节，SHA-256 `3B5CAFA6FA874DFEF246BD170B5323D792D7054CBECFFEC83DD16E2F354372FA`。日志为 `build/verification-wall-maintenance-final-20261222.log`，机器摘要为 `build/verification-wall-maintenance-summary-20261222.json`。产物保留本地，客户端沿用现有启用包。
+- [x] 更新任务清单、交接和内部文档，随代码提交并同步现有 `main` 分支。
+- [ ] R7 真实远段落块、整轮预热、整刻耗时、三模组串行和停服重开继续等待运行验证。隔离服保持暂停。
+
 ## 2026-12-20 补建调度与串行启动
 
 - [x] W24 修复重新排队后，关闭存档又把撤销的完工提示写回磁盘的问题。用真实临时目录覆盖批量写入、混合撤销、读取失败和切换存档。

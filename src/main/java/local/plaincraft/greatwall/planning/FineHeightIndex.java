@@ -11,39 +11,15 @@ import local.plaincraft.greatwall.model.WallTypes.ColumnSample;
 import local.plaincraft.greatwall.model.WallTypes.Quality;
 
 /**
- * Planning-time height lookup over the wall's centre line.
+ * 将规划采样列按 {@code (x, z)} 建索引，供编译阶段查询地面、水面和河床。
  *
- * <p>{@link WallFinePlanner} samples each centre-line column with the accurate {@code REFERENCE}
- * probe; this index makes that result addressable by {@code (x, z)} so the fine-generation stage can
- * answer "what is the ground surface / water under this column" without any chunk access. It is the
- * planning-side replacement for the live-column reads the generation stage used to do through the
- * 81-chunk FEATURES snapshot.
+ * <p>覆盖范围由输入的路线横截面或实物足迹决定，查询仅访问已发布列。
  */
 public final class FineHeightIndex {
     /**
-     * Order-independent conflict resolution for the same {@code (x, z)} reached by two plans.
-     *
-     * <p>Adjacent route points sit one block apart, so their cross-sections overlap by up to
-     * {@code 2 * LATERAL} columns: a slice boundary, or - with the two-tier sampler - a probed column
-     * in one point against a conservatively filled one in its neighbour, can publish two different
-     * values for one {@code (x, z)}. Picking whichever arrived last made the published index, and
-     * therefore the compiled {@code ChunkWritePlan}, depend on the order the slices finished in; that
-     * is a thread-completion order, which the determinism red line forbids. This order is a pure
-     * function of the two columns:
-     *
-     * <ol>
-     *   <li>a sample that reports water over one that does not, then higher {@code waterTopY} and
-     *       {@code bedTopY}: {@code FineSamplePlan.fill} never synthesises water (it emits a dry
-     *       column with the maximum of its two probed neighbours), so a water report can only come
-     *       from a real probe - it is the strictly better-informed of the two, and taking it also
-     *       keeps a water column from being buried by a filled neighbour;</li>
-     *   <li>higher {@code groundTopY}: for two dry samples the fill rule already takes the maximum of
-     *       its neighbours, so preferring the higher surface can only add fill, never shave terrain;</li>
-     *   <li>better {@code quality}: {@code REFERENCE} before {@code COARSE} before {@code CENSORED};</li>
-     *   <li>smaller {@code |lateral|}, then smaller {@code lateral}: the centre line is the
-     *       authoritative cross-section and {@code WallFoundationPlanner} reads {@code lateral};</li>
-     *   <li>{@code biomeKey} and finally the censored flag, which makes the order total.</li>
-     * </ol>
+     * 同坐标优先保留水体证据，再依次比较较高水面、较高河床、较高地面和采样质量。
+     * 质量相同时，按较小横向距离、横向偏移、群系键和截断标记裁决。
+     * 所有比较项相等时保留原列，截面身份等未参与比较的字段沿用该列。
      */
     private static final Comparator<WallFinePlanner.FineColumn> CONFLICT_ORDER =
             Comparator.comparing((WallFinePlanner.FineColumn column) -> !column.sample().waterTopY().isPresent())
@@ -56,12 +32,12 @@ public final class FineHeightIndex {
                     .thenComparing(column -> column.sample().biomeKey())
                     .thenComparing(column -> column.sample().upperCensored());
 
-    // 新版实测列不允许用邻列代替，也不参与旧横截面的共用地基。
+    // 实物足迹模式逐列实测，编译时使用对应列的证据。
     private final boolean exact;
-    /** 诊断需识别实际足迹模式，避免把旧横截面宽度误报成当前采样范围。 */
+    /** 返回是否采用实物足迹逐列采样模式，供编译与覆盖诊断选择对应路径。 */
     public boolean exact() { return exact; }
     private final Map<Long, WallFinePlanner.FineColumn> byXZ;
-    /** Original sampler order, including duplicate cross-section columns; grouping depends on it. */
+    /** 保留输入采样次序和重复列，供依赖截面分组的调用方使用。 */
     private final List<WallFinePlanner.FineColumn> routeColumns;
 
     private FineHeightIndex(Map<Long, WallFinePlanner.FineColumn> byXZ,
@@ -81,35 +57,25 @@ public final class FineHeightIndex {
         for (var column : columns) {
             map.merge(key(column.x(), column.z()), column, FineHeightIndex::prefer);
         }
-        // A read-only view, deliberately not Map.copyOf: the immutable-map implementation sizes its
-        // table to the entry count and probes with the raw hashCode(), and key() packs two block
-        // coordinates into one long, so adjacent columns collide. Measured on a 192 877-column index:
-        // 53 s inside ImmutableCollections$MapN.<init> against ~0.1 s here - single-threaded, on the
-        // thread that completes the fine-sample stage and holds its aggregate future.
-        // The map is built above, never aliased, and the view keeps the read-only contract.
+        // 保留 HashMap 的散列表布局，避免 Map.copyOf 对打包坐标键重新构表的集中探测开销。
+        // map 只在此处构建，包装后以只读视图发布。
         return new FineHeightIndex(java.util.Collections.unmodifiableMap(map), columns, exact);
     }
 
-    /** {@return whichever of the two columns for one {@code (x, z)} {@link #CONFLICT_ORDER} ranks first} */
+    /** 返回同坐标两列中排序靠前者，比较相等时保留原列。 */
     private static WallFinePlanner.FineColumn prefer(WallFinePlanner.FineColumn a, WallFinePlanner.FineColumn b) {
         return CONFLICT_ORDER.compare(a, b) <= 0 ? a : b;
     }
 
     /**
-     * {@return whether {@code column} beats {@code existing} for the same {@code (x, z)}}
-     *
-     * <p>Strictly better only: a tie keeps {@code existing}, which is what {@link #of}'s
-     * {@code Map.merge} does with the value already in the map. {@link WallFinePlanner} uses this to
-     * collapse the repeated columns its overlapping cross-sections emit, in the very order the merged
-     * map would have seen them, so the collapsed list merges to the identical index.
+     * 判断新列是否严格优于现有列，供采样阶段按与 {@link #of} 相同的规则预先合并重复列。
      */
     static boolean prefers(WallFinePlanner.FineColumn column, WallFinePlanner.FineColumn existing) {
         return CONFLICT_ORDER.compare(column, existing) < 0;
     }
 
     /**
-     * Negated so that "higher wins" survives an ascending chain. Block levels live in the dimension's
-     * build range, so negation cannot overflow, and an absent height sorts last.
+     * 对有效世界高度取负，使较高值在升序比较中优先，缺失高度排在末尾。
      */
     private static int heightKey(OptionalInt height) {
         return height.isPresent() ? -height.getAsInt() : Integer.MAX_VALUE;
@@ -123,13 +89,13 @@ public final class FineHeightIndex {
         };
     }
 
-    /** The sampled column at {@code (x, z)}, or null when the centre line does not pass through it. */
+    /** 返回指定坐标的采样证据，输入未覆盖该列时返回 null。 */
     public ColumnSample at(int x, int z) {
         var column = byXZ.get(key(x, z));
         return column == null ? null : column.sample();
     }
 
-    /** Whether a centre-line column was sampled at {@code (x, z)}. */
+    /** 返回输入采样是否覆盖指定坐标。 */
     public boolean contains(int x, int z) {
         return byXZ.containsKey(key(x, z));
     }
@@ -138,7 +104,7 @@ public final class FineHeightIndex {
         return byXZ.size();
     }
 
-    /** 没有缺列时直接沿用索引；补列只追加实测证据，不改写已有列或横截面次序。 */
+    /** 追加补充列并沿用同坐标冲突规则，保留原输入在补充列之前的次序。 */
     FineHeightIndex withSupplemental(List<WallFinePlanner.FineColumn> extra) {
         if(extra.isEmpty())return this;
         var columns=new ArrayList<WallFinePlanner.FineColumn>(routeColumns.size()+extra.size());
@@ -146,12 +112,12 @@ public final class FineHeightIndex {
         return of(columns,exact);
     }
 
-    /** All sampled columns, for callers that must enumerate the footprint. */
+    /** 返回按坐标合并后的只读采样集合。 */
     public java.util.Collection<WallFinePlanner.FineColumn> columns() {
         return byXZ.values();
     }
 
-    /** Original route-ordered sampler columns; the foundation planner's grouping depends on it. */
+    /** 返回保留截面分组次序的原始采样列，包含未合并的重复坐标。 */
     public List<WallFinePlanner.FineColumn> orderedColumns() {
         return routeColumns;
     }

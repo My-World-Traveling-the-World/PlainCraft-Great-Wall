@@ -6,67 +6,40 @@ import local.plaincraft.greatwall.model.WallTypes.Quality;
 import local.plaincraft.greatwall.model.WallTypes.SampleKind;
 
 /**
- * Walks a corridor band with the cheap {@link SampleKind#COARSE} probe and fills a
- * {@link CoarseHeightLattice}.
+ * 用 {@link SampleKind#COARSE} 探针按固定步长扫描矩形走廊，汇总为 {@link CoarseHeightLattice}。
  *
- * <h2>What the coarse probe is and is not</h2>
- * It evaluates the density router only: no block states, no support check, no water. So it is a
- * <em>predictor</em>, never a source of truth - which is exactly why a coarse answer may never be
- * published as a wall height (the downstream pipeline requires {@code Quality.REFERENCE} and treats
- * anything else as invalid). Its two legitimate uses are choosing how densely the accurate probe
- * should sweep, and filtering hopeless root candidates before paying for an accurate probe.
+ * <p>生产粗探针只提供密度预测，缺少水体和支撑证据。本采样器统一以无水标记入格，
+ * 所得高度供后续细化判断使用。截断样本和超过推进次数上限的列计为跳过，探针异常向调用方传播。
  *
- * <p>Because it cannot see water, the lattice's water flag stays false for every coarse cell. Water is
- * only ever learned from accurate probes; {@link CoarseHeightLattice} keeps the flag for exactly that
- * reason (a sparse reference sweep feeds it), and this pass must not be mistaken for a water source.
- *
- * <h2>Failure policy</h2>
- * A coarse pass is an optimisation, so it never fails the wall: a column that does not finish within
- * {@link #MAX_STEPS_PER_COLUMN} primitives, or that comes back censored, is simply left out of the
- * lattice. An unvisited cell reports {@link CoarseHeightLattice#NO_DATA} and
- * {@link CoarseHeightLattice#needsRefine} answers true for it, i.e. the accurate probe still visits it.
- * That keeps a broken coarse pass a slowdown rather than a correctness problem.
- *
- * <h2>Status: no caller yet (deliberate)</h2>
- * This is a tested building block with no consumer. It was written for the two uses that were
- * evaluated and then dropped - pre-filtering root-search candidates, and filling a second loading-card
- * progress line - because the numbers did not support them: root search screens about 12k columns
- * against the fine sample's roughly 400k (some 3%, i.e. seconds), its screening criterion needs water
- * evidence that a coarse probe cannot see, and a GPU offload at that volume costs more in transfer
- * than it saves. The full evaluation is recorded in {@code roadweaver-变更历史.md}. It is kept because
- * it is the only place that documents what a coarse probe can and cannot answer, and because a future
- * pass that genuinely needs bulk coarse terrain can start from a tested component. Nothing calls it,
- * so it costs nothing at runtime.
+ * <p>当前仅离线测试调用此组件，正式规划通过各自的采样入口查询地形。
  */
 public final class CoarseBandSampler {
 
     /**
-     * Ceiling on primitives spent on one coarse column. A density-only probe resolves in a handful of
-     * steps; this only stops a malformed router from holding the pass forever.
+     * 单列 advance 调用次数上限，每次最多申请 STEP_GRANT 个原语。
      */
     private static final int MAX_STEPS_PER_COLUMN = 4096;
 
-    /** Primitive grant per advance call, kept inside the 1..256 window the cursor contracts enforce. */
+    /** 每次推进申请的原语数。 */
     private static final int STEP_GRANT = 64;
 
     private CoarseBandSampler() {}
 
-    /** An inclusive block rectangle to sweep. */
+    /** 两端均包含的方块坐标扫描范围。 */
     public record Band(int minX, int minZ, int maxX, int maxZ) {
         public Band {
             if (maxX < minX || maxZ < minZ) throw new IllegalArgumentException("empty band");
         }
     }
 
-    /** The swept lattice plus how many columns actually contributed. */
+    /** 扫描格网，以及有效样本数和跳过列数。 */
     public record Result(CoarseHeightLattice lattice, int samples, int skipped) {}
 
     /**
-     * Sweeps the band at {@code step} block spacing.
+     * 按 {@code step} 格间距扫描走廊。
      *
-     * @param step blocks between coarse samples; this is the lattice's cell size as well, so the
-     *             lattice geometry and the sampling stride cannot drift apart
-     * @param progress optional sink receiving the number of columns finished so far
+     * @param step 采样间距，同时作为输出格网的单元边长
+     * @param progress 可选进度回调，接收累计处理列数，包含已跳过列
      */
     public static Result sample(NaturalTerrainOracle oracle, Band band, int step, IntConsumer progress) {
         if (step < 1) throw new IllegalArgumentException("step must be >= 1");
@@ -81,7 +54,7 @@ public final class CoarseBandSampler {
                 if (sample == null) {
                     skipped++;
                 } else {
-                    // The coarse probe cannot report water, so every coarse cell is dry by definition.
+                    // 本入口只汇总地面预测，水体标记统一保持 false。
                     builder.offer(x, z, sample.groundTopY(), false);
                     samples++;
                 }
@@ -91,26 +64,20 @@ public final class CoarseBandSampler {
         return new Result(builder.build(), samples, skipped);
     }
 
-    /** One coarse column, or {@code null} when it is censored or refuses to finish. */
+    /** 返回单列预测，截断或超过推进次数上限时返回 {@code null}。 */
     private static ColumnSample probe(NaturalTerrainOracle oracle, int x, int z) {
         var cursor = oracle.begin(x, z, SampleKind.COARSE);
         int steps = 0;
         while (!cursor.done()) {
             if (++steps > MAX_STEPS_PER_COLUMN) {
-                // Abandoning is mandatory, not tidiness: an oracle holds one active cursor per lane and
-                // refuses the next begin() while it is unfinished, so bailing out without this would
-                // poison that lane for the rest of the pass - one hard column would take every later
-                // column with it. finish() cannot be used here because it rejects an unfinished cursor.
+                // 归还未完成游标，释放本通道的活动槽位，后续列才能继续 begin。
                 oracle.abandon(cursor);
                 return null;
             }
             oracle.advance(cursor, STEP_GRANT);
         }
         ColumnSample sample = oracle.finish(cursor);
-        // Only a censored column is unusable: it carries no resolved surface. Any other quality is
-        // accepted, because an oracle that answers a coarse request with a better sample is still a
-        // perfectly good predictor - and a stricter check would make this pass reject test oracles
-        // that do not model probe kinds at all.
+        // 接受 COARSE 或 REFERENCE 预测，截断证据不入格。
         return sample.upperCensored() || sample.quality() == Quality.CENSORED ? null : sample;
     }
 }

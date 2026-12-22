@@ -36,7 +36,7 @@
 ### 完整严格校验构建（推荐）
 
 ```powershell
-./gradlew test compileClientJava compileServerSmokeJava compileGametestJava interopJar remapJar --offline --dependency-verification=strict
+./gradlew test compileClientJava compileClientSmokeJava compileServerSmokeJava compileGametestJava interopJar remapJar --offline --dependency-verification=strict
 ```
 
 常用输出产物：
@@ -56,14 +56,20 @@
 
 ## 3. FTB Quests 编译依赖与便携性说明
 
-`gradle/ftb-quests.gradle` 在构建期从 `gradle/local-inputs.json` 读取 `ftbquests`、`ftblibrary`、`ftbteams`、`architectury` 四个本地 JAR，并逐一比对 SHA-256（任何字节篡改会拒绝编译）。
+`gradle/ftb-quests.gradle` 在构建期从本地输入清单读取 `ftbquests`、`ftblibrary`、`ftbteams`、`architectury` 四个 JAR，并逐一比对 SHA-256。清单默认使用 `gradle/local-inputs.json`，其中的绝对路径记录原开发环境。
 
-> [!WARNING]
-> **跨机器构建注意**：当前仓库内的 `gradle/local-inputs.json` 记录了原开发环境的绝对路径。在其他机器或 CI 环境进行完整构建时，**需要将该 JSON 中的本地文件 `path` 适配为你本机对应的 FTB 依赖路径**（并确保 SHA-256 与 `gradle/verification-metadata.xml` 匹配），否则 Gradle 会报 `Optional S3 quest ABI '...' is missing`。
+换机或在 CI 构建时，复制清单到仓库外，将副本中的 `sourceInstance` 和各输入 `path` 改为当地路径，再传入 `-PlocalInputsFile=<清单副本绝对路径>`。菜单依赖、FTB 集成、C2ME 编译接口和烟测运行库共用该清单。原始 JAR 摘要及严格依赖校验继续生效。
+
+```powershell
+./gradlew test compileClientJava compileGametestJava interopJar remapJar --offline --dependency-verification=strict `
+  '-PlocalInputsFile=C:/build-inputs/greatwall.json'
+```
 
 ## 4. 离线入口与派生包校验
 
 根目录 `./build.ps1` 默认离线严格执行 `test remapJar`，按 `gradle.properties` 中的归档名和版本报告成品摘要。直接调用 Wrapper 也会加载相同的内容校验。
+
+`gradle/s0-probe.gradle` 提取已锁定 C2ME 包中的 Rx 编译接口，供诊断适配器使用。`gradle/smoke-tests.gradle` 定义运行库准备与显式烟测任务，执行标准编译命令只会编译烟测源码。`runServerSmokeProduction`、`runClientSmokeProduction` 和 GameTest 运行任务应按实机复测清单单独调度。
 
 Gradle 对外部依赖及 POM 执行原始文件校验。Loom 重建缓存时会更改 ZIP 时间。仅对元数据中精确匹配组、模块、版本和文件名的本地派生 JAR，Gradle 将整包校验交给 `gradle/loom-content.gradle`。解析阶段要求文件位于项目或共享 Loom 缓存，并校验按条目名排序的内容。每项依次写入 UTF-8 名称、零字节和内容 SHA-256，再计算总 SHA-256，与 `reason` 中的值比对。重复文件名会使构建失败。
 

@@ -1,5 +1,24 @@
 # 万里长城开发指南与交接
 
+## 2026-12-22 配置清退、中文注释与公共 API 联合维护
+
+本批从 `f28989e8` 接续。删除生产零消费的 `chunkCacheLimit` 配置、菜单和翻译，旧字段读入后在保存时清退。实际缓存由会话共享的 `NoiseSurfaceSampler` 管理。命令树合并 14 处重复会话检查，回执说明受理与异步完成语义，调试视图明确当前粒子能力。`CpuTerrainOracle` 清理退役游标字段、恒零计数和冗余线程检查，原诊断键及公开计时快照继续提供。
+
+菜单、FTB、C2ME 与烟测统一读取本地输入清单，可通过 `-PlocalInputsFile=<仓外清单>` 指定副本。原包摘要与严格依赖校验照常执行。公共 API 新构件的 13 份变化类已核对公开签名，Loom 派生输入按实际内容登记，构建指南记录了换机处理方法。
+
+入口、配置、命令、采样器和调试缓存完成本批中文注释整理。另复核 `RealizationPlanner`、`RootSearchCache`、`PlanningColumnProvider`、`HydrologyClassifier`、`CoarseBandSampler`、`FineHeightIndex`、`CoarseHeightLattice`、`CorridorBoxes` 八份重点文件，纠正操作次数、数组共享、采样覆盖和恢复策略等失实说明。其余人工复核候选为 243 份文件、2303 行，其中生产侧 131 份、1090 行。该数字来自启发式扫描，后续范围和口径见[路线图](docs/maintenance/roadmap.md)。
+
+注释复核发现并修复两项问题。墙段模板发生区间拒绝时，实际缺口现在进入最终单元及区块计划摘要，独立成功的楼体和原有断口继续保留。普通与已认证入口反例先失败，四组相关回归 `31/31` 通过，证据位于 `build/realization-rejection-regression/`。水文强制结案诊断原先混用 Q8 弧长与格数，现使用 `spanQ8`、`thresholdQ8`，通过真实预算耗尽入口验证 49、50、51 格边界。相关 `26/26` 回归通过，实际回退结果和连续墙拒绝规则均已核对。真实地形中的墙段拒绝频率仍待 R7。
+
+最终使用 JDK 21、`--offline --dependency-verification=strict --rerun-tasks` 重跑，JUnit `1292/1292`、227 份 XML，失败、错误、跳过均为 0。新增六项缺口及水文用例全部进入全量结果。客户端、客户端烟测、服务端烟测、GameTest 源码编译以及接口包和正式包成功，日志为 `build/verification-wall-maintenance-final-20261222.log`，机器摘要为 `build/verification-wall-maintenance-summary-20261222.json`。GameTest 源码仍有两处 `makeMockServerPlayerInLevel()` 弃用警告。
+
+| 本批构件 | 大小 | SHA-256 |
+| --- | ---: | --- |
+| 正式 JAR | 3,905,062 字节 | `5C21E7143D0DBB5417C7DC6801967C5819B8C3B488734628242D77FC4A3C4EAA` |
+| interop JAR | 2,615 字节 | `3B5CAFA6FA874DFEF246BD170B5323D792D7054CBECFFEC83DD16E2F354372FA` |
+
+本批产物保留本地，客户端沿用现有启用包。隔离服、Minecraft 和 GameTest runtime 保持暂停。开局保持河流 → 长城完成并发布保护 → 道路严格串行，R7 继续核对真实远段、生产时序、整轮预热、整刻峰值和保存重开。
+
 ## 2026-12-20 W24–W26 补建状态、逐刻预算和道路放行
 
 `BackfillHints` 管理 `backfilled.txt`，每 64 条提交一次。重新排队时先撤销内存中的待写提示，只有撤销已落盘记录才原子替换文件。读取失败会保留原文件并向保护恢复报告失败。切换存档会清空本轮的待写集合，即使最后一次刷盘失败也能隔离新存档。实际完工由区块内的计划章确认。

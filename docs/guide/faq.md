@@ -11,7 +11,7 @@
 为保证整条长城的几何、站点编号与施工凭证前后一致，`wallLengthBlocks`、`oceanBreakLengthBlocks` 与地形走线权重等参数在创建世界时会被冻结进 `creation.json` / `world.json`。修改这些参数后再打开旧档就会触发 `RECIPE_MISMATCH`。
 
 - **解决办法**：将 `config/greatwall.json` 改回原世界创建时的参数，或创建新世界。
-- **例外**：调整 `unlimitedPrewarmBlocks` 与性能调度参数（`fineSampleDriverIntervalMs`、`laneBatchOperations`、`chunkCacheLimit`）**不会**触发 `RECIPE_MISMATCH`。
+- **例外**：调整 `unlimitedPrewarmBlocks` 与性能调度参数（`fineSampleDriverIntervalMs`、`laneBatchOperations`）**不会**触发 `RECIPE_MISMATCH`。
 
 ### Q3：安装 C2ME 需要锁定版本吗？
 

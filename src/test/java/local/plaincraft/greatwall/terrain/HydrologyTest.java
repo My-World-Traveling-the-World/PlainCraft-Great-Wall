@@ -6,11 +6,21 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.BiFunction;
+import local.plaincraft.greatwall.BuildContract;
 import local.plaincraft.greatwall.geometry.ArcLength;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.planning.PlanningFixtures;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.Property;
+import org.apache.logging.log4j.core.layout.PatternLayout;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class HydrologyTest {
     private static RouteShape route(long segment, boolean diagonal) {
@@ -112,6 +122,62 @@ class HydrologyTest {
         }
     }
 
+    @ParameterizedTest @ValueSource(ints = {49, 50, 51})
+    void forcedCompletionLogsTheSampledWaterSpanInQ8(int spanBlocks) {
+        var classifier = new HydrologyClassifier();
+        var routes = new RouteNeighborhood(route(0, false), Optional.empty(), Optional.empty());
+        // 两端水列的弧长差为 spanBlocks，采完右岸后由真实列预算中断扫描。
+        try (var oracle = new AnalyticTerrainOracle(river(100, spanBlocks + 1, 58), true);
+                var log = new CapturedHydrologyLog()) {
+            var cursor = classifier.begin(routes, oracle, spanBlocks + 102, true);
+            var failure = assertThrows(WallFailure.class,
+                    () -> { while (!cursor.done()) classifier.advance(cursor, 64); });
+            assertEquals(FailureCode.HYDROLOGY_UNRESOLVED, failure.code());
+            int sampledColumns = cursor.logicalColumns();
+
+            classifier.forceComplete(cursor);
+
+            var diagnostics = log.events.stream()
+                    .filter(event -> event.getMessage().getFormattedMessage().contains("RIVER_SPAN ")).toList();
+            assertEquals(1, diagnostics.size());
+            var diagnostic = diagnostics.getFirst();
+            String message = diagnostic.getMessage().getFormattedMessage();
+            assertTrue(message.contains("documentedDecision=" + (spanBlocks == 49 ? "CROSS" : "WIDE")), message);
+            assertTrue(message.contains("spanQ8=" + spanBlocks * 256L + " "), message);
+            assertTrue(message.contains("thresholdQ8=12800 "), message);
+            assertEquals(spanBlocks == 49 ? Level.WARN : Level.INFO, diagnostic.getLevel());
+            assertTrue(message.contains("outcome=WIDE "), message);
+
+            var water = classifier.finish(cursor);
+            assertEquals(1, water.size());
+            var evidence = water.getFirst();
+            assertEquals(WaterClass.WIDE, evidence.classification());
+            assertEquals(new ArcInterval(100L * 256, (101L + spanBlocks) * 256), evidence.crossing());
+            assertEquals(0L, evidence.channelWidthQ8());
+            assertEquals((spanBlocks + 1L) * 256, evidence.crossingSpanQ8());
+            assertTrue(evidence.banks().isEmpty());
+            assertTrue(evidence.piers().isEmpty());
+            assertEquals(sampledColumns, cursor.logicalColumns());
+            classifier.forceComplete(cursor);
+            assertEquals(water, classifier.finish(cursor));
+            assertEquals(1, log.events.size());
+        }
+    }
+
+    @Test void continuousWallRejectsForcedCompletionBeforeLegacyDiagnostics() {
+        var classifier = new HydrologyClassifier(512);
+        var routes = new RouteNeighborhood(route(0, false), Optional.empty(), Optional.empty());
+        try (var oracle = new AnalyticTerrainOracle(river(100, 50, 58), true);
+                var log = new CapturedHydrologyLog()) {
+            var cursor = classifier.begin(routes, oracle, 24000, true);
+            var failure = assertThrows(WallFailure.class, () -> classifier.forceComplete(cursor));
+            assertEquals(FailureCode.HYDROLOGY_UNRESOLVED, failure.code());
+            assertThrows(IllegalStateException.class, () -> classifier.finish(cursor));
+            assertEquals(0, cursor.logicalColumns());
+            assertTrue(log.events.isEmpty());
+        }
+    }
+
     @Test void oneBlockRiverBetweenCoarseSamplesIsFound() {
         var water = classify(0, false, 7, river(102, 1, 58));
         assertEquals(1, water.size());
@@ -173,5 +239,29 @@ class HydrologyTest {
     @Test void sliceAndCacheTemperatureDoNotAffectWaterEvidence() {
         var expected = classify(0, false, 1, river(100, 49, 58));
         for (int slice : new int[] {7, 64, 256}) assertEquals(expected, classify(0, false, slice, river(100, 49, 58)));
+    }
+
+    /** 捕获生产日志，并在每个用例结束时恢复原日志级别和接收器。 */
+    private static final class CapturedHydrologyLog extends AbstractAppender implements AutoCloseable {
+        private final Logger logger = (Logger) LogManager.getLogger(BuildContract.MOD_ID);
+        private final Level previousLevel = logger.getLevel();
+        private final List<LogEvent> events = new ArrayList<>();
+
+        private CapturedHydrologyLog() {
+            super("hydrology-test-capture", null, PatternLayout.createDefaultLayout(), false, Property.EMPTY_ARRAY);
+            start();
+            logger.addAppender(this);
+            logger.setLevel(Level.INFO);
+        }
+
+        @Override public void append(LogEvent event) {
+            events.add(event.toImmutable());
+        }
+
+        @Override public void close() {
+            logger.removeAppender(this);
+            logger.setLevel(previousLevel);
+            stop();
+        }
     }
 }

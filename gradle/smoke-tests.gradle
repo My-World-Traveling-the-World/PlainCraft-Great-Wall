@@ -272,7 +272,7 @@ def prepareProductionInputs = { runtimeSource, String gameJarName, File smokeFil
         path.contains('/modules-2/files-2.1/') && !path.contains('/net.fabricmc.fabric-api/') &&
                 !it.name.startsWith('dev-launch-injector-')
     }
-    def evidence = new groovy.json.JsonSlurper().parse(file('gradle/local-inputs.json'))
+    def evidence = project.greatWallLocalInputs
     def api = evidence.artifacts.find { it.id == 'fabric-api' }
     def apiFile = file(api.path)
     if (!apiFile.isFile()) {

@@ -44,9 +44,9 @@
 | `/greatwall rebuild cache <from> <to>` | **直接返回失败**：`SegmentCacheStore` 未通过 `WorldServices` 暴露，命令无法触发分段缓存失效重建。 |
 | `/greatwall repair gate <namespace> <ordinal> dry-run` | **已显式禁用（`GREATWALL_REPAIR_DISABLED`）**：手动门洞修复目前只有 `prepare` 预检、没有实际写入消费者，为防止账本显示完成而方块未实际写入，已禁用。 |
 | `/greatwall repair gate <namespace> <ordinal> confirm <token>` | **已显式禁用（`GREATWALL_REPAIR_DISABLED`）**：同上。 |
-| `/greatwall debug view <view>` | 支持视图：`route`、`stations`、`support`、`gates`、`water`、`decay`、`off`。命令本身会向服务端 `DebugService` 订阅，但**标准客户端未初始化 `GreatWallDebugClient`**，因此客户端不会收到并渲染 3D 线框。 |
+| `/greatwall debug view <view>` | 支持 `route`、`stations`、`support`、`gates`、`water`、`decay`、`off`。命令向服务端 `DebugService` 订阅，标准客户端使用有界粒子回退。`GreatWallDebugClient` 尚无生产初始化入口，3D 线框只供显式初始化的调试客户端使用。 |
 | `/greatwall debug inspect` | 可读取准星 8 格内方块及该坐标对应的 `firepit`/`spawner` 站点归属，但其余地形字段（`W`、`g`、`h`、`drop`、`state`、`palette`、`T0`、`revision`、`reject`）**当前均固定输出 `NOT_CAPTURED`**。 |
-| `/greatwall test fixture <name>` | 仅回传 `acknowledged (no-op)`，不触发任何实际操作。 |
+| `/greatwall test fixture <name>` | 回显收到的夹具名称。 |
 | `/greatwall test teleport <siteId>` | **直接返回失败**：`SiteRuntimeIndex` 未提供 `SiteId → 坐标` 反向枚举接口，无法解析并传送。 |
 
 ## 常见指令使用示例

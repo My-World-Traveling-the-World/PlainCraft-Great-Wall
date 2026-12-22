@@ -44,9 +44,9 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * 统一 {@code /greatwall} 命令树。所有管理操作权限 2；普通 locate 只展示已发现站点，
- * 绝不因命令而揭示整张地图。每个 handler 均为 {@code private static int}，立即返回 jobId/计数，
- * 异步结果经 {@code server.execute} 回写并复核会话。永不在此类中同步规划。
+ * 统一 {@code /greatwall} 命令树。规划与验证请求提交到既有异步服务，
+ * 任务标识通过命令回执提供，Brigadier 返回值表示命令是否受理。
+ * 异步结果在服务器线程发送并复核会话，命令处理不执行同步规划。
  */
 public final class GreatWallCommands {
     private static final int PERMISSION = 2;
@@ -64,14 +64,10 @@ public final class GreatWallCommands {
     private record CommandJob(UUID id, String kind, UUID owner, long createdNanos,
             CompletableFuture<?> done, List<PlanLease<?>> leases) {}
 
-    /**
-     * A one-shot repair approval. {@code revisionHash} binds the token to the exact gate revision the
-     * operator saw during dry-run, so approving one state can never authorise repairs against a
-     * different one.
-     */
+    /** 一次性修复确认凭据，绑定管理员预检时看到的门记录修订。 */
     private record RepairToken(GateId id, long issuedNanos, String revisionHash) {}
 
-    /** Binds a gate identity and revision into the token hash. */
+    /** 把门身份、状态和修订绑定为确认摘要。 */
     private static String revisionHash(GateId id, String state, long revision) {
         return DeterministicHash.sha256((id + "|" + state + "|" + revision)
                 .getBytes(StandardCharsets.UTF_8));
@@ -248,7 +244,7 @@ public final class GreatWallCommands {
                     + " sequence=" + state.sequence()
                     + " beacons=" + state.beaconCount()
                     + " revision=" + state.revision()), false);
-            source.sendSuccess(() -> Component.literal("capabilities=" + capabilities(svc)), false);
+            source.sendSuccess(() -> Component.literal("capabilities=" + capabilities()), false);
             source.sendSuccess(() -> Component.literal("stages=" + summarize(svc.counts())), false);
         } catch (RuntimeException failure) {
             source.sendFailure(Component.literal("status unavailable: " + failure.getMessage()));
@@ -281,11 +277,8 @@ public final class GreatWallCommands {
         CommandSourceStack source = ctx.getSource();
         ServerPlayer player = player(source);
         String kind = StringArgumentType.getString(ctx, "kind");
-        WorldServices svc = WorldServices.find(source.getServer());
-        if (svc == null || !svc.productionFixture()) {
-            source.sendFailure(Component.literal("locate requires the S1C production fixture"));
-            return 0;
-        }
+        WorldServices svc = productionSession(source);
+        if (svc == null) return 0;
         if ("gate".equals(kind) || "gate0".equals(kind)) {
             return locateGates(source, player, svc, maxSegments, kind);
         }
@@ -368,11 +361,8 @@ public final class GreatWallCommands {
         long from = IntegerArgumentType.getInteger(ctx, "from");
         long to = IntegerArgumentType.getInteger(ctx, "to");
         requireRange(from, to);
-        WorldServices svc = WorldServices.find(source.getServer());
-        if (svc == null || !svc.productionFixture()) {
-            source.sendFailure(Component.literal("plan requires the S1C production fixture"));
-            return 0;
-        }
+        WorldServices svc = productionSession(source);
+        if (svc == null) return 0;
         PlannerScheduler planner = svc.planning();
         List<PlanLease<?>> leases = new ArrayList<>();
         CompletableFuture<?>[] futures = new CompletableFuture<?>[(int) (to - from)];
@@ -464,11 +454,8 @@ public final class GreatWallCommands {
     }
 
     private static int verifyRangeInternal(CommandSourceStack source, long from, long to) {
-        WorldServices svc = WorldServices.find(source.getServer());
-        if (svc == null || !svc.productionFixture()) {
-            source.sendFailure(Component.literal("verify requires the S1C production fixture"));
-            return 0;
-        }
+        WorldServices svc = productionSession(source);
+        if (svc == null) return 0;
         PlannerScheduler planner = svc.planning();
         UUID job = UUID.randomUUID();
         List<PlanLease<?>> leases = new ArrayList<>();
@@ -500,11 +487,8 @@ public final class GreatWallCommands {
 
     private static int verifyLoaded(CommandContext<CommandSourceStack> ctx) {
         CommandSourceStack source = ctx.getSource();
-        WorldServices svc = WorldServices.find(source.getServer());
-        if (svc == null || !svc.productionFixture()) {
-            source.sendFailure(Component.literal("verify loaded requires the S1C production fixture"));
-            return 0;
-        }
+        WorldServices svc = productionSession(source);
+        if (svc == null) return 0;
         int loaded = svc.sites().loadedChunks();
         source.sendSuccess(() -> Component.literal("loaded site chunks=" + loaded), false);
         return 1;
@@ -536,11 +520,8 @@ public final class GreatWallCommands {
             source.sendFailure(Component.literal("unknown export format: " + raw + " (json|csv|svg)"));
             return 0;
         }
-        WorldServices svc = WorldServices.find(source.getServer());
-        if (svc == null || !svc.productionFixture()) {
-            source.sendFailure(Component.literal("export requires the S1C production fixture"));
-            return 0;
-        }
+        WorldServices svc = productionSession(source);
+        if (svc == null) return 0;
         UUID job = UUID.randomUUID();
         AsyncSink sink = new AsyncSink(source, callerId(source));
         svc.diagnosticExporter().export(new DiagnosticExporter.Request(job, from, to, format))
@@ -553,11 +534,8 @@ public final class GreatWallCommands {
 
     private static int ledgerBeaconCount(CommandContext<CommandSourceStack> ctx) {
         CommandSourceStack source = ctx.getSource();
-        WorldServices svc = WorldServices.find(source.getServer());
-        if (svc == null || !svc.productionFixture()) {
-            source.sendFailure(Component.literal("ledger requires the S1C production fixture"));
-            return 0;
-        }
+        WorldServices svc = productionSession(source);
+        if (svc == null) return 0;
         GameplayTypes.BeaconProgress progress = svc.beacons().progress();
         source.sendSuccess(() -> Component.literal("beacon committed=" + progress.credited()
                 + " pending=" + progress.pendingUnknown()
@@ -567,11 +545,8 @@ public final class GreatWallCommands {
 
     private static int ledgerBeaconQuery(CommandContext<CommandSourceStack> ctx) {
         CommandSourceStack source = ctx.getSource();
-        WorldServices svc = WorldServices.find(source.getServer());
-        if (svc == null || !svc.productionFixture()) {
-            source.sendFailure(Component.literal("ledger requires the S1C production fixture"));
-            return 0;
-        }
+        WorldServices svc = productionSession(source);
+        if (svc == null) return 0;
         long ordinal = IntegerArgumentType.getInteger(ctx, "ordinal");
         BeaconId id = new BeaconId(svc.recipe().wallId(), ordinal);
         AsyncSink sink = new AsyncSink(source, callerId(source));
@@ -584,11 +559,8 @@ public final class GreatWallCommands {
 
     private static int ledgerGate(CommandContext<CommandSourceStack> ctx) {
         CommandSourceStack source = ctx.getSource();
-        WorldServices svc = WorldServices.find(source.getServer());
-        if (svc == null || !svc.productionFixture()) {
-            source.sendFailure(Component.literal("ledger requires the S1C production fixture"));
-            return 0;
-        }
+        WorldServices svc = productionSession(source);
+        if (svc == null) return 0;
         String namespace = StringArgumentType.getString(ctx, "namespace");
         long ordinal = IntegerArgumentType.getInteger(ctx, "ordinal");
         GateId id;
@@ -625,18 +597,14 @@ public final class GreatWallCommands {
 
     private static int repairDryRunOld(CommandContext<CommandSourceStack> ctx) {
         CommandSourceStack source = ctx.getSource();
-        WorldServices svc = WorldServices.find(source.getServer());
-        if (svc == null || !svc.productionFixture()) {
-            source.sendFailure(Component.literal("repair requires the S1C production fixture"));
-            return 0;
-        }
+        WorldServices svc = productionSession(source);
+        if (svc == null) return 0;
         GateId id = gateId(source, svc, ctx);
         if (id == null) return 0;
         Optional<RoadTypes.GateRecord> record = svc.gates().find(id);
         String state = record.map(r -> r.state().name() + " rev=" + r.revision()).orElse("absent");
         String token = UUID.randomUUID().toString();
-        // Bind the token to the gate revision observed right now; repair-confirm rejects the token if
-        // the gate has moved on since, instead of repairing a state the operator never approved.
+        // 凭据绑定当前修订，确认时只接受管理员预检过的同一状态。
         long revision = record.map(RoadTypes.GateRecord::revision).orElse(-1L);
         String gateState = record.map(r -> r.state().name()).orElse("ABSENT");
         REPAIR_TOKENS.put(token, new RepairToken(id, System.nanoTime(), revisionHash(id, gateState, revision)));
@@ -654,15 +622,11 @@ public final class GreatWallCommands {
             source.sendFailure(Component.literal("repair token missing or expired (60s TTL)"));
             return 0;
         }
-        WorldServices svc = WorldServices.find(source.getServer());
-        if (svc == null || !svc.productionFixture()) {
-            source.sendFailure(Component.literal("repair requires the S1C production fixture"));
-            return 0;
-        }
+        WorldServices svc = productionSession(source);
+        if (svc == null) return 0;
         var backfill = svc.backfillIfReady();
         if (backfill == null) {
-            // Gameplay services are not assembled yet, so nothing can be repaired. Reporting success
-            // here would let an operator believe the arch was cut when no work was attempted.
+            // 玩法服务尚未装配时返回明确失败，避免把未执行的门体修改报告为完成。
             source.sendFailure(Component.literal("repair confirm " + pending.id()
                     + ": backfill service is not ready; nothing was written"));
             return 0;
@@ -674,16 +638,13 @@ public final class GreatWallCommands {
             return 0;
         }
         var gate = record.get();
-        // The dry-run captured the revision it observed; a change since then invalidates the token,
-        // because the operator approved a different state than the one now on disk.
+        // 记录已变化时要求重新预检，避免旧确认凭据应用到新的门状态。
         if (!pending.revisionHash().equals(revisionHash(pending.id(), gate.state().name(), gate.revision()))) {
             source.sendFailure(Component.literal("repair confirm " + pending.id()
                     + ": gate revision changed since dry-run (now " + gate.revision() + "); re-run dry-run"));
             return 0;
         }
-        // Real work is asynchronous: acknowledge acceptance, then report the durable outcome. The
-        // command returns success only after prepare() completes without failure, so a conflict can
-        // never be mistaken for a repair.
+        // 返回 1 表示请求已排队，异步预检结果通过服务器线程另行报告。
         backfill.prepare(gate).whenComplete((ignored, failure) -> source.getServer().execute(() -> {
             if (failure != null) {
                 source.sendFailure(Component.literal("repair confirm " + pending.id()
@@ -717,24 +678,19 @@ public final class GreatWallCommands {
             source.sendFailure(Component.literal("unknown debug view: " + raw));
             return 0;
         }
-        WorldServices svc = WorldServices.find(source.getServer());
-        if (svc == null || !svc.productionFixture()) {
-            source.sendFailure(Component.literal("debug requires the S1C production fixture"));
-            return 0;
-        }
+        WorldServices svc = productionSession(source);
+        if (svc == null) return 0;
         svc.debug().subscribe(player, view);
-        source.sendSuccess(() -> Component.literal("debug view=" + view), false);
+        source.sendSuccess(() -> Component.literal("服务端诊断订阅=" + view
+                + "；标准客户端使用粒子回退，线框叠加尚未启用；方块归属可用 /greatwall debug inspect 查询"), false);
         return 1;
     }
 
     private static int debugInspect(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
         CommandSourceStack source = ctx.getSource();
         ServerPlayer player = player(source);
-        WorldServices svc = WorldServices.find(source.getServer());
-        if (svc == null || !svc.productionFixture()) {
-            source.sendFailure(Component.literal("debug inspect requires the S1C production fixture"));
-            return 0;
-        }
+        WorldServices svc = productionSession(source);
+        if (svc == null) return 0;
         Vec3 start = player.getEyePosition();
         Vec3 look = player.getLookAngle();
         BlockPos target = null;
@@ -766,23 +722,17 @@ public final class GreatWallCommands {
     private static int testFixture(CommandContext<CommandSourceStack> ctx) {
         CommandSourceStack source = ctx.getSource();
         String name = StringArgumentType.getString(ctx, "name");
-        WorldServices svc = WorldServices.find(source.getServer());
-        if (svc == null || !svc.productionFixture()) {
-            source.sendFailure(Component.literal("test fixture is only available in the S1C fixture"));
-            return 0;
-        }
-        source.sendSuccess(() -> Component.literal("fixture " + name + " acknowledged (no-op)"), false);
+        WorldServices svc = productionSession(source);
+        if (svc == null) return 0;
+        source.sendSuccess(() -> Component.literal("已收到夹具名称 " + name + "，此命令仅回显名称"), false);
         return 1;
     }
 
     private static int testTeleport(CommandContext<CommandSourceStack> ctx) {
         CommandSourceStack source = ctx.getSource();
         String siteId = StringArgumentType.getString(ctx, "siteId");
-        WorldServices svc = WorldServices.find(source.getServer());
-        if (svc == null || !svc.productionFixture()) {
-            source.sendFailure(Component.literal("test teleport is only available in the S1C fixture"));
-            return 0;
-        }
+        WorldServices svc = productionSession(source);
+        if (svc == null) return 0;
         // SiteRuntimeIndex 无 SiteId→坐标 的枚举接口，无法解析 siteId 为目标坐标。
         source.sendFailure(Component.literal("test teleport: no SiteId→position resolver is wired; "
                 + siteId + " cannot be resolved"));
@@ -792,6 +742,14 @@ public final class GreatWallCommands {
     // ------------------------------------------------------------------
     // 工具
     // ------------------------------------------------------------------
+
+    /** 统一检查命令实际依赖的生产会话，避免把正式入口误报为历史测试夹具。 */
+    private static WorldServices productionSession(CommandSourceStack source) {
+        var services = WorldServices.find(source.getServer());
+        if (services != null && services.productionFixture()) return services;
+        source.sendFailure(Component.literal("当前没有长城生产会话，请先用 /greatwall status 查看启动状态"));
+        return null;
+    }
 
     private static ServerPlayer player(CommandSourceStack source) throws CommandSyntaxException {
         return source.getPlayerOrException();
@@ -856,8 +814,8 @@ public final class GreatWallCommands {
         source.sendSuccess(() -> Component.literal(text.toString()), false);
     }
 
-    private static String capabilities(WorldServices svc) {
-        return "planning,gates,beacons,sites,garrison,ignition,spawners,history,negotiated,debug,export";
+    private static String capabilities() {
+        return "planning,gates,beacons,sites,garrison,ignition,spawners,history,debug-inspect,debug-subscription,export";
     }
 
     private static String summarize(Map<?, ?> map) {
@@ -910,7 +868,7 @@ public final class GreatWallCommands {
 
         private void send(java.util.function.Supplier<String> message) {
             server.execute(() -> {
-                if (CONSOLE_ID.equals(playerId)) return; // console already received the immediate ack
+                if (CONSOLE_ID.equals(playerId)) return; // 控制台已收到即时回执。
                 ServerPlayer player = server.getPlayerList().getPlayer(playerId);
                 if (player == null) return;
                 String text;
@@ -973,7 +931,7 @@ public final class GreatWallCommands {
                 .executes(GreatWallCommands::restamp);
     }
 
-    /** Showcase-only: clear and re-stamp the standalone gate three blocks lower. */
+    /** 展台专用，将独立门楼下移三格后重新盖章。 */
     private static LiteralArgumentBuilder<CommandSourceStack> lowerGate() {
         return Commands.literal("lowergate")
                 .requires(source -> source.hasPermission(PERMISSION))

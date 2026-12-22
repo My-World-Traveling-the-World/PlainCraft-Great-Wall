@@ -13,33 +13,11 @@ import local.plaincraft.greatwall.model.WallTypes.Axis;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
 
 /**
- * Remembers where the root search landed, so a world that has already been searched
- * does not pay for it again.
+ * 缓存根选址选定的 {@link Axis}、搜索编号及输入身份，供同一存档重开时复用。
  *
- * <h2>Why this exists</h2>
- * A measured session spent roughly 13 of its 22 prewarm minutes in the root search
- * before a single segment was planned: 16 oracle lanes initialised serially for
- * about 232 seconds, and the search then walked candidate radii, angles and axes.
- * The result is a handful of integers, but it was recomputed from scratch on every
- * launch of the same world — and a session that failed later, in construction, paid
- * the whole cost again on the next attempt.
- *
- * <h2>What is cached, and what is deliberately not</h2>
- * Only the chosen {@link Axis} plus the selection's identity fields. Terrain is not
- * cached here: the segment cache under {@code cache/} already stores geometry and
- * plans keyed by recipe hash, and those are far larger. Duplicating them would add a
- * second thing to invalidate.
- *
- * <p>The file is stored per save, under {@code <world>/greatwall/root-search.json},
- * so it travels with the world it describes and is deleted with it.
- *
- * <h2>When it is discarded</h2>
- * Every value carries the identity of the world state that produced it: the seed,
- * the dimension, the spawn, the four input hashes, and the axis origin. A mismatch
- * on any of them means the terrain the axis was chosen against has changed, so the
- * entry is ignored and the search runs again. A cache that silently returned a stale
- * axis would place the wall against terrain that no longer exists, which is worse
- * than paying the search cost.
+ * <p>文件位于 {@code <world>/greatwall/root-search.json}。读取时校验版本、记录摘要和完整输入身份，
+ * 身份包括种子、维度、出生点及地形、材质、模板、参数摘要；校验失败时交回调用方重新搜索。
+ * 地形与分段计划由各自的缓存保存。
  */
 public final class RootSearchCache {
     private static final String FILE_NAME = "root-search.json";
@@ -48,7 +26,7 @@ public final class RootSearchCache {
     private RootSearchCache() {
     }
 
-    /** Everything a cached axis must still match for it to be usable. */
+    /** 复用已选轴线时必须匹配的输入身份。 */
     public record Identity(long seed, String dimension, int spawnX, int spawnY, int spawnZ,
                            String terrainHash, String paletteHash, String templatesHash,
                            String parametersHash) {
@@ -57,7 +35,7 @@ public final class RootSearchCache {
         }
     }
 
-    /** A cached selection: the axis plus the numbers that produced it. */
+    /** 已选轴线的原点、Q30 方向及半径、角度、轴线候选编号。 */
     public record Entry(Identity identity, int axisOriginX, int axisOriginY, int axisOriginZ,
                         int exQ30, int ezQ30, int radiusIndex, int angleIndex, int axisIndex) {
         public Entry {
@@ -65,22 +43,14 @@ public final class RootSearchCache {
         }
     }
 
-    /**
-     * Where the cache for a save lives.
-     *
-     * <p>Takes the world directory rather than looking one up, because the caller
-     * already holds it and because this must stay usable from tests with no loader.
-     */
+    /** 从调用方提供的存档目录定位缓存，离线测试也可直接使用。 */
     public static Path file(Path worldDirectory) {
         return worldDirectory.resolve("greatwall").resolve(FILE_NAME);
     }
 
     /**
-     * Reads a cached entry when it still matches {@code expected}.
-     *
-     * <p>Every failure mode — missing file, unreadable file, malformed JSON, identity
-     * mismatch — returns empty and lets the caller search again. None of them throw:
-     * a cache is an optimisation and must never be able to stop a world from loading.
+     * 读取与 {@code expected} 身份相符的记录，两个参数均须非空。
+     * 文件缺失、读取或解析失败、身份不符时返回空结果，供调用方重新搜索。
      */
     public static Optional<Entry> read(Path worldDirectory, Identity expected) {
         java.util.Objects.requireNonNull(worldDirectory, "worldDirectory");
@@ -99,18 +69,14 @@ public final class RootSearchCache {
         }
     }
 
-    /**
-     * Writes the chosen axis for the next launch. Never throws: a cache that cannot be
-     * written costs time, not correctness, and must not fail the session that owns it.
-     */
+    /** 保存选定轴线供下次启动复用，两个参数均须非空；文件写入或序列化失败时放弃本次缓存。 */
     public static void write(Path worldDirectory, Entry entry) {
         java.util.Objects.requireNonNull(worldDirectory, "worldDirectory");
         java.util.Objects.requireNonNull(entry, "entry");
         Path path = file(worldDirectory);
         try {
             Files.createDirectories(path.getParent());
-            // Write-then-move, so a crash mid-write cannot leave a half file that the
-            // next launch would have to reject and re-derive.
+            // 先写临时文件再替换目标，优先使用原子移动。
             Path temporary = Files.createTempFile(path.getParent(), FILE_NAME, ".tmp");
             Files.writeString(temporary, toJson(entry), StandardCharsets.UTF_8);
             try {
@@ -119,11 +85,11 @@ public final class RootSearchCache {
                 Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING);
             }
         } catch (IOException | RuntimeException unwritable) {
-            // Deliberately swallowed; see the method contract above.
+            // 缓存写入失败交由下次启动重新搜索，当前会话继续使用已选轴线。
         }
     }
 
-    /** A human-readable view of what is cached, for diagnostics. */
+    /** 生成已缓存轴线与候选编号的诊断文本。 */
     public static List<String> describe(Path worldDirectory) {
         Path path = file(worldDirectory);
         if (!Files.isRegularFile(path)) return List.of("(no cached root search)");
@@ -138,35 +104,30 @@ public final class RootSearchCache {
         }
     }
 
-    /** Identity of the state a selection was made against. */
+    /** 根据世界状态和冻结输入摘要构造选址身份。 */
     public static Identity identityOf(long seed, String dimension, Point3i spawn,
                                       String terrainHash, String paletteHash, String templatesHash,
                                       String parametersHash) {
         java.util.Objects.requireNonNull(spawn, "spawn");
-        // parametersHash is the config the axis was chosen against: wall length and the sampling grid both
-        // move where the search lands, so an entry from other parameters must not be reused. Files written
-        // before this field existed are rejected by the version bump, not by a null comparison.
+        // 墙长与采样网格等参数影响选址，参数摘要参与身份比较，防止跨配置复用。
         return new Identity(seed, dimension, spawn.x(), spawn.y(), spawn.z(),
                 terrainHash, paletteHash, templatesHash, parametersHash);
     }
 
-    /** Builds an entry from a completed search. */
+    /** 根据已完成的搜索构造缓存记录。 */
     public static Entry of(Identity identity, Axis axis, int radiusIndex, int angleIndex, int axisIndex) {
         java.util.Objects.requireNonNull(axis, "axis");
         return new Entry(identity, axis.origin().x(), axis.origin().y(), axis.origin().z(),
                 axis.exQ30(), axis.ezQ30(), radiusIndex, angleIndex, axisIndex);
     }
 
-    /** Rebuilds the axis a cached entry describes. */
+    /** 从缓存记录还原轴线。 */
     public static Axis axisOf(Entry entry) {
         return new Axis(new Point3i(entry.axisOriginX(), entry.axisOriginY(), entry.axisOriginZ()),
                 entry.exQ30(), entry.ezQ30());
     }
 
-    // ── JSON ─────────────────────────────────────────────────────────────────────
-    // Written by hand rather than through a reflective binder: the field set is small,
-    // every field is required, and an explicit mapping cannot silently start reading a
-    // renamed or retyped property as its default.
+    // 显式映射缓存 JSON 字段，字段改名或类型不符时由解析和身份校验决定是否复用。
 
     private static String toJson(Entry entry) {
         var identity = entry.identity();
@@ -191,8 +152,7 @@ public final class RootSearchCache {
         json.addProperty("radiusIndex", entry.radiusIndex());
         json.addProperty("angleIndex", entry.angleIndex());
         json.addProperty("axisIndex", entry.axisIndex());
-        // A checksum over the payload makes a truncated or hand-edited file detectable
-        // as malformed rather than merely different.
+        // 摘要覆盖 checksumSource 列出的字段；参数摘要另由读取时的完整身份比较校验。
         json.addProperty("checksum", DeterministicHash.sha256(
                 checksumSource(entry).getBytes(StandardCharsets.UTF_8)));
         return GSON.write(json);
@@ -232,12 +192,7 @@ public final class RootSearchCache {
                 + entry.radiusIndex() + "," + entry.angleIndex() + "," + entry.axisIndex();
     }
 
-    /**
-     * Keeps the Gson dependency in one place and documents why it is used directly.
-     *
-     * <p>The rest of the project already depends on Gson for the world manifest and the
-     * player config, so this adds no new dependency.
-     */
+    /** 集中复用 Gson 实例，负责缓存 JSON 的解析与格式化。 */
     private static final class GsonHolder {
         private final com.google.gson.Gson gson = new com.google.gson.GsonBuilder().setPrettyPrinting().create();
 

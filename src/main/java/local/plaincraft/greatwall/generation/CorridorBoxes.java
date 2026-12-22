@@ -7,35 +7,30 @@ import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
 /**
- * The single source of truth for "which XZ region is hard-protected", shared by the existing
- * vegetation guard and the Great Wall biome corridor mask.
+ * 从冻结计划计算植被保护与长城群系掩码共用的水平走廊。
  *
- * <p>This is a pure function of a frozen {@link PlanWindow}: no world access, no sampling, no
- * threading state. It was extracted verbatim from {@code VegetationGuard.publish} so that the
- * legacy tree protection cannot shift by a single block; {@code CorridorBoxesTest} pins the
- * per-box equality.
+ * <p>计算只读取 {@link PlanWindow}，可直接用于规划后的不可变索引。
+ * {@code CorridorBoxesTest} 逐盒核对与植被保护边界的一致性。
  *
- * <p>Boxes carry a full-Y extent ({@code minY = Integer.MIN_VALUE},
- * {@code maxYExclusive = Integer.MAX_VALUE}); only the XZ half-open rectangle
- * {@code [minX, maxXExclusive) x [minZ, maxZExclusive)} is meaningful here.
+ * <p>保护盒覆盖完整高度范围，实际查询使用左闭右开的 XZ 矩形
+ * {@code [minX, maxXExclusive) x [minZ, maxZExclusive)}。
  */
 public final class CorridorBoxes {
-    /** 10 half-wall + 32 vegetation margin + 2 raster rounding. */
+    /** 半墙宽 10 格，加植被余量 32 格和栅格取整余量 2 格。 */
     private static final int SEGMENT_MARGIN = 44;
-    /** A realized exit can begin anywhere on the ribbon, including the 4-block retreat grid. */
+    /** 出口可从带状路段任意位置起步，此基础余量包含植被与栅格余量。 */
     private static final int EXIT_MARGIN_BASE = 34;
-    /** Site footprint margin. */
+    /** 楼址占地外扩的植被余量。 */
     private static final int SITE_MARGIN = 32;
-    /** Mirrors the historical snapshot capacity guard. */
+    /** 按调用入口限制整窗或单段保护盒数量。 */
     private static final int MAX_BOXES = 8192;
 
     private CorridorBoxes() {}
 
     /**
-     * The hard protection domain {@code H}: the XZ union of every box that already suppresses
-     * vanilla tree placement. Ordinary ribbons use ±{@value #SEGMENT_MARGIN}, potential exits add
-     * the rotated end-cap envelope, and every non-suppressed site is grown by
-     * {@value #SITE_MARGIN}.
+     * 保护域 {@code H} 为全部禁树矩形的 XZ 并集。
+     * 普通带状路段外扩 {@value #SEGMENT_MARGIN} 格，潜在出口额外纳入旋转端帽包络，
+     * 未抑制楼址外扩 {@value #SITE_MARGIN} 格。
      */
     public static List<Bounds> hard(PlanWindow plans, String dimension) {
         return hard(plans, dimension, true);
@@ -66,13 +61,13 @@ public final class CorridorBoxes {
                 int maxX = Math.toIntExact(Math.floorDiv(Math.max(a.xQ8(), b.xQ8()), 256));
                 int minZ = Math.toIntExact(Math.floorDiv(Math.min(a.zQ8(), b.zQ8()), 256));
                 int maxZ = Math.toIntExact(Math.floorDiv(Math.max(a.zQ8(), b.zQ8()), 256));
-                // 10 half-wall +32 vegetation margin +2 raster rounding; conservative segment rectangle.
+                // 整段矩形包含半墙宽、植被余量和栅格取整余量。
                 boxes.add(new Bounds(Math.subtractExact(minX, SEGMENT_MARGIN), Integer.MIN_VALUE,
                         Math.subtractExact(minZ, SEGMENT_MARGIN),
                         Math.addExact(maxX, SEGMENT_MARGIN + 1), Integer.MAX_VALUE,
                         Math.addExact(maxZ, SEGMENT_MARGIN + 1)));
-                // A realized exit can start anywhere on this ribbon, including the 4-block retreat grid.
-                // Rotated [-30,30)x[-15,15) fits a radius-34 disk; +2 raster insurance and +32 margin.
+                // 出口起点包含四格退让网格，按端帽旋转外接圆扩展整段包络。
+                // 当前端帽 [-30,30)×[-15,15) 的取整半径为 34 格，再叠加基础余量。
                 boxes.add(new Bounds(Math.subtractExact(minX, exitMargin), Integer.MIN_VALUE,
                         Math.subtractExact(minZ, exitMargin),
                         Math.addExact(maxX, exitMargin + 1), Integer.MAX_VALUE,
@@ -93,7 +88,7 @@ public final class CorridorBoxes {
         return List.copyOf(boxes);
     }
 
-    /** Disjoint-prefix ordinal for the closest box, purely to make ties deterministic. */
+    /** 返回距离最近的首个保护盒索引，使等距情况下的选择稳定。 */
     public static int ordinal(List<Bounds> boxes, int x, int z) {
         long best = Long.MAX_VALUE;
         int bestIndex = -1;
@@ -105,11 +100,10 @@ public final class CorridorBoxes {
     }
 
     /**
-     * The L∞ (Chebyshev) discrete distance in blocks from {@code (x, z)} to the half-open rectangle,
-     * collapsed over the whole box list. Zero means the point is inside the hard domain.
+     * 返回 {@code (x, z)} 到全部左闭右开矩形的最小切比雪夫格距。
+     * 位于保护域内时距离为零。
      *
-     * <p>All arithmetic is promoted to {@code long} and never uses truncating division, so negative
-     * coordinates behave identically to positive ones.
+     * <p>距离计算使用 {@code long}，负坐标与正坐标沿用相同的边界规则。
      */
     public static long distance(List<Bounds> boxes, int x, int z) {
         long best = Long.MAX_VALUE;
@@ -126,7 +120,7 @@ public final class CorridorBoxes {
         return Math.max(dx, dz);
     }
 
-    /** {@code H} grown by {@code margin} on every XZ side. */
+    /** 将 {@code H} 的每个 XZ 边界向外扩展 {@code margin} 格。 */
     public static List<Bounds> grow(List<Bounds> boxes, int margin) {
         if (margin < 0) throw new IllegalArgumentException("negative growth");
         var grown = new ArrayList<Bounds>(boxes.size());
@@ -139,7 +133,7 @@ public final class CorridorBoxes {
         return List.copyOf(grown);
     }
 
-    /** True when the half-open XZ rectangles overlap. */
+    /** 判断两个左闭右开的 XZ 矩形是否重叠。 */
     public static boolean intersects(Bounds a, Bounds b) {
         return a.minX() < b.maxXExclusive() && a.maxXExclusive() > b.minX()
                 && a.minZ() < b.maxZExclusive() && a.maxZExclusive() > b.minZ();

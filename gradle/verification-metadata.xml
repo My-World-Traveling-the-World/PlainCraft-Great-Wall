@@ -89,6 +89,7 @@
          <trust group="remapped.unspecified" name="modmenu-11.0.4-37f46004" version="a88e0d67c8" file="modmenu-11.0.4-37f46004-a88e0d67c8.jar" reason="loom-content-sha256:f3c31a88fa87f88d6580fee279aa0c32220f56eef88bac611bdf86fed47286ba"/>
          <trust group="remapped.unspecified" name="[模组菜单] modmenu-11.0.4-37f46004" version="a88e0d67c8" file="[模组菜单] modmenu-11.0.4-37f46004-a88e0d67c8.jar" reason="loom-content-sha256:f3c31a88fa87f88d6580fee279aa0c32220f56eef88bac611bdf86fed47286ba"/>
          <trust group="remapped.unspecified" name="roadweaver-api-fabric-devmod-37f46004" version="d2d7644ecd" file="roadweaver-api-fabric-devmod-37f46004-d2d7644ecd.jar" reason="loom-content-sha256:4415448df8989db79977d829068369d58f149560d1567768ec00c8a3b4910781"/>
+         <trust group="remapped.unspecified" name="roadweaver-api-fabric-devmod-37f46004" version="a1157d782d" file="roadweaver-api-fabric-devmod-37f46004-a1157d782d.jar" reason="loom-content-sha256:8ea6761e45b9c822d7c0b5b42e174c1522025115a84219d7da0076f05cfc5c35"/>
       </trusted-artifacts>
    </configuration>
    <components>
@@ -2273,6 +2274,11 @@
       <component group="remapped.unspecified" name="roadweaver-api-fabric-devmod-37f46004" version="d2d7644ecd">
          <artifact name="roadweaver-api-fabric-devmod-37f46004-d2d7644ecd.pom">
             <sha256 value="706ec4daf57c2750381664e87c2f41040db4dcad783d5c3677acf5536b31c254" origin="公共 API cbd998d 开发包坐标"/>
+         </artifact>
+      </component>
+      <component group="remapped.unspecified" name="roadweaver-api-fabric-devmod-37f46004" version="a1157d782d">
+         <artifact name="roadweaver-api-fabric-devmod-37f46004-a1157d782d.pom">
+            <sha256 value="1b665b6f89ef429e092efc9617db436e2da9804fa258a587d162fec107a3d034" origin="本批核对 API 快照不可变复制实现、13 份变更类的公开签名及无新增依赖的派生坐标"/>
          </artifact>
       </component>
       <component group="remapped.unspecified" name="roadweaver-api-fabric-devmod-37f46004" version="ddcdd5f523">

@@ -16,21 +16,14 @@ import local.plaincraft.greatwall.geometry.FixedMath;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/** Width evidence uses natural reference columns, never decorated chunks or adjacent hydrology. */
+/** 根据自然参考列和路线邻域形成水域证据，区分海洋收口、可施工水域和缺证段。 */
 public final class HydrologyClassifier {
-    /**
-     * Documented crossing limit: a water span narrower than this crosses, at or above it terminates.
-     *
-     * <p>From the handover note - rivers under 50 blocks cross, 50 and wider terminate. The classifier has
-     * never had a reliable way to measure the span, so a width it cannot certify is treated as WIDE, which
-     * is the policy approved at S1C. This constant exists so the measurement below can report what the
-     * documented rule would have decided, without changing what the code does.
-     */
+    /** 传统路线水门分类的跨度阈值，启用海洋阈值的连续墙使用独立分类规则。 */
     public static final int RIVER_CROSS_MAX_BLOCKS = 50;
     private static final List<Point2q> DIRECTIONS = directions();
     private final int oceanBreakBlocks;
     public HydrologyClassifier() { this(0); }
-    /** 正式新世界使用海洋阈值；旧的测宽夹具仍独立验证历史水门契约。 */
+    /** 正数海洋阈值用于连续墙分类，传统水门分类由默认构造器提供。 */
     public HydrologyClassifier(int oceanBreakBlocks) { this.oceanBreakBlocks = oceanBreakBlocks; }
 
     public Cursor begin(RouteNeighborhood routes, NaturalTerrainOracle oracle, int columnBudget) {
@@ -41,14 +34,14 @@ public final class HydrologyClassifier {
         if (columnBudget < 1 || columnBudget > 120000) throw new IllegalArgumentException("hydrology budget 1..120000");
         var c = new Cursor();
         c.routes = Objects.requireNonNull(routes); c.oracle = Objects.requireNonNull(oracle); c.budget = columnBudget;
-        // 新墙验证实际要跨的线路而不是横扫水域；短且两岸齐全才有资格试水门。
+        // 路线跨度模式直接扫描沿线水段，启用海洋阈值后按连续墙规则分类。
         c.useRouteSpan = useRouteSpan;
         c.oceanBreakBlocks = useRouteSpan ? oceanBreakBlocks : 0;
         if (useRouteSpan) c.phase = 1;
         var nodes = new ArrayList<Node>();
         routes.previous().ifPresent(r -> {
             long length = r.localSQ8().getLast();
-            // 取满阈值邻域，跨段的512格海水不能被旧128格窗口误判为短海湾。
+            // 邻段覆盖至少 128 格及配置的海洋阈值长度，供跨段连续水域判定。
             int start = ArcLength.edgeAt(r.localSQ8(), Math.max(0, length - Math.max(128L, c.oceanBreakBlocks) * 256));
             appendNodes(nodes, r, start, r.points().size() - 1, -length);
         });
@@ -102,22 +95,8 @@ public final class HydrologyClassifier {
         }
     }
 
-    /**
-     * Terminates the remaining unresolved water as WIDE (the authorized
-     * terminate-into-sea policy) without running further transects. Used when
-     * a segment's hydrology exceeds its operation budget: an island water
-     * never needs an exact width because it terminates either way, so
-     * continuing to certify it only burns time. Already certified NARROW /
-     * WIDE / SUPPORT_GAP evidence is preserved untouched.
-     */
-    /**
-     * Blocks of continuous water around one station, measured on the route scan that already ran.
-     *
-     * <p>This is the quantity every forced completion was missing. The coarse and route scans have already
-     * classified each station as wet or dry, so the span is a count over data in hand: no riverbed, no new
-     * sampling, no extra budget.
-     */
-    private static long continuousWaterBlocks(Cursor c, int around) {
+    /** 沿已扫描的相邻水体列扩展，返回首末列的 Q8 弧长差，供强制结案诊断。 */
+    private static long continuousWaterSpanQ8(Cursor c, int around) {
         int stations = Math.min(c.trace.size(), c.traceSamples.size());
         if (stations == 0) return 0L;
         int start = Math.max(0, Math.min(stations - 1, around));
@@ -133,45 +112,41 @@ public final class HydrologyClassifier {
         return sample != null && sample.waterTopY().isPresent();
     }
 
+    /** 海洋阈值启用时拒绝强制收口，传统模式按当前阶段将未完成水段记为 WIDE。 */
     public void forceComplete(Cursor c) {
         Objects.requireNonNull(c, "cursor");
         c.claimOwner();
         if (c.done) return;
         if (c.oceanBreakBlocks > 0) {
-            // 超预算不是“大海达到阈值”的证据；新墙必须明确失败，不能悄悄退回逢水收口。
+            // 连续墙需要完整水文证据，预算耗尽交由调用方处理失败。
             abandon(c);
             throw new WallFailure(FailureCode.HYDROLOGY_UNRESOLVED, "连续墙水文未完成，禁止伪造海洋收口");
         }
-        // Measure the span before abandoning the segment, and report what the documented rule would have
-        // decided. The outcome stays WIDE - that is the approved policy - but this line turns "how much are
-        // we losing to an uncertifiable width" into a number instead of a guess, which is the first of the
-        // four missing definitions the final review named.
-        long span = continuousWaterBlocks(c, c.run != null ? c.run.from
+        // 记录当前水段弧长及所处阶段，供追溯强制结案原因。
+        long spanQ8 = continuousWaterSpanQ8(c, c.run != null ? c.run.from
                 : (c.runs.isEmpty() ? 0 : c.runs.get(Math.min(c.runIndex, c.runs.size() - 1)).from));
-        String documented = span < RIVER_CROSS_MAX_BLOCKS ? "CROSS" : "WIDE";
-        // When the documented rule says CROSS and the policy still ends the wall, the narrow span is the
-        // only thing standing between "there is no river here" and "we censored the column that would have
-        // proved it". A clamped sample fakes a narrow span, so those two cases must not look identical in
-        // the log - report the censored count and raise the level whenever the two disagree.
+        long thresholdQ8 = RIVER_CROSS_MAX_BLOCKS * 256L;
+        boolean documentedCrossing = spanQ8 < thresholdQ8;
+        String documented = documentedCrossing ? "CROSS" : "WIDE";
+        // 同时记录截断样本数量，便于识别水段证据不足的情况。
         long censored = c.traceSamples.stream()
                 .filter(s -> s.quality() == Quality.CENSORED || s.upperCensored()).count();
-        if (span < RIVER_CROSS_MAX_BLOCKS) {
+        if (documentedCrossing) {
             local.plaincraft.greatwall.GreatWallMod.LOGGER.warn(
-                    "[GreatWall:hydro] RIVER_SPAN span={} threshold={} documentedDecision={} outcome=WIDE "
+                    "[GreatWall:hydro] RIVER_SPAN spanQ8={} thresholdQ8={} documentedDecision={} outcome=WIDE "
                             + "phase={} stations={} censoredSamples={} - policy unchanged; a non-zero "
                             + "censoredSamples means the narrow span may be an artefact of clamping",
-                    span, RIVER_CROSS_MAX_BLOCKS, documented, c.phase, c.trace.size(), censored);
+                    spanQ8, thresholdQ8, documented, c.phase, c.trace.size(), censored);
         } else {
             local.plaincraft.greatwall.GreatWallMod.LOGGER.info(
-                    "[GreatWall:hydro] RIVER_SPAN span={} threshold={} documentedDecision={} outcome=WIDE "
+                    "[GreatWall:hydro] RIVER_SPAN spanQ8={} thresholdQ8={} documentedDecision={} outcome=WIDE "
                             + "phase={} stations={} censoredSamples={} - policy unchanged",
-                    span, RIVER_CROSS_MAX_BLOCKS, documented, c.phase, c.trace.size(), censored);
+                    spanQ8, thresholdQ8, documented, c.phase, c.trace.size(), censored);
         }
-        // 强制结案不再消费采样预算，直接归还未完成列，保留已经认证的证据。
+        // 归还未完成采样游标，后续按当前阶段处理已有证据。
         abandon(c);
         if (c.phase == 0) {
-            // Coarse scan had not finished; there is nothing certified yet. Clearing this used to be
-            // silent, which left no trace anywhere that a segment lost every certified span it had.
+            // 粗扫描阶段尚未结束，清空当前段证据后结束游标。
             local.plaincraft.greatwall.GreatWallMod.LOGGER.warn(
                     "[GreatWall:hydro] HYDROLOGY_COMPLETED_CLEARED evidence={} phase=0 - the coarse scan "
                             + "never finished, so every certified span in this segment is discarded",
@@ -182,8 +157,7 @@ public final class HydrologyClassifier {
             return;
         }
         if (c.phase == 1) {
-            // The route scan was still running: close the open run, then treat
-            // every discovered run as WIDE without any transect work.
+            // 收束尚未闭合的沿线水段，并将已发现的水段统一记为 WIDE。
             if (c.runStart >= 0) {
                 c.runs.add(new Run(c.runStart, c.trace.size(), c.runStart != 0, false));
                 c.runStart = -1;
@@ -200,9 +174,7 @@ public final class HydrologyClassifier {
             c.cache.clear();
             return;
         }
-        // Transect / classify was in progress: keep the current run's partial
-        // evidence as WIDE (width unmeasured, never fabricated) and terminate
-        // every remaining run the same way.
+        // 横断测宽或分类阶段已开始，当前及后续水段统一记为未测宽的 WIDE。
         c.classification = WaterClass.WIDE;
         c.width = 0L;
         c.banks.clear();
@@ -222,13 +194,8 @@ public final class HydrologyClassifier {
     }
 
     /**
-     * Downgrades a NARROW crossing to {@link WaterClass#SUPPORT_GAP} when a pier has no reachable support.
-     *
-     * <p>Staged on purpose: 1A delivers this as a pure function covered by {@code HydrologyTest} and by the
-     * analytic fixtures in {@code docs/S1A-补充合同.md} §7; production calls it in 1B once the full
-     * cross-segment height contract exists. It has no production caller today, and that is not dead code -
-     * wiring it in 1A would judge support against an incomplete {@code walkY} and turn deep rivers into
-     * SUPPORT_GAP. Do not delete it and do not mark it deprecated.
+     * 按给定墙面高度核对桥墩支撑，超过可达范围时将 NARROW 调整为 {@link WaterClass#SUPPORT_GAP}。
+     * 当前由离线夹具调用。
      */
     public WaterEvidence resolveSupport(WaterEvidence evidence, ToIntFunction<Point3i> walkY) {
         Objects.requireNonNull(walkY);
@@ -299,9 +266,7 @@ public final class HydrologyClassifier {
             c.evidence.put(columnKey(c.trace.get(i)), s);
             if (Math.abs((long) s.waterTopY().orElseThrow() - c.waterY) > 1) c.waterMismatch = true;
         }
-        // 水位不一致（碎岛典型特征）按宽水域收头。收头的水域无需 96 条横断射线
-        // 认证宽度（宽度不影响收头结果），直接判 WIDE 跳过 transect，避免多段
-        // 水域累加耗尽 per-segment 24000 列预算。width 记 0 表示"未测"，不伪造。
+        // 水位差超过一格时直接按 WIDE 结案并跳过横断测宽，width 为 0 表示未测宽。
         if (c.waterMismatch) {
             c.width = 0L;
             c.classification = WaterClass.WIDE;
@@ -454,10 +419,7 @@ public final class HydrologyClassifier {
         } else if (allWide) c.classification = WaterClass.WIDE;
         else c.classification = WaterClass.WIDE;
         c.pierS = c.crossing.fromQ8() + 4L * 256;
-        // Which branch decided, and on what evidence. Every fail-open branch lands on WIDE, and WIDE is
-        // what ends a segment - so "the wall is meant to stop here" and "the classifier could not measure
-        // this span and gave up" were the same word in every line that existed. This one separates them,
-        // and the segment-level consequence is logged by TERMINAL_SOURCE / PLAN_DEAD.
+        // 记录传统测宽分支及使用的证据，便于追溯水位变化、测宽结果和缺证的分类影响。
         local.plaincraft.greatwall.GreatWallMod.LOGGER.info(
                 "[GreatWall:diag] HYDRO_VERDICT class={} branch={} waterMismatch={} best={} bestDirection={} "
                         + "allWide={} waterY={} widthQ8={} crossingFrom={} crossingTo={}",
@@ -533,10 +495,7 @@ public final class HydrologyClassifier {
         var value = c.oracle.finish(c.column); c.column = null;
         if (!c.useRouteSpan && (value.quality() != Quality.REFERENCE || value.upperCensored()
                 || value.waterTopY().isPresent() && value.bedTopY().isEmpty())) {
-            // Name the column before refusing: the failure itself is handled a level up (the job turns
-            // it into the authorised WIDE outcome), and "which column and why" is the only thing an
-            // operator can act on afterwards. A measured world died on this line at a wall site on a
-            // y=501 plateau, with nothing in the log but the bare sentence.
+            // 传统测宽要求完整参考列，拒绝前记录坐标、采样质量和水面、河床缺失状态。
             local.plaincraft.greatwall.GreatWallMod.LOGGER.warn("[GreatWall:hydro] "
                             + "HYDROLOGY_UNRESOLVED_COLUMN at x={} z={} quality={} upperCensored={} "
                             + "water={} bed={}",

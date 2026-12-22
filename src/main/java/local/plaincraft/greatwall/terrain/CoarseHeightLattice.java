@@ -3,37 +3,19 @@ package local.plaincraft.greatwall.terrain;
 import java.util.Arrays;
 
 /**
- * Coarse height lattice over the corridor band: one cell per {@code cellSize} x {@code cellSize}
- * block square, holding the extremes the coarse pass observed inside that square.
+ * 按 {@code cellSize} 格划分走廊，记录每格已采样列的高度极值、数量和水体标记。
  *
- * <h2>Why a lattice</h2>
- * The fine sample walks the wall's whole cross-section - the centre line plus {@code +/-24} lateral
- * columns, 49 columns per route point - with the accurate probe, and that probe is the expensive one
- * (a real block-state walk per column). The coarse pass covers the same band with far fewer columns,
- * and this lattice is what lets the fine sample skip the columns whose cell it already knows enough
- * about.
+ * <p>{@link #cellMaxY} 取已记录样本的最高值，格内未采到的地形仍需后续精采确认。
+ * {@link #needsRefine} 仅依据格内数据和四邻高差决定是否需要细化，缺样格始终要求细化。
  *
- * <h2>Never shave the mountain</h2>
- * A column that is not refined is answered with {@link #cellMaxY}: the highest ground the coarse pass
- * saw anywhere inside that cell. A foundation may therefore end up a little high over a cell whose
- * interior dips - it fills dirt instead of cutting rock. That asymmetry is deliberate and is the rule
- * this class exists to enforce. {@code cellMaxY} is never below any coarse sample inside the cell, and
- * a cell with no data is refined rather than guessed.
- *
- * <h2>Determinism</h2>
- * {@link #needsRefine} is a pure function of the coarse data - no thread order, no timing, no
- * iteration over a concurrent collection. The same world refines exactly the same columns on every
- * run, which is what keeps a published recipe valid.
- *
- * <p>Not thread safe: built and read by one pass at a time. The builder is filled from whatever pool
- * the coarse pass runs on, and the lattice is frozen before the fine sample reads it.
+ * <p>构建器与结果共享内部数组，调用方应在构建结束后停止写入，再发布给只读阶段使用。
  */
 public final class CoarseHeightLattice {
 
-    /** Cells below this many blocks of relief are considered flat enough to answer coarsely. */
+    /** 格内样本高差达到此值时要求细化，单位为格。 */
     public static final int DEFAULT_STEEP_SPREAD_BLOCKS = 3;
 
-    /** Adjacent cells whose maxima differ by this much always get refined on both sides. */
+    /** 四邻最高样本的高差达到此值时要求细化，单位为格。 */
     public static final int DEFAULT_NEIGHBOUR_JUMP_BLOCKS = 4;
 
     private final int cellSize;
@@ -58,28 +40,28 @@ public final class CoarseHeightLattice {
         this.water = builder.water;
     }
 
-    /** Blocks per cell edge; also the coarse sampling stride. */
+    /** 每个网格单元的边长，单位为格。 */
     public int cellSize() { return cellSize; }
 
-    /** Highest coarse ground height inside the cell holding this column, or {@code NO_DATA}. */
+    /** 返回所在单元已采到的最高地面，无数据或越界时返回 {@code NO_DATA}。 */
     public int cellMaxY(int x, int z) {
         int index = index(x, z);
         return index < 0 ? NO_DATA : maxY[index];
     }
 
-    /** True when the coarse pass never visited the cell holding this column. */
+    /** 所在单元越界或没有样本时返回 true。 */
     public boolean unsampled(int x, int z) {
         int index = index(x, z);
         return index < 0 || sampleCount[index] == 0;
     }
 
-    /** Coarse samples the pass recorded inside this cell (0 when unsampled). */
+    /** 返回所在单元记录的样本数，越界或未采样时为 0。 */
     public int sampleCount(int x, int z) {
         int index = index(x, z);
         return index < 0 ? 0 : sampleCount[index];
     }
 
-    /** Relief inside the cell holding this column, or {@code NO_DATA} when unsampled. */
+    /** 返回所在单元已采样本的高差，无样本时返回 {@code NO_DATA}。 */
     public int cellSpread(int x, int z) {
         int index = index(x, z);
         if (index < 0 || sampleCount[index] == 0) return NO_DATA;
@@ -87,16 +69,9 @@ public final class CoarseHeightLattice {
     }
 
     /**
-     * Whether the accurate probe must still visit this column.
+     * 按缺样、格内高差、需细化的水体标记和四邻高差判断是否要求精采。
      *
-     * <p>Pure in the coarse data: same lattice and same rules always give the same answer. A cell is
-     * refined when it is unsampled (never guess), when its relief reaches {@code steepSpreadBlocks}
-     * (a flat answer would shave the peak), when it holds water and the rules ask for water, or when it
-     * meets a neighbour whose maximum differs by {@code neighbourJumpBlocks} - both sides of a step
-     * must be exact, because the wall's foundation steps there.
-     *
-     * <p>The wall footprint's own edge band is not decided here: it depends on the lateral offset
-     * inside the cross-section, which only the planner knows.
+     * <p>结果只取决于当前格网和规则。墙体足迹边缘的加密由规划方另行决定。
      */
     public boolean needsRefine(int x, int z, RefineRules rules) {
         int index = index(x, z);
@@ -110,7 +85,7 @@ public final class CoarseHeightLattice {
         return false;
     }
 
-    /** Whether any of the four neighbours differs from this cell's maximum by the jump threshold. */
+    /** 检查四邻最高样本与本单元的高差是否达到阈值，非正阈值关闭此项。 */
     private boolean neighbourJump(int cellX, int cellZ, int jump) {
         int here = maxY[cellZ * width + cellX];
         if (jump <= 0) return false;
@@ -128,17 +103,17 @@ public final class CoarseHeightLattice {
         return cellZ * width + cellX;
     }
 
-    /** The value {@link #cellMaxY} returns for a column outside the coarse pass's coverage. */
+    /** 无采样数据或坐标越界时的高度标记。 */
     public static final int NO_DATA = Integer.MIN_VALUE;
 
-    /** What the fine sample must not trust the coarse pass about. */
+    /** 根据格内高差、水体标记和邻格高差控制精采加密。 */
     public record RefineRules(int steepSpreadBlocks, boolean refineWater, int neighbourJumpBlocks) {
         public static RefineRules defaults() {
             return new RefineRules(DEFAULT_STEEP_SPREAD_BLOCKS, true, DEFAULT_NEIGHBOUR_JUMP_BLOCKS);
         }
     }
 
-    /** Accumulates coarse samples into cells. One builder per lattice; not thread safe by design. */
+    /** 将样本归入单元，单个构建器由一个线程写入。 */
     public static final class Builder {
         private final int cellSize;
         private final int originX;
@@ -151,9 +126,8 @@ public final class CoarseHeightLattice {
         private final boolean[] water;
 
         /**
-         * @param cellSize blocks per cell edge (the coarse stride)
-         * @param originX  block x of the lattice origin; cell (0,0) covers
-         *                 {@code [originX, originX + cellSize)}
+         * @param cellSize 每个单元的边长，单位为格
+         * @param originX 原点的方块 X 坐标，首列覆盖 {@code [originX, originX + cellSize)}
          */
         public Builder(int cellSize, int originX, int originZ, int width, int depth) {
             if (cellSize < 1) throw new IllegalArgumentException("cell size must be positive");
@@ -172,14 +146,13 @@ public final class CoarseHeightLattice {
             this.water = new boolean[cells];
         }
 
-        /** Records one coarse sample. Samples outside the lattice are ignored. */
+        /** 记录一个样本，忽略格网范围外的坐标。 */
         public Builder offer(int x, int z, int groundY, boolean wet) {
             int cellX = Math.floorDiv(x - originX, cellSize);
             int cellZ = Math.floorDiv(z - originZ, cellSize);
             if (cellX < 0 || cellZ < 0 || cellX >= width || cellZ >= depth) return this;
             int index = cellZ * width + cellX;
-            // max/min, never average: the answer the fine sample may reuse must not sit below the
-            // highest ground in the cell, or the wall would cut into the peak.
+            // 保留高度极值，供上界查询与格内起伏判断共用。
             if (maxY[index] == NO_DATA || groundY > maxY[index]) maxY[index] = groundY;
             if (groundY < minY[index]) minY[index] = groundY;
             sampleCount[index]++;

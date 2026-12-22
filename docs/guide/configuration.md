@@ -18,7 +18,7 @@
   - 若在游戏运行中通过配置界面修改并保存参数，**当前运行中的世界仍沿用启动时的冻结快照**，日志会提示下次打开该世界将与新配置不匹配（需改回原参数或新建世界）。
 - **哪些参数不影响 `landFirstDigest()`**（可随时安全调整，不会触发 `RECIPE_MISMATCH`）：
   - `unlimitedPrewarmBlocks`（无限长城开局预热范围，仅决定本次会话启动窗口大小）
-  - 全部 **性能调度** 参数（`fineSampleDriverIntervalMs`、`laneBatchOperations`、`chunkCacheLimit`）
+  - 性能调度参数 `fineSampleDriverIntervalMs`、`laneBatchOperations`
   - 未接入现行正式走线的 **历史保留 JSON 字段**
 
 ## 图形界面配置项（Cloth Config）
@@ -48,13 +48,14 @@
 
 ### 3. 性能调度（`performance`）
 
-以下参数仅控制调度节奏与内存缓存上限，不改变任何地形采样或生成结果：
+以下参数控制采样调度节奏，采样结果与生成几何沿用冻结的配方。
 
 | JSON 字段 | 界面名称 | 默认值 | 界面范围 | 运行钳制范围 | 说明 |
 | --- | --- | ---: | --- | --- | --- |
 | `fineSampleDriverIntervalMs` | 细采样驱动器间隔（毫秒） | `1` | `1–50` | `>= 1` | 专用精采样驱动轮询间隔。默认 `1 ms` 保证高采样吞吐；仅当需要给其它并发任务让出 CPU 时调大。 |
 | `laneBatchOperations` | 每条 lane 每轮操作数 | `256` | `1–256` | `1–4096`（界面限 `256`） | 单条采样通道每轮允许执行的批量操作数。 |
-| `chunkCacheLimit` | 区块复用缓存（每 lane 格数） | `128` | `4–256` | `4–256` | 每条采样通道缓存的已烘焙区块上限，调大可提升命中率但增加堆内存占用。 |
+
+会话级噪声单元缓存由 `NoiseSurfaceSampler` 管理，容量及性能诊断参数见[性能设计](../architecture/performance.md)。已移除生产侧未消费的 `chunkCacheLimit`，原 JSON 中的该字段会在下次保存时清退。
 
 ## 历史保留字段（仅存在于 `greatwall.json`）
 
@@ -97,7 +98,6 @@
   "obstacleMarginBlocks": 8,
   "fineSampleDriverIntervalMs": 1,
   "laneBatchOperations": 256,
-  "chunkCacheLimit": 128,
   "fineStep": 4,
   "fineSampleGridStep": 1,
   "steepThreshold": 3,

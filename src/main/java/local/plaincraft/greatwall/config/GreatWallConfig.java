@@ -69,16 +69,13 @@ public final class GreatWallConfig {
     /** 每个采样通道每轮允许执行的操作数。 */
     private int laneBatchOperations = 256;
 
-    /** 每个通道缓存的已烘焙区块数。 */
-    private int chunkCacheLimit = 128;
-
     /** 断面侧翼采样间距。中心带和两端逐格采样。 */
     private int fineStep = 4;
     /** 相邻已采列高差达到此值就把该区间整段精采（墙基正是在台阶处换层）。 */
     private int steepThreshold = 3;
     /** 任何已采列报水时是否把整条横断面升级为全分辨率（并传播到下一个路线点）。 */
     private boolean refineWater = true;
-    /** 中心带半宽（格）：此范围内一律逐格精采，抽稀不进入墙主体。默认 8（真机提速档）。 */
+    /** 历史横断面采样的中心带半宽，带内逐格采样。 */
     private int coreHalfWidth = 8;
 
     /** 沿路线与横向的采样网格步长。较大值可能漏掉窄水带和尖峰。 */
@@ -180,7 +177,7 @@ public final class GreatWallConfig {
 
     public long wallLengthBlocks() { return wallLengthBlocks; }
 
-    /** 与界面共用边界，避免手改JSON制造无法计量的负长度。 */
+    /** 海洋收口阈值与界面共用 64 到 2048 格的边界。 */
     // 水文证据目前只含相邻段；阈值不超过一段，任一过海段都能拿到完整阈值邻域。
     public int oceanBreakLengthBlocks() { return Math.clamp(oceanBreakLengthBlocks, 64, SEGMENT_BLOCKS); }
     public void setOceanBreakLengthBlocks(int value) { oceanBreakLengthBlocks = value; }
@@ -191,13 +188,9 @@ public final class GreatWallConfig {
     /** 每批操作数限制在 1 到 4096。 */
     public int laneBatchOperations() { return Math.max(1, Math.min(4096, laneBatchOperations)); }
 
-    /** 每个通道可缓存 4 到 256 个区块。 */
-    public int chunkCacheLimit() { return Math.max(4, Math.min(256, chunkCacheLimit)); }
-
     // 文件与界面保留输入原值，统一在读取时限制范围。
     public void setFineSampleDriverIntervalMs(int value) { this.fineSampleDriverIntervalMs = value; }
     public void setLaneBatchOperations(int value) { this.laneBatchOperations = value; }
-    public void setChunkCacheLimit(int value) { this.chunkCacheLimit = value; }
 
     public int fineStep() { return Math.max(1, Math.min(4, fineStep)); }
     public int steepThreshold() { return Math.max(1, Math.min(16, steepThreshold)); }
@@ -301,7 +294,6 @@ public final class GreatWallConfig {
         copy.obstacleMarginBlocks = obstacleMarginBlocks;
         copy.fineSampleDriverIntervalMs = fineSampleDriverIntervalMs;
         copy.laneBatchOperations = laneBatchOperations;
-        copy.chunkCacheLimit = chunkCacheLimit;
         copy.fineStep = fineStep;
         copy.steepThreshold = steepThreshold;
         copy.refineWater = refineWater;
@@ -330,7 +322,6 @@ public final class GreatWallConfig {
         obstacleMarginBlocks = other.obstacleMarginBlocks;
         fineSampleDriverIntervalMs = other.fineSampleDriverIntervalMs;
         laneBatchOperations = other.laneBatchOperations;
-        chunkCacheLimit = other.chunkCacheLimit;
         fineStep = other.fineStep;
         steepThreshold = other.steepThreshold;
         refineWater = other.refineWater;
@@ -388,7 +379,6 @@ public final class GreatWallConfig {
             readInt(json, "obstacleMarginBlocks", v -> config.obstacleMarginBlocks = v);
             readInt(json, "fineSampleDriverIntervalMs", v -> config.fineSampleDriverIntervalMs = v);
             readInt(json, "laneBatchOperations", v -> config.laneBatchOperations = v);
-            readInt(json, "chunkCacheLimit", v -> config.chunkCacheLimit = v);
             readInt(json, "fineStep", v -> config.fineStep = v);
             readInt(json, "fineSampleGridStep", v -> config.fineSampleGridStep = v);
             readInt(json, "steepThreshold", v -> config.steepThreshold = v);
@@ -437,7 +427,6 @@ public final class GreatWallConfig {
         json.addProperty("obstacleMarginBlocks", config.obstacleMarginBlocks);
         json.addProperty("fineSampleDriverIntervalMs", config.fineSampleDriverIntervalMs);
         json.addProperty("laneBatchOperations", config.laneBatchOperations);
-        json.addProperty("chunkCacheLimit", config.chunkCacheLimit);
         json.addProperty("fineStep", config.fineStep);
         json.addProperty("fineSampleGridStep", config.fineSampleGridStep);
         json.addProperty("steepThreshold", config.steepThreshold);

@@ -15,7 +15,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 
-/** Explicitly initialized, client-owned diagnostics. No production entrypoint calls this class. */
+/** 客户端线程拥有的诊断接收与线框缓存，仅供显式初始化的调试入口使用。 */
 public final class GreatWallDebugClient {
     private static boolean initialized;
     private static ClientPacketListener connection;
@@ -33,7 +33,7 @@ public final class GreatWallDebugClient {
             var sender = context.responseSender();
             var receivedWorld = client.level;
             client.execute(() -> {
-                // Context.player() can refer to a replacement player; the sender identifies the addon.
+                // 玩家对象可能已被重生替换，发送端身份和接收时的世界共同识别连接归属。
                 var current = client.getConnection();
                 if (current != null && current.isAcceptingMessages() && client.level != null
                         && client.level == receivedWorld && ClientPlayNetworking.getSender() == sender) {
@@ -98,13 +98,13 @@ public final class GreatWallDebugClient {
         return true;
     }
 
-    /** Pure cache contracts can be tested without substituting a fake Minecraft owner. */
+    /** 缓存契约可以独立验证，调用方仍须遵守真实客户端线程的所有权。 */
     static final class PageCache {
         static final long BYTE_LIMIT = 2L * 1024 * 1024;
         static final long TTL_NANOS = 30_000_000_000L;
         private static final int PAGE_LIMIT = 256;
         private static final int RETIRED_LIMIT = 256;
-        // Reserve bounded map/set nodes, UUIDs, bookkeeping and a returned page-reference array.
+        // 为映射、集合、会话标识和返回页数组预留固定记账空间。
         private static final long METADATA_BYTES = 65_536L;
         private final Thread owner = Thread.currentThread();
         private final TreeMap<Integer, DebugPayload> pending = new TreeMap<>();
@@ -207,7 +207,7 @@ public final class GreatWallDebugClient {
         }
 
         private static long retainedBytes(DebugPayload payload) {
-            // Retained records, point/bounds objects, lists and UTF-16 strings, not wire bytes.
+            // 统计保留对象、几何数据、集合与 UTF-16 字符串的内存估算。
             long bytes = 512L + 176L * payload.lines().size() + 144L * payload.boxes().size();
             for (var label : payload.labels()) bytes += 160L + 2L * label.text().length();
             return bytes;

@@ -5,7 +5,7 @@
 ## 1. 并发地形采样（`OracleLane` + `CpuTerrainOracle`）
 
 - **去阻塞的驱动器**：早期仅靠服务端 tick 驱动采样（20 次/秒）吞吐过低；现行配置使用专用定时驱动（默认 `fineSampleDriverIntervalMs = 1 ms`），配合 `laneBatchOperations = 256` 批量推进切片任务。
-- **独立共享工厂与区块复用缓存**：`CpuTerrainOracle.SharedOracleFactory` 为每个计算通道提供隔离采样游标，并在通道内维护 `chunkCacheLimit`（默认 `128` 格/区块条目，可调 `4–256`）的已烘焙地形缓存，避免横断面扫掠时对同一原版区块反复触发噪声烘焙。
+- `CpuTerrainOracle.SharedOracleFactory` 为每个采样通道提供独立游标，并让同一冻结会话共用 `SessionCellCache`。缓存保存已完成的噪声单元高度与支撑结果，同一单元的并发请求共用一次计算，`NoiseChunk` 与 `RandomState` 继续由各通道独占。缓存默认保留 `65536` 个单元，可通过 `-Dgreatwall.samplerCacheCells=<单元数>` 调整，最小值为 `512`。
 - **精准足迹与唯一列去重**：
   - `WallFinePlanner` 按实际墙体窄带（普通墙半径 8 格）和五类模板旋转后的精确投影占地投递采样，而非全线铺设超宽横截面；
   - `SamplingArea` 在投递前基于扫描线合并重叠矩形，避免楼体与收口附件重采样同一列；
@@ -24,22 +24,23 @@
 
 - **仅在有玩家时主动拉取区块**：开局阶段绝不强制加载 `FULL` 区块；只有主世界存在玩家时，补建器才按限额请求加载施工区块。
 - **硬限制与软预算**：
-  - 每轮最多检查 `64` 个候选区块（前 64 块暂不可用时自动轮换后续任务，避免队首阻塞）；
+  - 每轮最多选择 `64` 个最近候选区块，待办扫描按预算分片并保留迭代位置，暂不可用的区块继续轮换。
   - 同时持有的 `BACKFILL_TICKET` 上限 `8` 个（请求超时 `90 s` 自动释放票据）；
-  - 单份计划每 tick 最多访问 `512` 个体素，体素循环之间检查 **`4 ms` 软预算（`DRAIN_BUDGET_NANOS`）**，超出即暂停游标并在后续 tick 续建；
+  - 票据轮询、候选筛选、查块与落块共用 **`4 ms` 软预算（`DRAIN_BUDGET_NANOS`）**。单份计划每 tick 最多处理一批 `512` 个体素，预算耗尽后保留游标并在后续 tick 续建。
   - 无工作时每 `10` tick 节流轮询一次，减少空转。
 
 > [!NOTE]
-> `4 ms` 预算仅约束体素扫描与落块循环本身；单次原版方块实体安装、光照计算或大量邻居更新仍可能使个别 tick 耗时高于 4 ms（W25 持续观测项）。
+> `4 ms` 是步骤之间主动让步的软预算。单次方块实体安装、光照计算、邻居更新和完成章发布仍可能使个别 tick 超出预算，W25 继续记录整次回调峰值。
 
-## 4. 可选 JVM 性能诊断开关
+## 4. JVM 诊断与采样参数
 
-排查性能或联调问题时，可在客户端/服务端启动参数中开启以下只读诊断属性（默认全部关闭，不影响几何与存档）：
+排查性能或联调问题时，可在客户端或服务端启动参数中选择以下属性。计时和扫描日志默认关闭，缓存容量与展台开关按表中的用途生效。
 
 | JVM 参数 | 说明 |
 | --- | --- |
 | `-Dgreatwall.backfillTimings=on` | 输出游戏内补建切片耗时（`WALL_BACKFILL_SLICE`）。 |
 | `-Dgreatwall.backfillPeakTimings=on` | 仅在刷新单个世界补建回调耗时峰值时输出 `WALL_BACKFILL_TICK_PEAK`。 |
+| `-Dgreatwall.samplerCacheCells=65536` | 同一冻结会话的噪声单元缓存容量，最小为 `512`；需结合命中、淘汰与堆内存数据调整。 |
 | `-Dplaincraft.structureScanOverlap=true` | 记录长城在走廊扫描中解析到的原生结构起点，用于与道路模组同种子对照重叠率。 |
 | `-Dplaincraft.structureScanTailTrace=true` | 记录结构扫描最后约 1% 尾段的墙钟耗时。 |
 | `-Dgreatwall.wonderSample=false` | 禁用超平坦新建世界时的实物展台自动生成。 |

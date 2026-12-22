@@ -10,13 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 
-/**
- * The performance and precision knobs have to survive a restart.
- *
- * <p>They were declared, read by their accessors and writable from the Mod Menu screen, but absent
- * from {@code load}/{@code write}/{@code copy}/{@code applyFrom}: a value edited in the screen was
- * live for the session and silently back to the default after a restart.
- */
+/** 配置读写、副本应用和配方摘要使用同一组实际参数，避免菜单修改在重启后丢失。 */
 class GreatWallConfigTest {
     @Test void structureMarginFileAndPlanningMatchUiBounds() {
         var c=new GreatWallConfig();
@@ -36,11 +30,10 @@ class GreatWallConfigTest {
         assertEquals(64, config.oceanBreakLengthBlocks());
     }
 
-    /** Distinct, legal values for every knob the round trip has to carry. */
+    /** 每个参数使用可区分的合法值，检查所有往返入口。 */
     private static void configure(GreatWallConfig config) {
         config.setFineSampleDriverIntervalMs(7);
         config.setLaneBatchOperations(64);
-        config.setChunkCacheLimit(8);
         config.setFineStep(3);
         config.setFineSampleGridStep(GreatWallConfig.MAX_FINE_SAMPLE_GRID_STEP);
         config.setSteepThreshold(9);
@@ -50,11 +43,10 @@ class GreatWallConfigTest {
         config.setOceanBreakLengthBlocks(1024);
     }
 
-    /** Deliberately different values, so an omitted field cannot pass by coincidence. */
+    /** 先写入另一组值，使遗漏字段无法凭默认值碰巧通过。 */
     private static void disturb(GreatWallConfig config) {
         config.setFineSampleDriverIntervalMs(2);
         config.setLaneBatchOperations(128);
-        config.setChunkCacheLimit(32);
         config.setFineStep(1);
         config.setFineSampleGridStep(3);
         config.setSteepThreshold(4);
@@ -67,7 +59,6 @@ class GreatWallConfigTest {
     private static void assertConfigured(GreatWallConfig config) {
         assertEquals(7, config.fineSampleDriverIntervalMs());
         assertEquals(64, config.laneBatchOperations());
-        assertEquals(8, config.chunkCacheLimit());
         assertEquals(3, config.fineStep());
         assertEquals(GreatWallConfig.MAX_FINE_SAMPLE_GRID_STEP, config.fineSampleGridStep());
         assertEquals(9, config.steepThreshold());
@@ -77,13 +68,7 @@ class GreatWallConfigTest {
         assertEquals(1024, config.oceanBreakLengthBlocks());
     }
 
-    /**
-     * One edit per semantic value, each landing on a legal value different from the default.
-     *
-     * <p>Every entry has to move the digest on its own: a value omitted from {@link
-     * GreatWallConfig.Semantic#digest()} would keep the old world identity while silently changing the
-     * wall that gets generated - the exact hole this guard exists to close.
-     */
+    /** 每个几何参数独立改变完整摘要，避免修改生成结果却复用旧配方身份。 */
     private static final java.util.List<java.util.function.Consumer<GreatWallConfig>> SEMANTIC_EDITS =
             java.util.List.of(
                     config -> config.setWallLengthBlocks(40000L),
@@ -117,8 +102,7 @@ class GreatWallConfigTest {
             edit.accept(edited);
             String digest = edited.semantic().digest();
             assertNotEquals(reference, digest, "digest did not move for " + edit);
-            // A field left out of digest() collides with the default digest, and two fields swapped in
-            // the writer would collide with each other.
+            // 漏字段会与默认摘要相同，写错字段顺序则可能让两次独立编辑互相碰撞。
             assertTrue(seen.add(digest), "digest collision for " + edit);
         }
     }
@@ -128,7 +112,6 @@ class GreatWallConfigTest {
         String reference = config.semantic().digest();
         config.setFineSampleDriverIntervalMs(9);
         config.setLaneBatchOperations(32);
-        config.setChunkCacheLimit(48);
         config.setUnlimitedPrewarmBlocks(8193);
         assertEquals(reference, config.semantic().digest(),
                 "scheduling knobs must not invalidate an existing world");
@@ -241,8 +224,25 @@ class GreatWallConfigTest {
             GreatWallConfig.reload();
             assertConfigured(GreatWallConfig.get());
         } finally {
-            // Put the developer's file back exactly as it was, then drop the cached instance so the
-            // values this test staged cannot leak into any other test in the same JVM.
+            // 按原字节恢复开发者的文件并丢弃缓存，防止测试值泄漏到同进程其他用例。
+            if (original == null) Files.deleteIfExists(path);
+            else Files.write(path, original);
+            GreatWallConfig.reload();
+        }
+    }
+
+    @Test void retiredPerLaneCacheLimitIsIgnoredAndRemovedOnSave() throws IOException {
+        Path path = GreatWallConfig.file();
+        byte[] original = Files.isRegularFile(path) ? Files.readAllBytes(path) : null;
+        try {
+            Files.createDirectories(path.getParent());
+            Files.writeString(path, "{\"chunkCacheLimit\":8,\"laneBatchOperations\":64}");
+            GreatWallConfig.reload();
+            assertEquals(64, GreatWallConfig.get().laneBatchOperations());
+            GreatWallConfig.save();
+            assertFalse(Files.readString(path).contains("chunkCacheLimit"),
+                    "现行会话缓存未消费的旧字段应从保存文件中清退");
+        } finally {
             if (original == null) Files.deleteIfExists(path);
             else Files.write(path, original);
             GreatWallConfig.reload();

@@ -1,7 +1,7 @@
-// Compile-only Rx API from the already certified, local patched C2ME artifact.
-// No repository resolution, installation or binary modification is involved.
+// 从已核验的本地 C2ME 包提取诊断适配器使用的 Rx 编译接口。
+// 输入先按原包摘要校验，提取结果只写入 build/locked-api。
 def rxFiles = providers.provider {
-    def environment = new groovy.json.JsonSlurper().parse(file('gradle/local-inputs.json'))
+    def environment = project.greatWallLocalInputs
     def c2me = environment.artifacts.find { it.id == 'c2me' }
     def source = file(c2me.path)
     def digest = java.security.MessageDigest.getInstance('SHA-256')

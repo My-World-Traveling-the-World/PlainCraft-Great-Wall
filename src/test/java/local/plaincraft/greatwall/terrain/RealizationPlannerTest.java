@@ -12,6 +12,36 @@ import local.plaincraft.greatwall.model.WallTypes.*;
 import org.junit.jupiter.api.Test;
 
 class RealizationPlannerTest {
+    @Test void rejectedWallIntervalPublishesItsGapAndKeepsAnAcceptedTower() {
+        var request=inputWithTower();
+        var planner=plannerWithRejectedWall();
+        var prior=planner.inspect(request).breaks();
+        var result=planner.resolve(request);
+        assertTrue(result.components().stream().anyMatch(c->c.id().kind()==SiteKind.ENEMY_TOWER),
+                "独立成功的敌楼必须保留");
+        assertTrue(result.components().stream().noneMatch(c->c.id().kind()==SiteKind.WALL));
+        assertTrue(result.breaks().stream().anyMatch(b->b.range().fromQ8()<=320*256L
+                &&b.range().toQ8()>=384*256L&&b.scope()==BreakScope.REALIZED),
+                "模板区间拒绝必须进入最终单元，不能只写入已经合并过的临时列表");
+        for(var gap:prior)assertTrue(result.breaks().stream().anyMatch(b->b.range().fromQ8()<=gap.range().fromQ8()
+                &&b.range().toQ8()>=gap.range().toQ8()),"原有断口也必须保留");
+    }
+
+    @Test void rejectedCertifiedWallIntervalStillPublishesItsRealizedGap() {
+        var base=inputWithTower();
+        var exit=plannerWithRejectedWall().inspect(base).exits().getFirst();
+        var decision=local.plaincraft.greatwall.persistence.GroundExitCodec.hashed(new GroundExitDecision(
+                new GroundExitDecision.Key(H,base.key().dimension(),new ArcInterval(exit.sQ8(),Long.MAX_VALUE)),
+                exit,Optional.empty(),1024*256L,List.of(),List.of(),List.of(),H,H));
+        var request=new RealizationPlanner.Input(new CellKey(H,base.key().dimension(),6),base.plans(),base.tiles(),
+                base.columns(),base.protectedBounds(),base.frozenGateY(),0,H);
+        var result=plannerWithRejectedWall().resolve(request,List.of(decision));
+        assertTrue(result.components().stream().noneMatch(c->c.id().kind()==SiteKind.WALL));
+        assertEquals(List.of(new BreakInterval(new ArcInterval(384*256L,448*256L),
+                BreakReason.STRUCTURE_CONFLICT,BreakScope.REALIZED)),result.breaks(),
+                "出口认证成功仍可能遇到墙模板拒绝，最终缺口记录必须包含该失败");
+    }
+
     @Test void immutableInspectionHandoffRemainsChargedUntilItsOwnerCloses(){
         var base=input(false,0);
         var beyond=new RealizationPlanner.Input(new CellKey(H,"minecraft:overworld",100),base.plans(),base.tiles(),
@@ -85,6 +115,29 @@ class RealizationPlannerTest {
         var d=new DecayField(0);
         return new RealizationPlanner(new SurfaceProbe(),Map.of(SiteKind.WALL,new WallSection(d,PALETTE),
                 SiteKind.END_CAP,new EndCap(d,PALETTE),SiteKind.GATE,new Gate(d,PALETTE)));
+    }
+    private static RealizationPlanner plannerWithRejectedWall() {
+        var d=new DecayField(0);
+        var wall=new IntervalWallTemplate(){
+            public Bounds localBounds(ComponentInput input){return new Bounds(-32,-32,-5,32,3,5);}
+            public ComponentVoxels compile(ComponentInput input){throw new AssertionError("必须按区间编译墙体");}
+            public ComponentVoxels compileIntervals(ComponentInput input,List<ArcInterval> intervals,
+                    List<ArcInterval> walkable,java.util.function.LongFunction<DecaySample> samples,
+                    List<Frame> gates,List<SiteRecord> sites){
+                assertFalse(intervals.isEmpty());
+                throw new IllegalArgumentException("fixture wall interval exceeds frozen cell");
+            }
+        };
+        return new RealizationPlanner(new SurfaceProbe(),Map.of(SiteKind.WALL,wall,
+                SiteKind.END_CAP,new EndCap(d,PALETTE),SiteKind.ENEMY_TOWER,new EnemyTower(d,PALETTE)));
+    }
+    private static RealizationPlanner.Input inputWithTower() {
+        var base=input(false,0);var plan=base.plans().plans().getFirst();long s=336*256L;
+        var tower=new SiteRecord(new SiteId("fixture",SiteKind.ENEMY_TOWER,1),s,
+                new Frame(new Point2q(s,0),1<<30,0,84,false),new Bounds(331,51,-5,342,92,6),
+                SiteState.PLANNED,Optional.empty(),Optional.empty());
+        var plans=new PlanWindow(List.of(new SegmentPlan(plan.geometry(),plan.prefix(),plan.stations(),List.of(tower),plan.hash())));
+        return new RealizationPlanner.Input(base.key(),plans,base.tiles(),base.columns(),List.of(),Map.of(),0,H);
     }
     private static RealizationPlanner terminalPlanner(){
         var recipe=new WorldRecipe(new UUID(0,1),"fixture",3,"minecraft:overworld",new Point3i(0,64,0),

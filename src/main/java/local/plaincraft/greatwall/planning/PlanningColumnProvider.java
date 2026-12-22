@@ -14,43 +14,16 @@ import local.plaincraft.greatwall.model.WallTypes.ChunkKey;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
 
 /**
- * Planning-time column provider: turns the fine cross-section samples into the
- * {@code Map<Point3i, SurfaceProbe.ColumnView>} the realization stage consumes, with no per-block
- * terrain dependency. Each sampled column becomes a {@link PlanningColumnView}; structure protection
- * is layered on top by the caller from the already-resolved structure boxes.
+ * 将精采样索引按区块整理为实现阶段使用的 {@link PlanningColumnView}，取列时无需访问实时地形。
  *
- * <h2>What the map has to contain</h2>
- * The realization stage does not read a column only where the wall is: {@code
- * RealizationPlanner.componentInput} builds the support table for the whole <em>axis-aligned world
- * bounds</em> of a component and refuses to place it when a single cell is missing, and {@code
- * naturalExit} walks the same box looking for a ground exit. Those bounds span several chunks around
- * the site (up to {@code WallFinePlanner.LATERAL} blocks sideways, plus the end apron), so
- * <ul>
- *   <li>the caller must pass every owner the realization may look at - the same set
- *       {@code CoveragePlanner.realizationOwners} returns - and not just the chunk being written,
- *       which is why {@code PlanningChunkCompiler} carries the owner list with each work item;</li>
- *   <li>the one-cell holes of the sampled ladder are filled, see {@link #fillLadderHoles}.</li>
- * </ul>
+ * <p>调用方须提供构件完整占地及地面出口可能读取的全部区块，结构保护由上层叠加。
+ * 精确索引保留真实缺列，旧横截面索引才按 {@link #fillLadderHoles} 用邻近源列填补空隙。
  */
 public final class PlanningColumnProvider {
-    /**
-     * How far a hole may sit from a sampled column and still be filled. The sampled rungs are a block
-     * apart, so the real pinholes are one cell wide; the margin only covers the staircase at the
-     * route ends, where two rungs step past each other.
-     */
+    /** 旧横截面模式的最小填洞半径，兼顾斜线和端点阶梯空隙。 */
     private static final int FILL_RADIUS = 3;
 
-    /**
-     * The fill radius a sampling grid needs.
-     *
-     * <p>With {@code fineSampleGridStep = N} the probes form a lattice of {@code N}-block lateral
-     * spacing and about {@code N / 2} blocks along the route, and the probes of two adjacent rows are
-     * offset by the route's bearing. A cell in the middle of such a lattice is at most {@code N}
-     * blocks away from a probe in world coordinates (the worst bearing makes the offset the sum of
-     * the two half-gaps), so the scan has to reach that far. {@code N = 1} - every column sampled -
-     * keeps the historical {@link #FILL_RADIUS}, so a step of one fills byte for byte as it always
-     * has.
-     */
+    /** 按采样网格步长扩展旧横截面的填洞半径，至少保留 {@link #FILL_RADIUS}。 */
     private static int fillRadiusFor(int gridStep) {
         return Math.max(FILL_RADIUS, gridStep);
     }
@@ -88,7 +61,7 @@ public final class PlanningColumnProvider {
         };
     }
 
-    /** Fills holes at the radius the frozen parameters' sampling grid needs. */
+    /** 按当前参数确定旧横截面的填洞半径，精确索引由另一构造器分支保留缺列。 */
     public PlanningColumnProvider(FineHeightIndex index) {
         this(index, fillRadiusFor(
                 local.plaincraft.greatwall.config.GreatWallConfig.parameters().fineSampleGridStep()));
@@ -105,11 +78,9 @@ public final class PlanningColumnProvider {
     }
 
     /**
-     * All sampled columns that fall inside any of the given owner chunks, with the ladder's holes
-     * filled.
+     * 返回请求区块内的列视图，旧横截面模式还会按既定半径填洞。
      *
-     * @param owners every owner chunk the caller's realization may read, not only the one being
-     *               written; see the class comment for why a narrower set loses the whole component
+     * @param owners 实现阶段可能读取的全部归属区块，包含构件占地与出口依赖
      */
     public Map<Point3i, SurfaceProbe.ColumnView> columnsFor(Collection<ChunkKey> owners) {
         return columnsFor(owners, byChunk, offsets);
@@ -125,13 +96,11 @@ public final class PlanningColumnProvider {
     private static Map<Point3i, SurfaceProbe.ColumnView> columnsFor(Collection<ChunkKey> owners,
             Map<Long, List<WallFinePlanner.FineColumn>> buckets, List<Offset> offsets) {
         Objects.requireNonNull(owners, "owners");
-        // Real columns inside the requested owners. A column belongs to exactly one chunk, so the
-        // union has no duplicates and needs no conflict resolution.
+        // 索引已完成 XZ 冲突裁决，每个桶只收集一次。
         var resolved = new HashMap<Long, WallFinePlanner.FineColumn>();
         var visited = new HashSet<Long>();
         for (var owner : owners) collectOnce(resolved, visited, buckets, owner.x(), owner.z());
-        // Copies may also grow from just outside the requested set: a hole sitting on a chunk border
-        // has neighbours on the far side of it.
+        // 区块边缘的空隙可借用相邻八个区块的源列，但只在请求区块内写入填充列。
         if (!offsets.isEmpty()) {
             var sources = new HashMap<>(resolved);
             for (int dx = -1; dx <= 1; dx++) {
@@ -149,11 +118,7 @@ public final class PlanningColumnProvider {
             result.put(new Point3i(column.x(), 0, column.z()),
                     new PlanningColumnView(column.x(), column.z(), column.sample()));
         }
-        // A read-only view, deliberately not Map.copyOf: the same quadratic table build that
-        // FineHeightIndex.of documents (a 192 877-column index spent 53 s inside
-        // ImmutableCollections$MapN.<init>) would otherwise run here once per realisation cell on a
-        // 27k-entry map, and again in RealizationPlanner.Input's compact constructor. `result` is built
-        // locally, never aliased and never mutated after this point, so the view keeps the contract.
+        // 局部 HashMap 完成后只发布只读视图，避免打包坐标键在 MapN 中聚集探测。
         return java.util.Collections.unmodifiableMap(result);
     }
 
@@ -172,21 +137,9 @@ public final class PlanningColumnProvider {
     }
 
     /**
-     * Fills the pinholes of the sampled ladder with copies of the nearest sampled column.
+     * 为旧横截面索引填补请求区块内的空列，仅在既定偏移范围内找到源列时填充。
      *
-     * <p>Each route point contributes one perpendicular line of columns and consecutive lines sit a
-     * block apart, so the raw set is a ladder of one-cell-wide rungs. Where the wall runs diagonally
-     * the two rungs' staircases step in x and z at different laterals, which leaves single cells that
-     * neither rung covers. They are invisible to the wall's own planners - those live well inside the
-     * emitted rungs - but one of them inside a component's box is enough to drop that component, so
-     * they are filled here, per owner, instead of materialising nine copies of the whole corridor
-     * index (a 250k-column corridor times nine does not fit in the heap).</p>
-     *
-     * <p>A copy only ever lands where nothing was sampled, never over a real probe or a conservative
-     * fill, and it is the nearest sampled column in a fixed scan order - never a copy of a copy - so
-     * the result depends on nothing but the sampled columns and the requested owners. With a sampling
-     * grid the raw set is a lattice rather than a ladder; the radius then follows the grid step
-     * (see {@link #fillRadiusFor}) and the nearest copy still closes every cell.</p>
+     * <p>已有列保持原值，候选按距离和稳定偏移顺序裁决。源表在填洞前建好，新增填充列不再充当来源。
      */
     private static void fillLadderHoles(Map<Long, WallFinePlanner.FineColumn> resolved,
             Map<Long, WallFinePlanner.FineColumn> sources, Collection<ChunkKey> owners, List<Offset> offsets) {

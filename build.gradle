@@ -79,11 +79,13 @@ loom {
 }
 
 // 离线构建沿用已登记的菜单版本，显式指定本地文件时也核对原包。
-def localInputs = new groovy.json.JsonSlurper().parse(file('gradle/local-inputs.json'))
+// 菜单、玩法和诊断脚本共用同一份输入清单，换机时可提供仓外副本。
+def localInputsFile = file(providers.gradleProperty('localInputsFile').getOrElse('gradle/local-inputs.json'))
+ext.greatWallLocalInputs = new groovy.json.JsonSlurper().parse(localInputsFile)
 def menuInput = { String key ->
-    def entry = localInputs.clientCompile[key]
+    def entry = greatWallLocalInputs.clientCompile[key]
     def overridePath = providers.gradleProperty(key + 'Jar').orNull
-    def jar = overridePath ? file(overridePath) : new File(localInputs.sourceInstance, 'mods/' + entry.file)
+    def jar = overridePath ? file(overridePath) : new File(greatWallLocalInputs.sourceInstance, 'mods/' + entry.file)
     if (!overridePath && !jar.isFile()) return null
     if (!jar.isFile() || MessageDigest.getInstance('SHA-256').digest(jar.bytes).encodeHex().toString() != entry.sha256) {
         throw new GradleException("客户端编译输入缺失或内容变化：${jar}")

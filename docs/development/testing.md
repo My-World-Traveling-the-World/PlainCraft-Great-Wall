@@ -10,7 +10,8 @@
 ./gradlew test --dependency-verification=strict
 ```
 
-- 在 `0.7.156` 双模组复核基线验证中，共运行 **219 份测试 XML、1,204 项单元测试**（0 失败、0 错误、0 跳过）。
+- 本批最终严格离线验证强制重跑全部任务，实际运行 **227 份测试 XML、1292 项单元测试**，失败、错误和跳过均为零，日志为 `build/verification-wall-maintenance-final-20261222.log`，机器摘要为 `build/verification-wall-maintenance-summary-20261222.json`。客户端、两类烟测、GameTest 源码编译及接口包、正式包全部成功，新增六项墙段缺口和水文诊断用例均已核对进入全量结果。
+- 首轮 `1286` 项完整验证及后续 `30` 项定向记录分别保留在 `build/verification-wall-maintenance-full.log` 和 `build/verification-wall-maintenance-targeted-final.log`。采样清理曾触发源码守卫失配，已按当前实际共享缓存调用修正，再执行上述最终全量。墙段模板拒绝和水文 Q8 边界的先红后绿记录见根交接文档。
 - 测试报告位于 `build/reports/tests/test/index.html` 与 `build/test-results/test/`。
 
 ## 2. Fabric GameTest（`src/gametest`）

@@ -1,7 +1,6 @@
 package local.plaincraft.greatwall.terrain;
 
 import java.util.Arrays;
-import java.util.LinkedHashMap;
 import java.util.function.Predicate;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.Blocks;
@@ -17,42 +16,12 @@ import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.blending.Blender;
 
 /**
- * The road's terrain sampler, for the wall.
- *
- * <h2>What this copies, and why</h2>
- * RoadWeaver's {@code NoiseChunkHeightSampler} reproduces what vanilla itself would write into the
- * heightmaps: it bakes a real {@link NoiseChunk} - aquifer, surface blocks and all - and walks each
- * column down with the three vanilla heightmap predicates. That is why its heights match the world
- * exactly, and the wall's do not: {@code CpuTerrainOracle.preliminarySurface} binary-searches
- * {@code initialDensityWithoutJaggedness} for a single threshold, which has no notion of aquifers,
- * carvers or overhangs, and lands on bedrock wherever the density happens to hover around the
- * threshold. The measured session accepted {@code groundTopY=-61} under a sparse jungle whose real
- * surface was y=121, and started the wall at y=-44.
- *
- * <p>The port is deliberately narrow: {@code worldSurface} (the wall's ground) and
- * {@code oceanFloor} (its water bed). A column is only baked once - the wall sweeps 33 to 105 wide
- * cross-sections and revisits the same cells constantly, so the per-chunk cache does the same work
- * the road's does.
- *
- * <h2>Threading</h2>
- * A {@link NoiseChunk} is not thread safe. One sampler belongs to one lane thread, exactly like the
- * oracle that owns it.
+ * 用原版 NoiseChunk 同步扫描一个噪声单元的地表、实心顶部和墙基支撑层。
+ * 可变扫描器由单个通道独占，已完成的单元结果通过会话缓存跨通道复用。
+ * 粗密度只决定扫描起点，正式证据始终来自实际方块状态。
  */
 final class NoiseSurfaceSampler {
-    /**
-     * {@code worldSurface}/{@code solidTop} already carry the "+1" that heightmap semantics put on top of
-     * the block they name, so callers must not subtract one from either: doing that is the 0.7.91 bug that
-     * sank every wall and gate one block into the ground (see generation/GroundLevel).
-     */
-    private static final int COLUMN_COUNT = 256;
-    /**
-     * Solid states kept per column, counted from the topmost one down.
-     *
-     * <p>Four, not three: the foundation certificate reads {@code h-1,h-2,h-3} (the top solid and the two
-     * below it) while the legacy extra-read view reads one further down ({@code h-2,h-3,h-4}), and that
-     * view is what proves the old root call site rejects a roof with three real foundation layers. Three
-     * slots could not answer both.
-     */
+    /** 四层状态同时支持正式墙基 h-1..h-3 与历史额外下读 h-2..h-4。 */
     static final int SUPPORT_STATES = 4;
     // 一个冻结会话共用此结果容量，而不是按lane分配；是否扩大必须依据实际淘汰/命中数据。
     static final int CACHE_CELLS = Math.max(512,
@@ -90,28 +59,19 @@ final class NoiseSurfaceSampler {
 
     void close() { if(ownsCache)cache.close(); }
 
-    /** {@return the vanilla WORLD_SURFACE_WG height} in heightmap semantics, or the dimension floor. */
+    /** 返回原版 WORLD_SURFACE_WG 高度，即最上方非空气方块的上一格，无结果时为维度下界。 */
     int worldSurface(int x, int z) {
         int cellWidth = noiseSettings.getCellWidth();
         return heightsFor(x, z).worldSurface[(x & (cellWidth - 1)) + ((z & (cellWidth - 1)) * cellWidth)];
     }
 
-    /**
-     * {@return the first block that is neither air nor a fluid, plus one} - the wall's ground.
-     *
-     * <p>Neither vanilla heightmap answers this. {@code WORLD_SURFACE_WG} is "not air", so a river
-     * reports its water surface and a forest reports its canopy; {@code OCEAN_FLOOR_WG} is "opaque", so
-     * it skips the canopy and reports the trunk base instead. The wall's ground is the first block it can
-     * actually stand on, which is the same thing the native column walk computes as {@code solidY + 1}.
-     * Anchoring on this one predicate keeps the height and the foundation evidence on the same block, so
-     * they can never disagree by one again.
-     */
+    /** 返回最上方非空气、非流体方块的上一格，墙基证据与该高度使用同一个锚点。 */
     int solidTop(int x, int z) {
         int cellWidth = noiseSettings.getCellWidth();
         return heightsFor(x, z).solidTop[(x & (cellWidth - 1)) + ((z & (cellWidth - 1)) * cellWidth)];
     }
 
-    /** {@return the three solid states under this column's surface, or null when unknown} */
+    /** 返回从实心顶部向下的四层状态副本，包含空气；无法取得时返回 null。 */
     BlockState[] supportColumn(int x, int z) {
         int cellWidth = noiseSettings.getCellWidth();
         BlockState[] support = heightsFor(x, z).support[(x & (cellWidth - 1)) + ((z & (cellWidth - 1)) * cellWidth)];
@@ -123,10 +83,7 @@ final class NoiseSurfaceSampler {
     void countedCorrection() { corrections++; }
 
     private Heights heightsFor(int x, int z) {
-        // Keyed by the noise CELL, not the chunk. The wall asks for one column at a time over a ring
-        // thousands of chunks wide, so a chunk bake would compute 256 columns to answer one: measured
-        // 67 ms per column. One cell holds cellWidth^2 columns (16 at cellWidth 4), which is what a
-        // sparse query actually needs.
+        // 以噪声单元为键，稀疏列请求只计算 cellWidth² 列，避免放大到整块的 256 列。
         int cellWidth = noiseSettings.getCellWidth();
         long key = ((long) Math.floorDiv(x, cellWidth) << 32) ^ (Math.floorDiv(z, cellWidth) & 0xffffffffL);
         int cellX = Math.floorDiv(x, cellWidth);
@@ -161,33 +118,22 @@ final class NoiseSurfaceSampler {
         int cellHeight = noiseSettings.getCellHeight();
         int cellCountY = Mth.floorDiv(noiseSettings.height(), cellHeight);
         int cellNoiseMinY = Mth.floorDiv(minY, cellHeight);
-        // Start just above the estimate, not a hundred and sixty blocks above it: the estimate the
-        // sweep uses is its own density bisection, accurate to a few blocks, and every extra cell of
-        // air above it costs a full 16-column pass. The old margin was the road's, where a chunk bake
-        // answers 256 columns and the waste amortises; here it was most of the work. A cell that the
-        // short margin leaves unresolved is swept again from the full margin, so accuracy is kept.
+        // 首轮从粗估地表上方开始；无法认证时 sweep 会从维度上沿重扫完整单元。
         BlockState[][] support = new BlockState[columns][];
         int[] supportDepth = new int[columns];
         java.util.Arrays.fill(supportDepth, -1);
         byte[] unresolvedMasks = new byte[columns];
-        // Three bits, not two: 0x01 worldSurface, 0x02 oceanFloor, 0x04 support still incomplete. Without
-        // the third the sweep cleared both heightmap bits on the same surface block and broke out of the
-        // whole loop right there, so it never collected the blocks below the surface that the foundation
-        // and extra-read views read (they saw one state, or a duplicated one).
+        // 三个位分别跟踪地表、实心顶部与支撑层，支撑完成前继续扫描顶部以下的方块。
         Arrays.fill(unresolvedMasks, (byte) 0x07);
         int unresolvedColumns = columns;
 
         Predicate<BlockState> worldSurfacePredicate = Heightmap.Types.WORLD_SURFACE_WG.isOpaque();
-        // The wall's ground, and the anchor the foundation evidence hangs off: the first block that is
-        // neither air nor a fluid. This is exactly what the native column walk treats as `solidY`, so a
-        // canopy counts as the surface and a river's water does not.
+        // 支撑锚点使用首个非空气、非流体方块，与 solidTop 的高度口径保持一致。
         Predicate<BlockState> solidPredicate = state -> !state.isAir() && state.getFluidState().isEmpty();
 
         int minBlockX = cellX * cellWidth;
         int minBlockZ = cellZ * cellWidth;
-        // Set when the first solid block the sweep meets sits on its very first row: the start was already
-        // inside the ground, so the height it reports is a lower block than the real surface and sweep()
-        // redoes the cell at full margin. Declared out here because Heights is built after the finally.
+        // 第一行已是实体说明起点可能在山体内部，结果返回后由 sweep 触发全高重扫。
         boolean startedInsideGround = false;
         AccessibleNoiseChunk noiseChunk = new AccessibleNoiseChunk(1, randomState, minBlockX, minBlockZ,
                 noiseSettings, ZeroBeardifier.INSTANCE, generatorSettings, fluidPicker);
@@ -196,13 +142,8 @@ final class NoiseSurfaceSampler {
             noiseChunk.advanceCellX(0);
             int repX = minBlockX + (cellWidth >> 1);
             int repZ = minBlockZ + (cellWidth >> 1);
-            // The estimate is a descent bound, and it reads initialDensityWithoutJaggedness while the blocks
-            // come from finalDensity. Those two disagree wherever a generator (or a test fixture) rewrites
-            // only the final density - there the bisection never crosses its threshold, bottoms out below
-            // the dimension floor, and the sweep would start inside the bedrock and report deep stone as
-            // the surface instead of the real one far above. An estimate that bottoms out is therefore
-            // discarded and the sweep starts from the top of the world; anything still below sea level is
-            // clamped up to it, because ground is never under the water line.
+            // 初始密度与最终密度可能不同，估值触底时改从维度上沿扫描。
+            // 其余估值至少抬到海平面，再加扫描余量，兼顾水体顶部与普通地形的成本。
             int estimate = preliminarySurface(repX, repZ);
             if (estimate < noiseSettings.minY() + cellHeight) {
                 estimate = noiseSettings.minY() + noiseSettings.height();
@@ -227,10 +168,7 @@ final class NoiseSurfaceSampler {
                             BlockState state = noiseChunk.sampleInterpolatedState();
                             if (state == null) state = defaultBlock;
                             byte next = mask;
-                            // One block answers at most one append below. The worldSurface branch already
-                            // records this state as support[0]; letting the tail append run in the same
-                            // iteration stored the same block twice, so the two evidence views read
-                            // [top, top, next] instead of [top, next, next-1].
+                            // 同一方块最多填一个支撑槽，锚点写入后本轮不得重复追加。
                             boolean appended = false;
                             if (!state.isAir()) {
                                 if ((next & 0x01) != 0 && worldSurfacePredicate.test(state)) {
@@ -239,36 +177,26 @@ final class NoiseSurfaceSampler {
                                 }
                                 if ((next & 0x02) != 0 && solidPredicate.test(state)) {
                                     solidTop[index] = blockY + 1;
-                                    // The surface is the first block the sweep looked at: it started inside
-                                    // the ground, so this answer is too low and the cell needs the retry.
+                                    // 起始行命中实体时保留重扫标记，避免把山体内部当作地表。
                                     if (blockY == firstBlockY) startedInsideGround = true;
                                     next &= ~0x02;
-                                    // The evidence is anchored on the first solid block for the same reason
-                                    // the height is: a fluid is not something the wall can stand on, and a
-                                    // canopy is. Anchoring on OCEAN_FLOOR skipped the canopy; anchoring on
-                                    // WORLD_SURFACE stopped on the water.
+                                    // 支撑层从同一实心顶部开始，水面只影响 worldSurface。
                                     supportDepth[index] = 0;
                                     if (support[index] == null) support[index] = new BlockState[SUPPORT_STATES];
                                     support[index][supportDepth[index]++] = state;
                                     appended = true;
                                 }
-                                // Every opaque block below the anchor is the next evidence slot: the wall
-                                // certifies its base against these states, and reading them from the same
-                                // vanilla sweep is what lets the density walk go away entirely.
+                                // 按垂直顺序收集锚点以下状态，供墙基认证使用。
                                 if (!appended && supportDepth[index] >= 0 && supportDepth[index] < SUPPORT_STATES) {
                                     if (support[index] == null) support[index] = new BlockState[SUPPORT_STATES];
                                     support[index][supportDepth[index]++] = state;
                                 }
                             } else if (supportDepth[index] >= 1 && supportDepth[index] < SUPPORT_STATES) {
-                                // Air under the anchor is evidence too: an overhang has no support there, and
-                                // the extra-read view exists precisely to prove the old call site rejected such
-                                // a roof. Skipping air made that view unanswerable (it could never fill three).
+                                // 悬空屋顶下的空气也属于支撑证据，必须保留其缺乏支撑的事实。
                                 if (support[index] == null) support[index] = new BlockState[SUPPORT_STATES];
                                 support[index][supportDepth[index]++] = state;
                             }
-                            // The support bit clears once the column has all it can get: either the slots are
-                            // full, or there is no world left below to read. Otherwise the sweep stops on the
-                            // surface block, where both heightmap bits clear together.
+                            // 支撑槽收满或已经到维度下界后，该列的支撑扫描才结束。
                             if (supportDepth[index] >= SUPPORT_STATES || blockY <= noiseSettings.minY()) {
                                 next &= ~0x04;
                             }
@@ -287,7 +215,7 @@ final class NoiseSurfaceSampler {
         return new Heights(worldSurface, solidTop, support,
                 unresolvedColumns == 0 && !startedInsideGround);
     }
-    /** The same start heuristic the road uses: a cheap descent bound, never the answer itself. */
+    /** 粗密度只预测扫描起点，最终高度由上方的原版状态扫描确定。 */
     private int preliminarySurface(int blockX, int blockZ) {
         return preliminarySurface(randomState.router().initialDensityWithoutJaggedness(),
                 noiseSettings.minY(), noiseSettings.height(), blockX, blockZ);
@@ -309,7 +237,7 @@ final class NoiseSurfaceSampler {
         return lo;
     }
 
-    /** One cell's heightmaps plus the solid blocks under each column's surface. */
+    /** 单个噪声单元的高度、逐列支撑状态与完整性认证结果。 */
     record Heights(int[] worldSurface, int[] solidTop, BlockState[][] support, boolean complete) {
     }
 

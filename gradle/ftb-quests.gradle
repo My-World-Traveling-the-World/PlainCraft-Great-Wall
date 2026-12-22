@@ -1,10 +1,8 @@
-// Compile-only FTB Quests/Library/Teams + Architectury ABI for the S3 quest tasks.
-// The FTB jars are intermediary-mapped, so they must go through Loom's
-// modCompileOnly (which remaps them to Mojang) rather than plain compileOnly.
-// Nothing is downloaded and nothing is bundled: a missing or altered local
-// input blocks the S3 quest compilation with the id and expected SHA.
+// FTB 任务接口只作为编译输入，生产包不捆绑这些可选前置。
+// 本地 JAR 使用 intermediary 映射，由 Loom 的 modCompileOnly 转到 Mojang 命名。
+// 原始输入必须匹配清单摘要，缺包或字节变化时报告依赖身份并停止构建。
 def optionalMods = providers.provider {
-    def environment = new groovy.json.JsonSlurper().parse(file('gradle/local-inputs.json'))
+    def environment = project.greatWallLocalInputs
     def wanted = ['ftbquests', 'ftblibrary', 'ftbteams', 'architectury']
     def modsDir = new File(environment.artifacts.find { it.id == 'ftbquests' }.path).parentFile
     def result = []
@@ -12,7 +10,7 @@ def optionalMods = providers.provider {
         def entry = environment.artifacts.find { it.id == id }
         def source = entry != null ? file(entry.path) : null
         if (source == null || !source.isFile()) {
-            // Architectury is located by its fabric.mod.json id/version, never guessed by name.
+            // 原路径失效时查找 Architectury 文件名候选，命中后仍须核对原包摘要。
             def matches = modsDir.listFiles({ f -> f != null && f.name.endsWith('.jar') && f.name.contains(id) } as FileFilter)
             if (id == 'architectury' && matches != null) {
                 for (def candidate : matches) {
