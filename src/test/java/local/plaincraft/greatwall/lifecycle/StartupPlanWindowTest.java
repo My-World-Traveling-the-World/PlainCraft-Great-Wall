@@ -39,11 +39,11 @@ class StartupPlanWindowTest {
     }
 
     @Test void productionChecksCompletenessBeforeHeightSolvingAndPersistence() throws Exception {
-        // 配合组件行为用例，核对生产会话实际调用窗口计算入口。
+        // 配合组件行为用例，核对完整性检查先于后台包络求解及后续持久化。
         var source = java.nio.file.Files.readString(java.nio.file.Path.of(
                 "src/main/java/local/plaincraft/greatwall/lifecycle/ProductionSession.java"));
         int check = source.indexOf("var complete = StartupPlanWindow.complete(plans, snapshot.planner().startupRange().segments(), snapshot.recipe());");
-        int solve = source.indexOf("WindowHeightEnvelope.solve(snapshot.recipe(), complete, terrain, StructureObstacleIndex.empty(0))");
+        int solve = source.indexOf("startupWork.submit(() -> WindowHeightEnvelope.solve(snapshot.recipe(), complete, terrain,");
         int persist = source.indexOf("freezeStartupPlans(raised)");
         int inspect = source.indexOf("StartupCapEvidence.prepare(raised, terrain, List.of()");
         int compile = source.indexOf("prepared.compiler(snapshot.compiler(), List.of(), compileMemory)");

@@ -2,6 +2,7 @@ package local.plaincraft.greatwall.generation;
 
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import local.plaincraft.greatwall.compat.road.WallRoadGuard;
 import local.plaincraft.greatwall.model.WallTypes.BlockEntityIntent;
@@ -20,6 +21,56 @@ public final class WallPlanSupport {
     private WallPlanSupport() {
     }
 
+    /** 单个施工游标持有的纯计划数据，后台一次计算，世界线程仅安装已经冻结的结果。 */
+    public static final class Prepared {
+        private final ChunkWritePlan plan;
+        private final Footprint columns;
+        private final TerrainMarkers.Ownership ownership;
+        private final Map<Point3i, local.plaincraft.greatwall.model.WallTypes.BlockSpec> entityStates;
+
+        private Prepared(ChunkWritePlan plan, Footprint columns, TerrainMarkers.Ownership ownership,
+                Map<Point3i, local.plaincraft.greatwall.model.WallTypes.BlockSpec> entityStates) {
+            this.plan = plan;
+            this.columns = columns;
+            this.ownership = ownership;
+            this.entityStates = Map.copyOf(entityStates);
+        }
+
+        private void require(ChunkWritePlan current) {
+            if (plan != current) throw new IllegalArgumentException("施工准备数据不属于当前计划");
+        }
+
+        TerrainMarkers.Ownership ownership() { return ownership; }
+    }
+
+    /** 只读不可变计划，无世界读写。取消检查使过期大计划不继续构造归属集合。 */
+    static Prepared prepare(ChunkWritePlan plan, Runnable active) {
+        var columns = new Footprint(plan);
+        var owned = new HashSet<Point3i>();
+        var firepits = new HashSet<Point3i>();
+        var entityPositions = new HashSet<Point3i>();
+        var entityStates = new HashMap<Point3i, local.plaincraft.greatwall.model.WallTypes.BlockSpec>();
+        for (var entity : plan.blockEntities()) {
+            entityPositions.add(entity.pos());
+            if ("minecraft:campfire".equals(entity.type()) && owns(plan, entity.pos())
+                    && (!entity.fields().containsKey(PlannedBlockEntityNbt.DECORATION)
+                            || entity.fields().containsKey("beaconWall"))) firepits.add(entity.pos());
+        }
+        int visited = 0;
+        for (var voxel : plan.voxels()) {
+            if ((visited++ & 511) == 0) active.run();
+            columns.include(voxel.pos());
+            if (owns(plan, voxel.pos()) && voxel.kind() != local.plaincraft.greatwall.model.WallTypes.IntentKind.KEEP)
+                owned.add(voxel.pos());
+            if (entityPositions.contains(voxel.pos())) entityStates.putIfAbsent(voxel.pos(), voxel.state());
+        }
+        active.run();
+        var prepared = new Prepared(plan, columns,
+                new TerrainMarkers.Ownership(plan.metadata().gateRevision(), owned, firepits), entityStates);
+        active.run();
+        return prepared;
+    }
+
     /** 保护全部计划墙列，包括已经匹配目标状态的列。 */
     public static void markPlannedColumns(ChunkWritePlan plan) {
         publishPlannedColumns(plan);
@@ -33,11 +84,28 @@ public final class WallPlanSupport {
     /** 同一次体素扫描供道路和建筑保护复用，避免新守卫再遍历整墙。 */
     public static int publishPlannedColumns(ChunkWritePlan plan, StructurePlacementGuard structures) {
         if (plan == null) return 0;
-        int ownerX = plan.owner().x(), ownerZ = plan.owner().z();
-        PlannedColumns ownerMask = new PlannedColumns();
-        HashMap<Long, PlannedColumns> spill = null;
-        for (var voxel : plan.voxels()) {
-            Point3i p = voxel.pos();
+        var columns = new Footprint(plan);
+        for (var voxel : plan.voxels()) columns.include(voxel.pos());
+        return columns.publish(structures);
+    }
+
+    /** 补建结案复用准备阶段的占地，避免发布时再次扫描所有高度层。 */
+    public static int publishPlannedColumns(ChunkWritePlan plan, StructurePlacementGuard structures, Prepared prepared) {
+        prepared.require(plan);
+        return prepared.columns.publish(structures);
+    }
+
+    private static final class Footprint {
+        private final int ownerX, ownerZ;
+        private final PlannedColumns ownerMask = new PlannedColumns();
+        private HashMap<Long, PlannedColumns> spill;
+
+        Footprint(ChunkWritePlan plan) {
+            ownerX = plan.owner().x();
+            ownerZ = plan.owner().z();
+        }
+
+        void include(Point3i p) {
             int cx = p.x() >> 4, cz = p.z() >> 4;
             PlannedColumns mask = ownerMask;
             // 正式编译按区块交付。同一区块的每层体素可以直接写四个字，跨块输入仍按旧规则分桶。
@@ -50,16 +118,19 @@ public final class WallPlanSupport {
             // 空气意图也是已拥有的净空，不能漏掉门洞/马道保护。
             mask.include(bit, p.y());
         }
-        int columns = publishMask(ownerX, ownerZ, ownerMask);
-        if (structures != null) structures.mark(ownerX, ownerZ, ownerMask.bits);
-        if (spill != null) {
-            for (var entry : spill.entrySet()) {
-                long key = entry.getKey();
-                columns += publishMask((int) (key >> 32), (int) key, entry.getValue());
-                if (structures != null) structures.mark((int) (key >> 32), (int) key, entry.getValue().bits);
+
+        int publish(StructurePlacementGuard structures) {
+            int columns = publishMask(ownerX, ownerZ, ownerMask);
+            if (structures != null) structures.mark(ownerX, ownerZ, ownerMask.bits);
+            if (spill != null) {
+                for (var entry : spill.entrySet()) {
+                    long key = entry.getKey();
+                    columns += publishMask((int) (key >> 32), (int) key, entry.getValue());
+                    if (structures != null) structures.mark((int) (key >> 32), (int) key, entry.getValue().bits);
+                }
             }
+            return columns;
         }
-        return columns;
     }
 
     private static int publishMask(int chunkX, int chunkZ, PlannedColumns mask) {
@@ -103,6 +174,17 @@ public final class WallPlanSupport {
                 throw new IllegalStateException("长城实体方块在补建暂停时变化: " + p);
             }
             if (entityPositions.isEmpty()) return;
+        }
+    }
+
+    /** 只复核计划中的实体坐标，不重新遍历整块墙体寻找其目标状态。 */
+    static void requireCurrentEntityBlocks(ChunkAccess chunk, ChunkWritePlan plan, Set<Point3i> touched, Prepared prepared) {
+        prepared.require(plan);
+        for (var entry : prepared.entityStates.entrySet()) {
+            Point3i p = entry.getKey();
+            if (touched.contains(p) && chunk.getBlockState(new BlockPos(p.x(), p.y(), p.z()))
+                    != local.plaincraft.greatwall.terrain.BlockCatalog.resolveState(entry.getValue()))
+                throw new IllegalStateException("长城实体方块在补建暂停时变化: " + p);
         }
     }
 
@@ -169,9 +251,19 @@ public final class WallPlanSupport {
                 firepits.add(entity.pos());
             }
         }
-        // 归属来自持久计划；实体转正前另行复核，不为生成保护范围再回读所有体素。
-        chunk.setAttached(TerrainMarkers.OWNERSHIP,
+        writeMarkers(chunk, plan, complete,
                 new TerrainMarkers.Ownership(plan.metadata().gateRevision(), owned, firepits));
+    }
+
+    static void writeMarkers(ChunkAccess chunk, ChunkWritePlan plan, boolean complete, Prepared prepared) {
+        prepared.require(plan);
+        writeMarkers(chunk, plan, complete, prepared.ownership());
+    }
+
+    private static void writeMarkers(ChunkAccess chunk, ChunkWritePlan plan, boolean complete,
+            TerrainMarkers.Ownership ownership) {
+        // 归属来自持久计划；实体转正前另行复核，不为生成保护范围再回读所有体素。
+        chunk.setAttached(TerrainMarkers.OWNERSHIP, ownership);
         chunk.setAttached(TerrainMarkers.PRODUCTION, new TerrainMarkers.Marker(
                 plan.recipeHash(), plan.metadata().coverageHash(), plan.hash(),
                 plan.metadata().gateRevision(), complete, plan.walkwayFeet(), plan.blockEntities(),

@@ -1,8 +1,10 @@
 # 源码结构说明
 
-主源码位于 `src/main/java/local/plaincraft/greatwall/`，共 308 份 Java 文件。客户端源码位于 `src/client/java/local/plaincraft/greatwall/client/`，共 10 份 Java 文件。2026 年 12 月 22 日按 JDK 21 词法器统计，生产合计 39,448 有效行，最大 `PlannerScheduler` 为 980 行。
+主源码位于 `src/main/java/local/plaincraft/greatwall/`，共 309 份 Java 文件。客户端源码位于 `src/client/java/local/plaincraft/greatwall/client/`，共 10 份 Java 文件。2026 年 12 月 22 日 W28–W31 实施后按 JDK 21 词法器统计，生产合计 39,527 有效行，最大 `PlannerScheduler` 为 980 行。
 
 W26 清退无调用的 `WonderShowcase`、`TowerStamp` 和 `CorridorWaterScan`。正式敌台由 `S1TemplateSet` 绑定 `EnemyTower`，作者建筑由 `S2TemplateSet` 绑定 `ImportedBuildingTemplate`，现役塔展台由 `WorldServices` 装配 `ShowcaseStamp`。资源和对外 API 仍分别由资源目录和 `api` 包维护。
+
+W29 的 `StartupBackgroundWork` 负责启动纯数据任务的生命周期与排空。W30 的 `WallPlanSupport.Prepared` 绑定单个区块计划，供补建准备、元数据及保护发布复用。W31 清退仅被旧测试引用的启动绘制、延迟开门和配方超时等待路径，现役树木授权及补建请求保留原入口。
 
 注释统一使用中文，类说明写实际职责，方法说明交代单位、线程、输入所有权和失败行为，行内说明用于解释约束来源。历史修复过程记录在任务清单和交接文档。新增字段、重试和缓存时同步核对实现与调用方，测试说明只描述实际断言覆盖的范围。
 

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -99,5 +100,31 @@ class FineSampleCacheTest {
         none.store(List.of(new FineSampleCache.Entry(1, 1, reference(64))));
         assertEquals(0, none.size());
         assertNull(none.get(1, 1));
+    }
+
+    @Test
+    void invalidQualityDiscardsTheCacheAndAllowsFreshSamples(@TempDir Path dir) throws IOException {
+        for (int quality : new int[] {-1, Quality.values().length, 127}) {
+            Path file = dir.resolve("bad-quality-" + quality + ".bin");
+            FineSampleCache.load(file, "identity")
+                    .store(List.of(new FineSampleCache.Entry(4, 4, reference(64))));
+            try (var data = new RandomAccessFile(file.toFile(), "rw")) {
+                data.readInt();
+                data.readInt();
+                data.readUTF();
+                int biomes = data.readInt();
+                for (int i = 0; i < biomes; i++) data.readUTF();
+                assertEquals(1, data.readInt());
+                // 跳过首列的坐标键与三份高度，随后是待验证的质量字节。
+                data.seek(data.getFilePointer() + Long.BYTES + 3L * Integer.BYTES);
+                data.writeByte(quality);
+            }
+
+            var damaged = FineSampleCache.load(file, "identity");
+            assertEquals(0, damaged.size(), "非法质量必须在载入时判坏，quality=" + quality);
+            assertNull(damaged.get(4, 4));
+            assertTrue(damaged.tryStore(List.of(new FineSampleCache.Entry(4, 4, reference(72)))));
+            assertEquals(reference(72), FineSampleCache.load(file, "identity").get(4, 4));
+        }
     }
 }

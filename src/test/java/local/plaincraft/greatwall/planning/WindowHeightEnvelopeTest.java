@@ -11,6 +11,38 @@ import static org.junit.jupiter.api.Assertions.*;
 /** 高点距段缝 128 格，验证全窗定高抬升接缝并保留四格缓坡。 */
 class WindowHeightEnvelopeTest {
     private static final String H = PlanningFixtures.HASH;
+    @Test void backgroundSolvePreservesTheFrozenWindowAndRunsOffTheOwner() throws Exception {
+        var recipe = AdaptiveSiteSearchTest.recipe();
+        var input = List.of(plan(recipe, 0));
+        var columns = new ArrayList<WallFinePlanner.FineColumn>();
+        for (int x = -8; x <= 2056; x++) for (int z = -8; z <= 8; z++)
+            columns.add(new WallFinePlanner.FineColumn(x, z, 0, AnalyticTerrainOracle.dry(x == 800 ? 90 : 64)));
+        var terrain = FineHeightIndex.of(columns, true);
+        var expected = WindowHeightEnvelope.solve(recipe, input, terrain);
+        var owner = Thread.currentThread();
+        var checks = new java.util.concurrent.atomic.AtomicInteger();
+        try (var executor = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            var actual = java.util.concurrent.CompletableFuture.supplyAsync(() ->
+                    WindowHeightEnvelope.solve(recipe, input, terrain, StructureObstacleIndex.empty(0), () -> {
+                        assertNotSame(owner, Thread.currentThread());
+                        checks.incrementAndGet();
+                    }), executor).get(10, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(expected, actual);
+            assertTrue(checks.get() >= input.getFirst().stations().stations().size());
+        }
+    }
+    @Test void interruptedBackgroundSolveStopsBeforeProducingAWindow() {
+        var recipe = AdaptiveSiteSearchTest.recipe();
+        var checks = new java.util.concurrent.atomic.AtomicInteger();
+        var cancelled = new java.util.concurrent.CancellationException("会话已关闭");
+        var failure = assertThrows(java.util.concurrent.CancellationException.class,
+                () -> WindowHeightEnvelope.solve(recipe, List.of(plan(recipe, 0)), FineHeightIndex.of(List.of()),
+                        StructureObstacleIndex.empty(0), () -> {
+                            if (checks.incrementAndGet() == 2) throw cancelled;
+                        }));
+        assertSame(cancelled, failure);
+        assertEquals(2, checks.get());
+    }
     @Test void irregularShortStationsCannotBorrowGradeFromTheNextFourBlockPhase() {
         var recipe = AdaptiveSiteSearchTest.recipe();
         var original = plan(recipe, 0);

@@ -56,17 +56,17 @@ final class WorldBootstrapTest {
         public void close(){votes.completeExceptionally(new IllegalStateException("closed"));drained.complete(null);}
     }
 
-    @Test void earlySpawnWaitsOnlyForAuthorizationAndRemoteDoesNotPass() throws Exception {
+    @Test void spawnAuthorizationOnlyAllowsItsOwnDomainBeforeRecipe() throws Exception {
         var queued = new java.util.concurrent.ConcurrentLinkedQueue<Runnable>();
         var bootstrap = new WorldBootstrap(new WorldManifest(directory.resolve("manifest")), queued::add, 0, false);
         try {
             bootstrap.authorizeSpawnProbe(EARLY, 11);
-            var early = bootstrap.beforeRecipe(EARLY);
-            var remote = bootstrap.beforeRecipe(REMOTE);
-            assertFalse(early.isDone()); assertFalse(remote.isDone());
+            assertTrue(bootstrap.mayPassBeforeRecipe(EARLY));
+            assertFalse(bootstrap.mayPassBeforeRecipe(REMOTE));
             queued.remove().run();
-            early.get(5, TimeUnit.SECONDS);
-            assertFalse(remote.isDone());
+            bootstrap.configuration().get(5, TimeUnit.SECONDS);
+            assertTrue(bootstrap.mayPassBeforeRecipe(EARLY));
+            assertFalse(bootstrap.mayPassBeforeRecipe(REMOTE));
             assertFalse(bootstrap.ready().isDone());
             assertFalse(bootstrap.diagnostics().containsKey("root-started"));
         } finally { bootstrap.close(); bootstrap.drain().get(5, TimeUnit.SECONDS); }
@@ -145,10 +145,8 @@ final class WorldBootstrapTest {
             var resume = new WorldBootstrap(null, manifest, io, 17, true, ProductionRecipeVersions::newWorld);
             try {
                 resume.spawnChosen(new Point3i(-1000, 64, -1000));
-                var wait = resume.beforeRecipe(EARLY);
                 resume.prepareFrozen(frozen(new AtomicInteger()));
                 recipe = resume.ready().get(30, TimeUnit.SECONDS);
-                wait.get(5, TimeUnit.SECONDS);
                 assertEquals(creation.instance(), recipe.instance());
                 assertArrayEquals(token, Files.readAllBytes(directory.resolve("creation.json")));
                 assertTrue(resume.earlyChunks().contains(EARLY));

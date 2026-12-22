@@ -23,11 +23,19 @@ public final class WindowHeightEnvelope {
 
     public static List<SegmentPlan> solve(WorldRecipe recipe, List<SegmentPlan> plans, FineHeightIndex terrain,
             StructureObstacleIndex obstacles) {
+        return solve(recipe, plans, terrain, obstacles, () -> {});
+    }
+
+    /** 后台求解逐站确认会话仍有效，关闭时及时丢弃未冻结的窗口。 */
+    public static List<SegmentPlan> solve(WorldRecipe recipe, List<SegmentPlan> plans, FineHeightIndex terrain,
+            StructureObstacleIndex obstacles, Runnable active) {
+        active.run();
         if (!WallRecipeRules.landFirst(recipe.config()) || plans.isEmpty()) return plans;
         var sorted = plans.stream().sorted(Comparator.comparingLong(p -> p.geometry().key().index())).toList();
         var nodes = new TreeMap<Long, Node>();
         var sites = sorted.stream().flatMap(p -> p.sites().stream()).filter(s -> s.state() == SiteState.PLANNED).toList();
         for (var plan : sorted) for (var station : plan.stations().stations()) {
+            active.run();
             int x = FixedMath.floorBlock(station.point().xQ8()), z = FixedMath.floorBlock(station.point().zQ8());
             int target = station.walkY();
             long local = station.globalSQ8() - plan.prefix().lengthBeforeQ8();
@@ -69,6 +77,7 @@ public final class WindowHeightEnvelope {
         var result = new ArrayList<SegmentPlan>();
         var binder = new SiteScheduler(recipe);
         for (var plan : sorted) {
+            active.run();
             var stations = plan.stations().stations().stream().map(s -> new Station(s.globalSQ8(), s.point(),
                     solved.get(s.globalSQ8()), s.flags() & ~16)).toList();
             // 原来由硬段缝产生的坡度缺口已可解；世界边界等真实断口仍保留。

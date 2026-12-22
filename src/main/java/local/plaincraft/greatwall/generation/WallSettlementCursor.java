@@ -12,6 +12,9 @@ final class WallSettlementCursor<S> {
         boolean preserveCompleted();
         void reuseCompleted();
         void prepare();
+        /** 后台准备未就绪时保留当前阶段，交还本刻预算。 */
+        default boolean prepare(BooleanSupplier shouldYield) { prepare(); return true; }
+        default boolean reuseCompleted(BooleanSupplier shouldYield) { reuseCompleted(); return true; }
         PublishedPlanPainter.World<S> world();
         void publish();
         default void release() {}
@@ -47,12 +50,12 @@ final class WallSettlementCursor<S> {
             switch (stage) {
                 case CHECK -> stage = boundary.preserveCompleted() ? Stage.REUSE : Stage.PREPARE;
                 case REUSE -> {
-                    boundary.reuseCompleted();
+                    if (!boundary.reuseCompleted(shouldYield)) return false;
                     result = new PublishedPlanPainter.Result(true, 0, 0);
                     close();
                 }
                 case PREPARE -> {
-                    boundary.prepare();
+                    if (!boundary.prepare(shouldYield)) return false;
                     world = boundary.world();
                     painter = new PublishedPlanCursor<>(plan, deferredWorld());
                     stage = Stage.PAINT;

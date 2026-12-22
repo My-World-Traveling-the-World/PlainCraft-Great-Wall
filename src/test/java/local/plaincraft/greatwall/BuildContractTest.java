@@ -257,36 +257,15 @@ class BuildContractTest {
                         + "deadlocks the world; use the ticket + getChunkFutureMainThread pair in requestChunk()");
         assertTrue(code.contains("greatwall$request("),
                 "the non-blocking chunk request disappeared; the backfill cannot force a chunk without it");
-        assertTrue(code.contains("deferGateToDrain("),
-                "the gate handover disappeared; without it the startup pass holds the world for a corridor "
-                        + "it cannot generate");
+
     }
 
     /** 启动阶段只发布道路保护，落块交给游戏内补建，并验证先恢复保护再放行道路的入口接线。 */
     @Test
     void startupPaintsNothingAndSeedsTheGuardBeforeOpeningTheGate() throws IOException {
-        var backfill = java.nio.file.Path.of(
-                "src/main/java/local/plaincraft/greatwall/generation/WallBodyBackfill.java");
-        var text = java.nio.file.Files.readString(backfill, StandardCharsets.UTF_8);
-        int start = text.indexOf("public static int paintPendingAtStartup(ServerLevel level) {");
-        assertTrue(start >= 0, "paintPendingAtStartup moved; this guard would check nothing");
-        int end = text.indexOf("\n    }", start);
-        var pass = text.substring(start, end)
-                .replaceAll("(?s)/\\*.*?\\*/", "")
-                .replaceAll("(?m)//.*$", "");
-        assertFalse(pass.contains("managedBlock("),
-                "the startup pass must not wait: prepareLevels never ticks the chunk source, so the wait "
-                        + "can never be satisfied. Paint loaded chunks only and defer the rest.");
-        assertFalse(pass.contains("requestChunk("),
-                "the startup pass must not request chunks; those requests cannot complete before the "
-                        + "world ticks");
-
         var services = java.nio.file.Path.of(
                 "src/main/java/local/plaincraft/greatwall/lifecycle/WorldServices.java");
         var pump = java.nio.file.Files.readString(services, StandardCharsets.UTF_8);
-        assertFalse(pump.contains("paintPendingAtStartup("),
-                "0.7.53 起启动期一律不画方块：墙交给进世界的 drain，启动期只标列不放方块。"
-                        + "启动期画墙会让 prepareLevels 停在半画的走廊上（实测 8 分钟只推进 25%）。");
         // 只确认正式入口没有旁路，成功、缺失和读失败走独立行为回归。
         assertTrue(pump.contains(
                 "StartupRoadProtection.finishAfterRestore(() -> WallBodyBackfill.seedRoadGuardFromPlans(server.overworld()))"));
@@ -342,7 +321,7 @@ class BuildContractTest {
         // 分别核对特征入口与补建事务入口的正式接线。
         assertTrue(feature.contains("PublishedPlanPainter.paint(plan,"));
         assertTrue(backfill.contains("new WallSettlementCursor<>(plan,"));
-        assertTrue(backfill.contains("return createSettlementWorld(level,chunk,key,plan);"));
+        assertTrue(backfill.contains("return createSettlementWorld(level,chunk,key,plan,prepared);"));
         for(String code:java.util.List.of(backfill,feature)) {
             assertFalse(code.contains("beforeStates"));
             assertFalse(code.contains("canReplace(current)"));
@@ -350,9 +329,11 @@ class BuildContractTest {
             assertTrue(code.contains("existingMarker.complete()")||code.contains("marker.complete()"));
             assertTrue(code.contains("PublishedPlanPainter.preserveCompleted("));
             assertTrue(code.contains("planHash(),plan.hash())"));
-            assertTrue(code.contains("WallPlanSupport.writeMarkers(chunk,plan,complete)"));
+            assertTrue(code.contains(code == backfill ? "WallPlanSupport.writeMarkers(chunk,plan,complete,prepared)"
+                    : "WallPlanSupport.writeMarkers(chunk,plan,complete)"));
         }
-        assertTrue(backfill.contains("result.complete() ? Status.SETTLED : Status.PENDING"));
+        assertTrue(backfill.contains("if (result.complete()) {"));
+        assertTrue(backfill.contains("state.completed.record(key, active.hash());"));
         assertTrue(backfill.contains("return level.setBlock(new BlockPos(p.x(),p.y(),p.z()),target,flags)"));
         assertTrue(backfill.contains("updateFlags(authored,target.getLightEmission())"));
         assertTrue(feature.contains("WallBodyBackfill.enqueueUnfinished(server, plan.owner())"));

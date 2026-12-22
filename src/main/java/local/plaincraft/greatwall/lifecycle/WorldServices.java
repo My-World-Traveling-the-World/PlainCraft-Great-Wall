@@ -428,14 +428,23 @@ public final class WorldServices {
     public static void onWallChunkReady(ServerLevel level,
                                         net.minecraft.world.level.chunk.ChunkAccess chunk,
                                         local.plaincraft.greatwall.model.WallTypes.ChunkWritePlan plan) {
+        onWallChunkReady(level, chunk, plan, null);
+    }
+
+    /** 已加载区块补建复用后台准备的占地，普通生成和重开入口仍可自行恢复保护。 */
+    public static void onWallChunkReady(ServerLevel level,
+                                        net.minecraft.world.level.chunk.ChunkAccess chunk,
+                                        local.plaincraft.greatwall.model.WallTypes.ChunkWritePlan plan,
+                                        local.plaincraft.greatwall.generation.WallPlanSupport.Prepared prepared) {
         if (level == null || chunk == null || plan == null) return;
         var services = find(level.getServer());
         if (services != null && services.recipeRejected()) return;
         // 仅真实施工结案才通知远景刷新，不能把计划发布当成已落块。
         net.shiroha233.roadweaver.api.outgoing.WorldgenPreviewApi.completed(level,plan.owner().x(),plan.owner().z());
         // 区块从磁盘恢复也复用实际体素占地，不能只恢复道路保护而漏掉结构保护。
-        local.plaincraft.greatwall.generation.WallPlanSupport.publishPlannedColumns(plan,
-                services == null || services.production == null ? null : services.structures());
+        var structures = services == null || services.production == null ? null : services.structures();
+        if (prepared == null) local.plaincraft.greatwall.generation.WallPlanSupport.publishPlannedColumns(plan, structures);
+        else local.plaincraft.greatwall.generation.WallPlanSupport.publishPlannedColumns(plan, structures, prepared);
         if (services == null || services.production == null) return;
         // 开局加载区块可能先于走廊发布；落地后补刷本区块，且只同步确实改变的群系。
         var runtime = services.production.biomeRuntime();

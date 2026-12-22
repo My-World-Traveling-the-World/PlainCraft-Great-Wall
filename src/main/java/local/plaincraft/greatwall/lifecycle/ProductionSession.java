@@ -76,6 +76,7 @@ final class ProductionSession implements AutoCloseable {
     private final CompletableFuture<WorldRecipe> installed = new CompletableFuture<>();
     private final CompletableFuture<Void> drained = new CompletableFuture<>();
     private final ThreadPoolExecutor io;
+    private final StartupBackgroundWork startupWork;
     private final WorldBootstrap bootstrap;
     // 日志先于玩法开始恢复。即使恢复还没回调，关闭也必须等它释放写锁。
     private HistoryJournal history;
@@ -103,6 +104,7 @@ final class ProductionSession implements AutoCloseable {
             thread.setDaemon(true);
             return thread;
         }, new ThreadPoolExecutor.AbortPolicy());
+        startupWork = new StartupBackgroundWork(io, this::active);
         bootstrap = new WorldBootstrap(server, new WorldManifest(root.resolve("manifest")), io);
         bootstrap.ready().whenCompleteAsync(this::installRecipe, server);
     }
@@ -309,9 +311,8 @@ final class ProductionSession implements AutoCloseable {
                 });
         if (installed) {
             startupStructuresReady.complete(null);
-            // 先登记分段规划。各段有了实际占地才能启用自己的精采切片，无需等待最慢的一段。
+            // 缓存装入后再登记分段规划，各段有了实际占地即可启动自己的精采切片。
             PrewarmProgress.beginParallelPlanning();
-            startBulkPrewarm(planner, "structures-installed");
             startFineSample(planner);
         }
     }
@@ -336,10 +337,18 @@ final class ProductionSession implements AutoCloseable {
         try {
             // 读缓存也走结案路径；身份由配方、地形和维度共同约束，避免复用另一世界的证据。
             var frozen = recipe();
-            planner.setFineSampleCache(FineSampleCache.load(
+            startupWork.submit(() -> FineSampleCache.load(
                     root.resolve("samples").resolve("fine-columns.bin"),
-                    frozen.recipeHash() + '|' + frozen.terrainHash() + '|' + frozen.dimension()));
-            planner.requireFineSamples(Priority.PLAYER_PREFETCH)
+                    frozen.recipeHash() + '|' + frozen.terrainHash() + '|' + frozen.dimension()))
+                    .thenCompose(cache -> {
+                        synchronized (publicationLock) {
+                            active();
+                            planner.setFineSampleCache(cache);
+                            state.put("startup-cache-ready", true);
+                            startBulkPrewarm(planner, "sample-cache-installed");
+                            return planner.requireFineSamples(Priority.PLAYER_PREFETCH);
+                        }
+                    })
                     .whenComplete((fineIndex, sampleError) -> onFineSampleSettled(fineIndex, sampleError));
         } catch (Throwable couldNotStart) {
             onFineSampleSettled(null, couldNotStart);
@@ -425,7 +434,7 @@ final class ProductionSession implements AutoCloseable {
 
     /** 只允许走廊障碍已安装的会话开始预热。 */
     private void startBulkPrewarm(PlannerScheduler planner, String reason) {
-        if (!structureGate.ready() || state.containsKey("closed") || state.containsKey("failed")) return;
+        if (!structureGate.ready() || !state.containsKey("startup-cache-ready") || rejected()) return;
         try {
             planner.afterRoadBulk();
         } catch (Throwable failure) {
@@ -588,38 +597,49 @@ final class ProductionSession implements AutoCloseable {
         var complete = StartupPlanWindow.complete(plans, snapshot.planner().startupRange().segments(), snapshot.recipe());
         PrewarmProgress.setCompileStep(PrewarmProgress.CompileStep.HEIGHT_ENVELOPE);
         // 主轴和地形路线已确定，楼体定高不再因相邻建筑被裁掉或拒绝。
-        var raised = WindowHeightEnvelope.solve(snapshot.recipe(), complete, terrain, StructureObstacleIndex.empty(0));
-        PrewarmProgress.setCompileStep(PrewarmProgress.CompileStep.CAP_EVIDENCE);
-        StartupCapEvidence.prepare(raised, terrain, List.of(), snapshot.realization(), snapshot.planner(),
-                this::active, (done, total) -> PrewarmProgress.setSubProgress(PrewarmProgress.Stage.COMPILE, done, total))
-                .whenComplete((prepared, prepareError) -> {
-                    if (prepareError != null) {
-                        failCompile(snapshot, "cap-evidence", prepareError);
-                        return;
-                    }
-                    try {
-                        active();
-                        PrewarmProgress.setCompileStep(PrewarmProgress.CompileStep.FREEZE_PLANS);
-                        // 整窗编译另起任务，避免占住精采调度线程。
-                        snapshot.planner().freezeStartupPlans(raised).whenCompleteAsync((ignored, error) -> {
-                            try (prepared) {
-                                if (error != null) {
-                                    failCompile(snapshot, "final-plan-write", error);
-                                    return;
-                                }
+        startupWork.submit(() -> WindowHeightEnvelope.solve(snapshot.recipe(), complete, terrain,
+                StructureObstacleIndex.empty(0), this::active)).whenComplete((raised, heightError) -> {
+            if (heightError != null) {
+                failCompile(snapshot, "height-envelope", heightError);
+                return;
+            }
+            try {
+                active();
+                PrewarmProgress.setCompileStep(PrewarmProgress.CompileStep.CAP_EVIDENCE);
+                StartupCapEvidence.prepare(raised, terrain, List.of(), snapshot.realization(), snapshot.planner(),
+                        this::active, (done, total) -> PrewarmProgress.setSubProgress(PrewarmProgress.Stage.COMPILE, done, total))
+                        .whenComplete((prepared, prepareError) -> {
+                            if (prepareError != null) {
+                                failCompile(snapshot, "cap-evidence", prepareError);
+                                return;
+                            }
+                            try {
                                 active();
-                                PrewarmProgress.setCompileStep(PrewarmProgress.CompileStep.PUBLISH_CHUNKS);
-                                publishPlanningWindow(snapshot, level,
-                                        prepared.compiler(snapshot.compiler(), List.of(), compileMemory), raised);
+                                PrewarmProgress.setCompileStep(PrewarmProgress.CompileStep.FREEZE_PLANS);
+                                // 整窗编译另起任务，避免占住精采调度线程。
+                                snapshot.planner().freezeStartupPlans(raised).whenCompleteAsync((ignored, error) -> {
+                                    try (prepared) {
+                                        if (error != null) {
+                                            failCompile(snapshot, "final-plan-write", error);
+                                            return;
+                                        }
+                                        active();
+                                        PrewarmProgress.setCompileStep(PrewarmProgress.CompileStep.PUBLISH_CHUNKS);
+                                        publishPlanningWindow(snapshot, level,
+                                                prepared.compiler(snapshot.compiler(), List.of(), compileMemory), raised);
+                                    } catch (Throwable failure) {
+                                        failCompile(snapshot, "publish", failure);
+                                    }
+                                });
                             } catch (Throwable failure) {
-                                failCompile(snapshot, "publish", failure);
+                                prepared.close();
+                                failCompile(snapshot, "final-plan-write", failure);
                             }
                         });
-                    } catch (Throwable failure) {
-                        prepared.close();
-                        failCompile(snapshot, "final-plan-write", failure);
-                    }
-                });
+            } catch (Throwable failure) {
+                failCompile(snapshot, "cap-evidence", failure);
+            }
+        });
     }
 
     private void publishPlanningWindow(Installed snapshot, ServerLevel level,
@@ -830,6 +850,7 @@ final class ProductionSession implements AutoCloseable {
         }
         // 先释放未领走的样本，随后调度器关闭触发的回调就不能再交付结果。
         startupSamples.close();
+        startupWork.close();
         startupStructuresReady.completeExceptionally(new WallFailure(FailureCode.CLOSED, "长城结构准备会话已关闭"));
         if (remoteStructures != null) remoteStructures.close();
         installed.completeExceptionally(new WallFailure(FailureCode.CLOSED, "production session closed"));
@@ -843,7 +864,7 @@ final class ProductionSession implements AutoCloseable {
         levels.values().forEach(WallBodyBackfill::retire);
         bootstrap.close();
         if (frozenInputs != null) frozenInputs.close();
-        CompletableFuture.allOf(bootstrap.drain(), journalClosed, biomeClosed).whenComplete((ignored, error) -> {
+        CompletableFuture.allOf(bootstrap.drain(), journalClosed, biomeClosed, startupWork.drain()).whenComplete((ignored, error) -> {
             io.shutdown();
             if (error != null) drained.completeExceptionally(error);
             else drained.complete(null);

@@ -9,6 +9,42 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 外层事务使用独立冻结落块参照进行事件对照。 */
 class WallSettlementCursorTest {
+    @Test void pendingBackgroundPreparationYieldsOnceAndNeverPublishesAnOldLease() {
+        for (boolean reuse : List.of(false, true)) {
+            var actual = new Fake(reuse ? 1 : 0);
+            var ready = new java.util.concurrent.atomic.AtomicBoolean();
+            var polls = new java.util.concurrent.atomic.AtomicInteger();
+            var boundary = new WallSettlementCursor.Boundary<String>() {
+                public boolean preserveCompleted() { return actual.preserveCompleted(); }
+                public void reuseCompleted() { actual.reuseCompleted(); }
+                public void prepare() { actual.prepare(); }
+                public boolean prepare(java.util.function.BooleanSupplier yield) {
+                    polls.incrementAndGet();
+                    if (!ready.get()) return false;
+                    prepare(); return true;
+                }
+                public boolean reuseCompleted(java.util.function.BooleanSupplier yield) {
+                    polls.incrementAndGet();
+                    if (!ready.get()) return false;
+                    reuseCompleted(); return true;
+                }
+                public PublishedPlanPainter.World<String> world() { return actual.world(); }
+                public void publish() { actual.publish(); }
+                public void release() { actual.release(); }
+                public boolean current() { return actual.current(); }
+            };
+            var cursor = new WallSettlementCursor<>(plan(), boundary);
+            WallBackfillSlice.advance(cursor, () -> false);
+            assertEquals(1, polls.get(), "后台结果未到时必须立即让出，不能空转轮询");
+            assertEquals(reuse ? WallSettlementCursor.Stage.REUSE : WallSettlementCursor.Stage.PREPARE, cursor.stage());
+            assertEquals(List.of("check"), actual.events);
+            actual.current = false;
+            ready.set(true);
+            WallBackfillSlice.advance(cursor, () -> false);
+            assertEquals(WallSettlementCursor.Stage.CANCELLED, cursor.stage());
+            assertEquals(List.of("check", "release"), actual.events);
+        }
+    }
     @Test void tickSlicesCapWorkAndOnlyPublishAfterAFullPaint() {
         var plan = plan(1100);
         var expected = new Fake(0);
@@ -137,7 +173,7 @@ class WallSettlementCursorTest {
         return plan(2);
     }
 
-    private static ChunkWritePlan plan(int count) {
+    static ChunkWritePlan plan(int count) {
         String hash = "a".repeat(64);
         var id = new SiteId("wall", SiteKind.WALL, 1);
         // 测试计划完整位于同一所属区块，分批处理应覆盖所有体素。

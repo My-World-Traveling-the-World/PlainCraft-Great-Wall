@@ -41,6 +41,7 @@ public final class FineSampleCache {
     private static final int MAX_BIOMES = 65_536;
     private static final int NO_Y = Integer.MIN_VALUE;
     private static final int UPPER_CENSORED = 1;
+    private static final Quality[] QUALITIES = Quality.values();
 
     /** 无文件缓存，每次查询均未命中，写入时直接返回。 */
     private static final FineSampleCache NONE = new FineSampleCache(null, null, new long[0], new int[0],
@@ -129,6 +130,7 @@ public final class FineSampleCache {
                 water[i] = in.readInt();
                 bed[i] = in.readInt();
                 quality[i] = in.readByte();
+                if (quality[i] < 0 || quality[i] >= QUALITIES.length) throw new IOException("invalid sample quality");
                 flags[i] = in.readByte();
                 biomeIndex[i] = in.readInt();
                 if (biomeIndex[i] < 0 || biomeIndex[i] >= biomeCount) throw new EOFException("biome index");
@@ -177,7 +179,7 @@ public final class FineSampleCache {
         OptionalInt water = waterTopY[index] == NO_Y ? OptionalInt.empty() : OptionalInt.of(waterTopY[index]);
         OptionalInt bed = bedTopY[index] == NO_Y ? OptionalInt.empty() : OptionalInt.of(bedTopY[index]);
         return new ColumnSample(groundTopY[index], water, bed, biomes[biomeIndex[index]],
-                Quality.values()[quality[index]], (flags[index] & UPPER_CENSORED) != 0);
+                QUALITIES[quality[index]], (flags[index] & UPPER_CENSORED) != 0);
     }
 
     /**

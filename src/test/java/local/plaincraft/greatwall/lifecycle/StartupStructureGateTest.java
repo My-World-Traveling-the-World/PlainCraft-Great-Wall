@@ -50,7 +50,11 @@ class StartupStructureGateTest {
         var source = Files.readString(Path.of("src/main/java/local/plaincraft/greatwall/lifecycle/ProductionSession.java"));
         // 组件行为测试不启动 Minecraft；另守住两条生命周期通知不得绕回直接调用。
         assertEquals(1, source.lines().filter(line -> line.contains(".afterRoadBulk();")).count());
-        assertTrue(source.contains("if (!structureGate.ready() || state.containsKey(\"closed\")"));
+        assertTrue(source.contains("if (!structureGate.ready() || !state.containsKey(\"startup-cache-ready\") || rejected())"));
+        int cache = source.indexOf("planner.setFineSampleCache(cache);");
+        int bulk = source.indexOf("startBulkPrewarm(planner, \"sample-cache-installed\");", cache);
+        int sample = source.indexOf("planner.requireFineSamples(Priority.PLAYER_PREFETCH)", bulk);
+        assertTrue(cache >= 0 && bulk > cache && sample > bulk, "先安装缓存，再开放批量规划和精采");
         assertTrue(source.contains("boolean installed = structureGate.complete(structures, error,"));
     }
 }

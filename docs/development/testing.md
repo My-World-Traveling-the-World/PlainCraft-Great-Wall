@@ -10,7 +10,9 @@
 ./gradlew test --dependency-verification=strict
 ```
 
-- 本批 W26 最终严格离线验证强制重跑全部任务，实际运行 **227 份测试 XML、1293 项单元测试**，失败、错误和跳过均为零，日志为 `build/verification-w26-final-20261222.log`，机器摘要为 `build/verification-w26-delivery-summary-20261222.json`。客户端、两类烟测、GameTest 源码编译及接口包、正式包和发布校验全部成功。GameTest 与烟测运行继续暂停。
+- 最新 W28–W31 严格离线验证强制重跑全部任务，实际运行 **229 份测试 XML、1306 项单元测试**，失败、错误和跳过均为零。日志为 `build/verification-w28-w31-final-20261222.log`，摘要为 `build/verification-w28-w31-summary-20261222.json`。客户端、两类烟测、GameTest 源码编译及接口包、正式包和发布校验通过，启动日志检查 `6/6` 通过。GameTest 与烟测运行继续暂停。
+- 新增坏质量缓存、后台任务关闭与排空、包络同输入和取消、大计划准备及游标让步回归。首轮启动窗口文本守卫仍匹配同步求解，改查实际后台提交与阶段顺序后全量重跑通过，初轮失败摘要独立保存在 `build/verification-w28-w31-initial-summary-20261222.json`。
+- 历史 W26 严格离线验证为 **227 份测试 XML、1293 项单元测试**，日志为 `build/verification-w26-final-20261222.log`，机器摘要为 `build/verification-w26-delivery-summary-20261222.json`。
 - 阶段计时以账本状态检查归属和幂等，扫描并发以闩锁确定产出顺序及中断回执。通道容量测试覆盖执行中的任务、取消结果视图、满额恢复及零等待拒绝。入口认证要求合法样本真正成功，清除拒因须经过真实成功入口。
 - 首轮 `1286` 项完整验证及后续 `30` 项定向记录分别保留在 `build/verification-wall-maintenance-full.log` 和 `build/verification-wall-maintenance-targeted-final.log`。采样清理曾触发源码守卫失配，已按当前实际共享缓存调用修正，再执行上述最终全量。墙段模板拒绝和水文 Q8 边界的先红后绿记录见根交接文档。
 - 测试报告位于 `build/reports/tests/test/index.html` 与 `build/test-results/test/`。

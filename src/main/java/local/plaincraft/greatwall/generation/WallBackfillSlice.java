@@ -14,6 +14,7 @@ final class WallBackfillSlice {
             cursor.advance(MAX_VOXELS_PER_SLICE, shouldYield);
             // 无论有没有扫完，体素只处理一批；后续刻 再续扫或结案。
             if (stage == WallSettlementCursor.Stage.PAINT) return;
+            if (cursor.stage() == stage) return;
             if (cursor.stage() == WallSettlementCursor.Stage.PUBLISH) {
                 // 完成章已写，当前刻 一并发布，避免跨刻 留下半结案状态。
                 cursor.advance(MAX_VOXELS_PER_SLICE);

@@ -100,8 +100,6 @@ public final class WallBodyBackfill {
     private static final int MAX_DRAIN_REQUESTS = 8;
     /** 每轮最多检查的区块数。 */
     private static final int MAX_DRAIN_CHECKS = 64;
-    /** 延迟放行道路时的最长等待时间。 */
-    private static final long GATE_DEFER_LIMIT_NANOS = 600_000_000_000L;
     /** 持有至施工结案，避免区块在请求与落块之间卸载。 */
     private static final net.minecraft.server.level.TicketType<String> BACKFILL_TICKET =
             net.minecraft.server.level.TicketType.create("greatwall_s1c_backfill",
@@ -204,52 +202,6 @@ public final class WallBodyBackfill {
         return state.candidates.next(state.pending, limit, true, cx, cz, expired);
     }
 
-    /** 启动阶段只处理内存中的区块，区块源尚未开始逐刻推进。返回实际写入的方块数。 */
-    public static int paintPendingAtStartup(ServerLevel level) {
-        State state = STATES.get(level);
-        if (state == null || state.pending.isEmpty()) return 0;
-        final int total = state.pending.size();
-        local.plaincraft.greatwall.lifecycle.PrewarmProgress.setStage(
-                local.plaincraft.greatwall.lifecycle.PrewarmProgress.Stage.BACKFILL);
-        local.plaincraft.greatwall.lifecycle.PrewarmProgress.setSubProgress(
-                local.plaincraft.greatwall.lifecycle.PrewarmProgress.Stage.BACKFILL, 0, total);
-        int painted = 0;
-        int written = 0;
-        long voxels = 0L;
-        long startedAt = System.nanoTime();
-        for (ChunkKey key : List.copyOf(state.pending)) {
-            try {
-                LevelChunk chunk = level.getChunkSource().getChunkNow(key.x(), key.z());
-                if (chunk == null) continue;
-                if (WallWorldgenPlanCache.get(level, key) == null) {
-                    // 重开后计划可能只在磁盘上，交给异步读取和后续逐刻施工。
-                    requestPlanRead(level, state, key);
-                    continue;
-                }
-                Sweep sweep = settle(level, chunk, key);
-                var plan = WallWorldgenPlanCache.get(level, key);
-                if (plan != null) voxels += plan.voxels().size();
-                if (sweep.status() != Status.SETTLED) continue;
-                written += sweep.written();
-                HINTS.record(key);
-                state.pending.remove(key);
-                state.candidates.ready(key);
-                state.completed.record(key, sweep.planHash());
-                painted++;
-            } catch (RuntimeException failed) {
-                // 保留待建状态，进入世界后重试。
-            }
-        }
-        local.plaincraft.greatwall.lifecycle.PrewarmProgress.setSubProgress(
-                local.plaincraft.greatwall.lifecycle.PrewarmProgress.Stage.BACKFILL,
-                total - state.pending.size(), total);
-        GreatWallMod.LOGGER.info("[GreatWall:S1C] WALL_BACKFILL_STARTUP_DONE painted={} written={} voxels={} pending={} elapsedMs={}",
-                painted, written, voxels, state.pending.size(),
-                (System.nanoTime() - startedAt) / 1_000_000L);
-        return written;
-    }
-
-
     public static void install(PlanStore store) {
         planStore = store;
     }
@@ -313,7 +265,6 @@ public final class WallBodyBackfill {
         HINTS.close();
         installedRoot = null;
         planStore = null;
-        gateDeferredAtNanos = 0L;
         drainsSinceLog = 0L;
         unresolvableVoxels = 0;
         verifyMissing = 0;
@@ -410,7 +361,6 @@ public final class WallBodyBackfill {
         try {
             if (state.active != null) {
                 advanceActive(level, state, System.nanoTime());
-                openGateIfDrained(level, state);
                 return;
             }
             if (++state.tick < DRAIN_INTERVAL_TICKS) return;
@@ -418,7 +368,6 @@ public final class WallBodyBackfill {
             long startedAt = System.nanoTime();
             pollDrainRequests(level, state);
             if (state.pending.isEmpty()) {
-                openGateIfDrained(level, state);
                 return;
             }
 
@@ -441,7 +390,6 @@ public final class WallBodyBackfill {
                         selectionNanos / 1000, (System.nanoTime() - startedAt) / 1000,
                         candidates.size(), inspected, state.pending.size());
             }
-            openGateIfDrained(level, state);
         } finally {
             if (measure) recordDrainPeak(state, resumedOwner, System.nanoTime() - tickStarted);
         }
@@ -572,65 +520,30 @@ public final class WallBodyBackfill {
         state.published.publish(plan, structures);
     }
 
-    /** 本世界待建和施工中的区块都已清空。 */
-    public static boolean complete(ServerLevel level) {
-        State state = level == null ? null : STATES.get(level);
-        return state != null && state.pending.isEmpty() && state.settling.isEmpty();
-    }
-
-    public static int pending(ServerLevel level) {
-        State state = level == null ? null : STATES.get(level);
-        return state == null ? 0 : state.pending.size();
-    }
-
-    /** 需要延迟放行时记录开始时间。 */
-    private static volatile long gateDeferredAtNanos;
-
-    /** 将等待道路放行的工作交给后续施工轮询。 */
-    public static void deferGateToDrain(ServerLevel level) {
-        gateDeferredAtNanos = System.nanoTime();
-        GreatWallMod.LOGGER.info("[GreatWall:S1C] WALL_BACKFILL_DEFERRED 施工完成后放行道路 pending={}", pending(level));
-    }
-
-    /** 施工完成或等待超时时放行。 */
-    private static void openGateIfDrained(ServerLevel level, State state) {
-        long deferredAt = gateDeferredAtNanos;
-        if (deferredAt == 0L) return;
-        boolean drained = state.pending.isEmpty() && state.settling.isEmpty();
-        if (!drained && System.nanoTime() - deferredAt < GATE_DEFER_LIMIT_NANOS) return;
-        gateDeferredAtNanos = 0L;
-        long elapsedMs = (System.nanoTime() - deferredAt) / 1_000_000L;
-        if (!drained) {
-            GreatWallMod.LOGGER.error("[GreatWall:S1C] WALL_BACKFILL_DRAIN_TIMEOUT pending={} "
-                    + "elapsedMs={} 走廊尚未完工，已超时放行道路",
-                    state.pending.size(), elapsedMs);
-        }
-        local.plaincraft.greatwall.lifecycle.PrewarmProgress.finish(true);
-        GreatWallMod.LOGGER.info("[GreatWall:S1C] WALL_BACKFILL_COMPLETE 已放行道路 pending={} elapsedMs={}",
-                state.pending.size(), elapsedMs);
-    }
-    private enum Status { SETTLED, PENDING }
-
-    private record Sweep(Status status, int written, String planHash) {
-    }
-
-    private static Sweep settle(ServerLevel level, LevelChunk chunk, ChunkKey key) {
-        ChunkWritePlan plan = WallWorldgenPlanCache.get(level, key);
-        if (plan == null) {
-            // 计划异步预取中，保留待建状态。
-            return new Sweep(Status.PENDING, 0, null);
-        }
-        var result = createSettlement(level, chunk, key, plan, () -> true).runAll();
-        if (result.complete()) FORCE_REPAIR.remove(key);
-        return new Sweep(result.complete() ? Status.SETTLED : Status.PENDING, result.written(), plan.hash());
-    }
-
     private static WallSettlementCursor<BlockState> createSettlement(ServerLevel level, LevelChunk chunk,
             ChunkKey key, ChunkWritePlan plan, java.util.function.BooleanSupplier current) {
         // 强制重画请求必须保留到成功，否则暂停后会误用上一次完工证据。
         boolean forcedRepair = FORCE_REPAIR.contains(key);
         var existingMarker = chunk.getAttached(TerrainMarkers.PRODUCTION);
         return new WallSettlementCursor<>(plan, new WallSettlementCursor.Boundary<BlockState>() {
+            private final java.util.concurrent.atomic.AtomicBoolean released = new java.util.concurrent.atomic.AtomicBoolean();
+            private java.util.concurrent.CompletableFuture<WallPlanSupport.Prepared> preparation;
+            private WallPlanSupport.Prepared prepared;
+
+            private boolean prepareData() {
+                if (prepared != null) return true;
+                if (preparation == null) {
+                    preparation = java.util.concurrent.CompletableFuture.supplyAsync(() ->
+                            WallPlanSupport.prepare(plan, () -> {
+                                if (released.get()) throw new java.util.concurrent.CancellationException("补建准备已撤销");
+                            }), IO);
+                }
+                if (!preparation.isDone()) return false;
+                prepared = preparation.join();
+                preparation = null;
+                return true;
+            }
+
             public boolean current() { return current.getAsBoolean(); }
             public boolean preserveCompleted() {
                 return existingMarker != null && PublishedPlanPainter.preserveCompleted(forcedRepair,
@@ -638,25 +551,40 @@ public final class WallBodyBackfill {
             }
             public void reuseCompleted() {
                 ALREADY_BUILT.incrementAndGet();
-                WallPlanSupport.markPlannedColumns(plan);
-                local.plaincraft.greatwall.lifecycle.WorldServices.onWallChunkReady(level, chunk, plan);
+                local.plaincraft.greatwall.lifecycle.WorldServices.onWallChunkReady(level, chunk, plan, prepared);
+            }
+            public boolean reuseCompleted(BooleanSupplier shouldYield) {
+                if (!prepareData()) return false;
+                reuseCompleted();
+                return true;
             }
             public void prepare() {
-                WallPlanSupport.markPlannedColumns(plan);
+                WallPlanSupport.publishPlannedColumns(plan, null, prepared);
                 // 强制修复先撤销旧完成章，后续实体失败不得留下旧成功证据。
-                if (existingMarker != null && existingMarker.complete()) WallPlanSupport.writeMarkers(chunk,plan,false);
+                if (existingMarker != null && existingMarker.complete()) WallPlanSupport.writeMarkers(chunk,plan,false,prepared);
+            }
+            public boolean prepare(BooleanSupplier shouldYield) {
+                if (!prepareData()) return false;
+                prepare();
+                return true;
             }
             public PublishedPlanPainter.World<BlockState> world() {
-                return createSettlementWorld(level,chunk,key,plan);
+                return createSettlementWorld(level,chunk,key,plan,prepared);
             }
             public void publish() {
-                local.plaincraft.greatwall.lifecycle.WorldServices.onWallChunkReady(level, chunk, plan);
+                local.plaincraft.greatwall.lifecycle.WorldServices.onWallChunkReady(level, chunk, plan, prepared);
+            }
+            public void release() {
+                released.set(true);
+                if (preparation != null) preparation.cancel(false);
+                preparation = null;
+                prepared = null;
             }
         });
     }
     /** 世界适配仅搬读写边界，随机、更新标志、抽样回读和元数据次序保持原样。 */
     private static PublishedPlanPainter.World<BlockState> createSettlementWorld(ServerLevel level, LevelChunk chunk,
-            ChunkKey key, ChunkWritePlan plan) {
+            ChunkKey key, ChunkWritePlan plan, WallPlanSupport.Prepared prepared) {
         var services=local.plaincraft.greatwall.lifecycle.WorldServices.find(level.getServer());
         boolean authored=services!=null&&services.productionFixture()
                 &&local.plaincraft.greatwall.component.ImportedSiteGeometry.enabled(services.recipe());
@@ -685,9 +613,9 @@ public final class WallBodyBackfill {
             public boolean trackOnlyEntityPositions() { return true; }
             public void finish(java.util.Set<Point3i> satisfied,boolean complete) {
                 // 跨刻 时实体位置可能已变；重试该块，不能把模板数据装到别的方块上。
-                WallPlanSupport.requireCurrentEntityBlocks(chunk, plan, satisfied);
+                WallPlanSupport.requireCurrentEntityBlocks(chunk, plan, satisfied, prepared);
                 WallPlanSupport.writeBlockEntities(chunk,plan,satisfied);
-                WallPlanSupport.writeMarkers(chunk,plan,complete);
+                WallPlanSupport.writeMarkers(chunk,plan,complete,prepared);
             }
             public void failure(Point3i p,RuntimeException failure) {
                 if (++unresolvableVoxels % 512 == 1) {

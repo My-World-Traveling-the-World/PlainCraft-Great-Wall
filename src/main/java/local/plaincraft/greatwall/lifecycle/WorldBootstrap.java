@@ -106,11 +106,6 @@ public final class WorldBootstrap implements AutoCloseable {
             thread.setDaemon(true); return thread;
         });
         rootPump.setRemoveOnCancelPolicy(true);
-        // 同一世界的区块等待共用一个计时线程。
-        recipeTimeoutTimer = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(task -> {
-            var thread = new Thread(task, "pgw-recipe-timeout-" + UUID.randomUUID());
-            thread.setDaemon(true); return thread;
-        });
         // 授权后沿用所选配置，避免发布配方和读写根缓存各自重新取默认值。
         authorized = io(() -> WorldRecipeSelection.open(manifest, originallyInitialized, seed, config));
         authorized.whenComplete((value, error) -> {
@@ -139,50 +134,6 @@ public final class WorldBootstrap implements AutoCloseable {
         return !originallyInitialized && requested.dimension().equals("minecraft:overworld")
                 && earlyDomain.contains(requested);
     }
-
-    /** 出生点探测范围外的区块最多等待指定时长，超时只放行当前区块。 */
-    private static final long PRE_RECIPE_TIMEOUT_SECONDS =
-            Math.max(5L, Long.getLong("greatwall.beforeRecipe.timeoutSeconds", 90L));
-    private final java.util.concurrent.ScheduledExecutorService recipeTimeoutTimer;
-    private final java.util.concurrent.atomic.AtomicLong preRecipeTimeouts = new java.util.concurrent.atomic.AtomicLong();
-
-    /** 先完成建档授权，再决定是否等待配方，避免原版出生点探测与选址互相等待。 */
-    public CompletableFuture<Void> beforeRecipe(ChunkKey requested) {
-        if (!requested.dimension().equals("minecraft:overworld")) return CompletableFuture.completedFuture(null);
-        if (state.containsKey("closed") || state.containsKey("failed")) {
-            return CompletableFuture.completedFuture(null);
-        }
-        return authorized.thenCompose(value -> {
-            active();
-            if (mayPassBeforeRecipe(requested)) return CompletableFuture.completedFuture(null);
-            var gate = new CompletableFuture<Void>();
-            // 每个区块单独结束等待，超时不取消共享配方。
-            ready.whenComplete((recipe, error) -> {
-                if (error != null) gate.completeExceptionally(error); else gate.complete(null);
-            });
-            try {
-                recipeTimeoutTimer.schedule(() -> {
-                    if (gate.complete(null)) {
-                        long total = preRecipeTimeouts.incrementAndGet();
-                        // 只在超时累计到 2 的整数次幂时记录日志。
-                        if (total == 1L || (total & (total - 1L)) == 0L) {
-                            GreatWallMod.LOGGER.warn("[GreatWall:S1C] PRE_RECIPE_TIMEOUT no={} budget={}s "
-                                            + "chunk={},{} — releasing the chunk unprotected; the wall will be "
-                                            + "absent there rather than stalling world generation",
-                                    total, PRE_RECIPE_TIMEOUT_SECONDS, requested.x(), requested.z());
-                        }
-                    }
-                }, PRE_RECIPE_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS);
-            } catch (java.util.concurrent.RejectedExecutionException stopping) {
-                // 关闭中的计时器不再接收任务，由配方的终态结束等待。
-                return ready.thenApply(recipe -> (Void) null);
-            }
-            return gate;
-        }).copy();
-    }
-
-    /** 因超时提前放行的区块数。 */
-    public long preRecipeTimeoutCount() { return preRecipeTimeouts.get(); }
 
     public void spawnChosen(ServerLevel level, Point3i chosen) {
         owner(); active();
@@ -797,8 +748,6 @@ public final class WorldBootstrap implements AutoCloseable {
         ready.completeExceptionally(new WallFailure(FailureCode.CLOSED, "bootstrap closed"));
         var planner = transferred.computeIfPresent("planner", (key, value) -> { value.close(); return value; });
         rootPump.shutdown();
-        // 共享配方已结束等待，计时线程可以退出。
-        recipeTimeoutTimer.shutdown();
         var inputs=frozen.get("inputs");
         if(inputs!=null&&inputs.structures()!=null)inputs.structures().close();
         var captured = new java.util.concurrent.atomic.AtomicReference<List<OracleLane>>(List.of());

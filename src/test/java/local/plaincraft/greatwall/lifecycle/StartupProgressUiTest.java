@@ -191,7 +191,7 @@ class StartupProgressUiTest {
         var production = Files.readString(Path.of("src/main/java/local/plaincraft/greatwall/lifecycle/ProductionSession.java"));
         int gate = production.indexOf("if (installed) {");
         int begin = production.indexOf("PrewarmProgress.beginParallelPlanning();", gate);
-        int bulk = production.indexOf("startBulkPrewarm(planner, \"structures-installed\");", gate);
+        int bulk = production.indexOf("startBulkPrewarm(planner, \"sample-cache-installed\");", gate);
         assertTrue(gate >= 0 && begin > gate && bulk > begin);
         assertFalse(production.substring(gate, bulk).contains("Stage.PREWARM"));
         var renderer = Files.readString(Path.of("src/client/java/local/plaincraft/greatwall/client/GreatWallLoadingProgressRenderer.java"));
