@@ -638,7 +638,7 @@ public final class WallBodyBackfill {
     private static final java.util.concurrent.atomic.AtomicBoolean FORCE_LOAD =
             new java.util.concurrent.atomic.AtomicBoolean(Boolean.parseBoolean(
                     System.getProperty("greatwall.backfillForceLoad", "true")));
-    private static final BackfillHints HINTS = new BackfillHints();
+    private static final BackfillHints HINTS = new BackfillHints(IO);
     /** 安装读取器时采用的存档目录。 */
     private static volatile java.nio.file.Path installedRoot;
 

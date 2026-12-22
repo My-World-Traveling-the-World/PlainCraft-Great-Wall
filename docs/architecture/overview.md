@@ -61,6 +61,7 @@ flowchart TB
 | --- | --- | --- |
 | **Server Owner（服务端主线程）** | `WorldServices`、`WallRiverStartupGate`、`WallBodyBackfill`、`GarrisonController`、`IgnitionService`、台账状态发布 | 读取/写入世界方块与方块实体、处理服务端事件与 tick、提交最终状态快照。 |
 | **`pgw-production-io-<uuid>`（单线程）** | `WorldBootstrap`、`WorldManifest`、`SegmentCacheStore`、`ChunkEvidenceStore`、`FineSamplePersistence` | 顺序执行文件锁、原子写盘与校验，防止磁盘写竞争。 |
+| **`pgw-wall-backfill-io`（共享 I/O 池）** | `WallBodyBackfill`、`BackfillHints` | 异步读取补建计划并批量持久化完工提示；每个提示文件同一时刻只有一个排空写入任务。 |
 | **`pgw-history-io-<uuid>`（单线程）** | `HistoryJournal`、`HistoryIndex` | 串行 `fsync` 写入永久预写日志（WAL）并维护内存/磁盘索引。 |
 | **`pgw-root-pump-*` / `OracleLane` / `PlannerScheduler` 工作线程** | `RootSearch`、`WallFinePlanner`、`PlanningChunkCompiler` | 在服务端主线程之外执行 CPU 噪声采样、断面精采与并发区块编译，完成后按序交付 IO 写盘。 |
 | **WorldGen Worker（原版/C2ME 特征线程）** | `WallFeature`、`ChunkGeneratorBiomeMixin` | 无锁或读并发查阅已发布的 `ChunkWritePlan` 与 `RouteBiomeMask`，绝不反过来驱动规划或等未来。 |
