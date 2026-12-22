@@ -6,7 +6,7 @@
 
 关闭或切换存档时先拒绝新变更并等待在途写入退出，再同步保存未达批量阈值的尾项。读取失败时保留原始证据文件，不基于不完整集合覆盖。`BackfillCompletionsTest` 的后台合并、失败恢复、租约等待和换档隔离均通过。
 
-JDK 21 全量 JUnit `1311/1311`，失败、错误、跳过均为 `0`。`remapJar`、`verifyReleaseArtifacts` 与 `interopJar` 通过。正式包 `build/libs/plaincraft-great-wall-0.7.156-api-standardization.jar` 为 `3,901,068` 字节，SHA-256 `A709214583C51AA70D6C0F8852798CCD857C34D0FB11FB330D53D0B5A679A624`。代码与文档同步现有 `main` 分支尚待完成。当前隔离服、Minecraft 和 GameTest runtime 均保持暂停。
+JDK 21 全量 JUnit `1311/1311`，失败、错误、跳过均为 `0`。`remapJar`、`verifyReleaseArtifacts` 与 `interopJar` 通过。正式包 `build/libs/plaincraft-great-wall-0.7.156-api-standardization.jar` 为 `3,901,068` 字节，SHA-256 `A709214583C51AA70D6C0F8852798CCD857C34D0FB11FB330D53D0B5A679A624`。实现及文档已随 `3372f61e` 推送到现有 `main` 分支。当前隔离服、Minecraft 和 GameTest runtime 均保持暂停。
 
 ## 2026-12-22 W28–W31 实施完成
 
