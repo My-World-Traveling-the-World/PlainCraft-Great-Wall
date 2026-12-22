@@ -38,11 +38,7 @@ class RidgePlannerObstacleTest {
     }
 
     @Test void routePointsAvoidInjectedObstacle() {
-        // The axis runs along +X from (1000,64,0); the ridge oracle keeps z in about [-279,0].
-        // Block only the northern half of that band (z in [-279,-100]) at x ~ 1500, leaving
-        // z in (-100,0] as a corridor the ridge can jitter into. The detour must keep every emitted
-        // point out of the box body itself; the 8-block obstacle margin is a scoring cushion, not an
-        // absolute keep-out zone, so grazing the margin is acceptable and asserted separately below.
+        // 轴线由 (1000,64,0) 沿正 X 方向延伸，在北半走廊放置障碍，保留靠近中轴的绕行空间。
         var recipe = PlanningFixtures.recipe(9282026);
         var box = new OwnedBox("minecraft:village", 0L,
                 new BoundingBox(1400, 0, -279, 1600, 256, -100));
@@ -74,17 +70,13 @@ class RidgePlannerObstacleTest {
     }
 
     @Test void fullBlockedCorridorDegradesInsteadOfCuttingThrough() {
-        // Synthetic stress: a box far wider than any real structure (20000 blocks) forces every
-        // candidate rejection, proving the obstacle rejection actually fires and the ridge degrades.
-        // Real structures never span the 1024-block jitter corridor, so this is NOT the acceptance
-        // criterion for "never穿模" — the downstream RealizationPlanner still owns the hard
-        // BreakInterval(STRUCTURE_CONFLICT) backstop for the rare case the detour cannot resolve.
+        // 用宽 20000 格的合成障碍覆盖整个侧移走廊，验证不可绕行时上报退化。
         var recipe = PlanningFixtures.recipe(9282026);
         var box = new OwnedBox("minecraft:village", 0L,
                 new BoundingBox(1400, 0, -10000, 1600, 256, 10000));
         var obstacles = StructureObstacleIndex.of(List.of(box), 8);
         var route = routeWith(recipe, obstacles, 64);
-        // Degradation >= 1 signals the planner fell back rather than cutting through.
+        // 退化计数应标明候选未能完成正常绕行。
         assertTrue(route.degradation() >= 1, "full-blocked corridor should degrade, got " + route.degradation());
     }
 }

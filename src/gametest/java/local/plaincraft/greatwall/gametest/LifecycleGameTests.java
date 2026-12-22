@@ -14,10 +14,8 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 
 /**
- * S5 lifecycle fail-closed tests driven against the real, pure {@link WorldRecipeGuard}. The full
- * server-side {@code WorldServices}/{@code ProductionSession} session objects are not instantiable
- * from a GameTest (they require the S1C fixture system properties and the {@code MinecraftServer}
- * lifecycle), so the durable recipe-identity invariants they rely on are verified here.
+ * 通过真实 {@link WorldRecipeGuard} 验证持久化配方身份与拒绝语义。
+ * 完整服务端会话生命周期由对应运行时夹具覆盖。
  */
 public final class LifecycleGameTests implements FabricGameTest {
 
@@ -78,7 +76,7 @@ public final class LifecycleGameTests implements FabricGameTest {
             helper.assertTrue(!a.hash().equals(b.hash()),
                     "world A and world B must be distinct frozen identities");
 
-            // A late callback from world A attempts to write through world B's guard: refused.
+            // 旧世界的延迟回调尝试经新世界守卫写入时应被拒绝。
             assertRejects(helper, b, inputs(1, "terrain-a", "template-a", "minecraft:overworld"));
             helper.assertTrue(b.hash().equals(bHash),
                     "a foreign write attempt must not change world B's frozen ledger identity");
@@ -99,7 +97,7 @@ public final class LifecycleGameTests implements FabricGameTest {
         try {
             var recipe = inputs(1, "terrain-0", "template-0", "minecraft:overworld");
 
-            // An already-initialized world without a manifest is refused, never adopted.
+            // 已初始化但缺少清单的世界应拒绝采用。
             boolean refused = false;
             try {
                 new WorldRecipeGuard(dir.resolve("recipes/s0.json"), false, recipe);
@@ -109,7 +107,7 @@ public final class LifecycleGameTests implements FabricGameTest {
             helper.assertTrue(refused,
                     "an initialized world without a creation manifest must be refused");
 
-            // New-world authorization durably writes the manifest, then a reopen resumes it.
+            // 新世界授权先持久化清单，再验证重开恢复。
             var first = new WorldRecipeGuard(dir.resolve("recipes/s0.json"), true, recipe);
             var resumed = new WorldRecipeGuard(dir.resolve("recipes/s0.json"), false, recipe);
             helper.assertTrue(first.hash().equals(resumed.hash()),
@@ -131,16 +129,16 @@ public final class LifecycleGameTests implements FabricGameTest {
             var frozen = new WorldRecipeGuard(dir.resolve("recipes/s0.json"), true,
                     inputs(1, "terrain-0", "template-0", "minecraft:overworld"));
 
-            // Seed, terrain and template changes are each independently rejected.
+            // 分别验证种子、地形与模板变更的拒绝路径。
             assertRejects(helper, frozen, inputs(2, "terrain-0", "template-0", "minecraft:overworld"));
             assertRejects(helper, frozen, inputs(1, "terrain-1", "template-0", "minecraft:overworld"));
             assertRejects(helper, frozen, inputs(1, "terrain-0", "template-1", "minecraft:overworld"));
 
-            // Nether/End never own a wall: a dimension change fails closed (NO_WALL).
+            // 长城仅归属主世界，维度变化时返回无长城。
             assertRejects(helper, frozen, inputs(1, "terrain-0", "template-0", "minecraft:the_nether"));
             assertRejects(helper, frozen, inputs(1, "terrain-0", "template-0", "minecraft:the_end"));
 
-            // A mismatched manifest is refused on reopen, not silently reused from a wrong cache.
+            // 重开时拒绝不匹配的清单。
             boolean refused = false;
             try {
                 new WorldRecipeGuard(dir.resolve("recipes/s0.json"), true,

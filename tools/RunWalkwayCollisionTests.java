@@ -4,7 +4,7 @@ import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
 import org.junit.platform.launcher.core.LauncherFactory;
 import org.junit.platform.launcher.listeners.SummaryGeneratingListener;
 
-/** Cached-JVM diagnostic only. Does not stand in for the locked Gradle test task. */
+/** 使用已缓存类路径执行通行碰撞诊断，完整验证仍走项目构建入口。 */
 public final class RunWalkwayCollisionTests {
     public static void main(String[] args) {
         PrintWriter output = new PrintWriter(System.out, true);

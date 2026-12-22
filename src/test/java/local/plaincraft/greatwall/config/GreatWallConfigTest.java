@@ -160,10 +160,7 @@ class GreatWallConfigTest {
         assertConfigured(config.copy());
     }
 
-    /**
-     * 采样网格的夹取窗口就是配置界面的 {@code setMin/setMax} 与手改文件的唯一共识，而且默认必须是
-     * 1：{@code 1} 意味着网格关闭，走出与历史逐字节相同的采样集合。
-     */
+    /** 核对采样网格的默认关闭值，以及访问器和界面共用的可配置范围。 */
     @Test void samplingGridStepClampsIntoItsDocumentedWindow() {
         var config = new GreatWallConfig();
         assertEquals(1, config.fineSampleGridStep(), "默认必须是网格关闭（历史行为）");

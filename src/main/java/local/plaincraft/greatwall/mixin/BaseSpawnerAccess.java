@@ -5,10 +5,8 @@ import org.spongepowered.asm.mixin.gen.Accessor;
 import net.minecraft.world.level.BaseSpawner;
 
 /**
- * Exposes {@code BaseSpawner.spawnDelay} so {@code WallSpawnerGuard} can hold or
- * reset the owned-spawner countdown. The field is the only one touched; the
- * client still observes the vanilla sync animation and never makes a spawn
- * decision here.
+ * 暴露 BaseSpawner.spawnDelay，供所属刷怪笼守卫暂停或重置倒计时。
+ * 仅访问该字段，客户端继续接收原版动画同步。
  */
 @Mixin(BaseSpawner.class)
 public interface BaseSpawnerAccess {

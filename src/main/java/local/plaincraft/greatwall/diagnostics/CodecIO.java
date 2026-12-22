@@ -12,7 +12,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.zip.CRC32C;
 
-/** Streaming protocol primitives; output limits are independent of live allocation admission. */
+/** 流式协议读写基础操作，输出长度限制与实时分配准入分别检查。 */
 public final class CodecIO {
     private CodecIO() {}
     @FunctionalInterface public interface Writer { void write(DataOutputStream out) throws IOException; }
@@ -106,7 +106,7 @@ public final class CodecIO {
     public static <T> List<T> list(DataInputStream in, int max, Reader<T> reader) throws IOException {
         int count = count(in, max);
         CodecMemory.charge(CodecMemory.listBytes(count));
-        // ArrayList storage and its toArray copy coexist with List.copyOf's retained array.
+        // 预留 ArrayList 存储、toArray 副本及 List.copyOf 保留数组同时存活的容量。
         try (var scratch = CodecMemory.scratch(64 + 2 * CodecMemory.arrayBytes(8L * count))) {
             var values = new ArrayList<T>(count);
             for (int i = 0; i < count; i++) values.add(reader.read(in));

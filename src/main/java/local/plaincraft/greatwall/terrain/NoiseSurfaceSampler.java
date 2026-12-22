@@ -23,7 +23,7 @@ import net.minecraft.world.level.levelgen.blending.Blender;
 final class NoiseSurfaceSampler {
     /** 四层状态同时支持正式墙基 h-1..h-3 与历史额外下读 h-2..h-4。 */
     static final int SUPPORT_STATES = 4;
-    // 一个冻结会话共用此结果容量，而不是按lane分配；是否扩大必须依据实际淘汰/命中数据。
+    // 冻结会话共用该结果容量，各采样通道独占可变扫描器。
     static final int CACHE_CELLS = Math.max(512,
             Integer.getInteger("greatwall.samplerCacheCells", 65536));
 
@@ -32,7 +32,7 @@ final class NoiseSurfaceSampler {
     private final NoiseGeneratorSettings generatorSettings;
     private final Aquifer.FluidPicker fluidPicker;
     private final BlockState defaultBlock;
-    // 所有权来自显式会话工厂，无静态世界表；单独创建的oracle拥有自己的缓存。
+    // 会话工厂显式管理缓存，单独创建的采样器拥有自己的缓存。
     private final SessionCellCache<Heights> cache;
     private final boolean ownsCache;
     private final java.util.concurrent.atomic.AtomicLong cacheHits = new java.util.concurrent.atomic.AtomicLong();
@@ -99,8 +99,8 @@ final class NoiseSurfaceSampler {
 
     private Heights sweep(int cellX, int cellZ) {
         // 粗估密度与最终密度可能不同，首行已经是实体便说明扫描可能错过真正的顶部。
-        // 这种情况必须退到维度上沿。旧退避量依赖海平面，海平面等于维度下界时仍为32格，
-        // 会原地重扫并漏掉三层悬空屋顶的最高一层。普通地形继续使用短扫描。
+        // 此时从维度上沿重扫完整单元，以保留悬空屋顶等更高表面。
+
         Heights fast = sweepCell(cellX, cellZ, SHORT_MARGIN);
         if (fast.complete) return fast;
         return sweepCell(cellX, cellZ, noiseSettings.height());

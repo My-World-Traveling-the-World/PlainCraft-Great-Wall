@@ -15,7 +15,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 
-/** Showcase templates. One instance per piece, all of them stamped in parallel. */
+/** 每个展台构件独立保存进度，由同一逐刻入口依次推进。 */
 public final class ShowcaseStamp {
     private static final List<ShowcaseStamp> ALL = new ArrayList<>();
 
@@ -24,15 +24,15 @@ public final class ShowcaseStamp {
     private final int width;
     private final int depth;
     private final int heightOffset;
-    /** true = 模板最底层直接坐在地表上（门楼走这条），不再用 heightOffset 微调。 */
+    /** 为真时按地表中位数直接放置模板底层。 */
     private final boolean onGround;
     private final boolean wallModule;
-    /** Inclusive source-x clip; gatehouse-only pieces reject the template's old wall wings. */
+    /** 源模板 x 闭区间裁切，门楼单体可据此裁掉两侧旧墙翼。 */
     private final int clipMinX;
     private final int clipMaxX;
-    /** Wall-module phase rotation; 3 turns the gate-side start from 垛 into 缺垛垛垛. */
+    /** 墙模块垛口相位旋转量，取三时起始剖面为缺、垛、垛、垛。 */
     private final int wallPhaseOffset;
-    /** Gate passage columns that must never receive foundation fill. */
+    /** 门洞列不填地基，保持通道贯通。 */
     private final int noFillMinX;
     private final int noFillMaxX;
     private final int originX;
@@ -40,9 +40,9 @@ public final class ShowcaseStamp {
     private List<int[]> coords;
     private List<BlockState> states;
     private int[] columnBottom;
-    /** Block state of each column's lowest template block. */
+    /** 每列模板最低方块的状态。 */
     private BlockState[] columnBottomState;
-    /** Global lowest template layer and its material; the foundation is a single slab at this level. */
+    /** 模板全局底层和统一地基填充材质。 */
     private int bottomLayerY = Integer.MAX_VALUE;
     private BlockState bottomLayerState;
     /** 最底层各材质出现次数：地基材质取“最多的那个且排除光源方块”，见 {@link FoundationMaterial}。 */
@@ -72,61 +72,50 @@ public final class ShowcaseStamp {
         this.clipMinX = clipMinX;
         this.clipMaxX = clipMaxX;
         this.wallPhaseOffset = wallPhaseOffset;
-        // Store the aperture in clipped-local x, the same coordinate used by fillU.
+        // 门洞列转换为裁切后的局部 x，与 fillU 使用同一坐标。
         this.noFillMinX = noFillMinX - clipMinX;
         this.noFillMaxX = noFillMaxX - clipMinX;
         this.originX = atX - centreX;
         this.originZ = atZ - centreZ;
     }
 
-    /** Registers one more piece to be stamped. */
+    /** 登记一个待盖章展台构件。 */
     public static void start(String csvName, int w, int h, int d, int cx, int cz, int atX, int atZ) {
         start(csvName, w, h, d, cx, cz, atX, atZ, 0, false);
     }
 
-    /**
-     * Adds one piece with an explicit height offset and optional wall-module axis mapping.
-     *
-     * <p>Wall module rows are {@code phase,t,depth} with depth counted downward from the top; the
-     * showcase converter maps them to x/z/y. Gate rows are already x/y/z and use the normal path.
-     */
+    /** 增加带高度偏移的构件，墙模块 phase/t/depth 映射到 x/z/y，门楼沿用 x/y/z。 */
     public static void start(String csvName, int w, int h, int d, int cx, int cz, int atX, int atZ,
                              int heightOffset, boolean wallModule) {
         start(csvName, w, h, d, cx, cz, atX, atZ, heightOffset, wallModule, 0, w - 1);
     }
 
-    /** Same, plus an inclusive source-x clip; used to remove the gate template's old wall wings. */
+    /** 增加源模板 x 闭区间裁切，用于移除门楼模板的旧墙翼。 */
     public static void start(String csvName, int w, int h, int d, int cx, int cz, int atX, int atZ,
                              int heightOffset, boolean wallModule, int clipMinX, int clipMaxX) {
         start(csvName, w, h, d, cx, cz, atX, atZ, heightOffset, wallModule, clipMinX, clipMaxX, 0);
     }
 
-    /** Wall module with an explicit 4-phase crenellation rotation at its source end. */
+    /** 使用指定四周期垛口相位登记墙模块。 */
     public static void startWall(String csvName, int w, int h, int d, int cx, int cz, int atX, int atZ,
                                  int heightOffset, int phaseOffset) {
         start(csvName, w, h, d, cx, cz, atX, atZ, heightOffset, true, 0, w - 1, phaseOffset);
     }
 
-    /**
-     * 门楼「直接落地」：模板最底层（局部 y=0，玩家精修封的底板）坐在该处地表上。
-     *
-     * <p>不再传 heightOffset，也不用「最高点 + 偏移」那套：footprint 里的树/村屋/土包会把最高点抬高
-     * 好几格，门楼就会被压进地面（0.7.89 真机埋了 4 格）。这里与城墙共用 {@link GroundLevel} 的中位数，
-     * 两者落在同一平面，端面接口逐格对齐。
-     */
+    /** 门楼与墙段共用地表中位数落位，使模板底层直接坐在落脚层。 */
     public static void startGateOnGround(String csvName, int w, int h, int d, int cx, int cz,
                                          int atX, int atZ) {
         start(csvName, w, h, d, cx, cz, atX, atZ, 0, false, 0, w - 1, 0, -1, -1, true);
     }
 
-    /** Gate placement that keeps its passage columns free of foundation fill. */
+    /** 登记门楼，并保持门洞列不填地基。 */
     public static void startGate(String csvName, int w, int h, int d, int cx, int cz, int atX, int atZ,
                                  int heightOffset, int noFillMinX, int noFillMaxX) {
         start(csvName, w, h, d, cx, cz, atX, atZ, heightOffset, false, 0, w - 1, 0,
                 noFillMinX, noFillMaxX, false);
     }
 
-    /** Gatehouse-only gate: the template file stays whole, but its old wall wings are not shown. */
+    /** 仅显示门楼本体，通过源坐标裁切隐藏模板两侧墙翼。 */
     public static void startGateClipped(String csvName, int w, int h, int d, int cx, int cz,
                                         int atX, int atZ, int heightOffset,
                                         int clipMinX, int clipMaxX,
@@ -152,14 +141,14 @@ public final class ShowcaseStamp {
         int layoutMinX = atX - cx + clipMinX;
         int layoutMaxX = atX - cx + clipMaxX;
         ShowcaseLayout.add(csvName, layoutMinX, atZ - cz, layoutMaxX, atZ - cz + d - 1);
-        // Banded layouts answer per row instead of as one box, so the aisles between rows stay open.
-        // ShowcaseLayout keeps the whole footprint: it accounts for what was stamped, not for roads.
+        // 道路保护按占用行带发布，保留行间通道。
+        // 布局登记仍保留完整占地，用于展台重叠检查。
         if (!ShowcaseGuardRects.publish(csvName, layoutMinX, atZ - cz)) {
             local.plaincraft.greatwall.compat.road.WallRoadGuard.publishRect(layoutMinX, atZ - cz, layoutMaxX, atZ - cz + d - 1);
         }
     }
 
-    /** Advances every registered piece. */
+    /** 依次推进全部已登记构件。 */
     public static void tick(ServerLevel level) {
         for (int i = 0; i < ALL.size(); i++) {
             ALL.get(i).tickOne(level);
@@ -184,7 +173,7 @@ public final class ShowcaseStamp {
         }
         if (!settled) {
             if (onGround) {
-                // 直接落地：模板最底层坐在 footprint 的地表上（中位数），与城墙同一口径。
+                // 模板底层按占地地表中位数落位。
                 if (groundSurface == null || groundSurface.length < width * depth) {
                     groundSurface = new int[width * depth];
                 }
@@ -232,16 +221,13 @@ public final class ShowcaseStamp {
                 GreatWallMod.LOGGER.info("[GreatWall:wonder] SHOWCASE_STAMPED {} blocks={} origin=({},{},{})",
                         resource, coords.size(), originX, originY, originZ);
                 local.plaincraft.greatwall.generation.StampVerify.verify(level, resource, originX, originY, originZ, coords, states);
-                // The name test has to be exact: "watergate.csv".endsWith("gate.csv") is TRUE, so the
-                // gate's hand-written block-entity table was applied to the water gate as well and its
-                // 17 gate-local coordinates (x 63..76 against a template that is 46 wide) all fell on
-                // terrain - GATE_BE_APPLIED missing=17 loot=0 on the flat showcase (0.7.101).
+                // 仅完整匹配 gate.csv 时应用门楼专用实体坐标表。
                 String template = templateName(resource);
                 if (ownsGateBlockEntityTable(template)) {
                     // 门楼的方块实体模板（箱子战利品表 / 书架 / 吊牌）——拼接区与独立区共用同一份
                     local.plaincraft.greatwall.generation.GateBlockEntities.apply(level, originX, originY, originZ, coords, states);
                 } else {
-                    // 别的模板只吃「按方块 id 的兜底」，绝不套门楼的坐标表。
+                    // 其他模板仅按容器类型补默认战利品。
                     local.plaincraft.greatwall.generation.GateBlockEntities.applyDefaults(
                             level, originX, originY, originZ, coords, states, template);
                 }
@@ -339,7 +325,7 @@ public final class ShowcaseStamp {
             }
             bottomLayerState = FoundationMaterial.pick(bottomLayerCounts);
         } catch (Exception broken) {
-            // 过去静默吞掉：模板损坏/缺失会表现成「什么都没盖」，排查时毫无线索。
+            // 模板加载失败保留异常日志，便于定位缺失或损坏资源。
             GreatWallMod.LOGGER.warn("[GreatWall:wonder] TEMPLATE_LOAD_FAILED piece=ShowcaseStamp resource={} ({})",
                     resource, broken.toString(), broken);
         }
@@ -355,22 +341,21 @@ public final class ShowcaseStamp {
             piece.fillV = 0;
             piece.finished = false;
             piece.filling = false;
-            // Keep the first originY. Re-sampling WORLD_SURFACE after the first pass reads the
-            // newly built roof as "ground" and lifts the whole piece one storey every restamp.
+            // 重画保留首次 originY，避免将已建屋顶重新采样为地面。
             if (piece.loaded && piece.coords != null && !piece.coords.isEmpty()) {
                 piece.settled = true;
             } else {
                 piece.settled = false;
-                piece.loaded = false; // tickOne will load it once coordinates are available.
+                piece.loaded = false; // 模板坐标准备好后由逐刻入口载入。
             }
-            // 重画是新的一轮「必须盖完」：重新占一个 expect() 名额。
+            // 重画重新登记一个待完成构件。
             local.plaincraft.greatwall.generation.ShowcaseGate.expect(piece.accountingName);
             queued++;
         }
         GreatWallMod.LOGGER.info("[GreatWall:wonder] SHOWCASE_RESTAMP pieces={} originKept=true", queued);
     }
 
-    /** Releases every showcase ticket and forgets the pieces before the level can close. */
+    /** 世界关闭前释放全部展台票据，并清空构件列表。 */
     public static void resetAll(ServerLevel level) {
         for (ShowcaseStamp piece : ALL) {
             if (piece.ticket != null) {
@@ -387,20 +372,14 @@ public final class ShowcaseStamp {
         }
     }
 
-    /** {@return the CSV file name of a template resource, e.g. {@code watergate.csv}} */
+    /** {@return 模板资源的 CSV 文件名，例如 watergate.csv} */
     static String templateName(String resource) {
         if (resource == null) return "";
         int slash = resource.lastIndexOf('/');
         return slash < 0 ? resource : resource.substring(slash + 1);
     }
 
-    /**
-     * {@return whether this template owns the gate's hand-written block-entity coordinate table}
-     *
-     * <p>Exact, never a suffix: {@code "watergate.csv".endsWith("gate.csv")} is true, and the gate's
-     * table then lands on a template 100 blocks narrower - every entry misses (0.7.101 water gate
-     * logged {@code GATE_BE_APPLIED missing=17 loot=0}).
-     */
+    /** {@return 是否为门楼专用实体坐标表所属模板，按完整文件名匹配} */
     static boolean ownsGateBlockEntityTable(String templateName) {
         return "gate.csv".equals(templateName);
     }

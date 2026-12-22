@@ -7,7 +7,7 @@ import java.util.function.BiFunction;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.planning.PlanningFixtures;
 
-/** Analytic, owner-local input only. Warm/cold modes vary oracle work, never returned samples. */
+/** 提供测试所属范围内的解析地形，冷热模式只改变工作量，返回证据保持一致。 */
 public final class AnalyticTerrainOracle implements NaturalTerrainOracle {
     private final BiFunction<Integer, Integer, ColumnSample> terrain;
     private final Map<Long, ColumnSample> cache = new HashMap<>();

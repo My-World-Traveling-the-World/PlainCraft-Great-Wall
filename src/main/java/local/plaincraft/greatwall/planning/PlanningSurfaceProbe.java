@@ -9,22 +9,9 @@ import local.plaincraft.greatwall.model.WallTypes.ProbeKind;
 import local.plaincraft.greatwall.model.WallTypes.ProbeResult;
 
 /**
- * Planning-time surface probe: derives the same {@link ProbeResult} the generation stage consumes,
- * but from the planning-resolved column sample (height + water) plus a structure obstacle index —
- * never from a per-block T0 snapshot. This is the root-cause replacement for the per-block
- * {@code SurfaceProbe.probe(ColumnView, ...)}: the wall no longer needs per-block terrain evidence,
- * only the accurate ground/water surface and the already-resolved structure boxes.
- *
- * <p>Semantics, by design:
- * <ul>
- *   <li>groundTopY = the sample's ground surface (the wall base clamps to it).</li>
- *   <li>waterTopY/bedTopY pass straight through; a water column is {@link ProbeKind#WATER}.</li>
- *   <li>protected = the column's (x,z) falls inside a planning structure box at the wall's height.</li>
- *   <li>drop = wallBaseY - groundTopY; no per-block support walk, so no NO_SUPPORT/UPPER_CENSORED
- *       derived from per-block evidence — a column is buildable whenever it has a ground surface.</li>
- * </ul>
- * The wall base is chosen from the full-width cross-section (see {@link WallFoundationPlanner}), so
- * a column below the base is filled down to its own surface rather than rejected.
+ * 由规划采样列的地表、水面及调用方给出的结构保护标志生成 ProbeResult。
+ * 维度底部哨兵范围返回 NO_SUPPORT，其余按保护、水体、支撑顺序分类。
+ * 填方深度取 baseY 与地表高差的非负值。
  */
 public final class PlanningSurfaceProbe {
     private PlanningSurfaceProbe() {
@@ -33,9 +20,7 @@ public final class PlanningSurfaceProbe {
     public static ProbeResult probe(ColumnSample sample, int walkY, int baseY,
             boolean protectedAtColumn, DimensionBounds bounds) {
         int ground = sample.groundTopY();
-        // This is an invalid-sample sentinel, not a foundation depth limit. Deep terrain must be
-        // distinguishable from the former "below bedrock" sampling failure; otherwise every deep
-        // valley becomes NO_SUPPORT before the foundation plan can fill it.
+        // 维度底部的保留范围用于识别异常或不可支撑的采样结果，填方深度另行计算。
         if (ground <= bounds.minY() + 8) {
             return new ProbeResult(ProbeKind.NO_SUPPORT, ground, OptionalInt.empty(), OptionalInt.empty(),
                     Math.max(0, baseY - ground), "bedrock-sentinel:" + ground, OptionalInt.empty());

@@ -12,9 +12,8 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * Scopes the garrison loot table and zero XP to mobs carrying the persistent
- * OWNED_MOB attachment. Vanilla mobs, player summons and patrols are untouched;
- * the attachment is not copied to death clones, so custom loot never leaks.
+ * 仅对持有永久 OWNED_MOB 附件的驻军替换掉落表并归零经验。
+ * 其他实体沿用原版逻辑，死亡克隆不继承该附件。
  */
 @Mixin(Mob.class)
 public abstract class OwnedMobLootMixin {

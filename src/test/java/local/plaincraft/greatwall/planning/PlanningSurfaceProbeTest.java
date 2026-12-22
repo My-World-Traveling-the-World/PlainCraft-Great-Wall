@@ -37,7 +37,7 @@ class PlanningSurfaceProbeTest {
     }
 
     @Test void dropIsRelativeToBaseNotWalkY() {
-        // base may exceed the walkY; drop is base - ground.
+        // 墙基可高于通行层，高差按墙基减地面计算。
         var r = PlanningSurfaceProbe.probe(dry(50), 80, 90, false, BOUNDS);
         assertEquals(40, r.drop());
     }

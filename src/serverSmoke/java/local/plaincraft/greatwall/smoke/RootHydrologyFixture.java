@@ -34,7 +34,7 @@ import net.minecraft.world.level.chunk.status.ChunkPyramid;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.storage.LevelResource;
 
-/** One actual new world, original root/routes/hydrology, no planner prewarm and no wall pipeline. */
+/** 在单个真实新世界中采集根选址、路线和水文输入。 */
 public final class RootHydrologyFixture implements AutoCloseable {
     private record SpawnObservation(SpawnDomain domain, ConcurrentHashMap<String, Point3i> chosen) {}
     private record RootResult(RootSearch.Selection selection, RootSearch.Progress progress,
@@ -55,7 +55,7 @@ public final class RootHydrologyFixture implements AutoCloseable {
 
     public static boolean enabled() { return Boolean.getBoolean("greatwall.s1c.seedSurvey"); }
 
-    /** Same HEAD and native FULL dependency radius as the production SpawnProbeMixin. */
+    /** 使用与生产出生点探针相同的入口和原生完整状态依赖半径。 */
     public static void recordProbe(ServerLevel level, ChunkPos pos) {
         if (!enabled() || !level.dimension().location().toString().equals("minecraft:overworld")) return;
         if (!level.getServer().isSameThread()) throw new IllegalStateException("spawn observation outside server owner");
@@ -65,7 +65,7 @@ public final class RootHydrologyFixture implements AutoCloseable {
         observation.domain().authorize(new ChunkKey("minecraft:overworld", pos.x, pos.z), radius);
     }
 
-    /** Same RETURN as production; never substitute a synthetic spawn or probe the world again. */
+    /** 在与生产一致的返回点读取原始出生点结果。 */
     public static void recordChosen(ServerLevel level) {
         if (!enabled() || !level.dimension().location().toString().equals("minecraft:overworld")) return;
         if (!level.getServer().isSameThread()) throw new IllegalStateException("spawn observation outside server owner");
@@ -257,7 +257,7 @@ public final class RootHydrologyFixture implements AutoCloseable {
                         "maxBatchNanos", maximum, "over40msBatches", over40));
             }
             if (done) {
-                // Replace the provisional timing record after measuring value/publish as production does.
+                // 按生产流程测量取值和发布阶段后，替换临时时间记录。
                 var stats = new PhaseStats(count, operations, maximum, over40);
                 if (result instanceof RouteResult r) return cast(new RouteResult(r.shape(), stats, r.timing()));
                 if (result instanceof HydroResult h) return cast(new HydroResult(h.water(), stats, h.columns(), h.timing()));
@@ -277,7 +277,7 @@ public final class RootHydrologyFixture implements AutoCloseable {
                 "timing", result.timing());
     }
 
-    /** Read-only own-mod cursor inspection on its owning lane; never used as classification input. */
+    /** 在所属通道上只读检查当前模组游标，用于诊断记录。 */
     private static Map<String, Object> inspectFailure(HydrologyClassifier.Cursor cursor, RouteShape route, Axis axis) {
         var result = new TreeMap<String, Object>();
         result.put("logicalColumns", cursor.logicalColumns());

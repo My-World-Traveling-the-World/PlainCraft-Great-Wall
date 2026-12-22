@@ -5,7 +5,7 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 静态接线只约束长城自己的生命周期入口，不宣称运行了Mixin或真实存档。 */
+/** 静态核对长城生命周期的生产入口接线。 */
 class WallStartupWiringTest {
     private static final Path MAIN = Path.of("src/main/java/local/plaincraft/greatwall");
 

@@ -5,7 +5,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.Test;
 
-/** Coordinate-only witnesses of the frozen specification, independent of template implementation. */
+/** 以独立于模板实现的坐标样本验证冻结规范。 */
 class RampSpecificationTest {
     @Test void frozenUpperEndRailSealsTheGroundLandingAtHeightTwenty() {
         int height=20,lower=-height,left=(height+1)/2,right=height-left,e=-27+left,t=e-right+1;

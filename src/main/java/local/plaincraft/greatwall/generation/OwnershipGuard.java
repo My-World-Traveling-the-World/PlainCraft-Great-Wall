@@ -2,7 +2,7 @@ package local.plaincraft.greatwall.generation;
 
 import java.util.Objects;
 import local.plaincraft.greatwall.model.WallTypes.*;
-/** Coordinate and before-state checks run before the first mutation, including replay. */
+/** 每次修改前核对施工归属，重放时沿用同一检查。 */
 public final class OwnershipGuard {
     private OwnershipGuard() {}
     public static void check(int ownerX, int ownerZ, int x, int y, int z, int minY, int maxY,
@@ -18,7 +18,7 @@ public final class OwnershipGuard {
             boolean ownershipMatches,boolean proofDurable) {
         public Context {Objects.requireNonNull(bounds);}
     }
-    /** Conservative unprivileged check: marker-dependent replay/backfill requires the context overload. */
+    // 无上下文仅用于首次施工，重放必须提供归属上下文。
     public static WriteDecision decide(WriteMode mode,ChunkKey owner,Point3i pos,String current,
             boolean hasBlockEntity,BlockProof proof,boolean mutationTombstone) {
         Objects.requireNonNull(mode);Objects.requireNonNull(owner);Objects.requireNonNull(pos);

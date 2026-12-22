@@ -4,32 +4,21 @@ import local.plaincraft.greatwall.model.WallTypes.ColumnSample;
 import local.plaincraft.greatwall.model.WallTypes.SampleKind;
 import local.plaincraft.greatwall.model.WallTypes.WorkState;
 
-/** Owner-confined natural-terrain input. No chunks, registries or futures cross this boundary. */
+/** 由所属线程独占的自然地形采样端口，调用方通过游标取得列结果。 */
 public interface NaturalTerrainOracle extends AutoCloseable {
-    /**
-     * The biome at one column, or {@code null} when this oracle cannot answer.
-     *
-     * <p>Deliberately a default: a biome lookup is an optimisation for the siting and hydro
-     * stages, not a contract every oracle owes. An oracle that returns null simply leaves the
-     * caller on its old water-based decision.
-     */
+    /** 返回该列群系键，不能回答时返回 null，由调用方使用已有水文证据继续判断。 */
     default String biomeKeyAt(int x, int z) { return null; }
     interface ColumnCursor { boolean done(); }
     ColumnCursor begin(int x, int z, SampleKind kind);
     WorkState advance(ColumnCursor cursor, int primitiveLimit);
     ColumnSample finish(ColumnCursor cursor);
     /**
-     * Releases a cursor this caller will not finish.
-     *
-     * <p>A begun cursor stays the oracle's active column until it is finished, and the next
-     * {@link #begin} on the same oracle fails rather than sampling a different column. A caller that
-     * gives up on a column - a step budget, an aborted slice - must therefore hand the cursor back,
-     * or the oracle stays poisoned for every later column. Oracles that keep no active state inherit
-     * the no-op default.
+     * 释放调用方放弃完成的游标，使有活动列状态的实现能接受后续请求。
+     * 无活动状态的实现可沿用默认空操作。
      */
     default void abandon(ColumnCursor cursor) {}
     String fingerprint();
-    /** Only analytic reference fixtures opt in; native production inputs must use asynchronous lanes. */
+    /** 解析地形夹具可显式支持同步诊断，正式原生采样经异步通道执行。 */
     default boolean supportsSynchronousDiagnostics() { return false; }
     @Override void close();
 }

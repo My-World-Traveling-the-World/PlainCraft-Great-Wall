@@ -9,7 +9,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** Diagnostic observations only; neither clocks nor counters are planning inputs. */
+/** 记录诊断观测，时钟和计数器仅用于统计。 */
 public final class WallMetrics {
     private static final int BIN_COUNT = 64;
     private static final int GAUGE_LIMIT = 1024;
@@ -84,7 +84,7 @@ public final class WallMetrics {
     public void time(String name, long elapsedNanos) {
         requireMetric(name);
         if (elapsedNanos < 0) throw new IllegalArgumentException("elapsedNanos >= 0 required");
-        // Zero and one ns share bin 0; positive ns use floor(log2(ns)).
+        // 零和一纳秒共用第 0 桶，其余正值按 floor(log2(ns)) 分桶。
         int bin = elapsedNanos == 0 ? 0 : 63 - Long.numberOfLeadingZeros(elapsedNanos);
         timings.compute(name, (key, previous) -> {
             Histogram old = previous == null ? EMPTY : previous;
@@ -95,7 +95,7 @@ public final class WallMetrics {
                     Math.max(old.maxNanos(), elapsedNanos), bins);
         });
         if (elapsedNanos > SLICE_LIMIT_NANOS && SLICE_TIMINGS.contains(name)) {
-            // A derived diagnostic key preserves an explicitly supplied numeric gauge.
+            // 派生诊断键保留调用方显式提交的数值仪表。
             gauges.put(name + ".over40ms", slowCall(name, elapsedNanos));
         }
     }
@@ -115,7 +115,7 @@ public final class WallMetrics {
                 values.putIfAbsent(name, "N/A");
             }
         }
-        // Each map is a detached observation, not a transaction across metric names.
+        // 每个映射都是独立观测快照，各指标名之间允许采样时差。
         return new Snapshot(counts, histograms, values, System.nanoTime());
     }
 
@@ -151,7 +151,7 @@ public final class WallMetrics {
             if (frame.getClassName().equals(Thread.class.getName())
                     || frame.getClassName().equals(WallMetrics.class.getName())) continue;
             if (first) {
-                // Identify the recording call site, without arguments or player data.
+                // 只记录调用位置，省略参数及玩家数据。
                 summary.append(" class=").append(frame.getClassName())
                         .append(" primitive=").append(frame.getMethodName()).append(" stack=");
                 first = false;

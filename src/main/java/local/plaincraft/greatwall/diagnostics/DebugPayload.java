@@ -18,7 +18,7 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 
-/** Bounded server-to-client diagnostics; positions are three independent signed ints. */
+/** 有界服务端诊断载荷，三个坐标分量分别编码为有符号整数。 */
 public record DebugPayload(UUID session, long revision, int page, int totalPages,
         List<DebugPayload.Line> lines, List<DebugPayload.Box> boxes, List<DebugPayload.Label> labels)
         implements CustomPacketPayload {
@@ -113,7 +113,7 @@ public record DebugPayload(UUID session, long revision, int page, int totalPages
 
     private static DebugPayload decode(RegistryFriendlyByteBuf buffer) {
         Objects.requireNonNull(buffer, "buffer");
-        // StreamCodec consumes one value, not unrelated trailing fields in the buffer.
+        // 每次 StreamCodec 调用只消费一个载荷，缓冲区后续字段由其所属协议读取。
         int start = buffer.readerIndex();
         requireReadable(buffer, start, 32);
         UUID session = new UUID(buffer.readLong(), buffer.readLong());

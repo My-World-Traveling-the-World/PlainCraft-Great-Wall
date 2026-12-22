@@ -23,7 +23,7 @@ import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
 
-/** Registry-owner frozen classification. Unknown states fail closed; no neighbor/chunk lookup. */
+/** 在注册表所属线程冻结方块分类，未知状态报告资源错误，查询无需访问邻列或区块。 */
 public final class BlockCatalog {
     private static final TagKey<Block> SUPPORT=tag("foundation_support");
     private static final TagKey<Block> VEGETATION=tag("replaceable_vegetation");
@@ -49,7 +49,7 @@ public final class BlockCatalog {
             boolean support=natural&&!explicitProtection&&!gravity&&state.getFluidState().isEmpty()
                     &&!state.is(Blocks.POWDER_SNOW)&&!state.is(BlockTags.LOGS)&&!state.is(BlockTags.LEAVES)
                     &&state.isFaceSturdy(EmptyBlockGetter.INSTANCE,BlockPos.ZERO,Direction.UP);
-            // SnapshotColumnView alone authorizes exposed single natural ice; every other ice stays protected there.
+            // 暴露的单层天然冰由 SnapshotColumnView 单独授权，其他冰仍在那里执行保护检查。
             boolean protectedBlock=explicitProtection||!natural&&!naturalReplaceable&&!plant&&!water&&!state.is(Blocks.ICE);
             Flags f=new Flags(support,plant,water,gravity,entity,protectedBlock);
             values.put(token(state,false),f);

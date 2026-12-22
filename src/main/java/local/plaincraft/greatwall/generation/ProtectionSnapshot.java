@@ -20,7 +20,7 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
 
-/** Immutable protection evidence. Native reads require the caller's completed FEATURES/owner lease. */
+/** 不可变保护快照，原版读取要求调用方已完成 FEATURES 归属租约。 */
 public record ProtectionSnapshot(List<Bounds> structures,Set<Point3i> blockEntities,
         Set<Point3i> immutableBlocks,String hash) {
     private static final Comparator<Bounds> BOX_ORDER=Comparator.comparingInt(Bounds::minY)
@@ -63,23 +63,7 @@ public record ProtectionSnapshot(List<Bounds> structures,Set<Point3i> blockEntit
         return freeze(boxes,entities,immutable);
     }
 
-    /**
-     * Radius, in chunks, that the FEATURES lease must cover so every structure
-     * reference can be resolved from lease content alone.
-     *
-     * <p>The S1 contract requires a cross-chunk reference to be resolved from the
-     * finite STRUCTURE_STARTS/FEATURES lease content that PREPARE already
-     * provided, never a synchronous getChunk. A reference points at the chunk
-     * where a structure <em>starts</em>, which can be several chunks away from the
-     * chunk it reaches into, so the lease must span at least the
-     * STRUCTURE_REFERENCES write radius and not merely the FEATURES one. Measured
-     * on seed 17: owner [-14,72] held references to [-14,76] (+4) and [-14,70]
-     * (-2) while a FEATURES-only halo prepared just the 3x3 neighbourhood, so
-     * every reference went unresolved and the whole read window was protected -
-     * making the fort0 entrance 188/188 columns protected with zero terrain
-     * faults. The design already permits radius 4 (9x9 = the 81-chunk lease cap),
-     * so this stays inside the frozen bound.
-     */
+    /** 取 FEATURES 与 STRUCTURE_REFERENCES 的最大写入半径，限制在半径四区块内。 */
     public static int leaseRadiusChunks() {
         int features=net.minecraft.world.level.chunk.status.ChunkPyramid.GENERATION_PYRAMID
                 .getStepTo(net.minecraft.world.level.chunk.status.ChunkStatus.FEATURES).blockStateWriteRadius();
@@ -92,17 +76,7 @@ public record ProtectionSnapshot(List<Bounds> structures,Set<Point3i> blockEntit
         return radius;
     }
 
-    /**
-     * Structure bounding boxes to protect.
-     *
-     * <p>Two sources: the planning-resolved {@code predicted} boxes (the corridor scan already ran
-     * {@code Structure.generate} over every structure the wall can reach, so no cross-chunk
-     * reference needs resolving here) and this owner's own {@code getAllStarts}. The historical
-     * cross-chunk {@code getAllReferences} walk — which required the 81-chunk FEATURES lease and
-     * was the source of the Chunky deadlock — is gone: an unresolved reference no longer protects
-     * the whole read window, because the corridor scan already knew about that structure and put
-     * its box in {@code predicted}.
-     */
+    /** 合并规划期解析的 predicted 包围盒与归属区块自身的结构起点，不同步请求其他区块。 */
     public static List<Bounds> structureBounds(ChunkAccess owner,List<Bounds> predicted,
             Map<ChunkPos,ChunkAccess> prepared,Bounds conservativeReadBounds) {
         requireFeatures(owner);Objects.requireNonNull(predicted);Objects.requireNonNull(prepared);
@@ -127,7 +101,7 @@ public record ProtectionSnapshot(List<Bounds> structures,Set<Point3i> blockEntit
                     owner.getPos(),source,structure,reference,fallback);
     }
 
-    /** Count native piece views before the T0 allocation reservation; do not construct evidence here. */
+    /** 在 T0 内存预留前统计原版结构部件数量，此处不构造证据。 */
     public static long structureBoxUpperBound(ChunkAccess owner,int predictedCount,Map<ChunkPos,ChunkAccess> prepared) {
         if(predictedCount<0)throw new IllegalArgumentException("negative predicted count");
         long count=predictedCount;

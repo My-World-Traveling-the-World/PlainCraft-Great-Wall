@@ -31,7 +31,7 @@ public final class ClientSmoke implements ClientModInitializer {
                 return;
             }
             finished = true;
-            // Synchronous test-only capture allows the report to survive a clean shutdown.
+            // 测试专用同步截图，使报告能在正常退出前持久化。
             var screenshot = client.gameDirectory.toPath().resolve("client-smoke.png");
             try (var image = Screenshot.takeScreenshot(client.getMainRenderTarget())) {
                 image.writeToFile(screenshot);

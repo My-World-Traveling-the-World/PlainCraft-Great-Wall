@@ -16,7 +16,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import local.plaincraft.greatwall.planning.ProbePlanner;
 
-/** Authoritative S0 recipe evidence, deliberately separate from disposable caches. */
+/** 校验启动阶段的权威配方证据，可丢弃缓存单独处理。 */
 public final class WorldRecipeGuard {
     private final String frozen;
 

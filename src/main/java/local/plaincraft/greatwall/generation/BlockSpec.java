@@ -7,13 +7,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
 
-/**
- * Parses a block specification of the form {@code stone_brick_stairs[facing=north,half=top]} into a
- * {@link BlockState}.
- *
- * <p>Carrying the properties matters: without them every stair faces north and every slab sits on the
- * bottom half, which is exactly what made the exported gatehouse look stripped of detail.
- */
+/** 将 {@code stone_brick_stairs[facing=north,half=top]} 等方块描述解析为保留属性的 {@link BlockState}。 */
 public final class BlockSpec {
     private static final java.util.concurrent.atomic.AtomicInteger WARNINGS =
             new java.util.concurrent.atomic.AtomicInteger();

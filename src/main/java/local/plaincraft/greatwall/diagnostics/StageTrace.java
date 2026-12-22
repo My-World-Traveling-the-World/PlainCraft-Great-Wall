@@ -6,7 +6,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** Diagnostic clocks and ordering are never inputs to a plan. */
+/** 记录诊断计时和阶段顺序，数据仅用于观测。 */
 public final class StageTrace {
     public record Event(String event, String session, String dimension, int chunkX, int chunkZ,
                         String stage, long threadId, String threadName, String lockToken, long nanoTime) {}

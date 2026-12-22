@@ -10,7 +10,7 @@ import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import jdk.jfr.consumer.*;
 
-/** Offline test evidence join. Concurrent GC duration is never counted as stop-the-world time. */
+/** 离线拼接测试证据，并发垃圾回收时长单独统计。 */
 public final class RootTimingAnalyzer {
     private RootTimingAnalyzer() {}
     public record Span(long from, long to) {

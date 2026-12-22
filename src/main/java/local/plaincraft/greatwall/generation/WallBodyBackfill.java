@@ -27,7 +27,7 @@ public final class WallBodyBackfill {
     // 单刻耗时只在刷新峰值时记录。
     private static final boolean PEAK_TIMINGS = "on".equalsIgnoreCase(
             System.getProperty("greatwall.backfillPeakTimings", "off"));
-    /** 没有可续建工作时节流，避免每 tick 重扫候选队列。 */
+    /** 没有可续建工作时节流，避免每刻 重扫候选队列。 */
     private static final int DRAIN_INTERVAL_TICKS = 10;
     /** 仅实际施工失败才占重试次数。 */
     private static final int MAX_ATTEMPTS = 3;
@@ -397,7 +397,7 @@ public final class WallBodyBackfill {
         }
     }
 
-    /** 续建时不重排候选；缺区块仍由异步请求负责，不能在 tick 内等待。 */
+    /** 续建时不重排候选；缺区块仍由异步请求负责，不能在单刻内等待。 */
     public static void drain(ServerLevel level) {
         if (level == null) return;
         State state = STATES.get(level);
@@ -501,7 +501,7 @@ public final class WallBodyBackfill {
                     state.attempts.remove(key);
                     FORCE_REPAIR.remove(key);
                     HINTS.record(key);
-                    // 已有进展时下一 tick 可选新块；只有等区块或读盘时才节流。
+                    // 已有进展时下一刻 可选新块；只有等区块或读盘时才节流。
                     state.tick = DRAIN_INTERVAL_TICKS - 1;
                     if (state.pending.isEmpty()) {
                         GreatWallMod.LOGGER.info("[GreatWall:施工] 长城补建队列已处理完，本会话完工区块={}", state.completed.size());
@@ -681,10 +681,10 @@ public final class WallBodyBackfill {
                     throw new IllegalStateException("长城方块回读不一致: "+p);
                 }
             }
-            // 跨 tick 只保留需复核的实体坐标；普通墙体仍逐格校验写入结果。
+            // 跨刻 只保留需复核的实体坐标；普通墙体仍逐格校验写入结果。
             public boolean trackOnlyEntityPositions() { return true; }
             public void finish(java.util.Set<Point3i> satisfied,boolean complete) {
-                // 跨 tick 时实体位置可能已变；重试该块，不能把模板数据装到别的方块上。
+                // 跨刻 时实体位置可能已变；重试该块，不能把模板数据装到别的方块上。
                 WallPlanSupport.requireCurrentEntityBlocks(chunk, plan, satisfied);
                 WallPlanSupport.writeBlockEntities(chunk,plan,satisfied);
                 WallPlanSupport.writeMarkers(chunk,plan,complete);

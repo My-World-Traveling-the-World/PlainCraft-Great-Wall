@@ -85,7 +85,7 @@ final class PublishedPlanCursor<S> {
                 written++;
                 world.written(p,target,written);
             }
-            // 相同状态仍需实体payload补齐，不能只收集实际写过的点。
+            // 相同状态仍需补齐方块实体数据，因此也收集已匹配目标的位置。
             if (trackedPositions == null || trackedPositions.contains(p)) satisfied.add(p);
         } catch(RuntimeException failure) {
             failed++;

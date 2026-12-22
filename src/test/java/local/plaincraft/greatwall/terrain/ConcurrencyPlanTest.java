@@ -19,8 +19,7 @@ class ConcurrencyPlanTest {
 
     @Test
     void gameplayStaysAtTheFloor() {
-        // During play the server thread and world generation compete, so this must not
-        // follow the hardware the way startup does.
+        // 运行期并发上限保持固定，给服务端主线程和世界生成保留资源。
         assertEquals(ConcurrencyPlan.MIN_GEOMETRY_INFLIGHT, ConcurrencyPlan.gameplayGeometryInflight());
     }
 
@@ -40,8 +39,7 @@ class ConcurrencyPlanTest {
     void anOverrideIsHonouredWithinBounds() {
         String previous = System.getProperty(ConcurrencyPlan.GEOMETRY_PROPERTY);
         try {
-            // Below the floor clamps up, above the ceiling clamps down, so an override can
-            // tune the value but cannot make it unsafe.
+            // 手工覆盖值仍受最小与最大通道数约束。
             System.setProperty(ConcurrencyPlan.GEOMETRY_PROPERTY, "1");
             assertEquals(ConcurrencyPlan.MIN_GEOMETRY_INFLIGHT, ConcurrencyPlan.startupGeometryInflight());
             System.setProperty(ConcurrencyPlan.GEOMETRY_PROPERTY, "9999");
@@ -69,8 +67,7 @@ class ConcurrencyPlanTest {
 
     @Test
     void laneInitializationMayUseEveryLane() {
-        // A lane retains its oracle for the life of the session, so refusing to build them
-        // together saved nothing and cost the batches' serial time instead.
+        // 每个通道在会话内保留自身探针，验证允许并行初始化。
         assertEquals(LanePolicy.MAX_LANES, LanePolicy.MAX_CONCURRENT_INITIALIZATIONS);
     }
 }

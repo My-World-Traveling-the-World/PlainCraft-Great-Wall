@@ -26,15 +26,8 @@ import net.minecraft.world.level.levelgen.structure.structures.BuriedTreasurePie
 import net.minecraft.world.level.levelgen.structure.structures.JigsawStructure;
 
 /**
- * Protection evidence is owner-only: the owner's own starts plus the planning-resolved boxes.
- *
- * <p>{@code b907cd12} ("owner-only capture, planning-resolved structure protection") removed the
- * cross-chunk {@code getAllReferences} walk from {@link ProtectionSnapshot#structureBounds}: resolving a
- * neighbour's start required the 81-chunk FEATURES halo and was the source of the Chunky deadlock. The
- * corridor scan already resolves every reachable structure into {@code predicted} boxes, so a prepared
- * neighbour chunk is no longer a protection source and an unresolved reference no longer sweeps the whole
- * read window. These tests pin both halves of that contract: the surviving positive sources, and the
- * deleted ones staying deleted.
+ * 结构保护快照读取归属区块自身的结构起点及规划阶段解析的包围盒。
+ * 邻块结构引用由规划解析处理，避免在特征写入阶段扩展读取邻域。
  */
 public final class ProtectionGameTests implements FabricGameTest {
     @GameTest(template=EMPTY_STRUCTURE,timeoutTicks=100)
@@ -45,7 +38,7 @@ public final class ProtectionGameTests implements FabricGameTest {
                 .get(ResourceLocation.parse("minecraft:village_plains"));
         helper.assertTrue(structure instanceof JigsawStructure,
                 "this fixture must use an actual registered surface jigsaw type");
-        // Detached native pieces on the far chunk; the owner only holds a reference to that chunk.
+        // 实体结构片位于远端区块，归属区块仅持有引用。
         var neighbour=new StructureStart(structure,referenced.getPos(),0,new PiecesContainer(List.of(
                 new BuriedTreasurePieces.BuriedTreasurePiece(new BlockPos(-289,51,1141)),
                 new BuriedTreasurePieces.BuriedTreasurePiece(new BlockPos(-158,100,1270)))));
@@ -93,7 +86,7 @@ public final class ProtectionGameTests implements FabricGameTest {
                 "the referenced native piece is no longer protected without a resolved owner start");
         helper.assertTrue(ProtectionSnapshot.structureBoxUpperBound(owner,0,prepared)==0,
                 "no box is reserved for a reference that is never walked");
-        // The same piece is still evidence once it belongs to the owner, and its box stays half-open.
+        // 同一结构片成为自身起点后应计入保护，边界保持半开。
         owner.setStartForStructure(structure,new StructureStart(structure,owner.getPos(),0,
                 new PiecesContainer(List.of(piece))));
         var owned=ProtectionSnapshot.structureBounds(owner,List.of(),prepared,read);

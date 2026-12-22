@@ -6,10 +6,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletionStage;
 
-/**
- * Durable append-only log port. Implementations must force before
- * publishing a receipt; nothing here is a rebuildable cache.
- */
+/** 持久化只追加日志端口，实现在发布成功回执前必须完成刷盘。 */
 public interface DurableLog extends AutoCloseable {
     record Entry(String eventKey, String type, int schema, Map<String, String> fields) {
         public Entry {

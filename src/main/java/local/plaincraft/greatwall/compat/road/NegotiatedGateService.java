@@ -1,4 +1,3 @@
-/* 文件职责：协商门服务 —— 道路软依赖先到时，在交点处冻结一个 4 宽 × 5 高永久门交易。 */
 package local.plaincraft.greatwall.compat.road;
 
 import java.util.ArrayList;
@@ -40,20 +39,19 @@ import local.plaincraft.greatwall.persistence.GateLedger;
 import local.plaincraft.greatwall.planning.PlannerScheduler;
 
 /**
- * 协商门服务。道路（软依赖 RoadWeaver）在路径终检 {@code PROTECTED_GAP} 之后调用本服务，
- * 在首次交墙点 ±192S 内优先复用已有合法门；无可复用门时按 cell 生成 GateId(wallId,
- * "negotiated", cell)，对候选按固定顺序校验后冻结。冻结后的门是永久叠加交易，先于该墙
- * chunk 的初建存在。关闭时只释放租约与调用者 future，保留已冻结永久门。
+ * 保留的门洞协商服务，生产道路当前在长城群系范围停铺，不主动调用此入口。
+ * 显式请求会先在交墙点前后 192 格内复用合法门，再按固定候选顺序校验并冻结新门。
+ * 服务关闭时释放规划租约和调用方异步结果，已冻结的永久门由台账保留。
  */
 public final class NegotiatedGateService implements AutoCloseable {
 
     /** 一段墙的弧长（Q8）：2048 块 × 256。 */
     private static final long SEGMENT_LEN_Q8 = 2048L * 256L;
-    /** 一个协商 cell 的长度：128 块 × 256（Q8）。 */
+    /** 每个协商单元长 128 格，弧长使用 Q8 定点数。 */
     private static final long CELL_LEN_Q8 = 128L * 256L;
-    /** 复用窗口 ±192S：192 块 × 256（Q8）。 */
+    /** 交点前后各 192 格的复用窗口，弧长使用 Q8 定点数。 */
     private static final long REUSE_WINDOW_S_Q8 = 192L * 256L;
-    /** 与其它有效门的最小间距 64S：64 块 × 256（Q8）。 */
+    /** 有效门之间至少间隔 64 格，弧长使用 Q8 定点数。 */
     private static final long MIN_GATE_GAP_S_Q8 = 64L * 256L;
     /** 候选 SQ8 依序偏移：0, ±16, ±32, ±48 块。 */
     private static final long[] CANDIDATE_OFFSET_BLOCKS = {0L, -16L, 16L, -32L, 32L, -48L, 48L};
@@ -63,7 +61,7 @@ public final class NegotiatedGateService implements AutoCloseable {
     private static final Set<String> STATUSES =
             Set.of("REUSED", "FROZEN_PENDING", "READY", "PROTECTED_GAP", "CANCELLED");
 
-    /** 道路协商请求。构造时深复制，session/roadId/from/to 非空，completeBatch 不可空。 */
+    /** 协商请求，复制接驳点和完整批次道路标识，拒绝空会话、道路标识及端点。 */
     public record Request(UUID session, String roadId, long topologyRevision,
             Point3i from, Point3i to, List<RoadTypes.Approach> completeApproaches,
             List<String> completeBatchRoadIds) {
@@ -88,7 +86,7 @@ public final class NegotiatedGateService implements AutoCloseable {
         }
     }
 
-    /** 协商结果。status 白名单 REUSED/FROZEN_PENDING/READY/PROTECTED_GAP/CANCELLED。 */
+    /** 协商结果，状态仅允许 REUSED、FROZEN_PENDING、READY、PROTECTED_GAP、CANCELLED。 */
     public record Result(Optional<RoadTypes.GateRecord> gate, String status,
             List<String> rejectionReasons) {
         public Result {
@@ -111,7 +109,7 @@ public final class NegotiatedGateService implements AutoCloseable {
     private final ConcurrentHashMap<UUID, PlanLease<?>> leases = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<UUID, CompletableFuture<Result>> callerFutures =
             new ConcurrentHashMap<>();
-    /** 待 ack 关联：owner chunk → 该 chunk 已完成的 Realization。只在 prepared 时登记，不 ACK。 */
+    /** 归属区块到已实现单元的待确认关联，准备阶段仅登记，实际写入后再确认。 */
     private final ConcurrentHashMap<ChunkKey, RealizationCell> pendingAssociations =
             new ConcurrentHashMap<>();
     private volatile boolean closed;
@@ -125,8 +123,8 @@ public final class NegotiatedGateService implements AutoCloseable {
     }
 
     /**
-     * 处理一次道路协商。只在 S2 真实 RoadWeaver 路径终检 PROTECTED_GAP 后调用，请求
-     * stage 在 worldgen 锁外。返回的 CompletionStage 在服务关闭时以 CANCELLED 结束。
+     * 显式提交一次协商请求，并在世界生成锁外异步获取规划窗口。
+     * 服务关闭时，尚未完成的调用以 CANCELLED 状态结束。
      */
     public CompletionStage<Result> request(Request request) {
         Objects.requireNonNull(request, "request");
@@ -156,9 +154,8 @@ public final class NegotiatedGateService implements AutoCloseable {
     }
 
     /**
-     * 在交点 ±48 块内依序枚举候选 SQ8：cell 中心 (cell*128+64)*256，offset
-     * [0,-16,+16,-32,+32,-48,+48]*256，限在 [0, terminal)。按完整候选列表与不可变输入
-     * 判定，不取最先 chunk 就绪者。
+     * 取交点所属的 128 格单元中心，再按 0、±16、±32、±48 格偏移枚举候选。
+     * 结果只保留 [0, terminal) 内的 Q8 弧长，候选顺序与区块就绪顺序无关。
      */
     public List<Long> candidateSQ8(long crossingSQ8, PlanWindow plans) {
         Objects.requireNonNull(plans, "plans");
@@ -177,8 +174,8 @@ public final class NegotiatedGateService implements AutoCloseable {
     }
 
     /**
-     * chunk 已完成 T0/Realization 后登记待 ack 关联。journal ACK 必须在 owner 实际
-     * apply 成功且 proof 核对之后，绝不在仅 prepared 时 ACK。
+     * 区块已有地形与实现证据后登记待确认关联。
+     * 台账确认须等待归属区块实际写入成功并核对证明，准备阶段不作确认。
      */
     public CompletionStage<Void> onChunkPrepared(ChunkKey owner, RealizationCell realization) {
         Objects.requireNonNull(owner, "owner");
@@ -197,19 +194,19 @@ public final class NegotiatedGateService implements AutoCloseable {
             return;
         }
         closed = true;
-        // 释放所有 plan 租约（只取消本服务的独占视图，不取消共享 planner 计算）。
+        // 释放本服务持有的规划租约，共享规划计算由调度器继续管理。
         for (PlanLease<?> lease : leases.values()) {
             lease.close();
         }
         leases.clear();
-        // 取消调用者 future：未提交 proposal 不可继续晚到 publish。
+        // 结束调用方的异步结果，阻止未提交请求在关闭后继续发布。
         for (CompletableFuture<Result> future : callerFutures.values()) {
             future.complete(new Result(Optional.empty(), "CANCELLED",
                     List.of("NegotiatedGateService closed")));
         }
         callerFutures.clear();
         pendingAssociations.clear();
-        // 已冻结永久门保留：此处绝不触碰 ledger 或 backfill 的冻结状态。
+        // 永久门的台账和回填状态继续保留。
     }
 
     // ------------------------------------------------------------------
@@ -335,7 +332,7 @@ public final class NegotiatedGateService implements AutoCloseable {
         return Optional.empty();
     }
 
-    /** 完整 4 宽 road envelope 测试：门孔径至少 4×5，且道路地面落在孔径高度窗口内。 */
+    /** 核对约定孔径至少为 4×5，及道路较低端点地面与门地面的高度差。 */
     private boolean envelopeFits(RoadTypes.GateRecord record, Request request) {
         if (record.contract().apertureWidth() < APERTURE_WIDTH
                 || record.contract().apertureHeight() < APERTURE_HEIGHT) {
@@ -348,7 +345,7 @@ public final class NegotiatedGateService implements AutoCloseable {
 
     private List<String> validateCandidate(long candidateS, PlanWindow window, Request request) {
         List<String> reasons = new ArrayList<>();
-        // 1. 非 planned/realized break。
+        // 排除计划断口和实际断口。
         for (SegmentPlan plan : window.plans()) {
             for (BreakInterval breakInterval : plan.stations().breaks()) {
                 if (breakInterval.range().fromQ8() <= candidateS
@@ -360,7 +357,7 @@ public final class NegotiatedGateService implements AutoCloseable {
                 }
             }
         }
-        // 2. 非水门/fort/tower 保护足印。
+        // 排除水门、关堡和敌楼的保护占地。
         for (SegmentPlan plan : window.plans()) {
             for (SiteRecord site : plan.sites()) {
                 SiteKind kind = site.id().kind();
@@ -381,7 +378,7 @@ public final class NegotiatedGateService implements AutoCloseable {
                 }
             }
         }
-        // 3. 距其它有效门至少 64S。
+        // 与其他有效门至少间隔 64 格。
         for (RoadTypes.GateRecord record : ledger.activeSnapshot().values()) {
             if (!isCommitted(record.state())) {
                 continue;
@@ -391,8 +388,8 @@ public final class NegotiatedGateService implements AutoCloseable {
                 reasons.add("within 64S of gate " + record.contract().id());
             }
         }
-        // 4. 高度窗口与马道足印按同 Gate 模板：孔径固定 4×5，地面取道路地面，
-        //    模板足印检查并入 2/3（与站点/已有门间距），无额外高度 oracle。
+        // 固定孔径为 4×5，地面取道路端点的较低高度。
+        // 占地由上方站点和已有门间距约束核验，此处不另行采样高度。
         return reasons;
     }
 
@@ -401,10 +398,9 @@ public final class NegotiatedGateService implements AutoCloseable {
         return ledger
                 .propose(contract, request.completeApproaches(), request.completeBatchRoadIds(),
                         request.topologyRevision())
-                // freeze 必须针对 propose 刚刚产出的那条记录：propose 会写入 revision+1，
-                // 而 request.topologyRevision() 是调用方看到的旧值（首次新门为 0）。
-                // 用旧值 freeze 会让首次门闸必然 revision mismatch。改用 proposed.revision()；
-                // 若期间有并发 propose 抢先，freeze 仍会以 mismatch 正确拒绝（fail-closed）。
+                // 冻结提议返回的版本，台账提交提议后版本已递增。
+                // 并发提议若已更新该门，冻结操作按版本冲突拒绝。
+
                 .thenCompose(proposed -> ledger.freeze(proposed.contract().id(),
                         proposed.revision()))
                 .thenCompose(frozen -> {
@@ -415,7 +411,7 @@ public final class NegotiatedGateService implements AutoCloseable {
                     }
                     return backfill.prepare(frozen).handle((v, err) -> {
                         if (err != null) {
-                            // 已冻结永久门保留；回填预检失败仅保持 PENDING，不吞失败为成功。
+                            // 回填预检失败时保留永久门，并返回待回填状态。
                             return new Result(Optional.of(frozen), "FROZEN_PENDING",
                                     List.of("backfill prepare failed: " + err.getMessage()));
                         }

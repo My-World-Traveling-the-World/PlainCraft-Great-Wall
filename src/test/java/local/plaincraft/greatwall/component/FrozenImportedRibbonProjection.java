@@ -5,7 +5,7 @@ import java.util.List;
 import local.plaincraft.greatwall.geometry.FixedMath;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/** 固定原全扫描参考，仅供对拍；不进入发布包，也不是运行时回退。 */
+/** 固定原全扫描实现，作为测试对照参照。 */
 public final class FrozenImportedRibbonProjection {
     private record Edge(Station a, Station b, long dx, long dz, long denominator, long length) {}
     private final List<Edge> edges;

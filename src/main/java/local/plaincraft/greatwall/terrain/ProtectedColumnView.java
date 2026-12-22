@@ -14,7 +14,7 @@ import local.plaincraft.greatwall.generation.SurfaceProbe;
 import local.plaincraft.greatwall.model.WallTypes.Bounds;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
 
-/** XZ membership is constant for a column; only the certified Y interval changes. */
+/** 预先筛选固定列的水平保护盒，查询时仅复核其认证高度区间。 */
 final class ProtectedColumnView {
     private record Index(List<Bounds> source, Map<Long,List<Bounds>> buckets) {}
     private static final ThreadLocal<Index> CURRENT = new ThreadLocal<>();
@@ -39,9 +39,7 @@ final class ProtectedColumnView {
                 buckets.put(key,unique.stream().filter(b->b.minX()<x0+16&&b.maxXExclusive()>x0
                         &&b.minZ()<z0+16&&b.maxZExclusive()>z0).toList());
             }
-            // A read-only view, not a copy: the bucket key packs two block coordinates into one long, the
-            // same shape FineHeightIndex.of documents at 53 s inside ImmutableCollections$MapN.<init> for
-            // a 192k-entry index. The map is built here, never aliased and never mutated afterwards.
+            // 桶映射在此构造后保持私有且不再修改，通过只读视图发布，避免为打包坐标键重建映射。
             CURRENT.set(new Index(boxes, java.util.Collections.unmodifiableMap(buckets)));
             return action.get();
         } finally {

@@ -11,7 +11,7 @@ import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
 
-/** Test-only premain calibration, necessary because QoS loads before Mixin preparation. */
+/** 测试专用启动前校准，在 Mixin 准备前提供线程数。 */
 public final class WorkerCountAgent {
     private WorkerCountAgent() {}
     public static void premain(String arguments, Instrumentation instrumentation) {

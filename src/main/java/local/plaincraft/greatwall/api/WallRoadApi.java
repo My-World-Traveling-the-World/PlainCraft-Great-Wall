@@ -3,11 +3,7 @@ package local.plaincraft.greatwall.api;
 /**
  * 道路模组使用的长城占地查询接口。烽火进度见 {@link WallBeaconApi}。
  *
- * <p>消费方（道路 mod）只需 compileOnly 依赖本类所在的 interop jar，即可类型安全地调用；
- * 运行时若没装长城，调用方必须先用 {@code isModLoaded} 挡住（实现隔离在单独类里）。
- *
- * <p><b>加方法前先想清楚：</b>任何签名变化都会让消费方编译失败 —— 这是刻意的，
- * 比运行时静默失效好。
+ * <p>消费方可仅在编译期依赖接口包，运行时先确认长城模组已安装，再调用这些静态查询。
  */
 public final class WallRoadApi {
     private WallRoadApi() {
@@ -24,7 +20,7 @@ public final class WallRoadApi {
                 minX, minY, minZ, maxX, maxY, maxZ);
     }
 
-    /** 同上，但余量由调用方指定（灯柱/路牌这类横向有伸展的道具用 3）。 */
+    /** 按指定水平半径查询实体与净空，水平至少两格，竖直余量仍为四格。 */
     public static boolean blocksWithin(int x, int y, int z, int radius) {
         return local.plaincraft.greatwall.compat.road.WallRoadGuard.blocksWithin(x, y, z, radius);
     }
@@ -45,7 +41,7 @@ public final class WallRoadApi {
                 minX, minZ, maxX, maxZ);
     }
 
-    /** 高热点的水平粗筛。命中后须用 blocks 复核高度与实际列，不能直接判定拒建。 */
+    /** 水平粗筛命中后仍须用 {@code blocks} 复核实际列及高度。 */
     public static boolean coarseMayAffect(int x, int z) {
         return local.plaincraft.greatwall.compat.road.WallRoadGuard.coarseMayAffect(x, z);
     }

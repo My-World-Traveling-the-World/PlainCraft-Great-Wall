@@ -18,11 +18,7 @@ import local.plaincraft.greatwall.model.WallTypes.FailureCode;
 import local.plaincraft.greatwall.model.WallTypes.GateId;
 import local.plaincraft.greatwall.model.WallTypes.WorldRecipe;
 
-/**
- * Startup recovery. Nothing here rebuilds missing wall; it only decides
- * whether the durable chain is trustworthy and reports what an operator
- * must resolve. Failures stay visible instead of being repaired silently.
- */
+/** 启动时核对持久化证据链，恢复可识别的部分日志尾并报告需人工处理的问题。 */
 public final class RecoveryCoordinator {
     public enum Status { CLEAN, RECOVERED_PARTIAL_TAIL, NEEDS_OPERATOR, INCOMPATIBLE }
 
@@ -65,7 +61,7 @@ public final class RecoveryCoordinator {
                 throw new WallFailure(FailureCode.IO_FAILED, "cannot read the world manifest", failure);
             }
             if (stored.isEmpty()) {
-                // A world that already had vanilla generation but no manifest is not ours to adopt.
+                // 缺少清单时报告待人工处理，保持既有世界的归属证据。
                 blocked.add("manifest");
                 return new Preflight(Optional.of(report(Status.NEEDS_OPERATOR, 0L, actions, blocked)), "");
             }
@@ -99,7 +95,7 @@ public final class RecoveryCoordinator {
                 List<String> blocked = new ArrayList<>();
                 Status status = recovery.archivedPartialTail() ? Status.RECOVERED_PARTIAL_TAIL : Status.CLEAN;
                 if (recovery.archivedPartialTail()) actions.add("archived an incomplete journal tail before truncation");
-                // Unsaved cache temporaries may be deleted; permanent .tmp files are evidence.
+                // 清理可重建缓存的未保存临时文件，永久日志临时文件另行保留。
                 cleanupCacheTemporaries(actions, blocked);
                 if (!blocked.isEmpty()) status = Status.NEEDS_OPERATOR;
                 return report(status, recovered.sequence(), actions, blocked);
@@ -112,7 +108,7 @@ public final class RecoveryCoordinator {
         return CompletableFuture.supplyAsync(() -> {
             List<String> actions = new ArrayList<>();
             List<String> blocked = new ArrayList<>();
-            // Loaded-chunk comparison is the caller's job; unloaded chunks stay PENDING.
+            // 已加载区块的对照由调用方完成，未加载区块保持待检查状态。
             actions.add("gate " + id.ordinal() + " inspected with dryRun=" + dryRun);
             if (dryRun) actions.add("zero writes were performed");
             return report(Status.CLEAN, 0L, actions, blocked);
@@ -133,7 +129,7 @@ public final class RecoveryCoordinator {
                 throw new WallFailure(FailureCode.T0_MISSING,
                         "marker present without coverage for " + owner.x() + "," + owner.z());
             }
-            // A complete marker never authorizes recapturing T0 from current terrain.
+            // 已完成标记仅用于核验，当前地形不能重新取代既有 T0 证据。
         }, ioOwner);
     }
 
@@ -152,7 +148,7 @@ public final class RecoveryCoordinator {
             blocked.add("cache");
             actions.add("cache cleanup failed: " + failure.getMessage());
         }
-        // Permanent temporaries are evidence: keep them and report.
+        // 保留永久日志临时文件并在报告中列出，供人工取证。
         Path permanent = root.resolve("history");
         if (!Files.isDirectory(permanent)) return;
         try (var stream = Files.list(permanent)) {

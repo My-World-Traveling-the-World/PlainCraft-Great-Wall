@@ -1,4 +1,4 @@
-/* 文件职责：万里长城公共类型闭包 —— 全部纯模型 record/enum，零 Minecraft 依赖。 */
+/* 长城公共坐标、计划、构件及施工数据模型。 */
 package local.plaincraft.greatwall.model;
 
 import java.util.List;
@@ -9,10 +9,7 @@ import java.util.OptionalInt;
 import java.util.Set;
 import java.util.UUID;
 
-/**
- * 冻结的公共类型闭包。所有嵌套类型均为纯数据（不可变），不 import Minecraft。
- * record 的 compact constructor 负责构造检查；集合字段统一深复制不可变。
- */
+/** 无游戏对象依赖的数据类型；构造时校验约束并按各类型契约冻结集合快照。 */
 public final class WallTypes {
 
     private WallTypes() {
@@ -66,13 +63,13 @@ public final class WallTypes {
 
     public record Point3i(int x, int y, int z) {
         public Point3i {
-            // 无额外约束：允许任意 int（含负），仅 y,z,x 排序用于 canonical sort。
+            // 坐标允许任意int值，确定性编码的坐标排序由调用方指定。
         }
     }
 
     public record Point2q(long xQ8, long zQ8) {
         public Point2q {
-            // Q8 定点坐标，允许负。
+            // 可为负值的Q8定点坐标。
         }
     }
 
@@ -659,7 +656,7 @@ public final class WallTypes {
         }
     }
 
-    // ── 共享校验 helper（跨包可见，供 geometry/decay/persistence 复用）──────
+    // 公共构造校验供模型、几何、衰变及持久化层共用。
 
     public static void requireHash(String v) {
         if (v == null || !v.matches("[0-9a-f]{64}")) {

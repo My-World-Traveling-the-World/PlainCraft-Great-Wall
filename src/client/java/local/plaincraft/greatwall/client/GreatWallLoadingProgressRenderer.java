@@ -9,20 +9,8 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 
 /**
- * Draws the wall's startup prewarm as a collapsible card on the level loading screen.
- *
- * <h2>Shape</h2>
- * The card shares its frame with the road and river cards so the three startup stages read as
- * one family: a theme dot and title, a line-art band that lights left-to-right with the overall
- * fraction, a stepper of the wall's large stages, a live status line, and the detail area.
- *
- * <h2>Details are always shown</h2>
- * The wall's startup has six stages, each with its own count. An earlier version hid them behind a
- * click, which turned out worse than the wall of text it avoided: a hidden card reads as a freeze,
- * and the click never worked anyway - the hook injected into an inherited method with an explicit
- * descriptor, which Mixin cannot resolve, and it was declared with {@code require = 0} so it failed
- * silently. Every stage row is therefore drawn unconditionally, and the card has no click behaviour
- * at all: no toggle, no collapse state, and no mixin forwarding clicks.
+ * 在世界加载界面绘制长城预热进度卡片，统一展示阶段、计数和当前状态。
+ * 详情始终展开，长阶段同时显示处理速率和剩余时间估计。
  */
 public final class GreatWallLoadingProgressRenderer {
     private static final int PADDING = 10;
@@ -32,23 +20,23 @@ public final class GreatWallLoadingProgressRenderer {
     private static final int TEXT_PRIMARY = 0xFFFFFFFF;
     private static final int TEXT_SECONDARY = 0xFFB7C0CC;
     private static final int TEXT_MUTED = 0xFF8D97A6;
-    private static final int THEME = 0xFFE8B84C;          // gold
-    private static final int THEME_DIM = 0xFF7A6430;      // unlit line-art
-    private static final int STEP_DONE = 0xFF7FD07F;      // green check
-    private static final int STEP_PENDING = 0xFF5A6472;   // grey hollow
+    private static final int THEME = 0xFFE8B84C;          // 金色
+    private static final int THEME_DIM = 0xFF7A6430;      // 未点亮的线稿
+    private static final int STEP_DONE = 0xFF7FD07F;      // 完成状态的绿色
+    private static final int STEP_PENDING = 0xFF5A6472;   // 等待状态的灰色
     private static final int STEP_FAILED = 0xFFF18B8B;
     private static final String LANG = "plaincraft.great_wall.loading_progress.";
     // 卡片下面还可能有原版区块格子和其他模组的背景，画布用不透明底色。
     private static final int BAND_BG = 0xFF101622;
-    private static final int RIDGE_FAR = 0xFF141920;      // farthest mountain layer
-    private static final int RIDGE_MID = 0xFF182029;      // middle mountain layer
-    private static final int RIDGE = 0xFF1C222E;          // nearest mountain silhouette
-    private static final int FLAG = 0xFFD98A3C;           // watchtower pennant
-    private static final int WALL_DARK = 0xFF8A6E28;      // shaded wall side, for depth
-    private static final int OPENING = 0xFF10141C;        // watchtower door / window
+    private static final int RIDGE_FAR = 0xFF141920;      // 远景山层
+    private static final int RIDGE_MID = 0xFF182029;      // 中景山层
+    private static final int RIDGE = 0xFF1C222E;          // 近景山脊
+    private static final int FLAG = 0xFFD98A3C;           // 敌楼旗帜
+    private static final int WALL_DARK = 0xFF8A6E28;      // 墙体侧面阴影
+    private static final int OPENING = 0xFF10141C;        // 敌楼门窗
     private static final int TORCH_LIT = 0xFFFFD77A;
     private static final int TORCH_HOT = 0xFFFFF3C0;
-    private static final int TORCH_GLOW = 0x3CFFB450;     // halo around the flame
+    private static final int TORCH_GLOW = 0x3CFFB450;     // 火焰光晕
 
     private GreatWallLoadingProgressRenderer() {
     }
@@ -117,27 +105,26 @@ public final class GreatWallLoadingProgressRenderer {
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Line-art band: a winding wall with two watchtowers, lit left-to-right by the overall
-    // fraction, with a construction torch flickering at the lit frontier.
+    // 按总体进度从左向右点亮城墙，施工前沿绘制闪动的火炬。
+
     // ---------------------------------------------------------------------------------------------
 
     private static void drawBand(GuiGraphics graphics, int x, int y, int width, int height,
                                  PrewarmProgress.Snapshot snapshot) {
         graphics.fill(x, y, x + width, y + height, BAND_BG);
         int litWidth = Math.round(width * snapshot.overallPercent() / 100.0F);
-        // Three receding mountain layers give the scene depth; the wall rides the nearest ridge.
+        // 三层山景由远及近叠放，城墙沿近景山脊绘制。
         drawMountainLayer(graphics, x, y, width, height, 42, 3.0, 7.0, RIDGE_FAR);
         drawMountainLayer(graphics, x, y, width, height, 27, 4.0, 9.0, RIDGE_MID);
         drawMountainLayer(graphics, x, y, width, height, 15, 3.0, 7.0, RIDGE);
-        // Clip the lit pass to the lit width by drawing the wall twice: once dim in full, once
-        // bright only over the lit prefix.
+        // 先绘制完整暗色墙体，再按已完成宽度覆盖亮色墙体。
+
         drawWall(graphics, x, y, width, height, 0, width, THEME_DIM, false);
         drawWall(graphics, x, y, width, height, 0, litWidth, THEME, true);
         drawTorch(graphics, x + Math.min(litWidth, width - 6), y, height, snapshot);
     }
 
-    /** One mountain silhouette layer. {@code lift} is how far above the band bottom the layer's
-     *  lowest point sits; the two frequencies give it a jagged spine. */
+    /** 绘制单层山景，{@code lift} 指定最低点距底边的高度。 */
     private static void drawMountainLayer(GuiGraphics graphics, int x, int y, int width, int height,
                                           int lift, double f1, double f2, int color) {
         int bottom = y + height;
@@ -150,10 +137,8 @@ public final class GreatWallLoadingProgressRenderer {
     }
 
     /**
-     * Draws the wall over the x-range [{@code from}, {@code to}] of the band. The wall is a
-     * castellated body with a shaded base, two watchtowers with doors and windows, and flags that
-     * appear only once the lit prefix reaches them. Drawing per-column inside the range is how the
-     * left-to-right lighting is done without a scissor.
+     * 绘制横向区间内的墙体、垛口和敌楼，旗帜随点亮范围显示。
+     * 逐列限定绘制范围，实现进度裁切。
      */
     private static void drawWall(GuiGraphics graphics, int x, int y, int width, int height,
                                  int from, int to, int color, boolean lit) {
@@ -166,14 +151,14 @@ public final class GreatWallLoadingProgressRenderer {
         int shaded = lit ? WALL_DARK : THEME_DIM;
         for (int i = Math.max(0, from); i < Math.min(width, to); i++) {
             int ridge = baseline - ridgeHeight(i, width);
-            // Wall body: a thicker solid body (top line, mid tone, shaded base) so it reads as masonry.
+            // 墙顶、墙身和底部阴影分层绘制。
             graphics.fill(x + i, ridge, x + i + 1, ridge + bodyA, color);
             graphics.fill(x + i, ridge + bodyA, x + i + 1, ridge + bodyB, shaded);
-            // Crenellations every third column, above the ridge line.
+            // 每三列在墙顶绘制一个垛口。
             if ((i % 3) == 0) {
                 graphics.fill(x + i, ridge - crenel, x + i + 1, ridge, color);
             }
-            // Watchtowers at a third and two thirds across: a tall body with a door and windows.
+            // 在三分之一和三分之二位置绘制敌楼。
             if (isTower(i, width)) {
                 int towerTop = ridge - towerRise;
                 graphics.fill(x + i, towerTop, x + i + 1, ridge, color);
@@ -182,7 +167,7 @@ public final class GreatWallLoadingProgressRenderer {
                 }
             }
         }
-        // Tower openings and flags, drawn once per tower on the lit pass only.
+        // 门窗和旗帜仅在点亮阶段按楼绘制一次。
         if (lit) {
             int t1 = width / 3;
             int t2 = (width * 2) / 3;
@@ -191,22 +176,22 @@ public final class GreatWallLoadingProgressRenderer {
         }
     }
 
-    /** Door, windows and flag on one watchtower. {@code ridge} is the wall-top y at the tower. */
+    /** 绘制敌楼门窗与旗帜，{@code ridge} 为该处墙顶高度。 */
     private static void drawTowerDetail(GuiGraphics graphics, int cx, int ridge) {
-        // Door: a tall arched notch at the tower base.
+        // 楼底拱门。
         graphics.fill(cx - 1, ridge - 4, cx + 2, ridge, OPENING);
         graphics.fill(cx, ridge - 5, cx + 1, ridge - 4, OPENING);
-        // Windows: two small slots higher up.
+        // 上部门窗。
         graphics.fill(cx - 1, ridge - 9, cx, ridge - 7, OPENING);
         graphics.fill(cx + 1, ridge - 9, cx + 2, ridge - 7, OPENING);
-        // Flag: a pole with a pennant flying right.
+        // 向右展开的旗帜。
         int poleTop = ridge - 20;
         graphics.fill(cx, poleTop, cx + 1, ridge - 13, FLAG);
         graphics.fill(cx + 1, poleTop, cx + 5, poleTop + 2, FLAG);
     }
 
     private static int ridgeHeight(int i, int width) {
-        // Two overlapping sines give a natural winding profile.
+        // 叠加两条正弦曲线形成起伏的墙线。
         double t = i / (double) Math.max(1, width);
         return 10 + (int) Math.round(8 * Math.sin(t * Math.PI * 2.0) + 5 * Math.sin(t * Math.PI * 5.0));
     }
@@ -223,20 +208,19 @@ public final class GreatWallLoadingProgressRenderer {
         return (Math.abs(i - t1) <= 6) || (Math.abs(i - t2) <= 6);
     }
 
-    /** The construction torch at the lit frontier: a flickering point that marks "work in progress",
-     *  planted on the wall top at the lit frontier. */
+    /** 在已完成区间的墙顶前沿绘制施工火炬。 */
     private static void drawTorch(GuiGraphics graphics, int cx, int y, int height,
                                   PrewarmProgress.Snapshot snapshot) {
-        // Flicker from the wall-clock: fast enough to read as a flame, slow enough to not strobe.
+        // 按实际时间轻微改变火焰亮度。
         long t = System.currentTimeMillis() / 90L;
         boolean hot = (t % 2L) == 0L;
         int flame = hot ? TORCH_HOT : TORCH_LIT;
-        // Sit on the wall top at the frontier column, a couple of pixels above it.
+        // 火炬底部位于施工前沿墙顶上方。
         int baseline = y + height - 15;
         int wallTop = baseline - ridgeHeight(Math.max(0, cx), 1) - 5;
         int fx = cx;
         int fy = wallTop + (int) (t % 2L);
-        // Soft halo behind the flame so it reads as a light source, not just a bright pixel.
+        // 火焰后方叠加柔和光晕。
         graphics.fill(fx - 4, fy - 4, fx + 6, fy + 6, TORCH_GLOW);
         graphics.fill(fx, fy, fx + 3, fy + 3, flame);
         if (hot) {
@@ -245,8 +229,8 @@ public final class GreatWallLoadingProgressRenderer {
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Stepper: one node per large stage, connected by a line. Done = green check, active = pulsing
-    // gold ring, pending = grey hollow.
+    // 阶段节点依次相连，完成为绿色，当前为金色呼吸环，等待为灰色空心。
+
     // ---------------------------------------------------------------------------------------------
 
     private static void drawStepper(GuiGraphics graphics, int x, int y, int width,
@@ -282,14 +266,14 @@ public final class GreatWallLoadingProgressRenderer {
     }
 
     private static void drawCheck(GuiGraphics graphics, int cx, int cy, int color) {
-        // A small green disc with a darker check notch.
+        // 绿色圆点配合深色缺口表示完成。
         drawDot(graphics, cx, cy, 4, color);
         graphics.fill(cx - 1, cy, cx, cy + 2, 0xFF0E2A14);
         graphics.fill(cx, cy + 1, cx + 2, cy - 1, 0xFF0E2A14);
     }
 
     private static void drawPulse(GuiGraphics graphics, int cx, int cy, int color) {
-        // Pulsing ring: the outline breathes between gold and bright gold.
+        // 外环在两种金色之间渐变。
         long t = System.currentTimeMillis() / 240L;
         int ring = (t % 2L) == 0L ? color : TORCH_HOT;
         drawRing(graphics, cx, cy, 4, ring);
@@ -301,7 +285,7 @@ public final class GreatWallLoadingProgressRenderer {
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Text lines.
+    // 状态文本。
     // ---------------------------------------------------------------------------------------------
 
     private static Component stageLabel(PrewarmProgress.Stage stage) {
@@ -344,11 +328,9 @@ public final class GreatWallLoadingProgressRenderer {
             case FINE_SAMPLE -> {
                 int sampleDone = snapshot.subDone();
                 int sampleTotal = snapshot.subTotal();
-                // The fine-sample total is a column estimate that starts at 1 and only grows
-                // while slices are enqueued; a cache-hit session answers every column without
-                // enqueueing, so the total stays 1 while done climbs. A total that is still 1
-                // (or 0) with a real done count is therefore untrustworthy: show the running
-                // column count alone instead of a nonsense "29385/1" fraction.
+                // 精采样总量随切片入队增长，缓存全命中时可能仍为初始值 1。
+                // 总量尚未形成且已有完成量时，仅显示已处理列数。
+
                 if (sampleDone > sampleTotal && sampleTotal <= 1) {
                     yield Component.translatable(
                             "plaincraft.great_wall.loading_progress.status_sample_indeterminate",
@@ -385,7 +367,7 @@ public final class GreatWallLoadingProgressRenderer {
     }
 
     private static int detailLineCount(PrewarmProgress.Snapshot snapshot) {
-        // One line per stage, plus the lanes/summary line.
+        // 每阶段占一行，另加通道与汇总信息。
         return PrewarmUiModel.stages().size() + 1;
     }
 
@@ -406,11 +388,7 @@ public final class GreatWallLoadingProgressRenderer {
         return y + LINE;
     }
 
-    /**
-     * The active stage's own progress line. The fine sample additionally reports its rate and a
-     * remaining-time estimate, because "how many columns are left" says nothing about whether the
-     * stage is moving at all - which is exactly how a real session sat on 0/48 for 27 minutes.
-     */
+    /** 绘制当前阶段进度，精采样附带处理速率与剩余时间估计。 */
     private static Component progressLine(PrewarmProgress.Stage stage, String key,
                                           PrewarmProgress.Snapshot snapshot, int done, int total) {
         // 先显示实际完成列数。其他段仍在选楼址时，总占地尚未确定，不能算剩余时间。
@@ -418,10 +396,8 @@ public final class GreatWallLoadingProgressRenderer {
             return Component.translatable(key + "_indeterminate", done);
         if (total <= 0) return Component.translatable(key + "_unknown");
         long elapsedMs = snapshot.stageElapsedMillis(stage);
-        // The two long stages report a rate and a remaining-time estimate: "how many are left" says
-        // nothing about whether the stage is moving at all, which is how a real session sat on 0/48 for
-        // 27 minutes. ROOT_SEARCH and COMPILE keep the plain form - they are short, and a rate read off
-        // a couple of hundred operations is noise.
+        // 两个长阶段附带速率和剩余时间，其他阶段显示计数。
+
         boolean rateWorthy = stage == PrewarmProgress.Stage.FINE_SAMPLE
                 || stage == PrewarmProgress.Stage.STRUCTURE_SCAN;
         // 尾段易转为少数慢候选，全程均速已不代表剩余工作；只显示真实的完成数。
@@ -467,7 +443,7 @@ public final class GreatWallLoadingProgressRenderer {
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Small drawing helpers.
+    // 基础绘制方法。
     // ---------------------------------------------------------------------------------------------
 
     private static void drawDot(GuiGraphics graphics, int cx, int cy, int radius, int color) {

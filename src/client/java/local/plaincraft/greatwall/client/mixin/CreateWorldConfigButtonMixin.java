@@ -15,19 +15,8 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Adds a "Great Wall config" button to the world creation screen's Game tab.
- *
- * <h2>Why the Game tab's constructor</h2>
- * The Game tab lays its children out through a {@code GridLayout} that runs after
- * the screen's {@code init}. A button added to the screen directly is therefore
- * overwritten by the tab's next layout pass — an earlier attempt injected into
- * {@code CreateWorldScreen.init} and produced no visible button at all. Attaching
- * to the layout is what survives.
- *
- * <p>The grid position below is only a starting point. The Game tab is a
- * {@code Tab}, not a {@code Screen}, and declares no render method, so a tab mixin
- * cannot reposition anything per frame; {@link GreatWallCreateWorldLayoutMixin}
- * does that from the screen, which is where the Streams mod does it too.
+ * 在创建世界界面的游戏页签中添加长城配置按钮。
+ * 按钮加入页签布局，最终位置由 {@link GreatWallCreateWorldLayoutMixin} 调整。
  */
 @Mixin(targets = "net.minecraft.client.gui.screens.worldselection.CreateWorldScreen$GameTab")
 public abstract class CreateWorldConfigButtonMixin extends GridLayoutTab {
@@ -41,9 +30,8 @@ public abstract class CreateWorldConfigButtonMixin extends GridLayoutTab {
             var button = Button.builder(
                             Component.translatable("text.plaincraft_great_wall.configButton"),
                             pressed -> {
-                                // Minecraft.getInstance() rather than the screen's protected
-                                // field: the field is remapped in production, and reflection on
-                                // it silently returns null there.
+                                // 通过稳定的公开入口取得客户端，避免反射访问重映射字段。
+
                                 var minecraft = Minecraft.getInstance();
                                 if (minecraft != null && minecraft.screen instanceof CreateWorldScreen screen) {
                                     minecraft.setScreen(GreatWallConfigScreen.create(screen));
@@ -52,8 +40,8 @@ public abstract class CreateWorldConfigButtonMixin extends GridLayoutTab {
                     .width(210)
                     .build();
             WorldCreationButtonHolder.set(button);
-            // Starts one row below the Streams button. The screen-side layout pass
-            // re-anchors it every frame, so this only decides where it first appears.
+            // 初始放在河流按钮下一行，界面布局阶段再按实际按钮位置对齐。
+
             int streamsRow = SharedConstants.getCurrentVersion().isStable() ? 4 : 5;
             this.layout.addChild(button, streamsRow + 2, 0,
                     this.layout.newCellSettings().alignHorizontallyCenter());

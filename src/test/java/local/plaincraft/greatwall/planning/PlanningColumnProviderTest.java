@@ -9,11 +9,7 @@ import local.plaincraft.greatwall.generation.SurfaceProbe;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import org.junit.jupiter.api.Test;
 
-/**
- * Guards the two contracts the realization stage depends on: the column map must cover every cell a
- * component's axis-aligned bounds reach (not only the chunk being written), and the holes of the
- * sampled ladder must be filled without ever overriding a real probe.
- */
+/** 验证构件范围内的列覆盖，以及补齐采样间隙时保留实测值的规则。 */
 class PlanningColumnProviderTest {
     private static final String DIM = "minecraft:overworld";
 
@@ -50,8 +46,7 @@ class PlanningColumnProviderTest {
     }
 
     @Test void fillsThePinholesOfTheSampledLadder() {
-        // Two rungs of a diagonal ladder: what the route samples is one cell wide, so the cells beside
-        // the staircase are holes - and a single hole inside a component's box drops that component.
+        // 使用相隔一格的对角采样构造阶梯间隙。
         var provider = new PlanningColumnProvider(FineHeightIndex.of(List.of(
                 column(0, 0, 64), column(1, 1, 65))));
         var columns = provider.columnsFor(List.of(chunk(0, 0)));
@@ -155,10 +150,7 @@ class PlanningColumnProviderTest {
     }
 
     @Test void aComponentBoxOnTheSampledBandIsFullyCovered() {
-        // What componentInput and naturalExit require: a column for every cell of a component's box.
-        // A real route samples a full cross-section every block, so the band is dense and only the odd
-        // cell of the staircase between two rungs is missing - every other rung is left out here to
-        // stand in for exactly those cells.
+        // 每隔一行省略采样，验证构件包围盒中的全部列可被覆盖。
         var columns = new java.util.ArrayList<WallFinePlanner.FineColumn>();
         for (int x = 0; x < 32; x += 2) {
             for (int z = 0; z < 32; z++) columns.add(column(x, z, 64));

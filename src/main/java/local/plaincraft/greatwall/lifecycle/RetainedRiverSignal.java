@@ -10,7 +10,7 @@ final class RetainedRiverSignal<K> {
 
     synchronized void attach(K key, Runnable callback) {
         sessions.put(key, callback);
-        // 先注册再重放，且与publish同锁；构造器中先检查后入表会留下漏信号窗口。
+        // 先注册再重放，且与发布共用同一把锁，防止构造期间漏掉通知。
         if (ready) callback.run();
     }
 

@@ -8,7 +8,7 @@ import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.FailureCode;
 import local.plaincraft.greatwall.persistence.HistoryTypes.*;
 
-/** Two immutable B+ trees. Traversal retains references, not a directory or ancestor pages. */
+/** 两棵不可变 B+ 树，遍历栈只保存页引用和位置，读取页面受有界缓存管理。 */
 final class HistoryIndex {
     static final long CACHE_BYTES = 8L << 20;
     static final int MAX_HEIGHT = 16;

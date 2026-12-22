@@ -28,7 +28,7 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.storage.LevelResource;
 import local.plaincraft.greatwall.mixin.TerrainChunkAccess;
 
-/** Ordinary dedicated-server traversal. All mutable traversal state belongs to its server owner. */
+/** 专用服务端遍历夹具，可变状态归当前服务端所有。 */
 public final class RealTerrainFixture implements AutoCloseable {
     private static final TicketType<ChunkPos> TICKET = TicketType.create("pgw_s1c_real_fixture",
             Comparator.comparingInt((ChunkPos p) -> p.x).thenComparingInt(p -> p.z));
@@ -60,16 +60,7 @@ public final class RealTerrainFixture implements AutoCloseable {
         return fixture.progress.copy().whenComplete((value, error) -> fixture.close());
     }
 
-    /**
-     * Traversal wall-clock budget in minutes.
-     *
-     * <p>The default stays 39 minutes because that is the bounded figure the fixture was certified
-     * against; a run that silently exceeded it would no longer be the certified shape. A full
-     * 505-owner traversal at the measured steady rate (about 27 s/owner once JIT has warmed, and
-     * several times that while another JVM competes for CPU) genuinely needs longer, so an explicit
-     * diagnostic run may raise it. The value actually used is reported, so a raised budget can never
-     * be mistaken for the default.
-     */
+    /** 遍历时间上限，以分钟计，显式覆盖值写入结果便于复现。 */
     private static long budgetMinutes() {
         long minutes = Long.getLong("greatwall.s1c.traversalMinutes", 39L);
         if (minutes < 1L) throw new IllegalStateException("traversal budget must be at least one minute");
@@ -103,8 +94,7 @@ public final class RealTerrainFixture implements AutoCloseable {
         }, server).exceptionally(error -> { server.execute(() -> failed(server, error)); return null; });
     }
 
-    /** Representative-sample floor. Unchanged by default; only an explicit
-     *  diagnostic run may lower it, and the lowered value is reported. */
+    /** 代表性样本下限，诊断覆盖值随结果记录。 */
     private static long representativeLengthQ8() {
         long blocks = Long.getLong("greatwall.s1c.representativeBlocks", 1200L);
         if (blocks < 64L) throw new IllegalStateException("representative length floor is at least 64 blocks");
@@ -126,7 +116,7 @@ public final class RealTerrainFixture implements AutoCloseable {
         for (var station : plan.stations().stations()) {
             if (station.globalSQ8() > 1248L * 256) break;
             int x = FixedMath.floorBlock(station.point().xQ8()), z = FixedMath.floorBlock(station.point().zQ8());
-            // The 36-block radius contains every S1 wall, scheduled site and potential rotated cap/ramp.
+            // 三十六格半径覆盖当前墙体、计划站点及旋转后的封端和坡道。
             for (int cx = Math.floorDiv(x - 36, 16); cx <= Math.floorDiv(x + 36, 16); cx++) {
                 for (int cz = Math.floorDiv(z - 36, 16); cz <= Math.floorDiv(z + 36, 16); cz++) ordered.add(new ChunkPos(cx, cz));
             }
@@ -226,7 +216,7 @@ public final class RealTerrainFixture implements AutoCloseable {
                 if (!BlockCatalog.specification(state).id().equals(intent.state().id())) {
                     throw new IllegalStateException("missing/replaced real voxel " + p + " expected=" + intent.state() + " actual=" + state);
                 }
-                // Native postprocessing may change stair/fence neighbor properties; hash the actual final state.
+                // 原生后处理可能改变楼梯和围栏连接属性，哈希取最终状态。
                 digest.update((intent.pos() + ":" + BlockCatalog.token(state, chunk.getBlockEntitiesPos().contains(p)) + "\n")
                         .getBytes(java.nio.charset.StandardCharsets.UTF_8));
             }
@@ -260,20 +250,17 @@ public final class RealTerrainFixture implements AutoCloseable {
         try {
             if (voxels == 0 || feet == 0) throw new IllegalStateException("markers without a physically generated wall cannot pass");
             var services = WorldServices.find(server);
-            // WAIT_WHILE_LOCKED is the real red line: it means planning was requested from inside a C2ME
-            // regional write action. It must stay exactly zero.
+            // 区域写入锁内请求规划会产生 WAIT_WHILE_LOCKED，要求计数始终为零。
+
             if (services.counts().getOrDefault("WAIT_WHILE_LOCKED", 0L) != 0) {
                 throw new IllegalStateException("planning was requested inside a native write action: WAIT_WHILE_LOCKED="
                         + services.counts().get("WAIT_WHILE_LOCKED"));
             }
-            // TRACE_TRUNCATED is a diagnostic-buffer bound, not a failure. StageTrace keeps 50k events;
-            // a 505-owner traversal emits millions, so the counter is expected to be large on a healthy
-            // run. Failing on it reported a complete traversal as failed, which is far worse than the
-            // lost diagnostics: it hides a real pass behind a false error. It is therefore recorded for
-            // traceability and deliberately not treated as a gate.
+            // 阶段轨迹保留最近五万条事件，超限量作为诊断损失记录。
+
             long truncated = services.counts().getOrDefault("TRACE_TRUNCATED", 0L);
-            // A truncated trace still has to be internally consistent: every stage that entered must
-            // have exited, or the red-line witness itself is incomplete.
+            // 已记录的阶段进入与退出仍须配对，保证锁等待证据完整。
+
             long enters = services.counts().getOrDefault("STAGE_ENTER", 0L);
             long exits = services.counts().getOrDefault("STAGE_EXIT", 0L);
             if (enters != exits) {
@@ -296,8 +283,8 @@ public final class RealTerrainFixture implements AutoCloseable {
             report.put("fullRequestP95Ms", sorted.get((int) Math.ceil(sorted.size() * .95) - 1) / 1_000_000.0);
             report.put("fullRequestMaxMs", sorted.getLast() / 1_000_000.0);
             report.put("session", services.productionDiagnostics());
-            // Recorded, not gated: the in-memory trace keeps 50k events, so a full traversal necessarily
-            // overflows it. Reporting the number keeps the loss visible without failing the run.
+            // 汇总轨迹截断量，供判断诊断数据覆盖范围。
+
             report.put("traceTruncatedEvents", truncated);
             report.put("stageEntered", enters);
             report.put("stageExited", exits);

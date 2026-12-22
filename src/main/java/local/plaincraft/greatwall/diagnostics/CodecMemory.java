@@ -13,9 +13,10 @@ import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.GroundExitDecision;
 import local.plaincraft.greatwall.terrain.TerrainTile;
 
-/** Synchronous, invocation-owned codec accounting inside the caller's CompiledAllocation frame.
- * Weights are conservative live-object allowances, not measurements of JVM heap usage.
- * A scope/charge must not escape to another thread or another CompiledAllocation.run invocation. */
+/**
+ * 编解码器调用内的同步记账，隶属于调用方的 CompiledAllocation 作用域。
+ * 权重表示保守的存活对象容量，作用域及分配凭证仅在所属线程和本次调用内使用。
+ */
 public final class CodecMemory implements AutoCloseable {
     private static final ThreadLocal<CodecMemory> CURRENT = new ThreadLocal<>();
     private static final long OVERHEAD = 4096;
@@ -96,7 +97,7 @@ public final class CodecMemory implements AutoCloseable {
     public static long listBytes(long count) { return count == 0 ? 0 : Math.addExact(64, arrayBytes(Math.multiplyExact(8, count))); }
     public static long mapBytes(long count) { return count == 0 ? 0 : Math.addExact(128, Math.multiplyExact(128, count)); }
 
-    /** Conservative, deterministic retained size for store results. Shared references are not deduplicated. */
+    /** 按固定规则保守估算持久化结果的保留容量，共享引用分别计入。 */
     public static long retainedBytes(Object value) {
         if (value == null || value instanceof Enum<?>) return 0;
         if (value instanceof Optional<?> v) return v.isEmpty() ? 0 : 64 + retainedBytes(v.get());
@@ -164,7 +165,7 @@ public final class CodecMemory implements AutoCloseable {
             else if (c < 0x800) size += 2;
             else if (Character.isHighSurrogate(c)) {
                 if (i + 1 < value.length() && Character.isLowSurrogate(value.charAt(i + 1))) { i++; size += 4; }
-                else size++; // String.getBytes(UTF_8) replaces each malformed surrogate with '?'.
+                else size++; // String.getBytes(UTF_8) 将非法代理字符替换为 '?'，此处采用相同长度口径。
             } else if (Character.isLowSurrogate(c)) size++;
             else size += 3;
         }

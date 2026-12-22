@@ -25,9 +25,9 @@ import local.plaincraft.greatwall.model.WallTypes.*;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManager;
 
-/** Immutable material selection. Registry binding belongs to PaletteResourceValidator. */
+/** 解析不可变材料表，注册表绑定由PaletteResourceValidator校验。 */
 public final class PaletteResolver implements PaletteBinding {
-    /** Components whose arc fell outside the sampled ribbon and clamped to its nearest station. */
+    /** 查询弧长超出采样材料带、已夹取到最近端点的构件数量。 */
     private static final java.util.concurrent.atomic.AtomicInteger RIBBON_CLAMPS =
             new java.util.concurrent.atomic.AtomicInteger();
     private static final int RESOURCE_LIMIT = 1024 * 1024;
@@ -107,12 +107,7 @@ public final class PaletteResolver implements PaletteBinding {
         if (ribbon.isEmpty()) {
             throw invalid("material ribbon is empty");
         }
-        // The ribbon used to have to reach eight blocks past this component on both sides. That is
-        // not a requirement of the blend: PaletteBlend.at extends the first and last station to plus
-        // and minus infinity, so an arc outside the sampled range clamps to the nearest biome instead
-        // of failing. It was also unsatisfiable at a window edge, where the stations beyond the edge
-        // belong to the next owner: a measured session rejected 2176 of 2188 components this way. A
-        // wall is one stone for hundreds of blocks, so clamping is also what the real thing looks like.
+        // 材料带两端向外延伸，窗口外的弧长沿用最近端点群系。
         if (ribbon.size() < 2
                 || ribbon.getFirst().globalSQ8() > Math.max(0, globalSQ8 - 8L * 256)
                 || ribbon.getLast().globalSQ8() < globalSQ8 + 8L * 256) {
@@ -130,7 +125,7 @@ public final class PaletteResolver implements PaletteBinding {
             case CHEST -> Map.of("facing", facing(input.site().frame(), 0, 1));
             default -> Map.of();
         };
-        // The supplied geometry hash may include component identity; it is not material entropy.
+        // 材质变化只使用位置与部位摘要，传入的几何摘要可以包含构件身份。
         return resolveVariant(variant, input.decay().state(), part,
                 materialHash("material-skin", world, part), shape);
     }
@@ -485,22 +480,14 @@ public final class PaletteResolver implements PaletteBinding {
         return new WallFailure(FailureCode.INVALID_RESOURCE, message);
     }
 
-    /**
-     * The variant for this voxel: constant when the ribbon is, blended when it is not.
-     *
-     * <p>A ribbon whose stations all name one variant describes one material for the whole wall, and
-     * the blend would return that variant with 100% of the window regardless of the arc. Skipping the
-     * window walk is therefore exact, not an approximation - and it matters, because this runs once
-     * per emitted voxel and the walk is the expensive half of it.
-     */
+    /** 统一材料带直接返回常量变体，混合材料带按窗口覆盖比例确定性选取。 */
     private Variant variantOf(List<PaletteTypes.BiomeStation> ribbon, long globalSQ8, Point3i world, Part part) {
         Variant constant = ribbon.getFirst().variant();
         for (int i = 1; i < ribbon.size(); i++) {
             if (ribbon.get(i).variant() != constant) constant = null;
         }
         if (constant != null) {
-            // The blend validated the order; a constant ribbon skips it, so validate here. A constant
-            // ribbon is two stations, so this is two comparisons.
+            // 常量材料带跳过混合计算，仍需检查全部站点弧长严格递增。
             for (int i = 1; i < ribbon.size(); i++) {
                 if (ribbon.get(i).globalSQ8() <= ribbon.get(i - 1).globalSQ8()) {
                     throw new WallFailure(FailureCode.INVALID_RESOURCE, "ribbon stations must be strictly increasing");

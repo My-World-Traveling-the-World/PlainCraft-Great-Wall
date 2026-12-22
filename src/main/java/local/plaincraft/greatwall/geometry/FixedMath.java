@@ -2,7 +2,7 @@ package local.plaincraft.greatwall.geometry;
 
 import java.math.BigInteger;
 
-/** Pure fixed-point operations; all overflow except hash mixing is an error. */
+/** 定点数运算在乘法溢出时使用宽整数回退，最终结果超界时抛错。 */
 public final class FixedMath {
     public static final int Q8 = 256;
     public static final int Q16 = 65536;
@@ -14,7 +14,7 @@ public final class FixedMath {
     public static long mulDiv(long a, long b, long positiveDivisor) {
         requirePositive(positiveDivisor);
         try { return Math.floorDiv(Math.multiplyExact(a,b),positiveDivisor); }
-        catch (ArithmeticException overflow) { /* Only overflowing products need the wide path. */ }
+        catch (ArithmeticException overflow) { /* 乘积超界时回退到宽整数乘除。 */ }
         BigInteger[] result = BigInteger.valueOf(a).multiply(BigInteger.valueOf(b))
             .divideAndRemainder(BigInteger.valueOf(positiveDivisor));
         if (result[1].signum() < 0) result[0] = result[0].subtract(BigInteger.ONE);

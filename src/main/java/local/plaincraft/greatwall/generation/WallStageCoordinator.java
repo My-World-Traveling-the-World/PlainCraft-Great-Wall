@@ -36,7 +36,7 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.status.ChunkPyramid;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 
-/** S0 barrier prototype. Every mutation is restricted to the finite laboratory footprint. */
+/** 有限试验屏障入口，修改范围限制在试验占地内。 */
 public final class WallStageCoordinator implements AutoCloseable {
     public record Result(int round, int x, int z, String t0Hash, String realizationHash, String finalHash) {}
     private record Captured(TerrainTile tile, boolean stored) {}
@@ -133,7 +133,7 @@ public final class WallStageCoordinator implements AutoCloseable {
                     event("APPLY_REPLAY_NOOP", owner, "apply", engine.name());
                     return (Void) null;
                 }
-                // The entire write set is checked before any marker or block changes.
+                // 修改标记或方块前，先检查完整写入集合。
                 for (int x = 0; x < 16; x++) {
                     var pos = new BlockPos(owner.getMinBlockX() + x, BarrierFixtureLayout.MIN_Y, owner.getMinBlockZ() + 8);
                     OwnershipGuard.check(owner.x, owner.z, pos.getX(), pos.getY(), pos.getZ(),

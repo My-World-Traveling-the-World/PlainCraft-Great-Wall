@@ -38,7 +38,7 @@ final class FineSamplePersistence implements AutoCloseable {
             if(pending.isEmpty())return flushing=CompletableFuture.completedFuture(true);
             result=flushing=new CompletableFuture<>();
         }
-        // 直接使用已有IO线程；关闭不能依赖可能已被停掉的planner pump来完成回调。
+        // 直接使用既有磁盘执行器，关闭回调独立于可能已经停止的规划推进器。
         try {io.execute(()->{
             try {result.complete(write());}
             catch(Throwable failure){result.completeExceptionally(failure);}

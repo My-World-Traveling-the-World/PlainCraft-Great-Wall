@@ -11,7 +11,7 @@ import local.plaincraft.greatwall.model.WallTypes.ColumnSample;
 import local.plaincraft.greatwall.model.WallTypes.Quality;
 import org.junit.jupiter.api.Test;
 
-/** 真实plan入口与独立旧树分组对拍，防止优化丢两翼、错站号或改变重复列次序。 */
+/** 通过真实规划入口与独立冻结分组对照，验证两侧列、站号和重复列次序。 */
 class FoundationGroupsTest {
     @Test void shuffledSectionsAndDuplicateColumnsMatchFrozenPlanner() {
         Random random = new Random(0x95fa11);
@@ -49,7 +49,7 @@ class FoundationGroupsTest {
             samples.add(col(key, 7, -9, -52, 40));
         }
         for (int i = 2; i < 1400; i++) {
-            // 共用低位，迫使完整long键查找经历多次扩容及碰撞。
+            // 坐标共用低位，覆盖完整长整数键的扩容与碰撞路径。
             long key = (long) i << 32;
             samples.add(col(key, i, -i, 0, 90));
             samples.add(col(key, i, -i, 52, 50));

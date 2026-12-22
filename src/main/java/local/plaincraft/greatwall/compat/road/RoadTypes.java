@@ -10,7 +10,7 @@ import local.plaincraft.greatwall.model.WallTypes.Frame;
 import local.plaincraft.greatwall.model.WallTypes.GateId;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
 
-/** Pure DTO layer for the S2 road-gate negotiation. No RoadWeaver types cross this boundary. */
+/** 道路与门记录使用的数据对象，保留命令和诊断消费的冻结契约。 */
 public final class RoadTypes {
     private RoadTypes() {}
 
@@ -69,7 +69,7 @@ public final class RoadTypes {
             progress = Map.copyOf(progress);
         }
 
-        /** Deep-copied defensive snapshot for command/diagnostic consumers. */
+        /** 复制后供命令和诊断读取的快照。 */
         public GateRecord snapshot() {
             List<Approach> copies = new ArrayList<>(proposals.size());
             for (Approach approach : proposals) copies.add(new Approach(approach.roadId(), approach.points()));

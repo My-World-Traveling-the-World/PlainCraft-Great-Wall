@@ -49,7 +49,7 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
 
     }
 
-    /** 多lane只共享不可变烘焙结果，RandomState与NoiseChunk继续私有。 */
+    /** 多个采样通道只共享完成后的单元结果，RandomState 与 NoiseChunk 各自独占。 */
     public static final class SharedOracleFactory implements java.util.function.Supplier<NaturalTerrainOracle>,AutoCloseable {
         private final FrozenInput frozen;
         private final SessionCellCache<NoiseSurfaceSampler.Heights> cache=new SessionCellCache<>(NoiseSurfaceSampler.CACHE_CELLS);
@@ -59,7 +59,7 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
             synchronized(this) {
                 if(closed)throw new IllegalStateException("会话地形工厂已关闭");
             }
-            // Native构造可能很慢，不在工厂锁中执行，否则会把各lane初始化串行化。
+            // 原版采样器构造耗时较长，放在工厂锁外以允许各通道独立初始化。
             return new CpuTerrainOracle(frozen,cache);
         }
         @Override public synchronized void close() {
@@ -284,7 +284,7 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
         if (closed) return;
         closed = true;
         active = null;
-        // 独立oracle释放自身缓存；共享结果由会话工厂关闭，不能先退场一个lane就清空其他lane。
+        // 独立采样器释放自身缓存，共享结果由会话工厂统一关闭。
         surfaceSampler.close();
     }
 

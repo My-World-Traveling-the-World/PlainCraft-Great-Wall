@@ -6,14 +6,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import local.plaincraft.greatwall.GreatWallMod;
 import local.plaincraft.greatwall.compat.road.WallRoadGuard;
 
-/**
- * Holds the road mod back until every registered showcase piece has actually finished stamping.
- *
- * <p>Each piece calls {@link #expect()} when it is registered and {@link #done()} when it completes, so the
- * gate is exact - no timing heuristic. (An earlier version guessed "settled" from how long ago the last column
- * was marked; it opened 2.6 s in while pieces were still stamping 30 s later.) A hard deadline keeps a broken
- * piece from blocking the road forever.
- */
+/** 按展台构件登记与完成计数控制道路前置等待，未完成构件最多等待五分钟。 */
 public final class ShowcaseGate {
     private static final long DEADLINE_MILLIS = 300_000L;
 
@@ -26,12 +19,12 @@ public final class ShowcaseGate {
     private ShowcaseGate() {
     }
 
-    /** Registers one piece that must finish before roads may start. */
+    /** 登记一个道路启动前需完成的构件。 */
     public static void expect() {
         expect(null);
     }
 
-    /** Registers one named piece; the name is kept for timeout diagnostics. */
+    /** 登记具名构件，名称用于超时诊断。 */
     public static void expect(String name) {
         active = true;
         if (armedAt == 0L) armedAt = System.currentTimeMillis();
@@ -41,7 +34,7 @@ public final class ShowcaseGate {
         }
     }
 
-    /** Reports one piece finished. */
+    /** 记录一个构件完成。 */
     public static void done() {
         finishOne(null);
     }
@@ -74,12 +67,7 @@ public final class ShowcaseGate {
         }
     }
 
-    /**
-     * 重新武装：`/greatwall restamp` 重画前调用。
-     *
-     * <p>把上一轮的计数、armed 时间和 active 全部清掉，让本轮 {@link #expect()} 从零开始计。
-     * 不 reset 就 restart 会让 {@link #done()} 把计数打成负数，随后门提前开。
-     */
+    /** 重画前清空计数、启动时间和活动标记，供新一轮登记使用。 */
     public static void reset() {
         int before = PENDING.getAndSet(0);
         PENDING_BY_NAME.clear();
@@ -89,7 +77,7 @@ public final class ShowcaseGate {
         GreatWallMod.LOGGER.info("[GreatWall:road] SHOWCASE_GATE_RESET pendingWas={}", before);
     }
 
-    /** True while the road mod must keep waiting. */
+    /** 道路仍需等待时返回真，超时后停止等待。 */
     public static boolean pending() {
         if (!active) return false;
         int left = PENDING.get();
@@ -105,12 +93,12 @@ public final class ShowcaseGate {
         return true;
     }
 
-    /** True after every registered piece called {@link #done()} normally. */
+    /** 全部已登记构件正常调用 {@link #done()} 后返回真。 */
     public static boolean completed() {
         return completed;
     }
 
-    /** Pieces still outstanding (diagnostics). */
+    /** 返回尚未完成的构件数量，供诊断使用。 */
     public static int remaining() {
         return PENDING.get();
     }

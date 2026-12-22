@@ -5,7 +5,7 @@ import java.util.function.Supplier;
 import java.util.function.ToLongFunction;
 import local.plaincraft.greatwall.model.WallTypes.ComponentVoxels;
 
-/** Invocation-local allocation scopes. The only shared counter is AllocationBudget's immutable CHM snapshot. */
+/** 管理单次调用的分配作用域，共享统计由 AllocationBudget 的不可变并发快照提供。 */
 public final class CompiledAllocation {
     private static final ThreadLocal<Frame> CURRENT=new ThreadLocal<>();
     private static final class Frame {
@@ -16,7 +16,7 @@ public final class CompiledAllocation {
     private CompiledAllocation() {}
     public static void charge(long bytes) {
         var f=CURRENT.get();
-        if(f==null)return; // Pure fixture callers do not own a production working set.
+        if(f==null)return; // 独立逻辑夹具没有生产工作集，直接执行其调用。
         f.budget.consume(bytes);f.charged=Math.addExact(f.charged,bytes);
     }
     public static void discard(long bytes) {
@@ -43,7 +43,7 @@ public final class CompiledAllocation {
             else {parent.charged=Math.addExact(parent.charged,keep);CURRENT.set(parent);}
         }
     }
-    /** Transfers all precharged output to the caller's arena; the caller closes that arena after use. */
+    /** 把已预留的全部输出移交调用方作用域，由调用方在消费后关闭释放。 */
     public static <T> T retainAll(AllocationBudget budget,Supplier<T> producer) {
         return run(budget,producer,ignored->CURRENT.get().charged);
     }

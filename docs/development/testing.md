@@ -10,7 +10,8 @@
 ./gradlew test --dependency-verification=strict
 ```
 
-- 本批最终严格离线验证强制重跑全部任务，实际运行 **227 份测试 XML、1292 项单元测试**，失败、错误和跳过均为零，日志为 `build/verification-wall-maintenance-final-20261222.log`，机器摘要为 `build/verification-wall-maintenance-summary-20261222.json`。客户端、两类烟测、GameTest 源码编译及接口包、正式包全部成功，新增六项墙段缺口和水文诊断用例均已核对进入全量结果。
+- 本批 W26 最终严格离线验证强制重跑全部任务，实际运行 **227 份测试 XML、1293 项单元测试**，失败、错误和跳过均为零，日志为 `build/verification-w26-final-20261222.log`，机器摘要为 `build/verification-w26-delivery-summary-20261222.json`。客户端、两类烟测、GameTest 源码编译及接口包、正式包和发布校验全部成功。GameTest 与烟测运行继续暂停。
+- 阶段计时以账本状态检查归属和幂等，扫描并发以闩锁确定产出顺序及中断回执。通道容量测试覆盖执行中的任务、取消结果视图、满额恢复及零等待拒绝。入口认证要求合法样本真正成功，清除拒因须经过真实成功入口。
 - 首轮 `1286` 项完整验证及后续 `30` 项定向记录分别保留在 `build/verification-wall-maintenance-full.log` 和 `build/verification-wall-maintenance-targeted-final.log`。采样清理曾触发源码守卫失配，已按当前实际共享缓存调用修正，再执行上述最终全量。墙段模板拒绝和水文 Q8 边界的先红后绿记录见根交接文档。
 - 测试报告位于 `build/reports/tests/test/index.html` 与 `build/test-results/test/`。
 
@@ -52,3 +53,4 @@
 - `tools/export-flat-template.py` / `tools/prepare-wall-templates.py`：从建筑存档导出与预处理 v2/v3 模板 NBT 与接墙轮廓。
 - `tools/benchmarks/`：`WallNeighborhoodProbe.java`、`FoundationGroupProbe.java`、`BackfillIndexProbe.java` 等性能微基准。
 - `tools/Test-*.ps1`：针对地形恢复、启动矩阵、压力测试与弯门回归的 PowerShell 编排脚本。
+- `tools/Test-StartupVerifier.ps1` 对真实日志检查脚本执行六组离线回归，输出证据至 `build/startup-verifier-tests/`。发布校验另有错误版本、错误 ID、缺元数据和两类测试包泄漏的五组真实坏包负控，记录位于 `build/verification-w26-release-negative-*-20261222.log`，最终正向报告为 `build/release/verifyReleaseArtifacts.json`。

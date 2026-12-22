@@ -1,6 +1,5 @@
-# Verifies a runGameTest results.xml against the 129-case expectation.
-# Written because a pass message reports a total, and a total cannot show that one class
-# was skipped while another gained cases. Usage:
+# 逐项对照当前源码中的 GameTest 名称与结果文件。
+# 调用示例
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\Test-GameTestCompleteness.ps1 -ResultsXml <path>
 param(
     [Parameter(Mandatory = $true)][string]$ResultsXml,
@@ -10,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 if (-not (Test-Path -LiteralPath $ResultsXml)) { throw "results xml not found: $ResultsXml" }
 if (-not $SourceRoot) { $SourceRoot = Join-Path (Split-Path -Parent $PSScriptRoot) 'src\gametest' }
 
-# Expected names, from the source of truth rather than a stored list.
+# 从当前源码提取预期名称。
 $expected = New-Object System.Collections.Generic.List[string]
 Get-ChildItem -LiteralPath $SourceRoot -Recurse -Filter *.java | ForEach-Object {
     $cls = $_.BaseName.ToLowerInvariant()

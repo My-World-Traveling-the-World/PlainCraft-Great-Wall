@@ -24,12 +24,8 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 
 /**
- * A separate, production-equivalent terrain demo for the superflat workshop.
- *
- * <p>It builds a synthetic diagonal ridge with a valley and a water basin, then feeds the real
- * {@link WallSection} through the same station/support/foundation contract the planner uses. The
- * wall is not a hand-drawn facade: every voxel comes from {@code WallSection}, and the low columns
- * are filled by the same {@code ColumnFoundation} path as production.
+ * 超平坦工坊的合成山脊、谷地与水池展台，使用生产 WallSection 和 ColumnFoundation。
+ * 站点、支撑与地基沿用规划契约，地形由展台单独构造。
  */
 public final class TerrainShowcase {
     private static final int SIZE = 160;
@@ -77,7 +73,7 @@ public final class TerrainShowcase {
         ShowcaseGate.expect();
     }
 
-    /** Advances terrain creation and, once complete, the wall compilation/write. */
+    /** 先逐刻构造地形，完成后推进墙段编译与写入。 */
     public static void tick(ServerLevel level) {
         Job current = job;
         if (current == null || current.level != level || completed) return;
@@ -169,7 +165,7 @@ public final class TerrainShowcase {
     }
 
     private static int profile(double s) {
-        // Keep the synthetic valley within the support probe's 12-block drop budget.
+        // 合成谷地保持在支撑探测的十二格下探预算内。
         if (s < 30) return 0;
         if (s < 55) return -(int) Math.round((s - 30) * 4.0D / 25.0D);
         if (s < 80) return -4;
@@ -237,9 +233,7 @@ public final class TerrainShowcase {
                 SiteState.PLANNED, Optional.empty(), Optional.empty());
         var stations = new ArrayList<Station>();
         for (int s = centreS - 40; s <= centreS + 40; s++) {
-            // Stair-step the integer station points along the 45-degree route. Sampling every
-            // 0.707 block with floor() repeats an (x,z), and WallSection rejects that as a zero
-            // station edge.
+            // 沿 45° 路线逐整数坐标布站，避免重复 XZ 造成零长度站点边。
             stations.add(new Station(ARC_BASE + (long) s * 256L,
                     new Point2q((long) stationX(startX, s) * 256L,
                             (long) stationZ(startZ, s) * 256L), walkY, 0));
@@ -279,8 +273,7 @@ public final class TerrainShowcase {
                 var bed = water ? OptionalInt.of(job.baseY - 5) : OptionalInt.empty();
                 String hash = DeterministicHash.sha256(("terrain-demo:" + x + ":" + z + ":" + ground)
                         .getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                // Use the real sampled ground. The synthetic profile is deliberately compressed so
-                // the genuine support probe succeeds without a fake deep-root override.
+                // 使用真实采样地表，合成高度已压缩到支撑探测可处理的范围。
                 supports.put(new Point3i(x, walkY, z), new ProbeResult(kind, ground, waterTop, bed,
                         0, hash, OptionalInt.empty()));
             }

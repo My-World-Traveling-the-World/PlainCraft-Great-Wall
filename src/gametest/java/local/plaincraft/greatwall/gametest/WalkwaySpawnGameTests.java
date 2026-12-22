@@ -168,7 +168,7 @@ public final class WalkwaySpawnGameTests implements FabricGameTest {
                     ServerLevel.class, MobCategory.class, StructureManager.class, ChunkGenerator.class,
                     MobSpawnSettings.SpawnerData.class, BlockPos.MutableBlockPos.class, double.class);
             method.setAccessible(true);
-            // Null candidate data deliberately fails unless the registered HEAD injection vetoes first.
+            // 候选数据设为空，只有已注册的入口拦截先拒绝生成才能安全返回。
             boolean result = (boolean) method.invoke(null, helper.getLevel(), MobCategory.MONSTER,
                     null, null, null, f.feet.mutable(), 1024.0);
             helper.assertFalse(result, "actual transformed natural-spawn method must veto the walkway");

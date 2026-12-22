@@ -7,7 +7,7 @@ import local.plaincraft.greatwall.model.PlanLease;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/** Resolves absolute S through authoritative plan prefixes, never by guessing S from axial u. */
+/** 通过权威分段前缀解析绝对里程 S，轴向坐标 u 不参与估算。 */
 public final class ArcPlanProvider implements AutoCloseable {
     private final LongFunction<PlanLease<SegmentPlan>> plans;
     private final Executor worker;

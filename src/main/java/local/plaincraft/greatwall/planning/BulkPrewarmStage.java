@@ -107,7 +107,7 @@ final class BulkPrewarmStage {
             state.put("prewarm-requested-segments", (long) prewarm.size());
             GreatWallMod.LOGGER.info("[GreatWall:S1C] PREWARM_BEGIN requested={} target={}",
                     prewarm.size(), target);
-            // 预热通过原推进器自驱，服务端 tick 暂停也能计算。
+            // 预热由现有推进器驱动，服务端游戏刻暂停时仍可计算。
             prewarmTimer = pump.scheduleWithFixedDelay(() -> {
                 if (scheduler.closed() || state.containsKey("bulk-ready") || state.containsKey("bulk-failed")) return;
                 state.merge("prewarm-driver-iterations", 1L, Long::sum);
@@ -129,7 +129,7 @@ final class BulkPrewarmStage {
                         }
                         state.put(error == null ? "bulk-ready" : "bulk-failed", 1L);
                         state.put("prewarm-total-millis", totalMs);
-                        // 通过会话回调投递编译，启动等待期间也不依赖服务端正常 tick。
+                        // 通过会话回调投递编译，启动等待期间也可推进。
                         if (error == null) {
                             var hook = bulkReadyHook;
                             if (hook != null) {

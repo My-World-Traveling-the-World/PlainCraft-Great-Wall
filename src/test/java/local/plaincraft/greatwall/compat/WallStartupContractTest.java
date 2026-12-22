@@ -177,7 +177,7 @@ class WallStartupContractTest {
     }
 
     private static PrewarmProgress.Snapshot progress(int completed, long elapsed) {
-        // 构造两个只改变时钟的快照，避免靠sleep间接猜测签名是否带时间。
+        // 构造仅时钟不同的快照，直接验证进度签名是否包含时间。
         return new PrewarmProgress.Snapshot(true, 10, completed, 2, elapsed, true, false,
                 4, 20, 5, 6, 30, PrewarmProgress.Stage.COMPILE, 7, 100, Map.of());
     }

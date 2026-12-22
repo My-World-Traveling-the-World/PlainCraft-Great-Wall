@@ -37,7 +37,7 @@ final class FineSampleStage {
 
     /** 用全局调用计数区分多次启动与单次切片重复。 */
     private static final java.util.concurrent.atomic.AtomicLong FINE_SAMPLE_CALLS = new java.util.concurrent.atomic.AtomicLong();
-    /** 加载会阻塞服务端 tick，因此用定时预算在原地形通道推进采样。 */
+    /** 加载阶段可能尚未进入游戏刻，采样由定时预算在原地形通道推进。 */
     private volatile ScheduledFuture<?> fineSampleTimer;
 
     // 原生通道的批量预算由配置给出，游标一次最多接收 4096 个原语。

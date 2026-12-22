@@ -88,7 +88,7 @@ class SessionCellCacheTest {
     }
 
     private static void awaitWaiting(java.util.concurrent.atomic.AtomicReference<Thread> thread) {
-        // 先证明第二通道确实等待同一认领，再放行owner，避免只测到普通缓存命中。
+        // 确认第二通道已进入同一认领的等待状态，再放行持有者。
         long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
         while(System.nanoTime()<deadline && (thread.get()==null||thread.get().getState()!=Thread.State.WAITING))Thread.yield();
         assertNotNull(thread.get());assertEquals(Thread.State.WAITING,thread.get().getState());

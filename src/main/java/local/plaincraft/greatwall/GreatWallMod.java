@@ -19,10 +19,10 @@ public final class GreatWallMod implements ModInitializer {
         // 注册可选的长城群系数据包，是否启用由新世界的数据包设置决定。
         local.plaincraft.greatwall.compat.biome.OptionalTreePacks.register();
         WorldServices.register();
-        // 用 RoadWeaver 标准 API 接收「河流预热完成」，替代原来的 @Pseudo @Mixin
-        // （那条注入是 require = 1，道路改方法名会让长城类加载崩溃）。
+        // 通过标准 API 接收河流预热完成通知。
+
         local.plaincraft.greatwall.compat.RoadWeaverLifecycleBridge.register();
-        // 反方向：把长城自己的预热状态公布给道路（替代道路那侧的 Class.forName 反射）。
+        // 向道路发布长城预热状态，供后续串行阶段等待。
         local.plaincraft.greatwall.compat.GreatWallReadinessProvider.register();
         local.plaincraft.greatwall.diagnostics.DebugPayload.registerType();
         // 世界生成入口只绘制已经编译的区块计划，避免在落块回调中等待规划。

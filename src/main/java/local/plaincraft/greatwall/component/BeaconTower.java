@@ -6,7 +6,7 @@ import local.plaincraft.greatwall.decay.DecayField;
 import local.plaincraft.greatwall.decay.PaletteBinding;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/** Ten by ten platform with four unlit, independently indexed fires sharing one beacon identity. */
+/** 十格见方的烽火平台，四个独立编号的未点燃篝火共用烽火台身份。 */
 public final class BeaconTower implements ComponentTemplate {
     private final DecayField decay;
     private final PaletteBinding palette;
@@ -29,7 +29,7 @@ public final class BeaconTower implements ComponentTemplate {
         a.floor(3,-2,4,2,1,Part.STAIR,a.facing(-1,0));
         a.floor(-3,-2,-2,2,2,Part.STAIR,a.facing(1,0));
         a.floor(2,-2,3,2,2,Part.STAIR,a.facing(-1,0));
-        // Deck is built after stair wells so steps do not collide with an earlier mandatory floor.
+        // 阶梯完成后放置中央草垛和篝火，避免必需占位互相覆盖。
         for(int z=-1;z<=0;z++) for(int x=-1;x<=0;x++) {
             int index=(z+1)*2+x+1;
             a.put(x,1,z,Part.HAY,true,false,Map.of("axis","y"));

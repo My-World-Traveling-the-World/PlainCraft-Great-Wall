@@ -1,4 +1,3 @@
-/* 文件职责：调试可视化服务 —— 向订阅玩家发送有界 debug 页与粒子，不改变世界。 */
 package local.plaincraft.greatwall.diagnostics;
 
 import java.util.ArrayList;
@@ -31,10 +30,9 @@ import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerPlayer;
 
 /**
- * 调试可视化服务。每玩家一个整体替换的不可变订阅模式，OFF 移除，订阅上限 16。
- * tick 每 10 tick 用已有 immutable plan 与已加载数据构建至多 1 页 debug payload
- * 与 256 粒子；先经 {@code ServerPlayNetworking.canSend(TYPE)} 判定，不支持 payload
- * 时只发粒子。绝不因可视化而无限调度规划：只在窗口 future 已完成时渲染，否则跳过并释放。
+ * 按玩家保存调试视图，最多接收 16 个订阅，OFF 取消订阅。
+ * 每 10 游戏刻以低优先级租约请求附近窗口，仅在异步结果已完成时绘制并释放租约。
+ * 支持调试协议时发送一页数据，否则退回最多 256 个粒子的显示。
  */
 public final class DebugService implements AutoCloseable {
 
@@ -47,7 +45,7 @@ public final class DebugService implements AutoCloseable {
     private static final int RADIUS_CAP_BLOCKS = 128;
     private static final int MAX_PARTICLES = 256;
 
-    // ARGB 颜色：白主干/黄 anchor/红计划断口/紫实际断口/绿门/青水/橙支撑。
+    // ARGB 颜色对应主线、站点锚、计划断口、实际断口、门、水体和支撑。
     private static final int COLOR_MAIN = 0xFFFFFFFF;
     private static final int COLOR_ANCHOR = 0xFFFFC107;
     private static final int COLOR_PLANNED_BREAK = 0xFFFF0000;
@@ -146,7 +144,7 @@ public final class DebugService implements AutoCloseable {
                 planner.requireWindow(anchor, Math.min(radius, 512), Priority.BACKGROUND);
         try {
             if (!lease.future().isDone()) {
-                // 无缓存：不阻塞、不无限排计划，本 tick 跳过。
+                // 窗口尚未完成时跳过本次绘制，并在 finally 中释放租约。
                 return;
             }
             PlanWindow window = lease.future().getNow(new PlanWindow(List.of()));
@@ -154,7 +152,7 @@ public final class DebugService implements AutoCloseable {
             if (payload != null && ServerPlayNetworking.canSend(player, DebugPayload.TYPE)) {
                 ServerPlayNetworking.send(player, payload);
             } else {
-                // 不支持 payload：只发粒子。
+                // 客户端未接收调试协议时使用粒子显示。
                 spawnParticles(player, window, radius, subscription.view());
             }
         } finally {
@@ -285,10 +283,8 @@ public final class DebugService implements AutoCloseable {
     private void addWater(List<DebugPayload.Box> boxes, List<DebugPayload.Label> labels,
             SegmentPlan plan, int px, int pz, int radius) {
         for (WaterEvidence evidence : plan.geometry().water()) {
-            long cx = FixedMath.floorBlock(evidence.crossing().fromQ8());
-            int x = (int) cx; // 粗略：以 crossing fromQ8 的 x 分量定位需投影，此处用站点近似。
             // 无逐点投影时，跳过不在半径内的水证据，避免编造坐标。
-            // 水证据只带 ArcInterval 与岸边/桥墩点，用 bank 点近似中心。
+            // 水证据只带弧长区间及岸边、桥墩点，用首个岸边点近似中心。
             if (evidence.banks().isEmpty()) {
                 continue;
             }
@@ -348,8 +344,8 @@ public final class DebugService implements AutoCloseable {
         int walkY = player.blockPosition().getY();
         double x = FixedMath.floorBlock(p.xQ8()) + 0.5;
         double z = FixedMath.floorBlock(p.zQ8()) + 0.5;
-        // 逐玩家粒子重载（MC 1.21.1 named-mapped 已 javap 确认存在）：
-        // ServerLevel.sendParticles(ServerPlayer, ParticleOptions, boolean, double,double,double,int,double,double,double,double)。
+        // 向当前订阅玩家发送粒子。
+        // 逐玩家发送原版粒子，位置、数量和扩散参数均由当前有界调试视图提供。
         player.serverLevel().sendParticles(player, ParticleTypes.END_ROD, false,
                 x, walkY + 0.5, z, 1, 0.0, 0.0, 0.0, 0.0);
     }

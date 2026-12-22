@@ -16,25 +16,11 @@ import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 
 /**
- * Durable cache for the planning-time corridor structure scan.
- *
- * <h2>Why</h2>
- * The scan resolves every structure candidate in the corridor before the detour stage can run, and
- * the measured session spent 268,569 ms - 4.5 minutes - on it, every single startup. RoadWeaver has
- * cached its structure starts for the same reason ("exact structure start plan: total=2752
- * cached=596"): a structure start is a pure function of the seed, the structure sets and the chunk,
- * so recomputing it per session is pure waste.
- *
- * <h2>Key</h2>
- * Seed, dimension, corridor bounds and a hash of every registered structure id. A datapack that adds
- * or removes a structure changes the hash and the cache misses, so a stale scan can never be served
- * for a changed world.
- *
- * <h2>Failure</h2>
- * Any IO or format problem reads as "no cache": a corrupt cache must cost a scan, never a session.
+ * 规划期走廊结构扫描的磁盘缓存，键包含种子、维度、走廊、配方范围和结构注册标识。
+ * 读写或格式异常按未命中处理，由调用方重新扫描。
  */
 final class StructureScanCache {
-    /** Bump when the scan's own shape changes, so old entries are ignored rather than mis-read. */
+    /** 扫描缓存编码结构变化时递增，避免误读旧条目。 */
     private static final int FORMAT_VERSION = 1;
     private static final int MAGIC = 0x5347_5331;
 
@@ -88,11 +74,11 @@ final class StructureScanCache {
             }
             Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
         } catch (Exception ignored) {
-            // A cache that cannot be written costs a scan next time; it must never fail the startup.
+            // 缓存写入失败仅影响后续复用，不中止本次启动。
         }
     }
 
-    /** {@return the cache key for this level and corridor} */
+    /** {@return 当前世界与走廊的缓存键} */
     static String key(ServerLevel level, int minChunkX, int minChunkZ, int maxChunkX, int maxChunkZ,
             CorridorStructureScan.Corridor corridor, String recipeScope) {
         return key(level.dimension().location().toString(), level.getSeed(), minChunkX, minChunkZ,

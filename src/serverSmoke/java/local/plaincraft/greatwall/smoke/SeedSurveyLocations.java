@@ -5,7 +5,7 @@ import local.plaincraft.greatwall.geometry.ArcLength;
 import local.plaincraft.greatwall.geometry.FixedMath;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/** Test-only coordinates. A longitudinal interval is not a certificate for the nine root probes. */
+/** 测试专用坐标集合，纵向调查区间与根选址探针分别记录。 */
 public final class SeedSurveyLocations {
     private SeedSurveyLocations() {}
 
@@ -28,7 +28,7 @@ public final class SeedSurveyLocations {
             if (s > to) break;
             if (s >= from) include(extremes, axis, route.points().get(i));
         }
-        // This is a declared diagnostic band, not the carrier's lateral displacement.
+        // 此处声明诊断带宽度。
         boolean endBand = extremes[1] >= 1664L * 256 && extremes[0] <= 2048L * 256;
         return new Location(crossing.fromQ8(), crossing.toQ8(), from, to, length,
                 extremes[0], extremes[1], extremes[2], extremes[3], bucket(from, to),

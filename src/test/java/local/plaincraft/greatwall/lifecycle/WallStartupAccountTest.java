@@ -1,43 +1,81 @@
 package local.plaincraft.greatwall.lifecycle;
 
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
+import java.util.concurrent.atomic.AtomicLongArray;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-/**
- * 2026-10-19：启动各阶段自带账本。
- *
- * <p>之前要知道「这二十分钟花在哪」只能拿日志时间戳人工对齐；现在每次启动末尾打一行
- * {@code WALL_STARTUP_ACCOUNT}。这个测试钉住两件事：重复调用 setStage 不能把计时清零，
- * 以及阶段切换确实把时间记到前一个阶段头上。
- */
+/** 验证重复阶段上报保持原计时起点，阶段切换及会话结束时正确结算。 */
 final class WallStartupAccountTest {
+    @BeforeEach
+    @AfterEach
+    void clear() {
+        PrewarmProgress.clear();
+    }
 
     @Test
     void aRepeatedStageCallIsAProgressTickNotATransition() throws Exception {
         PrewarmProgress.beginRootSearch(2);
         PrewarmProgress.setStage(PrewarmProgress.Stage.STRUCTURE_SCAN);
-        Thread.sleep(30L);
-        // A progress tick for the same stage: restarting the clock here would charge the whole
-        // stage to whichever tick happened to come last.
-        PrewarmProgress.setStage(PrewarmProgress.Stage.STRUCTURE_SCAN);
-        PrewarmProgress.setStage(PrewarmProgress.Stage.STRUCTURE_SCAN);
-        PrewarmProgress.setStage(PrewarmProgress.Stage.FINE_SAMPLE);
+        var nanosField = PrewarmProgress.class.getDeclaredField("STAGE_NANOS");
+        nanosField.setAccessible(true);
+        var nanos = (AtomicLongArray) nanosField.get(null);
+        var sinceField = PrewarmProgress.class.getDeclaredField("stageSinceNanos");
+        sinceField.setAccessible(true);
+        long since = System.nanoTime() - 1_000_000_000L;
+        long settled = 2_000_000L;
+        long root = nanos.get(PrewarmProgress.Stage.ROOT_SEARCH.ordinal());
+        nanos.set(PrewarmProgress.Stage.STRUCTURE_SCAN.ordinal(), settled);
+        sinceField.setLong(null, since);
 
-        assertTrue(PrewarmProgress.accountedMillis(PrewarmProgress.Stage.STRUCTURE_SCAN) >= 25L,
-                "the scan stage held the clock for at least the sleep");
-        PrewarmProgress.finish(true);
+        // 重复进度上报应保留该阶段的原计时起点。
+        PrewarmProgress.setStage(PrewarmProgress.Stage.STRUCTURE_SCAN);
+        PrewarmProgress.setStage(PrewarmProgress.Stage.STRUCTURE_SCAN);
+        assertEquals(since, sinceField.getLong(null));
+        assertEquals(settled, nanos.get(PrewarmProgress.Stage.STRUCTURE_SCAN.ordinal()));
+
+        PrewarmProgress.setStage(PrewarmProgress.Stage.FINE_SAMPLE);
+        long nextSince = sinceField.getLong(null);
+        long expected = settled + Math.max(0L, nextSince - since);
+        assertEquals(expected, nanos.get(PrewarmProgress.Stage.STRUCTURE_SCAN.ordinal()));
+        assertEquals(expected / 1_000_000L,
+                PrewarmProgress.accountedMillis(PrewarmProgress.Stage.STRUCTURE_SCAN));
+        assertEquals(root, nanos.get(PrewarmProgress.Stage.ROOT_SEARCH.ordinal()));
+        assertEquals(0L, nanos.get(PrewarmProgress.Stage.FINE_SAMPLE.ordinal()));
+
+        PrewarmProgress.setStage(PrewarmProgress.Stage.FINE_SAMPLE);
+        assertEquals(nextSince, sinceField.getLong(null));
+        assertEquals(expected, nanos.get(PrewarmProgress.Stage.STRUCTURE_SCAN.ordinal()));
     }
 
     @Test
     void finishChargesTheRunningStageAndClosesTheAccount() throws Exception {
         PrewarmProgress.beginRootSearch(2);
         PrewarmProgress.setStage(PrewarmProgress.Stage.COMPILE);
-        Thread.sleep(20L);
+        var nanosField = PrewarmProgress.class.getDeclaredField("STAGE_NANOS");
+        nanosField.setAccessible(true);
+        var nanos = (AtomicLongArray) nanosField.get(null);
+        var sinceField = PrewarmProgress.class.getDeclaredField("stageSinceNanos");
+        sinceField.setAccessible(true);
+        for (var stage : PrewarmProgress.Stage.values()) nanos.set(stage.ordinal(), stage.ordinal() + 1L);
+        long root = nanos.get(PrewarmProgress.Stage.ROOT_SEARCH.ordinal());
+        long compileBefore = nanos.get(PrewarmProgress.Stage.COMPILE.ordinal());
+        sinceField.setLong(null, System.nanoTime() - 1_000_000_000L);
         PrewarmProgress.finish(false);
 
-        long compile = PrewarmProgress.accountedMillis(PrewarmProgress.Stage.COMPILE);
-        assertTrue(compile >= 15L, "the running stage is charged when the account closes: " + compile);
-        assertTrue(PrewarmProgress.accountedMillis(PrewarmProgress.Stage.ROOT_SEARCH) >= 0L);
+        assertTrue(nanos.get(PrewarmProgress.Stage.COMPILE.ordinal()) > compileBefore);
+        assertEquals(root, nanos.get(PrewarmProgress.Stage.ROOT_SEARCH.ordinal()));
+        assertEquals(0L, sinceField.getLong(null));
+        assertFalse(PrewarmProgress.snapshot().active());
+        assertTrue(PrewarmProgress.snapshot().failed());
+
+        var charged = new long[nanos.length()];
+        for (int i = 0; i < charged.length; i++) charged[i] = nanos.get(i);
+        PrewarmProgress.finish(true);
+        for (int i = 0; i < charged.length; i++) assertEquals(charged[i], nanos.get(i));
+        assertEquals(0L, sinceField.getLong(null));
+        assertTrue(PrewarmProgress.snapshot().failed(), "重复结束不能改写首次失败结果");
     }
 }

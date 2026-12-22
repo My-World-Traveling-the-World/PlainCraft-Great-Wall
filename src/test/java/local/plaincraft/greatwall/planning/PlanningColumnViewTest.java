@@ -7,11 +7,7 @@ import local.plaincraft.greatwall.generation.SurfaceProbe;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import org.junit.jupiter.api.Test;
 
-/**
- * Proves the old {@link SurfaceProbe} keeps working unchanged when fed a planning-backed
- * {@link PlanningColumnView} instead of a per-block T0 column. This is the bridge that lets
- * RealizationPlanner consume planning data without any per-block terrain dependency.
- */
+/** 验证表面探测可直接消费规划列视图，保持原有探测行为。 */
 class PlanningColumnViewTest {
     private static final DimensionBounds BOUNDS = new DimensionBounds(-64, 7000, 29_000_000);
 

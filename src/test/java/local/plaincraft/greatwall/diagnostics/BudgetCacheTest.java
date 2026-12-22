@@ -72,7 +72,7 @@ class BudgetCacheTest {
              var cache = new BudgetCache<String, String>(2000000, 4, 64, owner, value -> 60000)) {
             var source = new CompletableFuture<String>();
             var calls = new AtomicInteger();
-            // One caller starts the load; the rest join it as waiters on the same in-flight job.
+            // 首个请求启动加载，其余请求共享同一在途任务。
             var starter = cache.acquire("a", 60000, () -> { calls.incrementAndGet(); return source; })
                     .toCompletableFuture();
             var waiters = new ArrayList<CompletableFuture<PlanLease<String>>>();
@@ -84,13 +84,13 @@ class BudgetCacheTest {
             assertEquals(1, calls.get(), "all callers must share a single in-flight load");
             assertEquals(21, cache.stats().liveCallers(), "every waiter is counted while the load runs");
 
-            // Cancel them while the load is still pending: they must drop out without waiting for it.
+            // 加载尚未完成时，取消请求应立即退出等待。
             for (var waiter : waiters) waiter.cancel(false);
             owner.submit(() -> {}).get(5, TimeUnit.SECONDS);
             assertEquals(1, cache.stats().liveCallers(),
                     "cancelled waiters must leave the single-flight list, leaving only the live starter");
 
-            // The load still completes normally and serves the one caller that stayed interested.
+            // 共享加载应继续完成并服务仍在等待的请求。
             source.complete("a");
             starter.get(5, TimeUnit.SECONDS).close();
             owner.submit(() -> {}).get(5, TimeUnit.SECONDS);
@@ -111,7 +111,7 @@ class BudgetCacheTest {
             assertTrue(cancelled.isCancelled(), "a cancelled waiter must stay cancelled");
             starter.get(5, TimeUnit.SECONDS).close();
             owner.submit(() -> {}).get(5, TimeUnit.SECONDS);
-            // The cancelled caller never took a pin, so the entry is unpinned once the live caller closes.
+            // 已取消请求不持有引用，最后一个有效请求关闭后条目应解除固定。
             assertEquals(0, cache.stats().pinnedBytes());
             assertTrue(cache.peek("a").isPresent(), "the load still populated the cache");
         }

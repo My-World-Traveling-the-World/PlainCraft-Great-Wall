@@ -30,7 +30,7 @@ class BackfillCompletionsTest {
     void loadHintQueuesForVerificationRatherThanRecordingCompletion() throws Exception {
         var source = Files.readString(Path.of("src/main/java/local/plaincraft/greatwall/generation/WallBodyBackfill.java"));
         var onLoad = method(source, "public static void onChunkLoaded(");
-        // Test 不启动 LevelChunk；对真实事件入口钉住不得直接结案，哈希匹配行为由组件验证。
+        // 核对真实事件入口通过结案组件处理，摘要匹配行为由组件用例覆盖。
         assertFalse(onLoad.contains("state.completed.record("));
         assertTrue(onLoad.contains("state.doneHint.remove(key) || plan != null) state.pending.add(key)"));
         var enqueue = method(source, "public static void enqueueCompiled(");

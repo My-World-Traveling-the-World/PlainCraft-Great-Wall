@@ -8,26 +8,14 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.levelgen.Heightmap;
 
 /**
- * Compares the wall's terrain sampler against the world's own heightmap.
- *
- * <h2>Why this fixture exists</h2>
- * Every wall height is now decided by {@code NoiseSurfaceSampler} - a NoiseChunk sweep with the
- * vanilla heightmap predicates - and nothing in the unit suite can touch it: the sampler needs a
- * real level, a real generator and a real RandomState. That left the single most important claim in
- * the mod ("our heights are the game's heights") untested, after the density sampler it replaced was
- * measured being 40 to 140 blocks off.
- *
- * <p>This fixture generates real chunks, reads their recorded {@code WORLD_SURFACE_WG} height, and
- * compares it with what the sampler believes. Exact agreement is the expectation; the few legitimate
- * differences are columns whose surface was changed after the noise stage - a cave that breaches the
- * surface, a structure, a feature. They are counted and reported rather than hidden.
- *
- * <p>Run with {@code -Dgreatwall.smoke.samplerParity=true}.
+ * 生成真实区块，将长城地形采样与世界自身高度图逐列对照。
+ * 两种原生高度图一致时要求精确相等，其余地表差异单独统计。
+ * 通过 {@code -Dgreatwall.smoke.samplerParity=true} 显式启用。
  */
 final class SamplerParityFixture {
-    /** Columns compared: enough to catch a systematic error, small enough to keep the smoke fast. */
+    /** 有限对照列数，兼顾系统性误差覆盖与运行成本。 */
     private static final int SAMPLES = 512;
-    /** A fingerprint is required by the oracle and never used by this comparison. */
+    /** 满足采样接口所需的配方指纹。 */
     private static final String FINGERPRINT = "0".repeat(64);
 
     private int startedAt;
@@ -53,12 +41,9 @@ final class SamplerParityFixture {
             for (int i = 0; i < SAMPLES; i++) {
                 int x = random.nextInt(2048) - 1024;
                 int z = random.nextInt(2048) - 1024;
-                // Only columns whose two vanilla heightmaps agree are comparable. WORLD_SURFACE_WG is "not
-                // air" (it counts water and canopy) while OCEAN_FLOOR_WG is "opaque" (it counts neither);
-                // they differ exactly where something sits on top of the solid surface - water, leaves,
-                // snow, grass - and there the sampler's ground (first non-air, non-fluid) has no vanilla
-                // counterpart to equal. Where they agree the top block IS the solid surface, and the
-                // sampler must return that heightmap value exactly - no -1.
+                // 仅比较地表与海床高度图一致的列，保证表层即实际固体地面。
+                // 含水体、树冠等覆盖物的列另行统计，精确对照列采用高度图原值。
+
                 int top = level.getHeight(Heightmap.Types.WORLD_SURFACE_WG, x, z);
                 int floor = level.getHeight(Heightmap.Types.OCEAN_FLOOR_WG, x, z);
                 if (top != floor) {

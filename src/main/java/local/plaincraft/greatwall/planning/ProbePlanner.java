@@ -17,7 +17,7 @@ import java.util.function.BooleanSupplier;
 import local.plaincraft.greatwall.diagnostics.StageTrace;
 import local.plaincraft.greatwall.lifecycle.BootstrapState;
 
-/** S0 fake planner only. It has no terrain access and cannot place blocks. */
+/** 仅供启动探针使用的虚拟规划器，没有地形访问和落块能力。 */
 public final class ProbePlanner implements AutoCloseable {
     public enum Outcome { SUCCESS, FAIL, CANCEL }
     public record Key(String dimension, long segment) {}
@@ -62,7 +62,7 @@ public final class ProbePlanner implements AutoCloseable {
         var shared = prior == null ? candidate : prior;
         if (prior == null) {
             Plan raced = completed.get(key);
-            // Publish the promise before scheduling; a callback may reenter require().
+            // 调度前先发布结果占位，允许回调重新进入 require()。
             if (!accepting()) {
                 candidate.completeExceptionally(new CancellationException("Session closed"));
                 flights.remove(key, candidate);
@@ -80,7 +80,7 @@ public final class ProbePlanner implements AutoCloseable {
                 }
             }
         }
-        // A distinct lease: canceling this promise cannot cancel another requester.
+        // 每个请求持有独立租约，取消本请求不取消其他请求者。
         var lease = new CompletableFuture<Plan>();
         shared.whenComplete((plan, failure) -> {
             if (failure != null) lease.completeExceptionally(failure);
@@ -112,7 +112,7 @@ public final class ProbePlanner implements AutoCloseable {
                 case CANCEL -> result.completeExceptionally(new CancellationException("Injected planner cancellation"));
                 case SUCCESS -> {
                     Plan plan = new Plan(key, hash(seed + "\n" + key.dimension() + "\n" + key.segment()));
-                    // Only this owner publishes; the cache is bounded independently of request order.
+                    // 仅由所属执行器发布结果，缓存容量独立于请求到达顺序。
                     if (completed.size() >= 512) completed.clear();
                     if (accepting()) completed.put(key, plan);
                     if (!accepting()) completed.remove(key, plan);

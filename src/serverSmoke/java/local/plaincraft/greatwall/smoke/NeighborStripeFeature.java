@@ -9,7 +9,7 @@ import net.minecraft.world.level.levelgen.feature.Feature;
 import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
 import net.minecraft.world.level.levelgen.feature.configurations.NoneFeatureConfiguration;
 
-/** An actual registered FEATURES write from A into B, within the declared radius one. */
+/** 注册特征生成写入，验证一格区块半径内从本块写向邻块。 */
 public final class NeighborStripeFeature extends Feature<NoneFeatureConfiguration> {
     public NeighborStripeFeature() { super(NoneFeatureConfiguration.CODEC); }
     @Override public boolean place(FeaturePlaceContext<NoneFeatureConfiguration> context) {

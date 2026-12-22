@@ -4,7 +4,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.FailureCode;
 
-/** Sub-allocation accounting inside an already admitted working-set reservation. */
+/** 已获准工作集内的子分配记账。 */
 public final class AllocationBudget implements AutoCloseable {
     public record Stats(long limit, long used, long peak, boolean closed) {}
     private final ConcurrentHashMap<String, Stats> state = new ConcurrentHashMap<>();
@@ -36,7 +36,7 @@ public final class AllocationBudget implements AutoCloseable {
         });
     }
     public Stats stats(){return state.get("budget");}
-    /** Ends the owning working set, after all its captured data has been consumed. */
+    /** 工作集数据消费完毕后，结束其分配记账。 */
     @Override public void close(){state.compute("budget",(k,s)->new Stats(s.limit(),0,s.peak(),true));}
     public final class Pin implements AutoCloseable {
         private final long bytes;

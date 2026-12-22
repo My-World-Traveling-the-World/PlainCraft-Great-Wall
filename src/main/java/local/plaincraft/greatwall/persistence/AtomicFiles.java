@@ -17,8 +17,8 @@ import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.FailureCode;
 
 /**
- * Bounded, path-confined file IO with fsync + atomic rename. Reports what the
- * platform actually guarantees; it never claims cheap-disk power-loss safety.
+ * 限制长度和根路径的文件读写，按平台能力刷盘并原子替换文件。
+ * 调用结果区分实际取得的持久化保证。
  */
 public final class AtomicFiles {
     private AtomicFiles() {}
@@ -33,7 +33,7 @@ public final class AtomicFiles {
         if (!resolved.startsWith(realRoot)) {
             throw new IOException("path escapes the confinement root: " + relative);
         }
-        // Walk each existing ancestor and reject symlinks that leave the root.
+        // 逐级检查已存在的祖先路径，拒绝越出根目录的符号链接。
         Path cursor = realRoot;
         for (Path segment : realRoot.relativize(resolved)) {
             cursor = cursor.resolve(segment);
@@ -141,14 +141,8 @@ public final class AtomicFiles {
     }
 
     /**
-     * Flushes the directory entry that publishing a rename created.
-     *
-     * <p>{@link #writeAndForce} forces the file's own bytes only; the name that makes it reachable lives
-     * in the parent directory, so a power loss can leave a caller that already saw success with the
-     * previous content - exactly the HEAD pointer and checkpoint state {@code HistoryJournal} exists to
-     * keep. Windows cannot open a directory for reading and some file systems refuse the flush; both are
-     * reported as a degraded guarantee rather than treated as a failure, which is the contract this class
-     * already states for cheap disks.
+     * 刷新原子替换产生的父目录条目。文件字节刷盘后，目录名称仍需单独持久化。
+     * 平台不支持目录刷新时记录降低的保证等级，供调用方识别。
      */
     private static void forceDirectory(Path directory) {
         if (directory == null) return;

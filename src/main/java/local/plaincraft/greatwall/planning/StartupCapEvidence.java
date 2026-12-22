@@ -45,7 +45,7 @@ public final class StartupCapEvidence {
             RealizationPlanner realization,PlannerScheduler scheduler,Runnable active,
             java.util.function.BiConsumer<Integer,Integer> progress) {
         var work=new StartupCapEvidence(plans,structures,scheduler,realization.openWindow(),active,progress);
-        // 预检不能占住规划pump，否则后续补采正在等待的也是这条线程。
+        // 预检由独立线程执行，保留规划推进器供后续补采使用。
         var result=work.pass(terrain,Map.of());
         result.whenComplete((value,error)->{if(error!=null)work.realization.close();});
         return result;

@@ -21,7 +21,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.Heightmap;
 
-/** Only in the smoke JAR. All mutable fixture state belongs to the server thread. */
+/** 仅进入冒烟测试包，可变夹具状态归服务端线程所有。 */
 final class RuntimeEntryFixture {
     private static final TicketType<ChunkPos> TICKET = TicketType.create("greatwall_s0_smoke", Comparator.comparingLong(ChunkPos::toLong));
     private int phase;
@@ -61,8 +61,8 @@ final class RuntimeEntryFixture {
             Object entrypoint = container.getEntrypoint();
             Object chunky = entrypoint.getClass().getMethod("getChunky").invoke(entrypoint);
             Object api = chunky.getClass().getMethod("getApi").invoke(chunky);
-            // In pinned Chunky 1.4.23, onGenerationComplete fires after submission,
-            // before the async chunk futures finish. Progress.complete follows callbacks.
+            // Chunky 1.4.23 在提交完成后触发回调，异步区块仍可能执行中。
+            // 最终完成标记须在全部回调处理之后读取。
             Consumer<Object> callback = event -> {
                 try {
                     if ((boolean) event.getClass().getMethod("complete").invoke(event)) {
@@ -103,7 +103,7 @@ final class RuntimeEntryFixture {
                             @Override public boolean isCreative() { return true; }
                         };
                         Connection connection = new Connection(PacketFlow.SERVERBOUND);
-                        // Same embedded connection path as vanilla GameTestHelper.makeMockServerPlayerInLevel.
+                        // 复用原版测试助手创建模拟服务端玩家的嵌入连接路径。
                         EmbeddedChannel channel = new EmbeddedChannel(connection);
                         try {
                                 server.getPlayerList().placeNewPlayer(connection, player, cookie);
@@ -136,7 +136,7 @@ final class RuntimeEntryFixture {
     static void requestRejectedGeneration(MinecraftServer server) {
         var source = server.overworld().getChunkSource();
         var pos = new ChunkPos(62500, 0);
-        // This S0-02 fault fixture is a normal load, not S0-03's FEATURES-only PREPARE.
+        // 此故障夹具使用正常加载路径。
         source.addRegionTicket(TICKET, pos, 0, pos);
         ((ChunkFutureAccess) source).greatwall$future(pos.x, pos.z, ChunkStatus.FULL, true)
                 .whenCompleteAsync((result, error) -> {

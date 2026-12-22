@@ -19,7 +19,7 @@ import local.plaincraft.greatwall.model.PlanLease;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.FailureCode;
 
-/** Cache accounting and LRU are owner-confined; published values and Stats are immutable. */
+/** 缓存记账与 LRU 由所属执行器串行维护；发布值及统计快照不可变。 */
 public final class BudgetCache<K, V> implements AutoCloseable {
     public record Stats(long bytes, long reservedBytes, long pinnedBytes, int entries,
             int waiting, int liveCallers, long evictions, long rejected) {}
@@ -92,21 +92,17 @@ public final class BudgetCache<K, V> implements AutoCloseable {
         }
         var existing = loading.get(key);
         if (existing != null) {
-            // Register the waiter with a self-removal hook. Without it a cancelled caller would stay in
-            // the list for the whole (possibly long) load, so an abandoned request would keep costing
-            // memory and completion time until the load happened to finish. The list stays
-            // owner-confined: the hook hops back onto the owner.
+            // 为等待者注册完成后的移除动作，并切回所属执行器修改列表。
             existing.callers.add(future);
             future.whenComplete((value, error) -> {
                 try {
                     owner.execute(() -> {
                         existing.callers.remove(future);
-                        // Republish so the observed waiter count reflects the departure immediately;
-                        // otherwise the removal is invisible until some unrelated event publishes.
+                        // 移除后立即发布统计，使诊断能观测到等待者退出。
                         drain(); publish();
                     });
                 } catch (RuntimeException rejected) {
-                    // A shut-down owner means the whole cache is going away; there is nothing to prune.
+                    // 所属执行器已关闭，缓存正在退出，无需继续清理等待者。
                 }
             });
             publish();
@@ -150,9 +146,7 @@ public final class BudgetCache<K, V> implements AutoCloseable {
                 if (actual <= 0 || actual > job.upper) throw failure(FailureCode.CAPACITY, "retained size exceeds reserved upper bound");
             } catch (Throwable invalid) { error = invalid; }
         }
-        // Deliver only to waiters that are still interested. A caller that was cancelled while this
-        // load was in flight must not receive a lease, and iterating a list that keeps growing with
-        // dead waiters would make completion cost grow with every abandoned request.
+        // 只向仍在等待的调用者发放租约，已经取消或完成的请求在此清退。
         var live = new ArrayList<CompletableFuture<PlanLease<V>>>(job.callers.size());
         for (var caller : job.callers) if (!caller.isDone()) live.add(caller);
         job.callers.clear();
@@ -187,8 +181,7 @@ public final class BudgetCache<K, V> implements AutoCloseable {
 
     private void publish() {
         long pinned = 0; for (var value : entries.values()) if (value.pins > 0) pinned += value.bytes;
-        // Live waiter count across in-flight loads. Exposed so an abandoned request that never leaves
-        // the waiter list is observable rather than only inferable from memory growth.
+        // 统计所有加载任务中仍存活的等待者，供诊断检查请求是否及时释放。
         int callers = 0;
         for (var job : loading.values()) for (var caller : job.callers) if (!caller.isDone()) callers++;
         snapshots.put("stats", new Stats(bytes + (state.containsKey("closed") ? 0 : metadataBytes), reserved,

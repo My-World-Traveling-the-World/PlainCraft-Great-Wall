@@ -16,10 +16,7 @@ import local.plaincraft.greatwall.model.WallTypes.Quality;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/**
- * The cache exists to skip terrain walks, so every test here is about the two ways it could lie: by
- * answering with a column from another world, or by trusting a file it could not read completely.
- */
+/** 验证地形身份不匹配或缓存文件不完整时拒绝复用。 */
 class FineSampleCacheTest {
 
     private static ColumnSample reference(int groundTopY) {

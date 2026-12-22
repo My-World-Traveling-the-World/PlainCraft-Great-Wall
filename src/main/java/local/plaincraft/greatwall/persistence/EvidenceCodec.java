@@ -11,7 +11,7 @@ import local.plaincraft.greatwall.diagnostics.CodecIO;
 import local.plaincraft.greatwall.diagnostics.CodecMemory;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/** The original bounded metadata protocol, with streaming hashes and pre-admitted allocations. */
+/** 有界元数据协议，使用流式摘要和预先获准的分配容量。 */
 public final class EvidenceCodec {
     private static final int LIMIT = 8 * 1024 * 1024;
     private static final Comparator<Point3i> POS = Comparator.comparingInt(Point3i::y).thenComparingInt(Point3i::z).thenComparingInt(Point3i::x);
@@ -98,7 +98,7 @@ public final class EvidenceCodec {
         }
     }
 
-    /** Validation equivalent to readMetadata for an already-decoded immutable value. */
+    /** 对已解码的不可变值执行与 readMetadata 等价的验证。 */
     public static void validateMetadata(CaptureMetadata value) throws IOException {
         try (var memory = CodecMemory.open(); var scratch = CodecMemory.scratch(CodecMemory.mapBytes(256))) {
             var key = value.coverage().chunk();

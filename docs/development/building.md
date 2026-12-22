@@ -36,8 +36,18 @@
 ### 完整严格校验构建（推荐）
 
 ```powershell
-./gradlew test compileClientJava compileClientSmokeJava compileServerSmokeJava compileGametestJava interopJar remapJar --offline --dependency-verification=strict
+./gradlew test compileClientJava compileClientSmokeJava compileServerSmokeJava compileGametestJava interopJar remapJar verifyReleaseArtifacts --offline --dependency-verification=strict
 ```
+
+`verifyReleaseArtifacts` 从正式 JAR 读取 `fabric.mod.json`，核对模组 ID 与项目声明的版本，并检查正式包、源码包中的测试代码泄漏、依赖版本及资源包格式。版本随 `mod_version` 管理。2026 年 12 月 22 日已执行错误版本、错误 ID、缺少元数据、混入 GameTest 类和烟测类五类真实 JAR 负控，全部被拒绝。最终正向结果写入 `build/release/verifyReleaseArtifacts.json`。
+
+启动日志检查可独立执行离线回归。
+
+```powershell
+pwsh -NoProfile -File tools/Test-StartupVerifier.ps1
+```
+
+六组合成日志覆盖全部现役检查点通过、缺编译结果、采样失控、道路门失败、道路先于长城放行及采样未完成。脚本证据保存在 `build/startup-verifier-tests/`。
 
 常用输出产物：
 - **正式模组 JAR**：`build/libs/plaincraft-great-wall-0.7.156-api-standardization.jar`

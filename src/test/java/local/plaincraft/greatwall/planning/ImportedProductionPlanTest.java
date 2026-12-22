@@ -77,7 +77,7 @@ class ImportedProductionPlanTest {
                 new Boundary(0, a, 84, H), new Boundary(1, b, 84, H), 0, 0, H);
         var ribbon = new SegmentPlan(geometry, PrefixSummaryIndex.origin(), new StationTable(stations, List.of(), H),
                 List.of(), H);
-        // 接上正式窄带采样和区块取证，不能用手填矩形掩盖水门和收口的漏采。
+        // 接入正式窄带采样和区块取证，核对水门及收口范围的列覆盖。
         var index = ImportedProductionBoundaryTest.exactIndex(ribbon, (x, z) ->
                 x >= 84 && x < 98 || x >= 176 && x < 231
                         ? AnalyticTerrainOracle.water(63, 58) : AnalyticTerrainOracle.dry(64));

@@ -76,19 +76,13 @@ final class RootSearchTest {
                 List.of(0,1,2,3,4),java.util.Collections.nCopies(5,"CLEAR"))).toList());
         while(root.advance(oracle,64)!=WorkState.DONE){}
         var result=root.finish();
-        // The screening has to continue past the first eight refused pads, but which later candidate
-        // wins is not pinned: the ladder now starts inside the old band and the inner rings' axes are
-        // rejected by this fixture's spawn domain, so the winner is whichever allowed candidate first
-        // survives the axis stage.
+        // 前八个基座被拒后，搜索应继续寻找满足出生点范围与轴线条件的候选。
         assertFalse(pending.subList(0,8).stream().anyMatch(c->c.radiusIndex()==result.radiusIndex()
                 &&c.angleIndex()==result.angleIndex()),
                 "the search must not stop at the first eight candidates whose pads fail");
         assertTrue(root.progress().shortlisted()<=8);
         assertTrue(root.progress().columns()<=150000);
-        // The early exit refuses a pad at the support bound, so the first eight refused pads cost far
-        // fewer foundation checks than a full 2304-cell walk used to; more than eight can therefore
-        // fail inside the same budget. What the search has to show is that it kept walking past the
-        // first eight, recorded every refusal, and recorded the pad it finally accepted.
+        // 支撑失败可提前结束单个基座检查，统计仍应覆盖全部已拒候选与最终接受候选。
         long refused = root.audit().stream().filter(a -> a.stage().equals("footprint")
                 && a.result().equals("REJECTED")).count();
         assertTrue(refused >= 8, "the first eight pads must all be refused, got " + refused);
@@ -127,8 +121,7 @@ final class RootSearchTest {
         assertEquals(8,root.progress().shortlisted());
         while(root.advance(oracle,64)!=WorkState.DONE){}
         var selected=root.finish();
-        // The conflict-voted first eight must not be selected, and the vote order must be preserved;
-        // which of the later allowed candidates wins depends on the spawn domain of this fixture.
+        // 前八个结构冲突候选不得被选中，冲突查询应维持候选顺序。
         assertFalse(pending.subList(0,8).stream().anyMatch(c->c.radiusIndex()==selected.radiusIndex()
                 &&c.angleIndex()==selected.angleIndex()),
                 "a candidate whose every axis was voted in conflict must not be selected");
@@ -173,16 +166,12 @@ final class RootSearchTest {
         assertEquals(a.axisIndex(), b.axisIndex());
         assertEquals(a.columns(), b.columns());
         long distance = FixedMath.distanceSquared(a.axis().origin().x(), a.axis().origin().z(), -1000, -1000);
-        // The band follows the ladder, which now starts inside the old band: the ring is 200..2500 and
-        // the origin has to lie on one of its radii.
+        // 选址原点应位于 200..2500 格的候选环梯度上。
         assertTrue(distance >= 200L * 200 && distance <= 2500L * 2500);
         assertEquals(0, a.over40msBatches());
         assertTrue(a.columns() > 48 * 48);
         assertTrue(a.columns() <= 150000);
-        // Which ring wins is deliberately not pinned any more. The ladder now starts inside the old
-        // band, and the inner rings' axes cross this fixture's spawn domain, so the winner depends on
-        // the domain rather than on the ladder alone. Determinism across batch sizes (above), the
-        // band, and the counters are what this test is for.
+        // 具体获胜环受出生点范围影响，此处核对范围、统计和不同批量下的确定性。
         assertTrue(a.radiusIndex() >= 0 && a.radiusIndex() < RootSearch.RADIUS_COUNT);
         assertTrue(a.angleIndex() >= 0 && a.angleIndex() < 36);
         assertTrue(a.axisIndex() >= 0 && a.axisIndex() < 5);
@@ -196,11 +185,7 @@ final class RootSearchTest {
         });
         assertEquals(FailureCode.ROOT_NOT_FOUND, error.code());
         assertTrue(search.progress().columns() <= RootSearch.RADIUS_COUNT * 36 * 81);
-        // Every ring point is refused, and the refusal is recorded - that is what this test is for. What
-        // changed: the coarse phase now stops walking a candidate as soon as its water or relief bound is
-        // crossed, because admission needs wet*2 <= 81 and relief <= 32 and both only grow, so the verdict
-        // is already decided. The row therefore carries the value at which it was refused instead of 81,
-        // and the whole ring costs fewer columns than the full walk it used to pay for.
+        // 粗筛在水体或起伏越界时提前拒绝，诊断应保留触发拒绝时的统计值。
         var rows = search.audit();
         assertFalse(rows.isEmpty(), "a refused ring still records why");
         assertTrue(rows.stream().allMatch(row -> row.stage().equals("coarse")),
@@ -225,10 +210,7 @@ final class RootSearchTest {
         });
         assertEquals(FailureCode.ROOT_NOT_FOUND, error.code());
         var rejected = search.audit().stream().filter(row -> row.stage().equals("footprint")).toList();
-        // A pad that cannot carry anything stays refused. The walk measures the whole ranked list in
-        // batches (capped at FOOTPRINT_CANDIDATE_LIMIT) rather than stopping at the first eight, so
-        // that a world whose best candidates all fail the pad still gets the ones behind them tried.
-        // Every refusal is recorded once, at the cell where the support bound was crossed.
+        // 无可用基座时应遍历预算内候选，并为每次支撑拒绝保留一条记录。
         assertEquals(24, rejected.size());
         assertTrue(rejected.stream().allMatch(row ->
                 row.failedFoundations() > RootSearch.MAX_UNSUPPORTED_FOOTPRINT_CELLS
@@ -237,15 +219,7 @@ final class RootSearchTest {
     }
 
     @Test void aRingWithPondsIsStillSitedInsteadOfRejectingEveryCandidate() {
-        // Why this test exists. The historic screen admitted a ring point only if at most 8 of its 81
-        // samples were wet and its 64x64 relief stayed inside 12, and the footprint phase rejected a
-        // candidate the moment a single pad column was wet. That calibration was made while the
-        // reference walk read its density one cell (four blocks) low, which hid every water column.
-        // With the walk corrected the same gates reject all 144 ring points of a river-cut world
-        // ("all frozen 800..1500 ring/footprint/axis candidates rejected") and no wall is ever sited.
-        // Bounded water is therefore tolerated now - a fort may stand next to a pond - while a
-        // mostly-wet ring point is still refused, which is what
-        // allWetCandidatesFailVisiblyWithoutExpandingRing pins down.
+        // 允许有限水体覆盖的候选继续筛查，全湿候选由对应拒绝用例约束。
         var oracle = Fixture.wetWhere((x, z) -> Math.floorMod(x + z, 64) == 0);
         var search = search((o, c) -> true);
         while (search.advance(oracle, 64) != WorkState.DONE) {}
@@ -269,25 +243,15 @@ final class RootSearchTest {
     }
 
     @Test void batchGuardStopsBeforeStackingAnotherSlowNativePrimitive() {
-        // The point of this test is that the search reaches phase 3 without the slow primitive being
-        // stacked: the fixture's 21ms-per-sample delay must not accumulate into a batch that stalls the
-        // search. It previously also asserted over40msBatches == 0 and maxBatchNanos < 40ms, which made
-        // the outcome depend on wall-clock timing rather than on the code: with the machine under load
-        // (measured while a 24h stress profile saturated every core) an ordinary batch exceeded 40ms and
-        // the test failed intermittently — FAILED, FAILED, PASSED across three consecutive runs.
+        // 慢原语输入下仍应推进到轴线之后的阶段，批次耗时只参与诊断统计。
         //
-        // The 2026-10-05 authorization removed 40ms as a rejection condition precisely because other
-        // mods can saturate the CPU on a capable machine, so timing is recorded but never decisive.
-        // Those two assertions contradicted that decision, so they are replaced by the same shape used
-        // in WorldBootstrapTest: the counters must exist, be non-negative, and be consistent.
+        // 核对耗时计数存在、非负且相互一致。
         var search = search((o, c) -> true);
         var oracle = new Fixture(false, 21);
         for (int i = 0; i < 200 && search.progress().phase() != 3; i++) {
             search.advance(oracle, 64);
         }
-        // No finish() here: the loop stops when phase 3 is reached, which is not the same as DONE, and
-        // finish() requires a completed search. The counters are therefore read from progress, which is
-        // where the batch guard records them.
+        // 尚未完成搜索时从 progress 读取批次统计。
         assertTrue(search.progress().over40msBatches() >= 0L,
                 "over-40ms batches must be recorded, not asserted away");
         assertTrue(search.progress().maxBatchNanos() >= 0L,
@@ -295,9 +259,7 @@ final class RootSearchTest {
     }
 
     @Test void over40msPrimitiveIsRecordedButNoLongerRejectsTheCompletedSearch() {
-        // 2026-10-05 用户授权：40ms 稳态采样从"硬拒绝"改为"仅记录"。
-        // 慢原语仍必须被如实计入 over40msBatches / maxBatchNanos（性能观测不丢），
-        // 但选址本身不再因为被其它 mod 抢占 CPU 而整体判失败。
+        // 慢原语应计入 over40msBatches 与 maxBatchNanos，搜索继续完成。
         var search = search((o, c) -> true);
         var oracle = new Fixture(false, 45, 1);
         while (search.advance(oracle, 64) != WorkState.DONE) {}
@@ -333,7 +295,7 @@ final class RootSearchTest {
         private Fixture(WaterAt wetness, long delayMillis, int delayedCalls) {
             this.wetness = wetness; this.delayMillis = delayMillis; this.delayedCalls = delayedCalls;
         }
-        /** A dry world except where the predicate says otherwise, so partial water can be exercised. */
+        /** 仅在给定谓词覆盖的列提供水体，用于局部湿地夹具。 */
         private static Fixture wetWhere(WaterAt wetness) { return new Fixture(wetness, 0, -1); }
         private static WaterAt wetnessOf(boolean wet) { return (x, z) -> wet; }
         private static final class Cursor implements ColumnCursor {

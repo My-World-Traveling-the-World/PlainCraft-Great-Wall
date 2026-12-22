@@ -3,14 +3,11 @@ package local.plaincraft.greatwall.diagnostics;
 import java.io.IOException;
 
 /**
- * Crash-consistency fault injection. Production services depend only on this
- * interface and always receive {@link #disabled()}; the release jar contains
- * no killing implementation and no command switch to enable one. A throwing
- * {@link #hit} must abort the operation: a caller may never swallow the
- * IOException and continue into APPLY.
+ * 崩溃一致性测试的故障注入端口。
+ * 命中点抛出异常后须中止当前操作，恢复流程再处理未完成记录。
  */
 public interface FaultInjector {
-    /** Every distinct point a persistence step can be interrupted at. */
+    /** 持久化操作中可独立中断的步骤。 */
     enum Point {
         CACHE_HALF_WRITE,
         MANIFEST_BEFORE_MOVE,
@@ -33,20 +30,19 @@ public interface FaultInjector {
     }
 
     /**
-     * Called exactly at the named point. Returning normally means "no fault
-     * here"; throwing means the operation must fail and be recovered.
+     * 到达指定步骤时调用，正常返回表示继续，抛出异常表示中止并等待恢复。
      *
-     * @param point the injection point reached
-     * @param key   a stable identifier for the item being persisted
+     * @param point 当前注入点
+     * @param key 持久化条目的稳定标识
      */
     void hit(Point point, String key) throws IOException;
 
-    /** The only implementation shipping in production: a stateless no-op. */
+    /** 无状态的禁用实现。 */
     static FaultInjector disabled() {
         return (point, key) -> { };
     }
 
-    /** Counts hits without failing; used by tests and diagnostics only. */
+    /** 仅统计命中次数，供测试和诊断使用。 */
     final class Counting implements FaultInjector {
         private final java.util.concurrent.ConcurrentHashMap<Point, java.util.concurrent.atomic.AtomicLong> counts =
                 new java.util.concurrent.ConcurrentHashMap<>();

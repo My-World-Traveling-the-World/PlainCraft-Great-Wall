@@ -51,7 +51,6 @@
    - `build.ps1` 已启用离线严格校验。换机时本地菜单路径、前置契约版本或 Loom 生成坐标可能不同，按[构建指南](../development/building.md)核对输入。
 3. **本地输入清单仍需随构建环境迁移**
    - `gradle/local-inputs.json` 保存原开发环境路径。已支持 `-PlocalInputsFile=<仓外清单>`，菜单、FTB、C2ME 与烟测脚本统一读取该副本，原包摘要和严格依赖校验继续生效。准备目标机器上可用的原始输入仍由构建环境负责。
-4. **中文注释复核仍在进行**
-   - 本批整理公共与客户端入口、配置、命令会话检查、`CpuTerrainOracle`、`NoiseSurfaceSampler` 和调试缓存的注释，清理退役游标常量、恒零计数和失实说明。
-   - 已完成 `RealizationPlanner`、`RootSearchCache`、`PlanningColumnProvider`、`HydrologyClassifier`、`CoarseBandSampler`、`FineHeightIndex`、`CoarseHeightLattice` 和 `CorridorBoxes` 八份重点文件的中文注释复核。
-   - 后续优先核对 `RouteBiomeMask`、`GreatWallBiomeWriter`、`PlanningChunkCompiler`、`LanePolicy`、`FineSampleCache` 和 `OracleLane`。客户端、测试、GameTest 与烟测源码也有剩余。当前启发式口径共 **243 份文件、2303 行候选注释**，各源集数量及具体范围见[开发路线图](roadmap.md)，W26 继续保留该任务。
+4. **测试矩阵文件规模例外**
+   - W26 已完成全部 612 份 Java 源码的中文注释和消费者语义复核。生产最大文件为 980 有效行。
+   - `AdjacentComponentMatrixTests` 为 1,027 有效行，集中维护相邻构件的共享夹具和八个注册测试入口，本批保留完整矩阵。GameTest 及烟测源码已编译，实际运行验证继续暂停。

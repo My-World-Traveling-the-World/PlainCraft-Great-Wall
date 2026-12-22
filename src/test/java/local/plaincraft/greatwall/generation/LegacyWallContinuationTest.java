@@ -17,7 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 合成v2计划的真实写盘/重开回归；不把临时夹具宣称为玩家历史存档的完整兼容验收。 */
+/** 使用合成 v2 计划验证实际写盘、重开与续建。 */
 class LegacyWallContinuationTest {
     private static final String H="a".repeat(64);
     @TempDir Path root;
@@ -25,7 +25,7 @@ class LegacyWallContinuationTest {
 
     @Test void frozenV2WriterBytesRemainReadableWithoutRegeneratingTheirPlans() throws Exception {
         var evidence=root.resolve("frozen").toAbsolutePath().normalize();
-        // 固定旧写入器字节；不能让新读写器一起改格式后仍用“往返成功”自证兼容。
+        // 保留旧写入器的固定字节，独立验证新读取路径。
         try(var resource=getClass().getResourceAsStream("/fixtures/legacy-v2-evidence.zip")) {
             assertNotNull(resource);
             try(var zip=new java.util.zip.ZipInputStream(resource)) {

@@ -104,7 +104,7 @@ public final class ImportedShowcase {
     public static void tick(ServerLevel level) {
         var session = SESSIONS.get(level);
         if (session == null) return;
-        // 五件共用一个落块额度，避免大型模板同一 tick 争抢服务端时间。
+        // 五件共用一个落块额度，避免大型模板同一刻 争抢服务端时间。
         for (var work : session.workByAsset.values()) if (!work.finished) {
             work.advance();
             break;
@@ -193,7 +193,7 @@ public final class ImportedShowcase {
                     cursor = writeSlice(component, cursor, this::writeBlock);
                     return;
                 }
-                // 实体要在方块之后初始化；分批加载 NBT，避免整座大楼的容器集中在一个 tick。
+                // 实体要在方块之后初始化；分批加载 NBT，避免整座大楼的容器集中在一刻。
                 int end = Math.min(entityCursor + 64, component.blockEntities().size());
                 while (entityCursor < end) writeEntity(component.blockEntities().get(entityCursor++));
                 if (entityCursor < component.blockEntities().size()) return;

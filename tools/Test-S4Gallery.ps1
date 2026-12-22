@@ -10,8 +10,8 @@ $utf8 = [Text.UTF8Encoding]::new($false)
 $commit = (& git -C $project rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'Cannot read source commit' }
 
-# TestRoot must live under this project's build/run tree; refuse real instances
-# and symlink escapes. The gallery produces a fresh run directory per seed.
+# 测试根目录须位于项目隔离目录内，并复核链接逃逸。
+# 每个种子使用新的画廊运行目录。
 $root = [IO.Path]::GetFullPath((Join-Path $project $TestRoot))
 $allowedRun = [IO.Path]::GetFullPath((Join-Path $project 'build\run')) + '\'
 if (!$root.StartsWith($allowedRun, [StringComparison]::OrdinalIgnoreCase)) {
@@ -28,7 +28,7 @@ $hashes = @($files | Sort-Object FullName | ForEach-Object {
     [ordered]@{ path = [IO.Path]::GetRelativePath($project, $_.FullName); sha256 = (Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant() }
 })
 
-# S4 gallery is a GameTest subset: only the visual gallery + palette GameTests run.
+# 此子集只执行视觉画廊与材料相关的 GameTest。
 $arguments = @('--offline', '--dependency-verification=strict', 'runS4Gallery',
     '-PgreatwallGameTestClasses=VisualGalleryFixture,PaletteGameTests',
     "-PgreatwallTestSeed=$Seed", '--console=plain', '--no-daemon')
@@ -74,7 +74,7 @@ $process.Dispose()
 [IO.File]::WriteAllText((Join-Path $evidence 'stdout.log'), $out, $utf8)
 [IO.File]::WriteAllText((Join-Path $evidence 'stderr.log'), $err, $utf8)
 
-# Collect the gametest report and any gallery JSON from the run tree.
+# 收集运行目录中的测试报告与画廊结果。
 foreach ($relative in @('reports\gametest', 'logs\latest.log')) {
     $from = Join-Path $project $relative
     if (Test-Path -LiteralPath $from) {

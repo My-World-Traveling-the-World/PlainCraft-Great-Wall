@@ -9,7 +9,7 @@ import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.FailureCode;
 import org.junit.jupiter.api.Test;
 
-/** Error policy only. Actual registry evidence belongs to PaletteResourceValidatorGameTests. */
+/** 验证资源错误的处理规则，实际注册表绑定由 PaletteResourceValidatorGameTests 覆盖。 */
 class PaletteResourceValidatorTests {
     @Test void requireValidAcceptsOnlyAnEmptyErrorList() {
         var valid = new Validation(List.of(), "a".repeat(64), "b".repeat(64));

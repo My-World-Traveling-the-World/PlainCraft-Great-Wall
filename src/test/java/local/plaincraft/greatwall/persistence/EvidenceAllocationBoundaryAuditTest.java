@@ -19,8 +19,7 @@ import local.plaincraft.greatwall.terrain.TerrainTile;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** Production-scope admission assertions. The three capacity tests intentionally expose missing
- * accounting; a file-size ceiling is not admission into the active working-set budget. */
+/** 通过生产分配作用域验证证据载荷的预算准入与拒绝边界。 */
 class EvidenceAllocationBoundaryAuditTest {
     private static final String H = "a".repeat(64);
     private static final ChunkKey OWNER = new ChunkKey("minecraft:overworld", -1, 0);
@@ -42,7 +41,7 @@ class EvidenceAllocationBoundaryAuditTest {
     @Test void readPlanMustReserveScratchBeforeDecodingIntoAFullWorkingSet() throws Exception {
         var store = ChunkEvidenceStore.production(directory);
         var expected = plan();
-        store.persistPlan(expected); // Fixture setup, outside the production scope under test.
+        store.persistPlan(expected); // 夹具准备在本次受测生产作用域之外完成。
         assertRejectedBeforeReturn(() -> {
             assertEquals(expected, store.readPlan(OWNER).orElseThrow());
         });

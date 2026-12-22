@@ -14,15 +14,9 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
 
-/** One bootstrap's asynchronous native structure proof; never borrows live RandomState or FEATURES. */
+/** 单次开局的异步原版结构证明，不借用实时 RandomState 或 FEATURES 结果。 */
 public final class NativeRootStructureScreen implements RootStructureScreen {
-    /**
-     * How many candidates the structure screen checks in one window. Each candidate leases up
-     * to 81 chunks for STRUCTURE_REFERENCES and, when starts are found, up to 81 more for
-     * STRUCTURE_STARTS, so an unbounded window would flood the chunk ticket system with all
-     * 144 candidates at once. A window of 8 keeps the in-flight leases bounded while still
-     * letting each window's chunk generation run in parallel.
-     */
+    /** 每窗口并行核对八个候选，限制每候选最多两批 81 区块租约的在途总量。 */
     private static final int STRUCTURE_BATCH = 8;
     private record Fact(String id,Bounds box) {}
     private static final class Window {
@@ -46,14 +40,11 @@ public final class NativeRootStructureScreen implements RootStructureScreen {
         var frozen=new HashMap<Structure,String>();
         registry.forEach(s->frozen.put(s,registry.getKey(s).toString()));
         ids=Map.copyOf(frozen);
-        // The global server queue: the road side drains it in managedBlock (which also makes
-        // pollTask skip shouldRun()), so posting the candidate vote chain here keeps it alive
-        // during startup. See StructureLease for the full reasoning.
+        // 全局服务器队列会在开局 managedBlock 期间推进候选投票。
         nativeOwner=level.getServer();
     }
     public static Bounds footprint(Axis axis) {
-        // Planning may rotate the first wall tangent away from the projection axis.
-        // 24*sqrt(2)<34; two extra columns cover raster and entrance guards at every heading.
+        // 首段切线可能旋转，24*sqrt(2)<34，额外两列覆盖栅格和入口保护。
         int x=axis.origin().x(),z=axis.origin().z(),w=Math.addExact(axis.origin().y(),20);
         return new Bounds(Math.subtractExact(x,36),w-35,Math.subtractExact(z,36),
                 Math.addExact(x,37),w+8,Math.addExact(z,37));
@@ -68,12 +59,7 @@ public final class NativeRootStructureScreen implements RootStructureScreen {
         if(frozen.size()>local.plaincraft.greatwall.lifecycle.RootSearch.RADIUS_COUNT*36)
             throw new WallFailure(FailureCode.CAPACITY,"root candidate set exceeds frozen ring");
         active();producers.merge("count",1,Integer::sum);
-        // Batch, don't fully chain. The old thenComposeAsync chain started candidate N+1 only
-        // after candidate N's chunk lease had fully loaded AND voted, so chunk generation was
-        // serialised one candidate at a time. Firing a bounded window of candidates up front
-        // lets their chunk requests hit the queue together and load in parallel, while the
-        // window keeps the in-flight lease count (each up to 81 chunks) bounded instead of
-        // materialising every ring candidate's lease at once.
+        // 同一窗口同时发出有界候选请求，本批租约全部收尾后再处理下一批。
         var votes=new ArrayList<Vote>(frozen.size());
         var completed=new java.util.concurrent.atomic.AtomicInteger();
         CompletableFuture<Void> chain=CompletableFuture.completedFuture(null);
@@ -164,7 +150,7 @@ public final class NativeRootStructureScreen implements RootStructureScreen {
             Map<ChunkPos,ChunkAccess> prepared) {
         active();
         var facts=new TreeMap<String,Fact>();var missing=new TreeSet<String>();
-        // Added start chunks are read only as named targets, never recursively as new reference owners.
+        // 新增起点区块只作为已命名目标读取，不递归扩展结构引用来源。
         for(var chunk:referenceChunks.values()) {
             chunk.getAllStarts().forEach((structure,start)->addFact(structure,start,facts));
             chunk.getAllReferences().forEach((structure,refs)->{
@@ -193,10 +179,7 @@ public final class NativeRootStructureScreen implements RootStructureScreen {
             if(reason.equals("CLEAR"))allowed.add(index);
             reasons.add(reason);
         }
-        // One line per candidate, not one per axis. All five axes measure the same footprint - the axis
-        // only chooses which one the wall is built along - so five identical lines per candidate said
-        // nothing and buried the rest of the startup. The status is collapsed when it is the same on every
-        // axis (the normal case) and spelled out per axis when it is not.
+        // 每候选只记录一行，轴向投票相同时合并状态，不同时逐轴展开。
         String uniform = reasons.stream().allMatch(reasons.get(0)::equals) ? reasons.get(0) : reasons.toString();
         GreatWallMod.LOGGER.info("[GreatWall:root-structure] origin={} radius={} angle={} status={} axes={}/5 footprint={}",
                 candidate.origin(), candidate.radiusIndex(), candidate.angleIndex(),
@@ -210,7 +193,7 @@ public final class NativeRootStructureScreen implements RootStructureScreen {
         return new Vote(candidate.radiusIndex(),candidate.angleIndex(),result.equals("CLEAR")?List.of(i):List.of(),reasons);
     }
     static boolean blocksRoot(Candidate candidate,Bounds footprint,Bounds obstacle) {
-        // 旧根只证明地面；端楼的投票涵盖已实测的基底至屋顶，地上高架结构不能漏判。
+        // 带端楼包围盒的候选检查整楼高程，其余候选仅检查根原点上下各一格。
         Bounds screened=candidate.endpointBounds()!=null ? footprint
                 : new Bounds(footprint.minX(),candidate.origin().y()-1,footprint.minZ(),
                         footprint.maxXExclusive(),candidate.origin().y()+1,footprint.maxZExclusive());

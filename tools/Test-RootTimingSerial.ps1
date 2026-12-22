@@ -63,7 +63,7 @@ if ($runtime.javaHome -ne $env:JAVA_HOME) { throw 'JDK21 mismatch' }
 $jarHashes=@($runtime.mods | ForEach-Object { [ordered]@{path=$_;sha256=(Get-FileHash -LiteralPath $_).Hash.ToLowerInvariant()} })
 [IO.File]::WriteAllText((Join-Path $evidence 'runtime-mod-sha256.json'),($jarHashes | ConvertTo-Json),$utf8)
 
-# A copy of the installed JDK profile; the JDK configuration itself is never edited.
+# 使用独立的运行时诊断配置副本。
 [xml]$jfc=Get-Content -LiteralPath (Join-Path $env:JAVA_HOME 'lib\jfr\profile.jfc') -Raw
 foreach ($name in @('greatwall.RootClockAnchor','jdk.SafepointBegin','jdk.SafepointEnd','jdk.SafepointStateSynchronization','jdk.GCPhasePause')) {
     $event=$jfc.SelectSingleNode("/configuration/event[@name='$name']")

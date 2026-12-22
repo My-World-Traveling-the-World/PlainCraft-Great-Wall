@@ -64,17 +64,11 @@ class RealizationPlannerEvidenceHashTest {
         }
     }
 
-    /**
-     * 窗口级 memo（stations / sites / waters / evidenceHash）只许按 (cell, 计划实例) 作答。
-     *
-     * <p>编译期会连续解析同一个 cell 的上百个 owner，memo 就是把那份重复劳动收掉的地方。它一旦串味
-     * （例如按 cell 缓存却拿旧计划，或按计划缓存却跨 cell 复用），给出的就是**另一格的列图与摘要**
-     * ⇒ 静默错墙。这条用单计划窗口把 memo 打开，重复解析、换 cell、换 plan 实例三种情况各钉一次。
-     */
+    /** 在单计划窗口内，重复解析应复用缓存，更换单元或计划实例时应重新计算证据。 */
     @Test void windowMemosStayCorrectAcrossRepeatedCellsAndPlans() {
         var memoized=planner().openWindow();
         var input=input(false,new HashOnly(H));
-        // 单计划窗口才会走 memo（多计划窗口按设计直接计算）。
+        // 单计划窗口启用缓存，多计划窗口直接计算。
         var single=new PlanWindow(List.of(input.plans().plans().getFirst()));
         var first=copy(input,input.key(),single,input.tiles(),input.columns(),input.frozenGateY(),0,H);
         var expected=memoized.inspect(first).t0Hash();
@@ -145,7 +139,7 @@ class RealizationPlannerEvidenceHashTest {
         for(var exit:slice.exits())assertEquals(slice.t0Hash(),exit.t0Hash());
     }
 
-    // Frozen pre-optimization signature: every input, original sort keys, text encoding and separators.
+    // 独立冻结优化前的摘要编码，保留完整输入、排序键、文本编码与分隔符。
     private static String originalEvidenceSignature(RealizationPlanner.Input input) {
         var columns=input.columns().entrySet().stream().sorted(Map.Entry.comparingByKey(
                 Comparator.comparingInt(Point3i::x).thenComparingInt(Point3i::z)))

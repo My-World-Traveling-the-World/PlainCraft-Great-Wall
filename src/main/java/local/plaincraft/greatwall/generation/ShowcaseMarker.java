@@ -16,19 +16,11 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.levelgen.FlatLevelSource;
 import net.minecraft.world.level.storage.LevelResource;
 
-/**
- * One completion marker per save, written only after every showcase piece has finished.
- *
- * <p>The flat showcase world is a template workshop, not a regenerating feature. Without this
- * marker every server start registered all pieces again and stamped the same models on top of the
- * already-edited world; re-entering a save therefore lifted another copy onto the old roofline.
- * The marker is keyed by layout version, seed and spawn, so a world copied to another folder or a
- * genuinely different flat world is not mistaken for the same workshop.
- */
+/** 全部展台构件完成后按存档保存标记，以布局版本、种子和出生点识别已完成工坊。 */
 public final class ShowcaseMarker {
     private static final String FILE = "showcase-complete.properties";
     private static final String LAYOUT = "2026-10-25-showcase-v1";
-    /** Paths whose read-only guard rectangles were already restored this process. */
+    /** 本进程已恢复只读保护矩形的存档路径。 */
     private static final Set<Path> RESTORED = new HashSet<>();
 
     private ShowcaseMarker() {
@@ -39,7 +31,7 @@ public final class ShowcaseMarker {
                 .resolve("greatwall").resolve(FILE);
     }
 
-    /** True only for the same layout, seed and spawn point. */
+    /** 标记与当前布局版本、种子和出生点全部相同时返回真。 */
     public static boolean alreadyComplete(ServerLevel level, BlockPos spawn) {
         if (level == null || spawn == null) return false;
         Path path = file(level);
@@ -64,7 +56,7 @@ public final class ShowcaseMarker {
         return same;
     }
 
-    /** Restores the read-only road-guard footprints recorded with the completed workshop. */
+    /** 恢复已完成工坊记录的道路保护范围。 */
     private static void restoreGuardRects(Path path, BlockPos spawn) {
         if (!RESTORED.add(path)) return;
         try {
@@ -78,7 +70,7 @@ public final class ShowcaseMarker {
                 any = true;
             }
             if (!any) {
-                // Markers written before rect persistence still need their protection footprint.
+                // 未记录矩形的标记使用默认布局恢复保护范围。
                 publishGuardLayout(spawn);
             }
         } catch (IOException | RuntimeException unreadable) {
@@ -87,42 +79,37 @@ public final class ShowcaseMarker {
         }
     }
 
-    /** Exact showcase footprints, also used when adopting a pre-marker save. */
+    /** 默认展台精确占地，也用于接纳缺少完成标记的展台存档。 */
     public static void publishGuardLayout(BlockPos spawn) {
         if (spawn == null) return;
         int x = spawn.getX(), z = spawn.getZ();
-        // gate: origin spawn-136, spawn-19; 145 x 32
+        // 门楼原点为出生点 (-136,-19)，占地 145×32。
         WallRoadGuard.publishRect(x - 136, z - 19, x + 8, z + 12);
-        // wall: origin spawn-88, spawn-64; 48 x 11 (the module is 11 wide, not the 18-row height)
+        // 墙模块原点为出生点 (-88,-64)，水平占地 48×11。
         WallRoadGuard.publishRect(x - 88, z - 64, x - 41, z - 54);
-        // stair: origin spawn-80, spawn+123; 32 x 11
+        // 马道原点为出生点 (-80,+123)，占地 32×11。
         WallRoadGuard.publishRect(x - 80, z + 123, x - 49, z + 133);
-        // showcase pieces, matching startFlatShowcase()
-        WallRoadGuard.publishRect(x - 72, z + 184, x - 57, z + 199); // beacon 16x16
-        WallRoadGuard.publishRect(x - 88, z + 296, x - 41, z + 343); // corner 48x48
-        WallRoadGuard.publishRect(x - 71, z + 441, x - 58, z + 454); // fort 14x14
-        WallRoadGuard.publishRect(x - 76, z + 84, x - 53, z + 107);  // tower2 24x24
-        WallRoadGuard.publishRect(x - 101, z + 617, x - 28, z + 662); // palace2 74x46
-        WallRoadGuard.publishRect(x - 87, z + 698, x - 42, z + 710);  // watergate 46x13
-        // kitset 784x421 at spawn+508,+190: same bands the stamped path publishes, so an adopted
-        // save and a freshly stamped one guard the identical columns.
+        // 以下展台与 startFlatShowcase() 的登记布局一致。
+        WallRoadGuard.publishRect(x - 72, z + 184, x - 57, z + 199); // 烽火台 16×16。
+        WallRoadGuard.publishRect(x - 88, z + 296, x - 41, z + 343); // 角楼 48×48。
+        WallRoadGuard.publishRect(x - 71, z + 441, x - 58, z + 454); // 堡垒 14×14。
+        WallRoadGuard.publishRect(x - 76, z + 84, x - 53, z + 107);  // 敌台 24×24。
+        WallRoadGuard.publishRect(x - 101, z + 617, x - 28, z + 662); // 殿楼 74×46。
+        WallRoadGuard.publishRect(x - 87, z + 698, x - 42, z + 710);  // 水门 46×13。
+        // 构件展板位于出生点 (+508,+190)，占地 784×421，沿用盖章入口的行带保护表。
         ShowcaseGuardRects.publish("kitset.csv", x + 508, z + 190);
-        // joined gate + left/right wall showcase at spawn+256
+        // 拼接门楼和左右墙段展台位于出生点 x+256。
         WallRoadGuard.publishRect(x + 184, z - 19, x + 328, z + 12);
         WallRoadGuard.publishRect(x + 136, z - 5, x + 183, z + 5);
         WallRoadGuard.publishRect(x + 329, z - 5, x + 376, z + 5);
-        // production-equivalent terrain demo: 160x160 at spawn+1600,+300
+        // 地形展台位于出生点 (+1600,+300)，占地 160×160。
         WallRoadGuard.publishRect(x + 1520, z + 220, x + 1679, z + 379);
-        // diagonal-approach demo: upright gate + walls bending away at spawn+256,+120
+        // 斜接门楼展台位于出生点 (+256,+120)。
         WallRoadGuard.publishRect(x + 184, z + 101, x + 328, z + 132);
         WallRoadGuard.publishRect(x + 46, z + 101, x + 466, z + 230);
     }
 
-    /**
-     * Adopts a world that was already stamped before this marker existed. We sample a couple of
-     * unmistakable template blocks in the expected footprints; this only runs at a flat world load
-     * and never requests a chunk.
-     */
+    /** 加载超平坦世界时检查已加载区块中的模板特征方块，接纳缺少标记的既有展台，不请求区块。 */
     public static boolean canInspect(ServerLevel level, BlockPos spawn) {
         return level != null && spawn != null
                 && level.getChunkSource().getChunkNow((spawn.getX() + 8) >> 4, (spawn.getZ() - 5) >> 4) != null
@@ -132,10 +119,9 @@ public final class ShowcaseMarker {
     public static boolean detectExisting(ServerLevel level, BlockPos spawn) {
         if (level == null || spawn == null) return false;
         if (!(level.getChunkSource().getGenerator() instanceof FlatLevelSource)) return false;
-        // Both anchors are inside the same gate and near spawn; requiring both avoids adopting on
-        // one stray block without depending on a far corner chunk being loaded.
-        // Gate tail: local (144,17,14), origin = spawn-136, spawn-19.
-        // Gate centre: local (72,10,22), origin = spawn-136, spawn-19.
+        // 同时验证出生点附近同一门楼内的两个特征方块，减少偶然命中。
+        // 门楼尾部局部坐标 (144,17,14)，原点为出生点 (-136,-19)。
+        // 门楼中部局部坐标 (72,10,22)，原点为出生点 (-136,-19)。
         return hasBlockAtColumn(level, spawn.getX() + 8, spawn.getZ() - 5, Blocks.STONE_BRICKS)
                 && hasBlockAtColumn(level, spawn.getX() - 64, spawn.getZ() + 3, Blocks.STONE_BRICKS);
     }
@@ -148,7 +134,7 @@ public final class ShowcaseMarker {
         return false;
     }
 
-    /** Writes the marker once; safe to call every tick. */
+    /** 标记只写一次，可在每刻调用。 */
     public static void markComplete(ServerLevel level, BlockPos spawn, String source) {
         if (level == null || spawn == null) return;
         Path path = file(level);
@@ -177,7 +163,7 @@ public final class ShowcaseMarker {
         }
     }
 
-    /** Remove the marker so the next load deliberately restamps the workshop from template. */
+    /** 删除标记，使后续加载重新按模板盖章。 */
     public static boolean clear(ServerLevel level) {
         if (level == null) return false;
         try {

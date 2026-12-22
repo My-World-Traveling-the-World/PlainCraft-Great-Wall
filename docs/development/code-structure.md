@@ -1,6 +1,12 @@
 # 源码结构说明
 
-主源码位于 `src/main/java/local/plaincraft/greatwall/`（共 304 份主 Java 源文件），客户端源码位于 `src/client/java/local/plaincraft/greatwall/client/`。
+主源码位于 `src/main/java/local/plaincraft/greatwall/`，共 308 份 Java 文件。客户端源码位于 `src/client/java/local/plaincraft/greatwall/client/`，共 10 份 Java 文件。2026 年 12 月 22 日按 JDK 21 词法器统计，生产合计 39,448 有效行，最大 `PlannerScheduler` 为 980 行。
+
+W26 清退无调用的 `WonderShowcase`、`TowerStamp` 和 `CorridorWaterScan`。正式敌台由 `S1TemplateSet` 绑定 `EnemyTower`，作者建筑由 `S2TemplateSet` 绑定 `ImportedBuildingTemplate`，现役塔展台由 `WorldServices` 装配 `ShowcaseStamp`。资源和对外 API 仍分别由资源目录和 `api` 包维护。
+
+注释统一使用中文，类说明写实际职责，方法说明交代单位、线程、输入所有权和失败行为，行内说明用于解释约束来源。历史修复过程记录在任务清单和交接文档。新增字段、重试和缓存时同步核对实现与调用方，测试说明只描述实际断言覆盖的范围。
+
+测试按源集和功能包归类。`AdjacentComponentMatrixTests` 保留共享夹具与八个注册入口，1,027 有效行作为单一测试功能的规模例外。
 
 ## 包职责索引
 

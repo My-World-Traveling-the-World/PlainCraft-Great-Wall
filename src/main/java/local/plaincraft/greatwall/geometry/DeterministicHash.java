@@ -12,12 +12,12 @@ import java.util.Objects;
 import java.util.UUID;
 import local.plaincraft.greatwall.model.WallTypes.SiteId;
 
-/** Stateless domain-separated hashing; never depends on task or map iteration order. */
+/** 按用途域和显式字段生成确定性摘要，调用方负责输入顺序。 */
 public final class DeterministicHash {
     private DeterministicHash() {}
 
     public static long mix64(long value) {
-        // Two's-complement overflow is part of splitmix64, not coordinate arithmetic.
+        // splitmix64使用二进制补码自然溢出混合位。
         long z = value + 0x9E3779B97F4A7C15L;
         z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
         z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;

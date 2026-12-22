@@ -5,21 +5,15 @@ import java.util.Map;
 import java.util.Set;
 import net.minecraft.server.level.ServerLevel;
 
-/**
- * Temporarily force-loads the chunks a stamp writes into.
- *
- * <p>The ownership is per {@link ServerLevel}: the same chunk coordinate in a second save is a
- * different chunk, and a set keyed by coordinates alone let a stale ticket suppress the new world's
- * force-load or release a chunk the new world still needed.
- */
+/** 按 {@link ServerLevel} 分别管理展台区块的临时强制加载票据。 */
 public final class ChunkHold {
-    /** Per-chunk reference counts: overlapping pieces may hold the same chunk at once. */
+    /** 逐区块引用计数，允许多个展台构件同时持有同一区块。 */
     private static final Map<ServerLevel, Map<Long, Integer>> HELD = new HashMap<>();
 
     private ChunkHold() {
     }
 
-    /** Forces the chunks covering the given block box and returns a ticket for {@link #release}. */
+    /** 强制加载给定方块包围盒覆盖的区块，返回供 {@link #release} 释放的票据。 */
     public static long[] hold(ServerLevel level, int x0, int z0, int x1, int z1) {
         if (level == null) return null;
         int cx0 = x0 >> 4;
@@ -38,7 +32,7 @@ public final class ChunkHold {
         return new long[] {cx0, cz0, cx1, cz1};
     }
 
-    /** Releases the chunks of one ticket. */
+    /** 释放一份票据持有的区块。 */
     public static void release(ServerLevel level, long[] ticket) {
         if (level == null || ticket == null || ticket.length != 4) return;
         Map<Long, Integer> held = HELD.get(level);
@@ -58,7 +52,7 @@ public final class ChunkHold {
         if (held.isEmpty()) HELD.remove(level);
     }
 
-    /** Releases every chunk this level still holds. Called while the level is stopping. */
+    /** 世界停止时释放该世界仍持有的全部区块。 */
     public static void releaseAll(ServerLevel level) {
         if (level == null) return;
         Map<Long, Integer> held = HELD.remove(level);
@@ -70,7 +64,7 @@ public final class ChunkHold {
         }
     }
 
-    /** Releases the chunks of one ticket on every level; used when a stamp restarts in place. */
+    /** 展台原位重启时，释放各世界中这份票据对应的区块引用。 */
     public static void releaseEverywhere(long[] ticket) {
         if (ticket == null) return;
         for (ServerLevel level : Set.copyOf(HELD.keySet())) release(level, ticket);

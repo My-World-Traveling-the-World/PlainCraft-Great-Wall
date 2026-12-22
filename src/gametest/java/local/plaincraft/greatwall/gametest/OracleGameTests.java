@@ -69,7 +69,7 @@ public final class OracleGameTests implements FabricGameTest {
         var totals = new java.util.concurrent.ConcurrentHashMap<String, Long>();
         CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
         for (var frozen : inputs) chain = chain.thenCompose(ignored -> onLane(frozen, oracle -> {
-            var reference = RandomState.create(frozen.settings(), frozen.noises(), frozen.seed()); // Independent test baseline.
+            var reference = RandomState.create(frozen.settings(), frozen.noises(), frozen.seed()); // 独立测试基准。
             int wet = 0, dry = 0;
             for (int index = 0; index < 128; index++) {
                 int[] point = point(index);
@@ -105,16 +105,15 @@ public final class OracleGameTests implements FabricGameTest {
         }
         var lane = new OracleLane(UUID.randomUUID(), 0, HASH, frozen::createOracle);
         var other = new OracleLane(UUID.randomUUID(), 1, HASH, frozen::createOracle);
-        // Deliberate test-only cursor transfer exercises actual malicious cross-lane input.
+        // 在测试中主动跨通道传递游标，验证实际的线程归属拒绝。
         var result = lane.submit(value -> {
             var oracle = (CpuTerrainOracle) value;
             var cursor = oracle.begin(-17, 16, SampleKind.REFERENCE);
             require(rejects(() -> oracle.finish(cursor)), "unfinished finish accepted");
             require(rejects(() -> oracle.begin(0, 0, SampleKind.COARSE)), "unfinished overlap accepted");
             require(rejects(() -> oracle.advance(cursor, 0)), "zero limit accepted");
-            // The live contract is 1..4096 (CpuTerrainOracle.advance); 257 was the old ceiling and is a
-            // legal batch today, so this assertion has to sit one past the current bound or it fails the
-            // moment this source set compiles.
+            // 推进批量上限为 4096，以超出上限一列的输入验证拒绝。
+
             require(rejects(() -> oracle.advance(cursor, 4097)), "oversized limit accepted");
             require(rejects(() -> oracle.begin(Integer.MIN_VALUE, 0, SampleKind.COARSE)), "int-min abs overflow");
             require(rejects(() -> CpuTerrainOracle.freeze(helper.getLevel(), HASH)), "off-owner freeze accepted");
@@ -160,7 +159,7 @@ public final class OracleGameTests implements FabricGameTest {
     public void coarseUsesAlignedFourBlockDensityAndDoesNotClaimFinalSurface(GameTestHelper helper) {
         var frozen = input(helper, generator(helper), 9282026);
         finish(helper, onLane(frozen, oracle -> {
-            var reference = RandomState.create(frozen.settings(), frozen.noises(), frozen.seed()); // Test-only baseline.
+            var reference = RandomState.create(frozen.settings(), frozen.noises(), frozen.seed()); // 测试专用基准。
             for (int x : new int[] {-1000000, -17, -16, -1, 0, 1, 16, 1000000}) {
                 int z = -x, y = frozen.bounds().maxYExclusive() - 1;
                 while (y >= frozen.bounds().minY() && reference.router().initialDensityWithoutJaggedness().compute(
@@ -200,7 +199,7 @@ public final class OracleGameTests implements FabricGameTest {
     private static ColumnSample compare(NoiseBasedChunkGenerator generator, CpuTerrainOracle.FrozenInput frozen,
             RandomState reference, CpuTerrainOracle oracle, int x, int z) {
         NoiseColumn nativeColumn = generator.getBaseColumn(x, z, LevelHeightAccessor.create(frozen.bounds().minY(),
-                frozen.bounds().maxYExclusive() - frozen.bounds().minY()), reference); // Independent test reference.
+                frozen.bounds().maxYExclusive() - frozen.bounds().minY()), reference); // 独立测试参照。
         int top = frozen.bounds().minY(), solidY = Integer.MIN_VALUE;
         OptionalInt water = OptionalInt.empty();
         boolean open = true, censored = false;

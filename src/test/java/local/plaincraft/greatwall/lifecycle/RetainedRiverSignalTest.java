@@ -7,7 +7,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 测长城自己的保留信号，不依赖真实MinecraftServer构造或道路侧的Fake。 */
+/** 使用独立输入验证长城保留的河流阶段信号。 */
 class RetainedRiverSignalTest {
     @Test
     void sessionBeforeRiversReceivesPublish() {
@@ -64,7 +64,7 @@ class RetainedRiverSignalTest {
         signal.attach("old", old::incrementAndGet);
         signal.publish();
         assertEquals(1, old.get());
-        // 单独验证clear；若先detach再clear，即使clear漏清会话也会保持全绿。
+        // 单独调用 clear，验证其能够清理仍附着的会话。
         signal.clear();
         AtomicInteger reopened = new AtomicInteger();
         signal.attach("new", reopened::incrementAndGet);

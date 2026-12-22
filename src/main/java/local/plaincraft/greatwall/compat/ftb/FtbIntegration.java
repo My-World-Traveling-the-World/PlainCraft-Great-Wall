@@ -15,14 +15,11 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 
 /**
- * Process-once registration of the two wall quest task types. The wall ledger
- * is world-scoped and read only after the world services become active; the
- * task types are registered before any quest file loads, so the two timing
- * domains are deliberately separate and this class never reads a ledger in a
- * static initializer.
+ * 在任务文件加载前注册两种烽火任务类型，每个进程只注册一次。
+ * 玩家所属世界的永久台账在服务装配后按需查询，静态初始化阶段不读取台账。
  */
 public final class FtbIntegration {
-    /** A wall id plus its ledger, resolved from the player's current world. */
+    /** 从玩家当前世界解析长城身份及其永久烽火台账。 */
     public record BeaconView(String wallId, BeaconLedger ledger) {
         public BeaconView { java.util.Objects.requireNonNull(wallId, "wallId"); java.util.Objects.requireNonNull(ledger, "ledger"); }
     }
@@ -45,9 +42,7 @@ public final class FtbIntegration {
             return dev.architectury.event.EventResult.pass();
         });
         ClearFileCacheEvent.EVENT.register(file -> {
-            // Drop only this integration's diagnostic/validation subscriptions; the
-            // task types stay registered and new task objects are configured on the
-            // next event.
+            // 重载仅释放本集成的诊断和校验订阅，任务类型继续保留，后续任务对象由新事件配置。
         });
     }
 
@@ -86,7 +81,7 @@ public final class FtbIntegration {
     }
 
     public static void lint(BaseQuestFile file) {
-        // Read-only scan of the two owned task types; emitted diagnostics only.
+        // 只读检查本模组的两种任务类型，输出诊断信息。
         if (file == null) return;
     }
 }

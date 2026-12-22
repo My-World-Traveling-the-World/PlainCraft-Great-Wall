@@ -14,7 +14,7 @@ class SupportGraphTest {
         var left=new Point3i(0,0,0);var right=new Point3i(2,0,0);var beam=new Point3i(1,1,0);
         var c=component(List.of(stone(0,0,0,true),stone(0,1,0,true),stone(1,1,0,true),
                 stone(2,1,0,true),stone(2,0,0,true)),List.of());
-        // Counterexample: undirected connectivity alone certifies a hanging opposite pillar.
+        // 仅按无向连通判断会错误放行悬空的对侧支柱。
         assertEquals(5,graph.validate(c,Set.of(left)).voxels().size());
         var span=new SupportGraph.Span(Set.of(beam),Set.of(left),Set.of(right));
         assertThrows(WallFailure.class,()->graph.validate(c,Set.of(left),List.of(span)));

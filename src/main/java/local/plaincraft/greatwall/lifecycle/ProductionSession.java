@@ -319,7 +319,7 @@ final class ProductionSession implements AutoCloseable {
     /** 先安装索引及编译回调，再开放规划门，避免先消费到未避让的路线。 */
     private void installStructureIndex(PlannerScheduler planner, List<OwnedBox> boxes) {
         updateStructureIndex(planner, boxes);
-        // 启动等待会泵送服务端队列，此时首个 tick 还没有发生。
+        // 启动等待会推进服务端队列，此时尚未进入首个游戏刻。
         planner.onBulkReady(() -> server.execute(this::compileAtStartup));
     }
 
@@ -452,7 +452,7 @@ final class ProductionSession implements AutoCloseable {
             bootstrap.prepareLevelsEntered(level, frozen.bootstrap());
             trace.record("PRODUCTION_PREPARE_LEVELS", "minecraft:overworld", 0, 0, "all-LOAD-complete", "none");
         } catch (Throwable error) {
-            // 建档凭证与当前参数不符时，授权任务可能在 join 时才报告。两条回调采用同一失败分类。
+            // 授权任务可能在等待结果时才报告建档凭证不符，两条回调采用同一失败分类。
             fail(error);
             if (survivableReason(error) == null) throw new IllegalStateException("Production input freeze failed", error);
         }
@@ -508,7 +508,7 @@ final class ProductionSession implements AutoCloseable {
         if (server.getTickCount() % 20 == 0) current.beacons().retryPending();
     }
 
-    /** 启动等待和运行期 tick 共用一次编译资格。 */
+    /** 启动等待与运行期游戏刻共用一次编译资格。 */
     private void activate(Installed snapshot) {
         if (!structureGate.ready()) return;
         if (state.putIfAbsent("active", true) == null) {
@@ -802,7 +802,7 @@ final class ProductionSession implements AutoCloseable {
     Map<String, Object> diagnostics() {
         var result = new TreeMap<String, Object>();
         result.put("runtime", runtime); result.put("state", Map.copyOf(state)); result.put("failures", Map.copyOf(failures));
-        // 正式会话不是serverSmoke夹具；保留旧标签会让真实预热/内存采集被误判为无落块探针。
+        // 正式会话使用独立诊断标签，便于与无落块的服务端烟测夹具区分。
         result.put("productionWiring", "ON"); result.put("isolatedFixture", false);
         result.put("counts", counts()); result.put("root", bootstrap.progress()); result.put("bootstrap", bootstrap.diagnostics());
         result.put("rootAudit", bootstrap.rootAudit());

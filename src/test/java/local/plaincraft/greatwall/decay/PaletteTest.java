@@ -21,11 +21,7 @@ import net.minecraft.server.Bootstrap;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-/**
- * S4 JUnit acceptance: every palette table sums to 100 with positive weights, only real
- * registry blocks/properties bind (hay_bale / mossy_deepslate / lantern.lit are rejected),
- * and all four material families preserve occupancy while differing only in block state.
- */
+/** 验证调色板权重、方块与属性绑定，以及四种材质族的几何占位一致性。 */
 class PaletteTest {
     private static final String HASH = "a".repeat(64);
     private static final long SEED = 0x123456789abcdefL;
@@ -62,13 +58,13 @@ class PaletteTest {
 
     @Test
     void onlyRegisteredBlocksAndProperties() {
-        // The resource id is hay_block, not hay_bale; mossy_deepslate does not exist.
+        // 有效资源名为 hay_block，mossy_deepslate 应被拒绝。
         invalid(() -> BlockCatalog.resolveState(new BlockSpec("minecraft:hay_bale", Map.of())));
         invalid(() -> BlockCatalog.resolveState(new BlockSpec("minecraft:mossy_deepslate", Map.of())));
-        // lantern has no lit property in 1.21.1.
+        // 1.21.1 的 lantern 没有 lit 属性。
         invalid(() -> BlockCatalog.resolveState(new BlockSpec("minecraft:lantern", Map.of("lit", "false"))));
         invalid(() -> BlockCatalog.resolveState(new BlockSpec("minecraft:stone_bricks", Map.of("unknown", "false"))));
-        // Positive controls: the real ids and properties parse to a non-null BlockState.
+        // 合法资源名和属性应解析为有效方块状态。
         assertNotNull(BlockCatalog.resolveState(new BlockSpec("minecraft:hay_block", Map.of("axis", "y"))));
         assertNotNull(BlockCatalog.resolveState(new BlockSpec("minecraft:lantern", Map.of("hanging", "true"))));
         assertNotNull(BlockCatalog.resolveState(new BlockSpec("minecraft:stone_brick_stairs",
@@ -78,8 +74,7 @@ class PaletteTest {
     @Test
     void allFamiliesPreserveOccupancy() {
         var resolver = new PaletteResolver(SEED, PaletteResolver.defaults());
-        // Decay is forced to INTACT so the full component is compiled for every family;
-        // only the material family (and thus the bound block id) is allowed to vary.
+        // 固定为 INTACT 以编译完整构件，只改变材质族。
         for (var kind : List.of(SiteKind.ENEMY_TOWER, SiteKind.BEACON)) {
             ComponentTemplate template = kind == SiteKind.ENEMY_TOWER
                     ? new EnemyTower(new DecayField(0), resolver)
@@ -102,7 +97,7 @@ class PaletteTest {
                         kind + "/" + variant + " spawn slots must match");
                 assertEquals(baseline.realizedState(), component.realizedState(),
                         kind + "/" + variant + " realized state must match");
-                // Materials differ: the same voxel positions bind different block ids per family.
+                // 同一体素位置应能绑定各材质族的不同方块。
                 assertNotEquals(stateIds(baseline), stateIds(component),
                         kind + "/" + variant + " must differ only in block state");
             }

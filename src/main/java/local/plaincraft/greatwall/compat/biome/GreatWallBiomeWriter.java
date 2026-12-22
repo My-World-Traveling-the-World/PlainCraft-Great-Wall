@@ -12,38 +12,19 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainerRO;
 
 /**
- * Paints the Great Wall biome into the owner chunk's own biome array.
- *
- * <h2>Why the owner chunk only</h2>
- * The native FEATURES step is the first place the biome array is authoritative for decoration, and
- * the writing chunk is the only one this thread owns. Neighbour chunks are never touched, no chunk
- * is loaded, no sampler is re-run and nothing is awaited. Biome arrays are a per-chunk field, so a
- * single-chunk write is the whole contract.
- *
- * <h2>Why the public fill method</h2>
- * {@code LevelChunkSection} exposes no biome setter. {@link LevelChunkSection#fillBiomesFromNoise}
- * is the supported entry point and replaces the section's container wholesale, which is exactly
- * what the reader in {@code applyBiomeDecoration} observes. No reflection, no access widener and no
- * field-accessor mixin is involved.
- *
- * <h2>thinY banding</h2>
- * Painting every Y would also rewrite cave and deep-underground identity. Instead the band is
- * derived from the already-primed worldgen surface heightmap: {@code [H - 8, H + 32)}. Columns with
- * no surface height keep their original value, so oceans and unloaded sections are untouched.
+ * 写入归属区块自身的长城群系数组，使用已编译的水平掩码和现有地表高度图。
+ * 每个四格群系列按中心地表 H 选择 [H - 8, H + 32) 高度带，再扩展到相交的四格高度单元。
+ * 没有可用地表高度时保留原群系；只写当前区块已有截面。
  */
 public final class GreatWallBiomeWriter {
-    /** Blocks below the surface height that stay painted. */
+    /** 群系高度带向地表下方延伸的格数。 */
     public static final int BAND_BELOW = 8;
-    /** Blocks above the surface height that stay painted. */
+    /** 群系高度带向地表上方延伸的格数。 */
     public static final int BAND_ABOVE = 32;
 
     private GreatWallBiomeWriter() {}
 
-    /**
-     * Applies the corridor biome to one owner chunk.
-     *
-     * @return true when at least one section was rewritten
-     */
+    /** 将走廊群系写入一个归属区块；至少一个截面实际重写时返回 true。 */
     public static boolean paint(ChunkAccess chunk, Climate.Sampler sampler, RouteBiomeMask mask,
                                 Holder<Biome> identity) {
         Objects.requireNonNull(chunk, "chunk");
@@ -56,7 +37,7 @@ public final class GreatWallBiomeWriter {
         int minY = chunk.getMinBuildHeight();
         int maxY = chunk.getMaxBuildHeight();
 
-        // One target per owner-local quart column (4x4 grid), plus its painted Y band in quart space.
+        // 为区块内 4×4 个群系列分别记录四格高度带。
         var columns = new Column[16];
         boolean any = false;
         for (int localQuartZ = 0; localQuartZ < 4; localQuartZ++) {
@@ -70,7 +51,7 @@ public final class GreatWallBiomeWriter {
                 int lo = Math.max(minY, surface - BAND_BELOW);
                 int hi = Math.min(maxY, surface + BAND_ABOVE);
                 if (hi <= lo) { columns[index] = null; continue; }
-                // Quart cells are inclusive at the low end; hi is exclusive, so convert hi - 1.
+                // 下界包含、上界不包含，转换四格上界时先取 hi - 1。
                 columns[index] = new Column(QuartPos.fromBlock(lo), QuartPos.fromBlock(hi - 1) + 1);
                 any = true;
             }
@@ -119,42 +100,27 @@ public final class GreatWallBiomeWriter {
     }
 
     /**
-     * The highest taken block in a heightmap column.
-     *
-     * <p>Only an <em>already present</em> heightmap is read. {@code getOrCreateHeightmapUnprimed}
-     * would silently install an empty map whose entries read back as {@code minBuildHeight - 1},
-     * turning a missing prerequisite into a bogus band; the writer must instead refuse to paint.
-     * Priming a new heightmap here would also add hidden work during FEATURES.
-     *
-     * @return the surface Y, or {@link #NO_SURFACE} when the prerequisite is absent or empty
+     * 读取已存在高度图中四格列中心的最高占用方块 Y。
+     * 高度图未初始化或该列为空时返回 NO_SURFACE，避免在此额外初始化高度图。
      */
     private static int surfaceHeight(ChunkAccess chunk, int localQuartX, int localQuartZ) {
         if (!chunk.hasPrimedHeightmap(SURFACE_HEIGHTMAP)) return NO_SURFACE;
         var heightmap = chunk.getOrCreateHeightmapUnprimed(SURFACE_HEIGHTMAP);
-        // Sample the centre block of the quart column.
+        // 读取四格列中心方块的高度。
         int localX = Math.min(15, localQuartX * 4 + 2);
         int localZ = Math.min(15, localQuartZ * 4 + 2);
         int highest = heightmap.getHighestTaken(localX, localZ);
-        // An unset entry reads back as minBuildHeight - 1; treat that as "no surface".
+        // 未设置的条目返回维度下界减一，按缺少地表处理。
         return highest < chunk.getMinBuildHeight() ? NO_SURFACE : highest;
     }
 
-    /** Sentinel for "no usable surface height". */
+    /** 无可用地表高度的哨兵值。 */
     private static final int NO_SURFACE = Integer.MIN_VALUE;
-    /**
-     * The heightmap read for the paint band.
-     *
-     * <p>{@code ChunkStatusTasks.generateFeatures} calls
-     * {@code Heightmap.primeHeightmaps(chunk, EnumSet.of(MOTION_BLOCKING, MOTION_BLOCKING_NO_LEAVES,
-     * OCEAN_FLOOR, WORLD_SURFACE))} unconditionally a few bytecodes before it invokes
-     * {@code ChunkGenerator.applyBiomeDecoration} — which is exactly our injection point. So
-     * {@code WORLD_SURFACE} is guaranteed present and reflects the post-carver terrain. The
-     * {@code _WG} variants are primed during other statuses and are deliberately not relied upon.
-     */
+    /** 使用装饰入口前已准备的 WORLD_SURFACE，读取洞穴雕刻后的现有地形。 */
     private static final net.minecraft.world.level.levelgen.Heightmap.Types SURFACE_HEIGHTMAP =
             net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE;
 
-    /** Painted quart-Y band for one owner-local column. */
+    /** 归属区块内一个群系列的四格高度半开区间。 */
     record Column(int minQuartY, int maxQuartYExclusive) {
         Column {
             if (maxQuartYExclusive <= minQuartY) {

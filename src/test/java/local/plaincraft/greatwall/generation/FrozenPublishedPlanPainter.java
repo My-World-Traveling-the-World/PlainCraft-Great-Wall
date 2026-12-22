@@ -1,4 +1,4 @@
-// 冻结9a75feb8正式落块入口，用独立事件对拍防止新入口与游标循环证明。
+// 冻结 9a75feb8 的正式落块入口，使用独立事件序列作为对照参照。
 package local.plaincraft.greatwall.generation;
 
 import java.util.HashMap;
@@ -44,7 +44,7 @@ final class FrozenPublishedPlanPainter {
                     written++;
                     world.written(p,target,written);
                 }
-                // 相同目标块也属于首次未结案计划，实体payload必须可以补齐。
+                // 相同目标块仍需补齐未结案计划的方块实体数据。
                 satisfied.add(p);
             } catch(RuntimeException failure) {
                 failed++;

@@ -33,7 +33,7 @@ class RidgePlannerTest {
             try (var oracle = AnalyticTerrainOracle.ridge(slice > 1)) {
                 var cursor = planner.begin(key, oracle);
                 while (planner.advance(cursor, slice) != WorkState.DONE) { }
-                // 同一解析山地的旧基线为 5034 次请求、3511 次实采。切片和缓存温度都不能改变走线。
+                // 在固定采样预算内，不同切片和缓存温度应得到相同走线。
                 assertTrue(cursor.logicalColumns() < 5034);
                 assertTrue(oracle.begun() < 3511);
                 var actual = planner.finish(cursor);
@@ -108,17 +108,13 @@ class RidgePlannerTest {
         assertThrows(IllegalStateException.class, () -> planner.advance(cursor, 1));
     }
 
-    /**
-     * 累计坡度权重必须真的接在评分上。0.1.0 早期这个旋钮只活在配置与摘要里（评分式里没有这一项），
-     * 改它既不改变路线、却会把世界摘要换掉 ⇒ 白白让存档作废。权重一旦掉线，这条测试必然失败。
-     */
+    /** 验证累计坡度权重实际影响评分和路线。 */
     @Test void accumulatedSlopeWeightIsWiredIntoTheScore() {
         var config = local.plaincraft.greatwall.config.GreatWallConfig.get();
         int saved = config.ridgeAccumulatedSlopeWeight();
         try {
             assertEquals(-6, saved, "默认值参与摘要，改了它等于换世界");
-            // 用 freezeParameters() 就地冻结内存里的值：reload() 会重读配置文件，
-            // 在测试里既会撤销 setter、也会碰到玩家的真实配置。
+            // 就地冻结内存参数，避免重读配置文件覆盖测试值。
             local.plaincraft.greatwall.config.GreatWallConfig.freezeParameters();
             var withKnob = new HashMap<Integer, java.util.List<?>>();
             for (int segment = 0; segment < 8; segment++) {

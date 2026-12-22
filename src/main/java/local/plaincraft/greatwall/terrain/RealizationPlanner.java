@@ -36,7 +36,7 @@ public final class RealizationPlanner {
             // 只复用拥有独立存储的地基快照，其他调用者仍进行防御性复制。
             foundationFloor=FoundationFloorSnapshot.copyOf(foundationFloor);
             foundations=List.copyOf(foundations);
-            // 一份独立HashMap快照供所有构件重试复用；避免每次收口候选复制整单元证据或使用碰撞聚集的MapN。
+            // 独立 HashMap 快照供各构件重试共享，避免反复复制整单元证据及开放寻址表的碰撞聚集。
             columns=EntranceColumns.copyOf(columns);
             if(gateRevision<0)throw new IllegalArgumentException("negative revision");
             local.plaincraft.greatwall.model.WallTypes.requireHash(protectionHash);

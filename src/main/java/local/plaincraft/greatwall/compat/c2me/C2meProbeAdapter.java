@@ -14,7 +14,7 @@ import local.plaincraft.greatwall.model.PlanLease;
 import local.plaincraft.greatwall.model.WallTypes.ChunkKey;
 import net.minecraft.world.level.ChunkPos;
 
-/** Only C2ME's un-obfuscated adapter API is reflective; no Minecraft names are strings. */
+/** 反射仅调用已锁定 C2ME 适配器接口，Minecraft 映射名称通过正常类型访问。 */
 public final class C2meProbeAdapter {
     private record Request(WorldServices service, String dimension, int x, int z,
             PlanLease<Void> lease, ConcurrentHashMap<String, Boolean> state) {
@@ -45,8 +45,7 @@ public final class C2meProbeAdapter {
         }
         String dimension = level.dimension().location().toString();
         var barrier = service.barrier(level);
-        // The wall now lands through the registered WallFeature, not this C2ME gate. A production
-        // fixture passes straight through; only the S0 laboratory's barrier still gates below.
+        // 正式会话通过 WallFeature 落块，此处直接放行；下方仅保留启动探针会话的屏障。
         if (service.productionFixture()) return original;
         if (status.equals("minecraft:initialize_light")) {
             if (barrier == null || !barrier.layout().owns(pos)) return original;
@@ -61,7 +60,7 @@ public final class C2meProbeAdapter {
         return Completable.fromCompletionStage(lease).observeOn(Schedulers.from(executor))
                 .andThen(Completable.create(emitter -> {
                     service.assertActiveSession();
-                    // Set context before subscribing: defer's supplier precedes doOnSubscribe.
+                    // 订阅前先安装上下文，defer 的供应器先于 doOnSubscribe 执行。
                     SUBSCRIBING.set(new Request(service, dimension, pos.x, pos.z, null, new ConcurrentHashMap<>()));
                     try {
                         emitter.setDisposable(original.subscribe(emitter::onComplete,
@@ -73,7 +72,7 @@ public final class C2meProbeAdapter {
                 .doOnDispose(() -> lease.cancel(false));
     }
 
-    /** Disposal of an Rx view must not release a still-entered/queued native FEATURES producer. */
+    /** 取消 Rx 结果视图时仍保留已进入或排队的原生 FEATURES 生产方，直到其真正退出。 */
     public static <T> CompletableFuture<T> schedule(Supplier<CompletableFuture<T>> submit) {
         var request = SUBSCRIBING.get();
         if (request == null || request.lease() == null) return submit.get();
@@ -86,7 +85,7 @@ public final class C2meProbeAdapter {
                                                                String token) {
         Request request = SUBSCRIBING.get();
         if (request == null) return action;
-        // The original C2ME ScheduledTask invokes this supplier only after acquiring its locks.
+        // 原 C2ME 调度任务取得锁后才调用该供应器。
         SUBSCRIBING.remove();
         return () -> {
             var service = request.service();

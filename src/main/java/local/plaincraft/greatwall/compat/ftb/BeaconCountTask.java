@@ -59,7 +59,7 @@ public final class BeaconCountTask extends CustomTask {
         if (targetCount < MIN_TARGET || targetCount > MAX_TARGET) {
             throw new IllegalArgumentException("target_count out of range for task " + getId() + ": " + targetCount);
         }
-        // Only the field is assigned here: no setCheckTimer/setMaxProgress/setEnableButton.
+        // 这里只更新字段，检查计时器、目标值和按钮配置由任务配置入口处理。
     }
 
     @Override public void fillConfigGroup(ConfigGroup config) {

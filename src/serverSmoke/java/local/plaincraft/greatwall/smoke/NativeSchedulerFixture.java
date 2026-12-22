@@ -12,7 +12,7 @@ import local.plaincraft.greatwall.persistence.SegmentCacheStore;
 import local.plaincraft.greatwall.planning.PlannerScheduler;
 import local.plaincraft.greatwall.terrain.CpuTerrainOracle;
 
-/** Actual CPU input + actual scheduler, but no worldgen/owner writes and no production-world authorization. */
+/** 使用真实处理器输入和调度器验证推进行为，写入仅限测试夹具。 */
 final class NativeSchedulerFixture {
     private NativeSchedulerFixture() {}
 
@@ -36,7 +36,7 @@ final class NativeSchedulerFixture {
             RouteShape first, second;
             long start = System.nanoTime();
             try {
-                // Actual pre-tick pump. This call cannot wait for native compilation.
+                // 从真实刻前入口推进，原生编译通过异步结果返回。
                 scheduler.startupPump();
                 long pumpCallNanos = System.nanoTime() - start;
                 try (var a = scheduler.requireRoute(0, Priority.PLAYER);
@@ -59,10 +59,7 @@ final class NativeSchedulerFixture {
                         throw new IllegalStateException("actual scheduler producer protocol failed: " + d);
                     }
                 }
-                // 2026-10-05 用户授权：40ms 稳态批次不再是失败条件，仅作为观测值保留。
-                // 2026-10-06 修正：原判断 `getOrDefault("max-batch-nanos", 0L) >= 0L` 恒为 true，
-                // 使 BLOCKED_PERFORMANCE 成为死代码，等于连"计时是否真的被记录"都没验证。
-                // 现在要求该字段确实存在且非负：缺失即视为观测链路断了，仍然报 BLOCKED。
+                // 校验最大批次耗时和超时批次数确实存在，保留实际观测值供性能分析。
                 boolean batchesObserved = d.containsKey("max-batch-nanos")
                         && d.getOrDefault("max-batch-nanos", -1L) >= 0L
                         && d.containsKey("over-40ms-batches");

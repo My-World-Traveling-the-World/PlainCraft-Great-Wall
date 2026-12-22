@@ -29,45 +29,15 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.Heightmap;
 
 /**
- * Executes {@link GreatWallBiomeWriter#paint}, which nothing else does.
- *
- * <h2>Why these tests exist</h2>
- * The two long-running verifications (the 505-owner real-terrain traversal and the 24h stress
- * profile) both run with {@code production=OFF} and without Lithostitched on the classpath, so
- * {@code ChunkGeneratorBiomeMixin} returns before reaching the writer in either of them. The smoke
- * run dir loads only fabric-api, this mod and the smoke harness, and the server log confirms
- * "Applied 0 biome modifications to 0 of 64 new biomes". The painter therefore had no execution
- * evidence at all.
- *
- * <h2>Scope: what this does and does not prove</h2>
- * These tests cover the writer's own contract on a real chunk with a real registry biome holder:
- * the {@code [H - 8, H + 32)} band, refusal when no surface is usable, and that mask-excluded
- * columns are left alone. They do <b>not</b> prove that Lithostitched registers the identity, nor
- * that the mixin reaches the writer in a real client. That still requires the user's instance with
- * the biome data pack enabled.
- *
- * <h2>Fixture constraints discovered while writing these</h2>
- * <ul>
- *   <li>{@code Station} carries arc length ({@code globalSQ8}, must be non-negative) separately from
- *       its world position ({@code point}, may be negative). Using world X for both throws
- *       "station globalSQ8&gt;=0 required".</li>
- *   <li>The GameTest level's chunk position differs between runs (observed [94509, -531712] and
- *       [-32390, -139948]), so no fixture may be anchored at the origin.</li>
- *   <li>A new {@code ProtoChunk} already reports {@code WORLD_SURFACE} as primed; there is no public
- *       setter to un-prime it, so the "no usable surface" case is produced with an empty chunk
- *       instead of by removing the heightmap.</li>
- *   <li>The corridor's coverage radius is wider than a chunk, so a ribbon aimed at the chunk covers
- *       all 16 of its columns. The partial-coverage test calibrates its offset by probing the mask
- *       rather than assuming a margin.</li>
- * </ul>
+ * 在真实区块与生物群系注册表上直接验证 {@link GreatWallBiomeWriter#paint}。
+ * 覆盖相对地表的半开高度带、无可用地表及掩码外列保持原状。
+ * 夹具坐标取自测试区块，弧长与世界坐标分别构造。
+ * 完整生物群系数据包与注入接线仍需组合环境验证。
  */
 public final class BiomeWriterGameTests implements FabricGameTest {
     private static final String H = "a".repeat(64);
 
-    /**
-     * The band is half-open and surface-relative: inside it the identity is painted, below it the
-     * original biome survives. Painting every Y would also rewrite cave and deep-underground identity.
-     */
+    /** 仅在相对地表的半开高度带内涂写群系，深层保留原有身份。 */
     @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
     public void paintRespectsTheSurfaceRelativeBand(GameTestHelper helper) {
         var chunk = chunk(helper, 1, true);
@@ -113,14 +83,10 @@ public final class BiomeWriterGameTests implements FabricGameTest {
         helper.succeed();
     }
 
-    /**
-     * A chunk whose surface heightmap has no usable entry must not be painted. An unset heightmap
-     * entry reads back as {@code minBuildHeight - 1}, so treating it as a real surface would place the
-     * band at the bottom of the world.
-     */
+    /** 未设置的高度图返回最低建造高度减一，应作为无可用地表处理。 */
     @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
     public void paintRefusesWhenNoSurfaceIsUsable(GameTestHelper helper) {
-        // No blocks placed at all, so every heightmap entry is unset.
+        // 空区块中的高度图条目均未设置。
         var chunk = chunk(helper, 2, false);
         Heightmap.primeHeightmaps(chunk, EnumSet.of(Heightmap.Types.WORLD_SURFACE));
         helper.assertTrue(chunk.hasPrimedHeightmap(Heightmap.Types.WORLD_SURFACE),
@@ -136,12 +102,8 @@ public final class BiomeWriterGameTests implements FabricGameTest {
     }
 
     /**
-     * Columns the mask excludes keep the biome the sampler produced. The mask is the corridor
-     * authority and the writer must never widen it.
-     *
-     * <p>The corridor's reach exceeds one chunk, so the offset that yields partial coverage is found
-     * by probing the mask over a range of offsets rather than by assuming a margin. If no offset gives
-     * partial coverage the test says so instead of asserting something vacuous.
+     * 掩码外的列应保留采样时的群系。
+     * 遍历偏移量找到真实的部分覆盖夹具，未找到时显式报告失败。
      */
     @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
     public void columnsOutsideTheMaskKeepTheirOriginalBiome(GameTestHelper helper) {
@@ -177,9 +139,8 @@ public final class BiomeWriterGameTests implements FabricGameTest {
         helper.assertTrue(!excluded.isEmpty(), "partial coverage must leave excluded columns");
         helper.assertTrue(inside > 0, "partial coverage must also include covered columns");
 
-        // Snapshot every excluded column BEFORE painting, so "unchanged" compares against the real
-        // original. Comparing against the identity instead would be wrong: the chunk's own biome may
-        // already be the identity, which is how the first version of this test mis-reported.
+        // 涂写前保存掩码外列的原始群系，供前后比较。
+
         var wasExcluded = new HashMap<Integer, Holder<Biome>>();
         for (int[] column : excluded) {
             int quartX = QuartPos.fromBlock(column[0]);
@@ -190,10 +151,8 @@ public final class BiomeWriterGameTests implements FabricGameTest {
         }
 
         boolean painted = GreatWallBiomeWriter.paint(chunk, sampler(helper), mask, identity);
-        // Without this the test could pass vacuously: if the painter declined, every column would be
-        // unchanged and the "excluded columns are unchanged" assertion below would hold for the wrong
-        // reason. That is the same trap this test already fell into once by asserting coverage in a way
-        // that was true regardless of the mask.
+        // 同时确认涂写实际发生，避免因整次跳过而得到空泛的保持原状断言。
+
         helper.assertTrue(painted, "the painter must actually have painted the covered columns; otherwise "
                 + "the unchanged-column assertion below cannot distinguish correct behaviour from doing nothing");
 
@@ -221,7 +180,7 @@ public final class BiomeWriterGameTests implements FabricGameTest {
         helper.succeed();
     }
 
-    /** Packs a quart coordinate into one key for the before/after map. */
+    /** 将四分之一格坐标编码为前后对照表的键。 */
     private static int columnKey(int quartX, int quartZ, int quartY) {
         return (quartX * 31 + quartZ) * 31 + quartY;
     }
@@ -239,11 +198,7 @@ public final class BiomeWriterGameTests implements FabricGameTest {
         return covered;
     }
 
-    /**
-     * Builds a real chunk at the level's own chunk position. {@code withSurface} places a stone layer
-     * and primes WORLD_SURFACE, matching what {@code ChunkStatusTasks.generateFeatures} provides
-     * before {@code applyBiomeDecoration} in production.
-     */
+    /** 在测试区块内铺设石层并初始化地表高度图，匹配生产装饰前的输入。 */
     private static ProtoChunk chunk(GameTestHelper helper, long seed, boolean withSurface) {
         ServerLevel level = helper.getLevel();
         BlockPos origin = helper.absolutePos(new BlockPos(0, 0, 0));
@@ -275,11 +230,7 @@ public final class BiomeWriterGameTests implements FabricGameTest {
                 plans(pos, corridorEndOffset), 4, pos.getMinBlockX(), pos.getMinBlockZ());
     }
 
-    /**
-     * A corridor along X ending {@code corridorEndOffset} blocks east of the chunk's west edge, plus a
-     * plan owner, so the mask has something to paint. Arc length and world position are kept separate:
-     * the former runs 0,1,2,... and the latter follows the chunk.
-     */
+    /** 沿区块横轴构造走廊及归属计划，弧长从零递增，位置跟随实际区块。 */
     private static PlanWindow plans(ChunkPos pos, int corridorEndOffset) {
         int minBlockX = pos.getMinBlockX();
         int centreZ = pos.getMinBlockZ() + 8;
@@ -313,12 +264,7 @@ public final class BiomeWriterGameTests implements FabricGameTest {
         return helper.getLevel().getChunkSource().randomState().sampler();
     }
 
-    /**
-     * Reads one quart cell by absolute quart Y. {@code QuartPos.fromSection} is absolute (negative on
-     * a world whose minimum section is below zero) while {@code PalettedContainerRO.get} wants the 0..3
-     * local coordinate; mixing the two is what produced "Index -16 out of bounds for length 96" on the
-     * first run of this test.
-     */
+    /** 按绝对四分之一格高度定位节，再用节内零至三的坐标读取群系。 */
     private static Holder<Biome> readQuart(ProtoChunk chunk, int quartX, int quartZ, int quartY) {
         for (int index = 0; index < chunk.getSections().length; index++) {
             LevelChunkSection section = chunk.getSections()[index];
@@ -330,7 +276,7 @@ public final class BiomeWriterGameTests implements FabricGameTest {
         throw new IllegalStateException("no section covers quartY=" + quartY);
     }
 
-    /** The painted column's original biomes, keyed by absolute quart Y. */
+    /** 涂写前的群系快照，以绝对四分之一格高度为键。 */
     private static Map<Integer, Holder<Biome>> readColumn(ProtoChunk chunk, int quartX, int quartZ) {
         var out = new HashMap<Integer, Holder<Biome>>();
         for (int index = 0; index < chunk.getSections().length; index++) {

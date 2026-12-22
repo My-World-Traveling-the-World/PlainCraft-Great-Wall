@@ -24,11 +24,8 @@ public abstract class MinecraftServerProbeMixin {
     }
 
     /**
-     * Releases the wall's bulk prewarm once the blocking startup peer has returned.
-     *
-     * <p>RoadWeaver performs its initial road generation at this same method's HEAD, so a TAIL
-     * observation is ordered strictly after it. Using TAIL rather than a second HEAD makes the
-     * release independent of mixin ordering between the two mods.
+     * prepareLevels 结束后通知开局阻塞阶段已返回，释放后续批量预热。
+     * 河流、长城和道路的具体交接由 WorldServices 启动服务协调。
      */
     @Inject(method = "prepareLevels", at = @At("TAIL"))
     private void greatwall$afterRoadBulk(CallbackInfo callback) {

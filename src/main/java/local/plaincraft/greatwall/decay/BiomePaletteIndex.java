@@ -22,11 +22,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.level.biome.Biome;
 
-/**
- * Biome to material-family classification. Definitions come only from the
- * live biome registry and data-pack tags: an unknown key is never guessed
- * from its name, and a change to the observed tags changes the world recipe.
- */
+/** 按已加载群系注册表及数据包标签冻结材质分类，未分类群系使用石质。 */
 public final class BiomePaletteIndex {
     private static final ResourceLocation SANDSTONE_TAG =
             ResourceLocation.fromNamespaceAndPath("plaincraft_great_wall", "palette_sandstone");
@@ -41,11 +37,7 @@ public final class BiomePaletteIndex {
         this.snapshot = Objects.requireNonNull(snapshot, "snapshot");
     }
 
-    /**
-     * Expands the three own biome tags against the live registry. Iteration is strictly over registry
-     * holder keys and tag membership, so the biome source's identity set is never enumerated; see the
-     * frozen red line recorded in docs/S1-S5实施规格/README.md.
-     */
+    /** 展开三种自有群系标签，只遍历注册表条目及标签归属。 */
     public static PaletteTypes.Snapshot freeze(RegistryAccess access, PaletteTypes.Catalog catalog) {
         Objects.requireNonNull(access, "access");
         Objects.requireNonNull(catalog, "catalog");
@@ -69,17 +61,11 @@ public final class BiomePaletteIndex {
                         "red sandstone biome is not part of the sandstone set: " + key);
             }
         }
-        StringBuilder tags = new StringBuilder();
-        for (String key : sandstone) tags.append("s:").append(key).append(';');
-        for (String key : deepslate) tags.append("d:").append(key).append(';');
-        for (String key : red) tags.append("r:").append(key).append(';');
-        String tagsHash = local.plaincraft.greatwall.geometry.DeterministicHash.sha256(
-                tags.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
         return new PaletteTypes.Snapshot(Set.copyOf(sandstone), Set.copyOf(deepslate), Set.copyOf(red),
                 catalog, catalog.hash());
     }
 
-    /** Overlap precedence: sandstone > deepslate > stone, with red as a sandstone sub-family. */
+    /** 重叠时依次选红砂岩、砂岩、深板岩和石质；红砂岩必须同时属于砂岩标签。 */
     public Variant classify(String biomeKey) {
         Objects.requireNonNull(biomeKey, "biomeKey");
         if (snapshot.redSandstoneBiomes().contains(biomeKey)
@@ -91,11 +77,7 @@ public final class BiomePaletteIndex {
         return Variant.STONE;
     }
 
-    /**
-     * Builds the material ribbon for the given stations. Every supplied
-     * station must carry an already-sampled biome key; a missing column is a
-     * caller error rather than a reason to query the world here.
-     */
+    /** 由已采样列提取群系键并生成站点材料带。 */
     public List<BiomeStation> ribbon(List<Station> stations, Map<Long, ColumnSample> alreadySampled) {
         Objects.requireNonNull(alreadySampled, "alreadySampled");
         var biomeKeys = new java.util.HashMap<Long, String>();
@@ -103,11 +85,7 @@ public final class BiomePaletteIndex {
         return ribbonByKey(stations, biomeKeys);
     }
 
-    /**
-     * Builds the material ribbon for the given stations from an already-frozen
-     * globalSQ8 -> biomeKey map. A missing column is a caller error rather than
-     * a reason to query the world here.
-     */
+    /** 按冻结的弧长—群系键表生成材料带；缺站点证据时抛出缺列异常。 */
     public List<BiomeStation> ribbonByKey(List<Station> stations, Map<Long, String> biomeKeys) {
         Objects.requireNonNull(stations, "stations");
         Objects.requireNonNull(biomeKeys, "biomeKeys");
@@ -136,7 +114,7 @@ public final class BiomePaletteIndex {
 
     public PaletteTypes.Snapshot snapshot() { return snapshot; }
 
-    /** Seam-consistency check used by the scheduler before publishing a recipe. */
+    /** 检查两条材料带在相同弧长处的材质变体是否一致。 */
     public static boolean seamsAgree(List<BiomeStation> left, List<BiomeStation> right) {
         Map<Long, Variant> seen = new HashMap<>();
         for (BiomeStation station : concat(left, right)) {

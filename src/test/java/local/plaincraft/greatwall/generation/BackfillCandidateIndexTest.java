@@ -5,7 +5,7 @@ import local.plaincraft.greatwall.model.WallTypes.ChunkKey;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 与完整稳定排序对拍；快照原型不代表动态队列维护已经完成。 */
+/** 与完整稳定排序对照，验证候选索引的筛选和次序。 */
 class BackfillCandidateIndexTest {
     @Test void randomQueriesMatchWholeStableSortWithDuplicatesAndIntWrap() {
         var random=new Random(91120);

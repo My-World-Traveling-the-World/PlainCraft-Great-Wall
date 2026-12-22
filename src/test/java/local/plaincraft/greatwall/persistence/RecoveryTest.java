@@ -22,11 +22,7 @@ import local.plaincraft.greatwall.planning.PlanningFixtures;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/**
- * S5 crash-consistency tests that exercise the pure-IO subset in the JUnit (non-process) form.
- * Halt-mode faults are orchestrated by FaultProcessMain in a subprocess and are asserted here
- * only as the documented argument contract; a real {@code Runtime.halt} would kill this JVM.
- */
+/** 验证进程内 IO 故障的一致性。强制终止模式由独立子进程验证，此处只核对参数契约。 */
 class RecoveryTest {
     @TempDir Path temp;
 
@@ -52,8 +48,7 @@ class RecoveryTest {
 
     @Test
     void eachFaultPointReopensWithoutSilentReset() throws Exception {
-        // (1) The S5 crash matrix enumerates exactly these 18 persistence fault points; the
-        // FaultProcessMain --point argument must address every one of them by its enum name.
+        // 故障枚举应覆盖约定的 18 个持久化注入点，命令行参数按枚举名寻址。
         var points = FaultInjector.Point.values();
         assertEquals(18, points.length, "the S5 matrix must enumerate exactly 18 fault points");
         var expectedNames = Set.of(
@@ -68,8 +63,7 @@ class RecoveryTest {
                     "FaultProcessMain --point must round-trip the enum name: " + point.name());
         }
 
-        // (2) exception mode: a throwing injector aborts the operation; the caller may never
-        // swallow the IOException and continue into APPLY.
+        // 注入 IO 异常后应中止操作。
         FaultInjector throwing = (point, key) -> {
             throw new IOException("injected " + point + " at " + key);
         };
@@ -79,7 +73,7 @@ class RecoveryTest {
                     "the abort must name the fault point it interrupted: " + point.name());
         }
 
-        // (3) disabled() is the production no-op and never throws; Counting tallies without failing.
+        // 默认关闭的注入器应无操作，计数注入器只累积命中数。
         for (var point : points) {
             assertDoesNotThrow(() -> FaultInjector.disabled().hit(point, "k"));
         }
@@ -87,12 +81,9 @@ class RecoveryTest {
         for (var point : points) counting.hit(point, "k");
         for (var point : points) assertEquals(1, counting.count(point), "counting injector tallies " + point);
 
-        // (4) halt mode is subprocess-only: FaultProcessMain calls Runtime.halt(137) and the parent
-        // asserts exit code 137. Never executed here (it would kill this JVM); the argument contract
-        // is --point <enum> --mode exception|halt with a positive --occurrence, fixed by the spec.
+        // 强制终止模式仅用于子进程，退出码为 137，次数参数必须为正数。
 
-        // (5) The fault-hit.json write path is confined to the run root: no traversal, no absolute
-        // injection, no directory escape.
+        // 故障证据文件应限制在运行根目录中。
         Path faultRuns = temp.resolve("fault-runs");
         java.nio.file.Files.createDirectories(faultRuns);
         AtomicFiles.resolveUnder(faultRuns, "fault-hit.json");
@@ -110,8 +101,7 @@ class RecoveryTest {
         var journal = new HistoryJournal(temp, recipe.instance(), io);
         try {
             await(journal.open());
-            // Hold the single IO owner so queued appends cannot drain. The pending queue must stop
-            // admitting at MAX_PENDING (128) instead of growing without bound.
+            // 阻塞 IO 所属线程，使待处理队列停在 MAX_PENDING 上限。
             var entered = new CountDownLatch(1);
             var release = new CountDownLatch(1);
             io.execute(() -> {
@@ -125,13 +115,13 @@ class RecoveryTest {
             assertTrue(entered.await(30, TimeUnit.SECONDS),
                     "the IO owner must be blocked before backpressure is measured");
 
-            // Admit exactly MAX_PENDING appends.
+            // 接纳恰好 MAX_PENDING 个追加请求。
             for (int i = 0; i < 128; i++) {
                 journal.append(new DurableLog.Entry("beacon/" + recipe.wallId() + "/" + i,
                         HistoryTypes.Kind.BEACON_CREDIT.name(), 1,
                         Map.of("wallId", recipe.wallId(), "ordinal", Integer.toString(i))));
             }
-            // The 129th must be rejected with CAPACITY rather than queued.
+            // 第 129 个请求应以 CAPACITY 拒绝。
             var overflow = journal.append(new DurableLog.Entry("beacon/" + recipe.wallId() + "/overflow",
                     HistoryTypes.Kind.BEACON_CREDIT.name(), 1,
                     Map.of("wallId", recipe.wallId(), "ordinal", "overflow")));
@@ -140,11 +130,11 @@ class RecoveryTest {
             assertEquals(FailureCode.CAPACITY, ((WallFailure) error.getCause()).code(),
                     "a full journal queue must backpressure instead of admitting an unbounded tail");
 
-            // A rejected append must not falsely increase the durable count.
+            // 被拒请求不得增加持久化记录数。
             assertEquals(0, journal.state().sequence(), "rejected append must not advance the published sequence");
             assertEquals(0, journal.state().beaconCount(), "rejected beacon credit must not be counted");
 
-            // Zero evidence: an empty store has no coverage, so APPLY has nothing to verify against.
+            // 空存储缺少覆盖证据，应拒绝应用。
             var evidence = new ChunkEvidenceStore(temp.resolve("evidence"));
             var owner = new ChunkKey("minecraft:overworld", 0, 0);
             assertTrue(evidence.readCoverage(owner).isEmpty(),
@@ -163,7 +153,7 @@ class RecoveryTest {
         java.nio.file.Files.createDirectories(root);
         byte[] content = "permanent-identity".getBytes(StandardCharsets.UTF_8);
 
-        // Immutable write succeeds, is idempotent for identical content, and fails loudly on change.
+        // 不可变写入对相同内容保持幂等，对内容变化明确失败。
         AtomicFiles.writeImmutable(root, "manifest/world.json", content);
         AtomicFiles.writeImmutable(root, "manifest/world.json", content);
         var mismatch = assertThrows(WallFailure.class,
@@ -172,17 +162,14 @@ class RecoveryTest {
         assertEquals(FailureCode.IO_FAILED, mismatch.code(),
                 "an immutable manifest overwrite must fail before any APPLY");
 
-        // A creation failure is visible and never silently rewritten: read back exactly what we wrote.
+        // 创建失败应保持可见，并保留原始清单内容。
         assertEquals(AtomicFiles.sha256(content),
                 AtomicFiles.sha256(AtomicFiles.readChecked(root, "manifest/world.json", 65536, null)));
 
-        // No directory escape while writing evidence/manifest files.
+        // 证据和清单路径应限制在存储根目录内。
         assertThrows(IOException.class, () -> AtomicFiles.writeImmutable(root, "../escape.json", content));
 
-        // Missing / corrupt / oversized reads surface as the specific failure codes, never as a
-        // silent empty read. (AtomicMoveNotSupportedException -> IO_FAILED with no non-atomic
-        // fallback is enforced at AtomicFiles.java:69-71 and :95-97 but is not triggerable on a
-        // standard temp volume, so the observable fail-visible contract is asserted here.)
+        // 缺失、损坏和超大载荷应返回对应失败码，禁止被解释为空证据。
         var missing = assertThrows(WallFailure.class,
                 () -> AtomicFiles.readChecked(root, "manifest/missing.json", 65536, null));
         assertEquals(FailureCode.T0_MISSING, missing.code());

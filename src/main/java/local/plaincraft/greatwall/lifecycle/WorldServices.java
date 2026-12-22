@@ -366,7 +366,7 @@ public final class WorldServices {
         local.plaincraft.greatwall.generation.ShowcaseStamp.start("fort.csv", 14, 12, 14, 7, 7, spawn.getX() - 64, spawn.getZ() + 448);
         // v2 对比位：与 v1 并排放置，互不覆盖
         local.plaincraft.greatwall.generation.ShowcaseStamp.start("tower2.csv", 24, 35, 24, 12, 12, spawn.getX() - 64, spawn.getZ() + 96);
-        // 3ds Max 体素化来的新构件
+        // 展示从 3ds Max 导入并体素化的构件。
         local.plaincraft.greatwall.generation.ShowcaseStamp.start("palace2.csv", 74, 40, 46, 37, 23, spawn.getX() - 64, spawn.getZ() + 640);
         local.plaincraft.greatwall.generation.ShowcaseStamp.start("watergate.csv", 46, 27, 13, 23, 6, spawn.getX() - 64, spawn.getZ() + 704);
         // 长城套件：36 件体素化后按行列摆开的选型台

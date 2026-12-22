@@ -13,10 +13,7 @@ import local.plaincraft.greatwall.model.WallTypes.SampleKind;
 import local.plaincraft.greatwall.model.WallTypes.WorkState;
 import org.junit.jupiter.api.Test;
 
-/**
- * Locks what the coarse band sweep promises: it covers exactly the band's lattice, it never invents a
- * height for a column it could not resolve, and a cell it did not visit stays flagged for refinement.
- */
+/** 验证粗采覆盖、未完成列跳过和缺样单元继续细化的规则。 */
 class CoarseBandSamplerTest {
 
     @Test
@@ -45,7 +42,7 @@ class CoarseBandSamplerTest {
             assertEquals(1, result.samples());
             int height = result.lattice().cellMaxY(0, 0);
             assertTrue(height > 0, "a resolved cell must carry a real height, got " + height);
-            // A single-sample cell has zero spread, so nothing about it demands refinement by relief.
+            // 仅含一个样本的单元高差为零，应不触发起伏细化。
             assertEquals(0, result.lattice().cellSpread(0, 0));
         }
     }
@@ -73,12 +70,7 @@ class CoarseBandSamplerTest {
         }
     }
 
-    /**
-     * Models the production lane contract: one active cursor at a time, and a cursor that is never
-     * finished blocks every later {@code begin} until it is abandoned ({@code CpuTerrainOracle} throws
-     * "finish the current natural column before beginning another"). The first column of the band is
-     * the one that refuses to finish; every other column resolves at once.
-     */
+    /** 模拟每通道仅有一个活动游标的契约，首列始终未完成，归还后其他列可继续采样。 */
     private static final class StepBudgetOracle implements NaturalTerrainOracle {
         private int abandoned;
         private boolean active;
@@ -87,7 +79,7 @@ class CoarseBandSamplerTest {
             if (active) throw new IllegalStateException("finish the current natural column before beginning another");
             if (x == 0 && z == 0) {
                 active = true;
-                return () -> false; // burns the sampler's whole step budget on every advance
+                return () -> false; // 每次推进均保持未完成，以耗尽单列推进次数。
             }
             return () -> true;
         }

@@ -13,15 +13,7 @@ import local.plaincraft.greatwall.model.WallTypes.Point3i;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/**
- * The root-search cache has to be safe to ignore and safe to lose.
- *
- * <p>It exists to skip roughly thirteen minutes of work, which makes it worth having and
- * also makes a wrong hit expensive: an axis reused against terrain that has changed would
- * place the wall against ground that no longer exists. These tests pin the two properties
- * that keep that from happening - a mismatched identity is never accepted, and no failure
- * mode throws.
- */
+/** 验证根选址缓存拒绝身份不匹配的记录，并在读写失败时保留正常选址路径。 */
 class RootSearchCacheTest {
     private static final String TERRAIN = "a".repeat(64);
     private static final String PALETTE = "b".repeat(64);
@@ -55,8 +47,7 @@ class RootSearchCacheTest {
     void anEntryForDifferentTerrainIsRefused(@TempDir Path world) {
         RootSearchCache.write(world, RootSearchCache.of(identity(17L, 0), axis(), 1, 6, 2));
 
-        // Same everything except the terrain hash: the ground the axis was chosen against
-        // has changed, so the axis no longer describes this world.
+        // 只改变地形摘要，验证缓存身份失效。
         var changedTerrain = RootSearchCache.identityOf(17L, "minecraft:overworld", new Point3i(0, 116, 866),
                 "d".repeat(64), PALETTE, TEMPLATES, PARAMETERS);
         assertTrue(RootSearchCache.read(world, changedTerrain).isEmpty(),
@@ -79,8 +70,7 @@ class RootSearchCacheTest {
         assertTrue(RootSearchCache.read(world, RootSearchCache.identityOf(17L, "minecraft:overworld",
                 new Point3i(0, 116, 866), TERRAIN, "f".repeat(64), TEMPLATES, PARAMETERS)).isEmpty(),
                 "a different templates hash must not match");
-        // Wall length and the sampling grid both move where the search lands, so an entry chosen under
-        // other parameters is not this world selection even though the terrain is unchanged.
+        // 墙长和采样网格改变时，旧选址缓存应失效。
         assertTrue(RootSearchCache.read(world, RootSearchCache.identityOf(17L, "minecraft:overworld",
                 new Point3i(0, 116, 866), TERRAIN, PALETTE, TEMPLATES, "1".repeat(64))).isEmpty(),
                 "a different parameters hash must not match");
@@ -111,7 +101,7 @@ class RootSearchCacheTest {
         Path file = RootSearchCache.file(world);
 
         String text = Files.readString(file, StandardCharsets.UTF_8);
-        // Move the axis without recomputing the checksum, as a hand edit or a bad merge would.
+        // 修改轴线后保留原校验和，模拟内容损坏。
         String edited = text.replace("\"axisOriginX\": 500", "\"axisOriginX\": 501");
         assertNotEquals(text, edited, "the fixture must actually change the payload");
         Files.writeString(file, edited, StandardCharsets.UTF_8);
@@ -122,8 +112,7 @@ class RootSearchCacheTest {
 
     @Test
     void anUnwritableLocationDoesNotThrow(@TempDir Path world) throws Exception {
-        // A regular file where the directory needs to be: creating the cache directory
-        // must fail, and the failure must stay inside write().
+        // 使用普通文件占据缓存目录位置，验证写入失败被组件自行处理。
         Path blocker = world.resolve("greatwall");
         Files.writeString(blocker, "not a directory", StandardCharsets.UTF_8);
         RootSearchCache.write(world, RootSearchCache.of(identity(17L, 0), axis(), 1, 6, 2));

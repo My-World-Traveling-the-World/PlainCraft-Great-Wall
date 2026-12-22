@@ -1,11 +1,11 @@
-// Explicit test tasks only: never add the smoke mod to the production artifact.
+// 显式测试任务复用独立源集，正式构件仅包含生产代码。
 sourceSets {
     serverSmoke {
         compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
         runtimeClasspath += output + sourceSets.main.runtimeClasspath
     }
 }
-// Pure diagnostic coordinate tests consume the test-only source set, never the production jar.
+// 坐标诊断复用测试源集的运行类路径。
 sourceSets.test.compileClasspath += sourceSets.serverSmoke.output
 sourceSets.test.runtimeClasspath += sourceSets.serverSmoke.output
 
@@ -25,8 +25,7 @@ def realWall = providers.gradleProperty('s1cRealWall').getOrElse('false').toBool
 def realReopen = providers.gradleProperty('s1cReopen').getOrElse('false').toBoolean()
 def seedSurvey = providers.gradleProperty('s1cSeedSurvey').getOrElse('false').toBoolean()
 def actualSeed = providers.gradleProperty('s1cSeed').getOrElse('9282026')
-// Real-wall traversal budget, shared by the fixture's own guard and the Gradle task timeout so the
-// two can never disagree. Defaults to the certified 39 minutes.
+// 真实墙体遍历与构建任务共用分钟预算，默认三十九分钟。
 def traversalMinutes = providers.gradleProperty('s1cTraversalMinutes').getOrElse('39').toLong()
 if (!(actualSeed ==~ /-?[0-9]+/) || (realReopen && !realWall)) {
     throw new GradleException('Real fixture seed/reopen contract')
@@ -71,18 +70,10 @@ def probeArgs = [
     "-Dgreatwall.s0.disableRewrite=${disableRewrite}",
     "-Dgreatwall.s0.expectedFailure=${providers.gradleProperty('s0ExpectedFailure').getOrElse('false')}",
     "-Dgreatwall.s0.expectedAdapter=${!disableRewrite && (profile == 'tectonic-c2me' || profile == 'pack-opencl') ? 'c2me' : 'vanilla'}",
-    // Real-wall traversal budget. Defaults to the certified 39 minutes; a full 505-owner traversal
-    // needs more, so an explicit diagnostic run raises it and the fixture reports the value it used.
+    // 诊断运行可以显式提高遍历预算，实际使用值写入报告。
     "-Dgreatwall.s1c.traversalMinutes=${providers.gradleProperty('s1cTraversalMinutes').getOrElse('39')}",
-    // S5 stress selection. Inert (false/0) for every ordinary smoke run; the runS5Stress entry point
-    // requires these to be supplied, so the stress fixture is selected in exactly one place — here,
-    // where all server JVM arguments are assembled — instead of by a second launcher definition.
-    //
-    // Concurrency is forwarded because -PgreatwallStressConcurrency was previously accepted by the
-    // driver and then dropped here: a request for 16 ran at the fixture's hardcoded 8 without saying
-    // so, and concurrency is the parameter the profile's shape depends on. The seed is forwarded only
-    // when the driver supplies one, and is checked against the value server.properties actually
-    // receives, so evidence cannot claim a seed the world does not have.
+    // 此处统一组装压力模式开关、时长、并发和种子并转交服务端。
+    // 种子最终与服务端世界配置核对，普通冒烟运行使用禁用值。
     "-Dgreatwall.s5.stress=${providers.gradleProperty('s5Stress').getOrElse('false')}",
     "-Dgreatwall.stress.minutes=${providers.gradleProperty('s5StressMinutes').getOrElse('0')}",
     "-Dgreatwall.stress.concurrency=${providers.gradleProperty('greatwallStressConcurrency').getOrElse('8')}"
@@ -101,8 +92,7 @@ if (oracleMaxY != null) {
     if (!oracleOnly || !(oracleMaxY ==~ /[1-9][0-9]*/)) throw new GradleException('S1C expected maxY requires oracle diagnostic mode')
     probeArgs.add("-Dgreatwall.s1c.expectedMaxY=${oracleMaxY}")
 }
-// Diagnostic only: the representative-sample floor stays 1200 blocks unless a
-// run explicitly lowers it, and any lowered run reports what it used.
+// 代表性样本默认至少一千二百块，显式降低时随报告记录。
 def representativeBlocks = providers.gradleProperty('s1cRepresentativeBlocks').orNull
 if (providers.gradleProperty('s1cProtectionTrace').getOrElse('false').toBoolean()) {
     if (!realWall) throw new GradleException('Protection tracing requires the isolated real wall fixture')
@@ -117,7 +107,7 @@ if (representativeBlocks != null) {
 if (terrainProbe) probeArgs.add("-Dmax.bg.threads=${providers.gradleProperty('s0TerrainConcurrency').getOrElse('1')}")
 if (providers.gradleProperty('s0TerrainFixedWorkers').getOrElse('false').toBoolean()) {
     if (!terrainProbe) throw new GradleException('Fixed workers are only permitted in the isolated terrain fixture')
-    // Make the vanilla pool's CPU-derived ceiling high enough for the 16-worker test.
+    // 为十六工作线程测试提供足够的原版线程池上限。
     probeArgs.add('-XX:ActiveProcessorCount=24')
 }
 if (disableRewrite) probeArgs.add('-Dfabric.debug.disableModIds=c2me-rewrites-chunk-system,c2me-notickvd')
@@ -176,7 +166,7 @@ tasks.register('prepareServerSmoke') {
         root.mkdirs()
         new File(root, 'greatwall_test_world').setText("S0-01 ${profile} ${runId}\n", 'UTF-8')
         if (realWall) new File(root, 'greatwall_s1c_fixture').setText("S1C isolated real wall ${profile} ${runId}; production OFF\n", 'UTF-8')
-        // The user explicitly authorized isolated dedicated-server startup tests.
+        // 仅显式调用本隔离任务时启动专用服务端。
         new File(root, 'eula.txt').setText('eula=true\n', 'UTF-8')
         new File(root, 'server.properties').setText('''server-ip=127.0.0.1
 server-port=0
@@ -223,9 +213,7 @@ def terrainWorkerAgent = tasks.register('terrainWorkerAgent', Jar) {
     }
 }
 tasks.named('runServerSmoke') {
-    // The task timeout must outlast the fixture's own traversal budget, otherwise Gradle kills the
-    // server mid-traversal and the failure looks like a crash rather than an exhausted budget. The
-    // margin covers world load, plan preparation and the final report.
+    // 任务上限包含遍历预算及世界加载、计划准备和报告收尾时间。
     timeout = java.time.Duration.ofMinutes(realWall ? traversalMinutes + 10 : seedSurvey || oracleOnly ? 20 : terrainProbe ? 10 : 3)
     dependsOn tasks.named('prepareServerSmoke')
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(runtimeJava) }
@@ -251,14 +239,10 @@ def remappedSmoke = tasks.register('remapServerSmokeJar', remapJarType) {
     includesClientOnlyClasses = false
 }
 
-// Use already cached artifacts directly. Loom's installer-based production task
-// can download outside Gradle's resolver, which is forbidden for this workflow.
+// 生产烟测直接使用已缓存的游戏与映射构件。
 def prepareProductionInputs = { runtimeSource, String gameJarName, File smokeFile, File stagingRoot = directory.get().asFile ->
     def gameJar = new File(gradle.gradleUserHomeDir, "caches/fabric-loom/1.21.1/${gameJarName}")
-    // Loom caches the intermediary artifact with a mapping-version suffix, e.g.
-    // intermediary-1.21.1-v2.jar. Matching the bare 'intermediary-1.21.1.jar' name therefore found
-    // nothing and every production run aborted with "Missing cached production game/intermediary",
-    // even though the artifact was present. Match the version prefix and require exactly one.
+    // Loom 的映射缓存名包含版本后缀，按版本前缀匹配且要求唯一。
     def intermediary = fileTree(new File(gradle.gradleUserHomeDir,
             'caches/modules-2/files-2.1/net.fabricmc/intermediary/1.21.1')).matching {
         include '**/intermediary-1.21.1*.jar'
@@ -327,10 +311,7 @@ tasks.register('prepareSeedSurveyRuntime') {
     }
 }
 tasks.register('runServerSmokeProduction', JavaExec) {
-    // The timeout has to cover whichever profile was requested. A stress run is long by definition and
-    // was previously cut off at the flat five-minute mark, so the ceiling is derived from the stress
-    // duration when the stress switch is on, from the traversal budget for the real-wall fixture, and
-    // keeps the short default otherwise. The margin covers world load, drain and the final report.
+    // 根据压力时长或真实墙体遍历预算设置上限，并预留加载和收尾时间。
     def stressMinutesProp = providers.gradleProperty('s5StressMinutes').getOrElse('0').toLong()
     def stressSelected = providers.gradleProperty('s5Stress').getOrElse('false').toBoolean()
     timeout = java.time.Duration.ofMinutes(
@@ -397,7 +378,7 @@ tasks.register('runClientSmokeProduction', JavaExec) {
     }
 }
 
-// Manual isolated client: no smoke entrypoint that would automatically close the game.
+// 手动隔离客户端入口，由操作者决定退出时机。
 def previewDirectory = layout.buildDirectory.dir('run/wallPreview')
 def preparePreview = tasks.register('prepareWallPreview') {
     dependsOn tasks.named('remapJar')

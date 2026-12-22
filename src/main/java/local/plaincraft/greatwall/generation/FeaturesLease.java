@@ -16,7 +16,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 
-/** Exact FEATURES futures with retained level tickets, scheduled on the native chunk event loop. */
+/** 在原版区块事件循环中请求精确 FEATURES 结果，并保留对应世界票据。 */
 public final class FeaturesLease implements AutoCloseable {
     private static final TicketType<String> TYPE = TicketType.create("greatwall_s0_features", Comparator.<String>naturalOrder());
     private final ServerLevel level;
@@ -31,8 +31,7 @@ public final class FeaturesLease implements AutoCloseable {
         this.level = level;
         this.positions = positions.stream().distinct().toList();
         trace.assertOutsideLock();
-        // Global server queue so the road side's managedBlock (which skips shouldRun) drains it;
-        // the world-local chunk executor would starve. See StructureLease.
+        // 统一投递服务器全局队列，保证开局 managedBlock 等待期间也能推进。
         level.getServer().execute(() -> {
             if (state.containsKey("closed")) { ready.cancel(false); drained.complete(null); return; }
             var chunks = (TerrainChunkAccess) level.getChunkSource();
@@ -47,9 +46,7 @@ public final class FeaturesLease implements AutoCloseable {
                             Map.entry(pos, result.orElseThrow(() -> new IllegalStateException("FEATURES unavailable: " + result.getError()))));
                 }).toList();
                 CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).whenComplete((ignored, error) -> {
-                    // A lease closed while its chunks were loading must not build the result map,
-                    // or it would retain all 81 ChunkAccess references long after the caller
-                    // stopped caring. Cancelling is enough: the tickets are removed by close().
+                    // 加载中关闭后取消结果，避免继续收集区块引用，票据由 close() 释放。
                     if (state.containsKey("closed")) {
                         ready.cancel(false);
                         drained.complete(null);
@@ -69,7 +66,7 @@ public final class FeaturesLease implements AutoCloseable {
         });
     }
     public CompletableFuture<Map<ChunkPos, ChunkAccess>> ready() { return ready.copy(); }
-    /** Completes once the lease is fully torn down, tickets included, for callers that must wait. */
+    /** 包括票据在内的资源全部释放后完成，供需要等待清理的调用方使用。 */
     public CompletableFuture<Void> drained() { return drained.copy(); }
     @Override public void close() {
         if (state.putIfAbsent("closed", true) != null) return;

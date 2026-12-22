@@ -18,9 +18,9 @@ import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.diagnostics.CompiledAllocation;
 
-/** Pure whole-component resolution followed by owner clipping; no live-world reads. */
+/** 先纯计算解析完整构件，再按归属区块裁切，不读取实时世界。 */
 public final class ChunkPlanCompiler {
-    /** How many required air clearances lost to a neighbouring component's body. */
+    /** 被相邻构件实体占据的必需净空数量。 */
     private static final java.util.concurrent.atomic.AtomicInteger VOID_OVERLAPS =
             new java.util.concurrent.atomic.AtomicInteger();
     private static final Comparator<Point3i> POS=Comparator.comparingInt(Point3i::y).thenComparingInt(Point3i::z).thenComparingInt(Point3i::x);
@@ -48,7 +48,7 @@ public final class ChunkPlanCompiler {
         private long resolutions;
         private final WindowComponentChecks componentChecks = new WindowComponentChecks(ChunkPlanCompiler::verifyComponentHash);
 
-        /** 对比实际解析次数和 owner 数，确认窗口确实省下重复工作。 */
+        /** 对比实际解析次数与归属区块数，核对窗口复用效果。 */
         public synchronized long resolutions() { return resolutions; }
 
         /** 相邻构件组可能共享同一楼体，单独计数才能判断摘要有没有重复计算。 */
@@ -175,7 +175,7 @@ public final class ChunkPlanCompiler {
         var resolved=new TreeMap<Point3i,VoxelIntent>(POS);
         // 实物楼梯的内外拐角来自作者存档，不能按裁切后的邻居重新塑形。
         for(var v:logical.values()) resolved.put(v.pos(),authored.contains(v.component())?v:connections(v,logical));
-        // 归属裁决后只配对一次，所有 owner 共用结果，证明和写入不再各判一遍。
+        // 归属裁决后只配对一次，所有归属区块共用结果，证明和写入不再各判一遍。
         var entities=new TreeMap<Point3i,BlockEntityIntent>(POS);
         for(var c:components.values()) for(var e:c.blockEntities()) {
             var v=resolved.get(e.pos());
@@ -211,14 +211,10 @@ public final class ChunkPlanCompiler {
             boolean thaw=v.component().kind()==SiteKind.WATER_GATE&&v.part()==Part.WATER&&v.kind()==IntentKind.FLUID
                     &&before.startsWith("minecraft:ice{")&&!be;
             if((v.kind()==IntentKind.OWNED_VOID||v.kind()==IntentKind.FLUID)&&!replaceableVoid(before)&&!thaw)
-                // Which component wants this air, which of its parts, and what it would have to carve: a
-                // bare position cannot tell "the arch ran into a mountain" from "a channel hit another
-                // mod's block", and those two call for opposite handling. The code stays
-                // OWNERSHIP_CONFLICT because it is one of eighty call sites' shared vocabulary; the parts
-                // below are what makes this instance decidable.
+                // 记录净空所属构件、部件和原方块，便于区分地形侵入与构件相交。
                 throw failure("negative space cannot carve natural/foreign solid: "+v.pos()
                         +" kind="+v.kind()+" part="+v.part()+" component="+v.component()+" before="+before);
-            // 跟随 owner 的体素顺序收集实体，既不扫其他区块，也保持原有坐标排序。
+            // 按归属区块的体素顺序收集实体，保持坐标排序且不扫描其他区块。
             var entity=input.entities().get(v.pos());
             if(entity!=null)entities.add(entity);
             String after=token(v.state(),entity!=null);
@@ -262,7 +258,7 @@ public final class ChunkPlanCompiler {
         }
         return true;
     }
-    /** Coordinator replaces the cell-input digest with this owner's durable coverage digest. */
+    /** 替换归属区块的持久覆盖摘要，并重算计划摘要。 */
     public ChunkWritePlan bindCoverage(ChunkWritePlan plan,String coverageHash) {
         var m=plan.metadata();
         return rehash(new ChunkWritePlan(plan.owner(),plan.recipeHash(),plan.inputHash(),plan.voxels(),plan.proofs(),plan.blockEntities(),
@@ -287,10 +283,7 @@ public final class ChunkPlanCompiler {
             var empty=a.kind()==IntentKind.OWNED_VOID?a:b;var other=empty==a?b:a;
             if(!empty.component().equals(other.component()) && !(empty.component().wallId().equals(other.component().wallId())
                     && other.component().kind()==SiteKind.WALL)) {
-                // Two sites' footprints overlapping used to kill the whole owner: the corridor's
-                // air clearance of one met the body of the other and the conflict was a hard error.
-                // It is a boundary between neighbouring components, not a corruption: the solid
-                // keeps the voxel, the air clearance is dropped, and the collision is logged.
+                // 相邻构件的净空与实体重叠时保留实体，丢弃净空，并对必需净空冲突抽样告警。
                 if(empty.required()){
                     int n=VOID_OVERLAPS.incrementAndGet();
                     if(n<=4||n%512==0){

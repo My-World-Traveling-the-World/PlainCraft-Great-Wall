@@ -91,7 +91,7 @@ class CorridorStructureScanBandTest {
     }
 
     @Test void outsideLocatePointsNeverCallNativePlacementRules() {
-        // 真实距离过滤必须挡在昂贵放置规则之前，不能只验证最终结果。
+        // 验证真实距离过滤先于昂贵的结构放置规则执行。
         var corridor = new CorridorStructureScan.Corridor(-100, -100, 100, 100, 33);
         var placement = new TestPlacement(new Vec3i(-20, 0, 17), true);
         int total = 161 * 161;

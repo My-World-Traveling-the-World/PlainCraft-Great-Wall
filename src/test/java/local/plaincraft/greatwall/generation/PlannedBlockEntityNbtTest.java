@@ -60,7 +60,7 @@ class PlannedBlockEntityNbtTest {
     }
 
     @Test void decorationsAndLegacyIntentKeepTheirOwnSemantics() {
-        // 非箱桶的数据不应被清空；既有存档的 loot 元数据也不能变成新的抽取命令。
+        // 其他方块实体数据与已有战利品元数据应保持原有语义。
         var legacy = PlannedBlockEntityNbt.encode(new BlockEntityIntent(POS, "minecraft:chest", SITE, 7,
                 Map.of("loot", "supplies")));
         assertFalse(legacy.contains("LootTable"));

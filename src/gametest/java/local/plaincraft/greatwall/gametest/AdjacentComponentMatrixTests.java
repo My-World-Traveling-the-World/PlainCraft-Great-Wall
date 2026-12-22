@@ -29,7 +29,7 @@ import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.chunk.UpgradeData;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 
-/** Complete-template adjacency, distinct from isolated survival and wall-only curve tests. */
+/** 验证完整模板相邻拼接，独立覆盖组件交界处。 */
 public final class AdjacentComponentMatrixTests implements FabricGameTest {
     private static final String H = ComponentFixtures.H;
     private static final String DIMENSION = "minecraft:overworld";
@@ -83,7 +83,7 @@ public final class AdjacentComponentMatrixTests implements FabricGameTest {
             var a = build(test.left(), 100, 0, false);
             var b = build(test.right(), 200, test.mixed() ? 45 : 0, false);
             if (test.left() == SiteKind.WALL && test.right() == SiteKind.WALL) {
-                // Parallel duplicate coverage and a genuine 45-degree crossing are separate inputs.
+                // 平行重复覆盖与真实的四十五度交叉分别构造。
                 verifyMerged(helper, List.of(cell(0, List.of(a.component())), cell(1, List.of(b.component()))),
                         before(List.of(a, b)), a.columns(), true);
                 return;
@@ -113,10 +113,9 @@ public final class AdjacentComponentMatrixTests implements FabricGameTest {
             var before = new HashMap<Point3i, String>();
             cells.forEach(c -> c.components().forEach(v -> v.voxels().forEach(p -> before.put(p.pos(), Column.AIR))));
             var owner = owner(witness);
-            // 7086de3c replaced the hard failure with a resolution: two sites' footprints overlapping is a
-            // boundary between neighbouring components, not corruption, so the solid keeps the voxel, the
-            // air clearance is dropped and the collision is counted (VOID_OVERLAP_DROPPED). What must still
-            // hold for every ordered input is that the drop is deterministic and never erases the solid.
+            // 相邻组件的实体与净空重叠时保留实体，舍弃净空并记录冲突。
+            // 所有输入顺序均须产生确定结果，且不得擦除实体。
+
             ChunkWritePlan forward = null;
             for (var order : List.of(cells, cells.reversed())) {
                 var plan = new ChunkPlanCompiler().compile(owner, H, order, before);
@@ -200,7 +199,7 @@ public final class AdjacentComponentMatrixTests implements FabricGameTest {
     }
 
     static void touchingNarrowWaterRegression(GameTestHelper helper) {
-        // Retain the original 49-wide, half-block-center counterexample independently of the fix.
+        // 独立保留原始四十九格宽、半格中心的反例。
         var frame = new Frame(new Point2q(256L*256+128,0),1<<30,0,W,false);
         int oldMin = FixedMath.floorBlock(232L*256-frame.center().xQ8())-8;
         require(oldMin == -33 && Rasterizer.localCell(frame,new Point3i(223,W,0)).x() == oldMin,
@@ -285,7 +284,7 @@ public final class AdjacentComponentMatrixTests implements FabricGameTest {
                     : List.of(site(SiteKind.FORT, 0, 0, false), scheduled), wet ? Optional.of(evidence) : Optional.empty(), false, 480);
             long low = (wet ? 232 - 8 : 256 - extent(test.obstacle())) * 256L;
             long high = (wet ? 281 + 8 : 256 + extent(test.obstacle())) * 256L;
-            // Calibrate contact from a full, independently compiled body, not its padded envelope.
+            // 从独立编译的完整实体标定接触位置。
             long referenceS = test.reverse() ? low - 64L * 256 : high + 64L * 256;
             var reference = capAt(f, referenceS, test.reverse());
             var referenceFootprint = footprint(reference, f.stations);
@@ -528,7 +527,7 @@ public final class AdjacentComponentMatrixTests implements FabricGameTest {
         return new Built(component, Map.copyOf(columns));
     }
 
-    /** Rigid translation preserves every voxel, entity, spawn slot, route, and full component identity. */
+    /** 刚性平移须保留体素、实体、驻军槽、路线及完整组件身份。 */
     private static Built translate(Built built, int dx, int dy, int dz) {
         var c = built.component();
         var voxels = c.voxels().stream().map(v -> new VoxelIntent(shift(v.pos(), dx, dy, dz), v.kind(), v.part(), v.state(),
@@ -568,7 +567,7 @@ public final class AdjacentComponentMatrixTests implements FabricGameTest {
         var columns = new HashMap<Point3i, SurfaceProbe.ColumnView>();
         left.columns().forEach((p, c) -> { if (p.x() < split) columns.put(p, c); });
         right.columns().forEach((p, c) -> { if (p.x() >= split) columns.put(p, c); });
-        // The one-block gap, when present, belongs to the right captured terrain profile.
+        // 若存在一格间隙，其位置归入右侧捕获的地形剖面。
         for (var built : List.of(left, right)) for (var v : built.component().voxels()) {
             var key = new Point3i(v.pos().x(), 0, v.pos().z());
             var actual = Objects.requireNonNull(columns.get(key), "missing stitched natural column: " + key);
@@ -646,7 +645,7 @@ public final class AdjacentComponentMatrixTests implements FabricGameTest {
         return Map.copyOf(states);
     }
 
-    /** Enumerate bounded collision shapes, but resolve every native neighbor read from captured T0. */
+    /** 枚举有限碰撞形状，所有原生邻居读取均取自已捕获的初始地形。 */
     private static Map<Point3i, BlockState> withNaturalBackground(Map<Point3i, BlockState> writes,
             Map<Point3i, SurfaceProbe.ColumnView> columns, List<Bounds> scopes) {
         var overlay = new HashMap<>(writes);
@@ -892,7 +891,7 @@ public final class AdjacentComponentMatrixTests implements FabricGameTest {
             }
         };
         var decisions=new TreeMap<Long,List<GroundExitDecision>>();var cells=new TreeMap<Long,RealizationCell>();
-        // Synchronous analytic ports, bounded eight-cell ribbon. This is not a worldgen executor.
+        // 同步解析端口仅处理八单元宽的有限带状夹具。
         try(var resolver=new GroundExitResolver(source,Runnable::run,4L<<20)) {
             for(int n=0;n<8;n++) {
                 long cell=reverse?7-n:n;
@@ -981,7 +980,7 @@ public final class AdjacentComponentMatrixTests implements FabricGameTest {
         }
     }
 
-    /** Check certified ground exits against native shapes and the complete captured natural background. */
+    /** 将已认证的地面出口与原生碰撞形状和完整自然背景共同核对。 */
     private static void assertNativeGroundExits(Fixture f,Resolved resolved,Map<Point3i,BlockState> states) {
         var exits=new LinkedHashMap<SiteId,GroundExitDecision.Exit>();
         for(var d:uniqueDecisions(resolved)) {

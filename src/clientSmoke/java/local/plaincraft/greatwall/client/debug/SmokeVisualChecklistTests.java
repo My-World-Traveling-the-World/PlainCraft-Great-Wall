@@ -18,11 +18,11 @@ import javax.imageio.ImageIO;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.ParticleStatus;
 
-/** Standalone ledger contracts and an explicit real-client runner; neither certifies visuals. */
+/** 验证台账契约，并提供需在真实客户端显式执行的检查入口。 */
 public final class SmokeVisualChecklistTests {
     private SmokeVisualChecklistTests() {}
 
-    /** Uses the existing clientSmoke runtime without starting or impersonating a Minecraft client. */
+    /** 复用客户端冒烟测试运行类路径执行独立断言。 */
     public static void main(String[] args) throws IOException {
         System.out.println("human_visibility=NOT_RUN human_smoke_merging=NOT_RUN");
         System.out.println("actual_client_thread=NOT_RUN; invoke run() on the real client main thread");
@@ -51,7 +51,7 @@ public final class SmokeVisualChecklistTests {
         }
     }
 
-    /** Invoke on the real client's main thread; no automatic registration or production wiring. */
+    /** 由调用方在真实客户端主线程上显式执行。 */
     public static CompletionStage<Void> run() throws IOException {
         Minecraft client = Minecraft.getInstance();
         require(client.isSameThread(), "test runner must execute on the actual client main thread");

@@ -22,39 +22,27 @@ import local.plaincraft.greatwall.model.WallTypes.ColumnSample;
 import local.plaincraft.greatwall.model.WallTypes.Quality;
 
 /**
- * On-disk cache of accurately sampled terrain columns, keyed by block column {@code (x, z)}.
- *
- * <p>The fine sample is the wall's most expensive startup stage: every route point probes a whole
- * cross-section of REFERENCE columns, and each probe walks the density field downwards from the
- * surface. Nothing about one column changes between sessions - its value is a pure function of the
- * world seed and the terrain configuration - yet the stage re-walks every column on every world
- * entry. This cache turns the second and later entries into one file read.</p>
- *
- * <p>Only columns the oracle actually probed are stored. The conservative fills a cross-section
- * derives for its unprobed slots are deliberately not, because those depend on the sampling rules
- * rather than on the terrain; a run that hits the cache therefore emits exactly the values a cold
- * run would have produced, whatever the rules are.</p>
- *
- * <p>The file is bound to an identity string (recipe and terrain hash plus dimension). A file
- * written for a different identity is ignored rather than trusted.</p>
+ * 按方块列坐标缓存已精采的地形结果，文件绑定配方、地形及维度身份。
+ * 仅保存实际探测且未截断的列，未探测槽位的保守推导结果由本轮规则重新计算。
+ * 载入旧列后继续合并新列，同列采用本轮有效采样。
  */
 public final class FineSampleCache {
 
-    /** One resolved column: the sample at block column {@code (x, z)}. */
+    /** 方块列坐标及其解析后的采样结果。 */
     public record Entry(int x, int z, ColumnSample sample) {
         public Entry {
             Objects.requireNonNull(sample, "sample");
         }
     }
 
-    private static final int MAGIC = 0x50475743; // "PGWC"
+    private static final int MAGIC = 0x50475743; // 文件魔数对应 ASCII 标识 PGWC。
     private static final int FORMAT = 1;
     private static final int MAX_ENTRIES = 8_000_000;
     private static final int MAX_BIOMES = 65_536;
     private static final int NO_Y = Integer.MIN_VALUE;
     private static final int UPPER_CENSORED = 1;
 
-    /** A cache bound to no file: every lookup misses and nothing is ever written. */
+    /** 无文件缓存，每次查询均未命中，写入时直接返回。 */
     private static final FineSampleCache NONE = new FineSampleCache(null, null, new long[0], new int[0],
             new int[0], new int[0], new byte[0], new byte[0], new String[0]);
 
@@ -90,15 +78,14 @@ public final class FineSampleCache {
         this(file, identity, keys, groundTopY, waterTopY, bedTopY, quality, flags, new int[0], biomes);
     }
 
-    /** A cache that neither reads nor writes: used where fine samples must never be reused. */
+    /** 禁用读写的缓存，用于必须重新精采的场景。 */
     public static FineSampleCache none() {
         return NONE;
     }
 
     /**
-     * Loads the cache stored at {@code file}, or an empty cache bound to that file when it is
-     * missing, unreadable, truncated or written for another identity. A load failure is never
-     * fatal: an empty cache simply means this run probes every column again.
+     * 读取指定身份的缓存；文件缺失、不可读、截断或身份不符时返回绑定该文件的空缓存，
+     * 调用方随后重新采样。
      */
     public static FineSampleCache load(Path file, String identity) {
         Objects.requireNonNull(file, "file");
@@ -158,7 +145,7 @@ public final class FineSampleCache {
         }
     }
 
-    /** True when this cache is bound to a file and may therefore be written back. */
+    /** 缓存是否绑定文件并允许后续写回。 */
     public boolean persistent() {
         return file != null;
     }
@@ -175,7 +162,7 @@ public final class FineSampleCache {
         return misses.sum();
     }
 
-    /** The cached sample at {@code (x, z)}, or {@code null} when the column is not cached. */
+    /** 返回指定方块列的缓存结果，未命中时返回 null。 */
     public ColumnSample get(int x, int z) {
         int index = Arrays.binarySearch(keys, pack(x, z));
         if (index < 0) {
@@ -194,17 +181,8 @@ public final class FineSampleCache {
     }
 
     /**
-     * Writes the columns this run resolved. Columns the oracle censored are dropped: their value
-     * depends on where the walk started, which is a performance decision that may legitimately
-     * change between versions, so they are re-probed rather than trusted from disk.
-     *
-     * <p>The write goes to a sibling temp file and is moved into place, so an interrupted session
-     * cannot leave a half-written cache behind.</p>
-     *
-     * <p>Entries already loaded from the file are carried over. A session that probes only a handful
-     * of new columns - a re-planned route, a new segment, a wider band - would otherwise rewrite the
-     * file with that handful and throw away everything earlier sessions paid for. Freshly probed
-     * columns win over carried-over ones for the same column.</p>
+     * 合并本轮有效列和已加载的旧列，排除截断结果，同列优先本轮结果。
+     * 完整写入同目录临时文件后替换正式缓存。
      */
     public void store(Collection<Entry> entries) {
         tryStore(entries);
@@ -238,10 +216,7 @@ public final class FineSampleCache {
                 out.writeInt(MAGIC);
                 out.writeInt(FORMAT);
                 out.writeUTF(identity);
-                // The entries are buffered in memory first: their biome references have to be
-                // numbered before the table that defines them can be written. Duplicate columns are
-                // skipped on the way - two cross-sections may share a column, and both resolve it
-                // to the same REFERENCE sample.
+                // 先缓冲列记录以收集群系编号，再写群系表；按列键排序并去重。
                 var body = new java.io.ByteArrayOutputStream();
                 long previous = Long.MIN_VALUE;
                 try (var bodyOut = new DataOutputStream(new BufferedOutputStream(body, 1 << 16))) {
@@ -281,7 +256,7 @@ public final class FineSampleCache {
         }
     }
 
-    /** The packed column key used for lookups; sorted order is this value's natural order. */
+    /** 打包方块列键，排序使用该有符号 long 值的自然顺序。 */
     public static long pack(int x, int z) {
         return ((long) x << 32) | (z & 0xffffffffL);
     }

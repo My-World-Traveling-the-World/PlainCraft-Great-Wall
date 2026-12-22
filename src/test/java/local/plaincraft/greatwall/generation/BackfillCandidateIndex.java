@@ -20,7 +20,7 @@ final class BackfillCandidateIndex {
         entries=new Entry[snapshot.size()];
         for(int i=0;i<entries.length;i++) {
             var key=snapshot.get(i);
-            // 与正式入口相同的int回绕口径；不能用long坐标替换后漏掉旧排序可见的点。
+            // 沿用正式入口的整数回绕语义，保持候选排序结果一致。
             entries[i]=new Entry(key,(key.x()<<4)+8,(key.z()<<4)+8,i);
         }
         root=build(0,entries.length);
@@ -30,7 +30,7 @@ final class BackfillCandidateIndex {
         if(limit<=0||entries.length==0)return new Query(List.of(),0);
         if(!hasPlayers)return new Query(snapshot.subList(0,Math.min(limit,snapshot.size())),0);
         if(!Double.isFinite(cx)||!Double.isFinite(cz)) {
-            // 非有限输入没有可靠几何下界，沿正式比较器完整求值，不能让剪枝改变NaN排序。
+            // 非有限输入按正式比较器完整求值，保持 NaN 的排序语义。
             return new Query(BackfillCandidateSelection.select(snapshot,limit,true,cx,cz),entries.length);
         }
         var search=new Search(Math.min(limit,entries.length),cx,cz);

@@ -19,7 +19,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.ticks.ScheduledTick;
 
-/** Owner-only ProtoChunk write. Coordinator must durably persist proof before entering the native action. */
+/** 只写归属区块的 ProtoChunk，协调器须在原版写入操作前持久保存证明。 */
 public final class ChunkWallWriter {
     public ChunkWallWriter() {}
     public WriteReport apply(ChunkAccess owner,ChunkWritePlan plan,WriteMode mode) {

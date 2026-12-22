@@ -11,14 +11,7 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 
 /**
- * The recipe freezes mod <em>versions</em> ({@code actual-mod:*}), not per-mod source bytes.
- *
- * <p>{@code aa89e1e3} ("stop binding the recipe hash to per-mod source-byte SHA") deleted the
- * {@code actual-source-sha256:*} entries together with {@code sourceHash}: a source-byte digest changes on
- * every recompile even when the generation logic is untouched, which forced a new world (and a full
- * prewarm) for startup/deadlock/far-chunk fixes. The surviving contract is the opposite one: the wall's own
- * version and every other worldgen-affecting mod version are in the recipe, and no source-byte key may
- * come back.
+ * 配方冻结影响生成的模组版本，排除每次重新编译都会变化的源码字节摘要。
  */
 public final class ProductionInputGameTests implements FabricGameTest {
     @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 400)
@@ -30,7 +23,7 @@ public final class ProductionInputGameTests implements FabricGameTest {
         var first = GenerationResourceFingerprint.captureProduction(helper.getLevel(), helper.getLevel().getServer().getResourceManager());
         var second = GenerationResourceFingerprint.captureProduction(helper.getLevel(), helper.getLevel().getServer().getResourceManager());
         helper.assertTrue(WorldRecipeGuard.fingerprint(first).equals(WorldRecipeGuard.fingerprint(second)), "stable actual source/expanded tag hash");
-        // The deleted contract must stay deleted: a recompile may not invalidate a saved world again.
+        // 单纯重新编译应保留已有配方身份。
         helper.assertTrue(first.keySet().stream().noneMatch(key -> key.startsWith("actual-source-sha256:")),
                 "per-mod source-byte SHA is not part of the recipe any more");
         helper.assertTrue(first.containsKey("actual-mod:minecraft"),

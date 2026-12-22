@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 从原生产窄带起步，补列、重判、最终owner及实际落块必须在同一条链上成立。 */
+/** 从原始窄带输入验证补列、重新判定、最终所属区块和实际落块的完整接线。 */
 class StartupCapEvidenceTest {
     @TempDir Path directory;
     @BeforeAll static void bootstrap(){ImportedProductionPlanTest.bootstrap();}
@@ -46,7 +46,7 @@ class StartupCapEvidenceTest {
             assertEquals(0,report.failed());assertEquals(report.owners(),report.emitted());
             var actual=new HashMap<Point3i,BlockSpec>();
             for(var plan:emitted.values())for(var voxel:plan.voxels())actual.put(voxel.pos(),voxel.state());
-            // 逐个实际体素核对，不用“至少一个收口”掩盖横向新owner丢块。
+            // 逐体素核对横向新增所属区块的落块覆盖。
             for(var e:expected.entrySet())assertEquals(e.getValue(),actual.get(e.getKey()),"最终施工漏收口体素: "+e.getKey());
             assertTrue(actual.keySet().stream().anyMatch(p->p.x()==64&&p.z()==8));
             assertTrue(actual.keySet().stream().anyMatch(p->p.x()==448&&p.z()==8));
@@ -101,7 +101,7 @@ class StartupCapEvidenceTest {
 
     @Test void preparedCompilerRetainsAdditionalOwnersIncludingValidEmptyPlans() {
         var f=RealizedCapSamplingTest.fixture();
-        // 当前直线收口的实物仍被旧±16格owner罩住；另外注入明确越界的候选取证足迹守住覆盖端口。
+        // 直线收口仍位于原有 ±16 格范围内，另加入越界候选验证覆盖取证。
         var box=new Bounds(240,0,48,260,128,64);
         var finalCoverage=new local.plaincraft.greatwall.generation.CoveragePlanner(3,true,Map.of(0L,List.of(
                 new ImportedSamplingFootprint.Attachment(256L*256,256L*256,box))));

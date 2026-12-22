@@ -5,7 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 
-/** An immutable, bounded T0 window; coordinates are three ints, never packed BlockPos. */
+/** 不可变且有界的 T0 窗口，坐标用三个整数表示。 */
 public final class TerrainTile {
     public record Key(String dimension, int chunkX, int chunkZ, int minY, int maxY) {
         public Key {

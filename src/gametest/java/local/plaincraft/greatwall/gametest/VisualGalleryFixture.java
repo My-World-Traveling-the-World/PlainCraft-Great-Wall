@@ -51,11 +51,8 @@ import local.plaincraft.greatwall.model.WallTypes.WaterEvidence;
 import net.minecraft.server.level.ServerLevel;
 
 /**
- * S4 visual gallery fixture: 128 cells (3 families x 4 decay x 8 templates plus the 32
- * extra red-sandstone cells), compiled with the production templates and the real S4 material
- * resolver. Every cell is inverse-rasterized in local coordinates (the same path production
- * uses), so no chunk is force-loaded. The gallery index is keyed by {@link Spec}, never by a
- * forged {@link SiteKind#WALL} identity.
+ * 使用生产模板和材料解析器构造一百二十八单元的视觉画廊。
+ * 每个单元在局部坐标内逆光栅化，索引使用完整规格。
  */
 public final class VisualGalleryFixture {
     private static final String H = "a".repeat(64);
@@ -97,11 +94,11 @@ public final class VisualGalleryFixture {
     public VisualGalleryFixture() {
     }
 
-    /** Fixed order: WallSection, EnemyTower, BeaconTower, Gate, WaterGate, EndCap, Ramp, Fort. */
+    /** 固定顺序为墙段、敌楼、烽火台、城门、水门、封端、坡道和堡垒。 */
     public List<Spec> specs(int baseY) {
         var result = new ArrayList<Spec>(128);
         int index = 0;
-        // 3 families (STONE/DEEPSLATE/SANDSTONE) x 4 decay x 8 templates = 96, then the 32 red extras.
+        // 三种基础材料乘四种风化程度乘八种模板，再补充红砂岩组。
         for (int col = 0; col < 4; col++) {
             Variant variant = Variant.values()[col];
             for (int d = 0; d < DecayState.values().length; d++) {
@@ -117,7 +114,7 @@ public final class VisualGalleryFixture {
         return List.copyOf(result);
     }
 
-    /** Compiles every cell and reports block-hash, support and route health. No force-load. */
+    /** 编译全部单元并汇总方块哈希、支撑与路线状态。 */
     public CompletionStage<List<CellResult>> generate(ServerLevel level) {
         var results = new ArrayList<CellResult>(128);
         for (var spec : specs(0)) {
@@ -126,7 +123,7 @@ public final class VisualGalleryFixture {
         return CompletableFuture.completedFuture(List.copyOf(results));
     }
 
-    /** Recompiles one spec and reports geometry, support and route defects. */
+    /** 重新编译单个规格并报告几何、支撑与路线缺陷。 */
     public List<String> check(ServerLevel level, Spec spec) {
         var errors = new ArrayList<String>();
         try {
@@ -145,7 +142,7 @@ public final class VisualGalleryFixture {
         return List.copyOf(errors);
     }
 
-    /** Package-private compile for PaletteGameTests; same production path as generate/check. */
+    /** 向材料测试提供与画廊生成、核对共用的编译入口。 */
     static ComponentVoxels compile(Spec spec) {
         var kind = KINDS.get(spec.templateId());
         return template(kind, DECAY, RESOLVER)
@@ -171,7 +168,7 @@ public final class VisualGalleryFixture {
         return new CellResult(spec, blockHash, supportOk, routesOk, errors);
     }
 
-    /** Route points must exist within the compiled component bounds (deep reachability is covered by ComponentGameTests). */
+    /** 路线点须处于组件边界内，深入可达性由组件测试覆盖。 */
     private static boolean routesOk(ComponentVoxels component) {
         if (component.requiredRoutes().isEmpty()) return true;
         var bounds = component.bounds();
@@ -231,8 +228,8 @@ public final class VisualGalleryFixture {
         }
         var waters = new ArrayList<WaterEvidence>();
         if (kind == SiteKind.WATER_GATE) {
-            // Narrow 49-wide crossing; every column is a supported water bed so the gate compiles
-            // at any heading (the crossing span, not the support map, drives the arch layout).
+            // 构造四十九格宽的交叉，所有列均提供受支撑水床。
+            // 拱洞布局由跨越长度决定，使不同朝向共用同一支撑夹具。
             for (var entry : supports.entrySet()) {
                 entry.setValue(new ProbeResult(ProbeKind.WATER, 56, OptionalInt.of(65), OptionalInt.of(56), 8, H));
             }
@@ -257,7 +254,7 @@ public final class VisualGalleryFixture {
                         new BiomeStation(2048L * 256, "minecraft:plains", variant)));
     }
 
-    /** Occupancy-only fingerprint: identical across material families, sensitive to geometry drift. */
+    /** 仅编码占用几何的指纹，便于跨材料族检测几何漂移。 */
     private static String geometryHash(ComponentVoxels component) {
         var bytes = new ByteArrayOutputStream();
         try (var out = new DataOutputStream(bytes)) {
@@ -286,8 +283,8 @@ public final class VisualGalleryFixture {
     }
 
     private static String geometryHash(SiteKind kind, DecayState state, Point3i origin, int heading) {
-        // Occupancy is palette-independent (kind/part/required/walkable); the S1 fixture palette is
-        // used to prove the S4 resolver does not drift the geometry fingerprint.
+        // 占用身份取决于类型、部件和通行属性，切换材料解析器后须保持一致。
+
         return geometryHash(template(kind, DECAY, ComponentFixtures.PALETTE)
                 .compile(input(kind, Variant.STONE, state, origin, heading)));
     }

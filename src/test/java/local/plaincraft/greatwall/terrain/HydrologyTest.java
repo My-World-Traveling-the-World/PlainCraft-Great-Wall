@@ -204,7 +204,7 @@ class HydrologyTest {
     }
 
     @Test void inconsistentWaterLevelTerminatesAsWide() {
-        // 三分法：证不出宽窄（含水位不一致的碎岛）按宽水域收头入海，不再前置抛异常。
+        // 宽度缺证或水位不一致时，传统分类按宽水域收口。
         var water = classify(0, false, 64,
                 (x, z) -> x >= 100 && x < 140
                         ? AnalyticTerrainOracle.water(x < 120 ? 63 : 66, 58)
@@ -214,9 +214,7 @@ class HydrologyTest {
     }
 
     @Test void formerUnequalLevelWitnessTerminatesWithoutFabricatedWidth() {
-        // 三分法最终规则：水位不一致（碎岛）直接按宽水域收头入海。
-        // 收头的水域不测横断宽度（宽度不影响收头结果），width=0 表示"未测"，
-        // 不是伪造成 40/50。piers 必须为空（不收窄河 pier）。
+        // 水位不一致时按宽水域收口，横断宽度保持未测，桥墩列表为空。
         var evidence = classify(0, false, 1,
                 (x, z) -> x >= 100 && x < 140
                         ? AnalyticTerrainOracle.water(x < 120 ? 63 : 66, 58)

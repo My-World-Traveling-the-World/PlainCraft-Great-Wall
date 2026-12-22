@@ -15,10 +15,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 
-/**
- * Stamps the reference 马道 (wall staircase) - levelled on the highest ground under its footprint and
- * carried down to the real surface, exactly like the gate and the tower.
- */
+/** 按占地地表中位数放置马道模板，并向下补齐模板底层已有方块的列。 */
 public final class StairStamp {
     private static final String RESOURCE = "/assets/plaincraft-great-wall/templates/stair.csv";
     public static final int WIDTH = 32;
@@ -63,7 +60,7 @@ public final class StairStamp {
         load();
     }
 
-    /** Releases the old world's ticket and drops template/state references. */
+    /** 释放原世界票据，并清除模板与状态引用。 */
     public static void reset(ServerLevel level) {
         if (ticket != null) {
             ChunkHold.release(level, ticket);
@@ -175,14 +172,14 @@ public final class StairStamp {
                 }
             }
         } catch (Exception broken) {
-            // 过去静默吞掉：模板损坏/缺失会表现成「什么都没盖」，排查时毫无线索。
+            // 模板加载失败保留异常日志，便于定位缺失或损坏资源。
             GreatWallMod.LOGGER.warn("[GreatWall:wonder] TEMPLATE_LOAD_FAILED piece=StairStamp resource={} ({})",
                     RESOURCE, broken.toString(), broken);
         }
     }
-    /** 重新盖一遍：进度全部复位，下次 tick 从头铺。用于补洞 / 重画（/greatwall restamp）。 */
+    /** 重置进度，在后续刻重新盖章，供 /greatwall restamp 使用。 */
     public static void restart() {
-        // 不清 loaded（清了就永久不重盖，见 GateStamp.restart 的说明）。
+        // 重画保留已载入模板，后续刻直接重新铺设。
         if (coords == null) {
             GreatWallMod.LOGGER.warn("[GreatWall:wonder] STAIR_RESTAMP_SKIPPED (this piece was never started in this world)");
             return;

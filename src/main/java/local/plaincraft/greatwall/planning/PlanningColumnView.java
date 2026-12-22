@@ -7,35 +7,14 @@ import local.plaincraft.greatwall.model.WallTypes.ColumnSample;
 import java.nio.charset.StandardCharsets;
 
 /**
- * A {@link SurfaceProbe.ColumnView} backed entirely by a planning-resolved {@link ColumnSample}
- * (accurate ground/water surface) instead of a per-block T0 snapshot.
- *
- * <p>This is the root-cause replacement for the per-block column the generation stage used to read:
- * the surface probe only ever needed the ground surface, the water surface and the protect bit, so a
- * column view derived from those three numbers is sufficient and removes the per-block terrain
- * dependency entirely.
- *
- * <p>Derived semantics:
- * <ul>
- *   <li>{@code state(y)} below ground reads as solid stone; at/above ground as air (or water inside
- *       the water column).</li>
- *   <li>{@code solidSupport(y)} is true for y strictly below the ground surface.</li>
- *   <li>{@code water(y)} is true inside [bedTopY, waterTopY).</li>
- *   <li>{@code highestNonPlantFeet()} is the ground surface.</li>
- * </ul>
- * The protect bit is applied by {@link ProtectedColumnView} from the planning structure boxes.
+ * 由已解析 ColumnSample 提供规划用的地形列视图。
+ * 地表以下推导为石质支撑，水体区间保留水状态，其他位置为空气。
+ * 结构保护另由 ProtectedColumnView 叠加，摘要按需计算。
  */
 public final class PlanningColumnView implements SurfaceProbe.ColumnView {
     private final int x, z;
     private final ColumnSample sample;
-    /**
-     * Lazily computed column digest.
-     *
-     * <p>The view wraps one already-sampled column - it cannot change - but the digest was computed in
-     * the constructor, and a realisation cell builds roughly 27k of these per compile: 3.5M SHA-256
-     * calls and 3.5M 64-character strings over a session, for a value that only the evidence hash (and
-     * the surface probe that forwards it) ever reads. Lazy keeps every observable value identical.
-     */
+    /** 首次读取时计算该不可变采样列的摘要，后续查询复用结果。 */
     private String hash;
 
     public PlanningColumnView(int x, int z, ColumnSample sample) {
@@ -62,7 +41,7 @@ public final class PlanningColumnView implements SurfaceProbe.ColumnView {
 
     @Override
     public boolean protectedAt(int y) {
-        return false; // protection is layered by ProtectedColumnView from planning structure boxes
+        return false; // 结构保护由 ProtectedColumnView 根据规划结构盒叠加。
     }
 
     // 此视图只携带原始精采地形；真实结构区间由外层视图按盒查询。

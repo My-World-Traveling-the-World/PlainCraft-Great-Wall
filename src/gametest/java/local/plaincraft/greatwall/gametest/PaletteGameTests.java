@@ -26,12 +26,8 @@ import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
- * S4 gallery acceptance: the full 128-cell index (96 + 32 red extras) is real, gravity/water
- * stays stable across the gallery, identical world positions bind identical material regardless
- * of owner order, and a palette/geometry mutation is rejected while a language-only reload is
- * accepted and history is preserved. The FORT cell reuses the production template chain binding
- * ({@code S1TemplateSet.create}, which maps FORT to {@code FortPlaceholder}), exactly as
- * generation does; the S3 full {@code Fort} is only assembled through {@code compileWithSockets}.
+ * 验证完整材料画廊的组件稳定性、坐标确定性及资源重载身份。
+ * 堡垒单元复用生产模板绑定，完整堡垒由带插槽的组装入口构造。
  */
 public final class PaletteGameTests implements FabricGameTest {
 
@@ -56,9 +52,8 @@ public final class PaletteGameTests implements FabricGameTest {
         helper.assertTrue(states.size() == 4, "all four decay states present: " + states);
         helper.assertTrue(headings.contains(30), "the 30-degree main gallery must be present");
 
-        // Every cell compiles to a non-empty, geometry-stable component. The FORT cell reuses the
-        // production binding (FortPlaceholder via S1TemplateSet), matching how generation builds
-        // FORT; the S3 full Fort is a socket assembly, not a standalone gallery cell.
+        // 每个单元须编译为非空且几何稳定的组件，堡垒单元复用生产占位绑定。
+
         for (var spec : specs) {
             var component = VisualGalleryFixture.compile(spec);
             helper.assertTrue(!component.voxels().isEmpty(),
@@ -80,21 +75,20 @@ public final class PaletteGameTests implements FabricGameTest {
             for (var entry : states.entrySet()) {
                 var state = entry.getValue();
                 var pos = new BlockPos(entry.getKey().x(), entry.getKey().y(), entry.getKey().z());
-                // S4 palette risk 1: no block may be a free-falling gravity block (sand, gravel,
-                // concrete powder, anvil) — the raw component would collapse before placement.
+                // 原始组件中的重力方块须获得支撑，避免落块后自行坍塌。
+
                 helper.assertTrue(!(state.getBlock() instanceof FallingBlock),
                         "no unsupported gravity palette: " + entry.getKey() + " " + state);
-                // S4 palette risk 2: water must stay source-only at its frozen level, never a
-                // flowing body (a flowing level would spread during the post-build 200-tick check).
+                // 水体须保持冻结高度上的源水状态。
+
                 if (!state.getFluidState().isEmpty()) {
                     helper.assertTrue(state.getFluidState().isSource(),
                             "water must stay source-only: " + entry.getKey());
                 }
             }
-            // Iron-bars/stair connection properties are intentionally recomputed by
-            // ChunkPlanCompiler.connections()/stairShape() from final logical adjacency (S4.md
-            // "铁栏四向连接从最终逻辑体素邻接预求"), so the raw component legitimately carries
-            // all-false/straight placeholders here — that is the pipeline, not palette, layer.
+            // 栏杆与楼梯的连接属性由最终逻辑邻接重新计算。
+
+            // 此处允许尚待施工编译器补齐的连接占位属性。
         }
         helper.succeed();
     }
@@ -104,8 +98,8 @@ public final class PaletteGameTests implements FabricGameTest {
         var fixture = new VisualGalleryFixture();
         var specs = fixture.specs(0);
         for (var spec : specs) {
-            // Compile the same cell multiple times and through a "cold" re-ordered path; the
-            // material selection is keyed only by world position + part, never by owner order.
+            // 改变编译顺序和缓存命中顺序，验证材质仅依赖世界坐标与部件。
+
             var first = VisualGalleryFixture.compile(spec);
             var second = VisualGalleryFixture.compile(spec);
             helper.assertTrue(first.hash().equals(second.hash()),
@@ -125,15 +119,15 @@ public final class PaletteGameTests implements FabricGameTest {
             var guard = new WorldRecipeGuard(dir.resolve("recipes/s0.json"), true, inputs);
             String frozen = guard.hash();
 
-            // A language-only reload changes nothing in the frozen recipe fingerprint.
+            // 仅语言资源重载应保留冻结配方指纹。
             guard.validate(recipeInputs(paletteHash, "template-0", "minecraft:overworld"));
 
-            // A palette table / geometry mutation changes the recipe identity and must fail closed.
+            // 材料表或几何变更应改变配方身份并触发拒绝。
             assertRejects(helper, guard, recipeInputs("0".repeat(64), "template-0", "minecraft:overworld"));
             assertRejects(helper, guard, recipeInputs(paletteHash, "template-1", "minecraft:overworld"));
             assertRejects(helper, guard, recipeInputs(paletteHash, "template-0", "minecraft:the_nether"));
 
-            // History (the durable manifest) is preserved after every rejection.
+            // 每次拒绝后均保留持久化清单。
             helper.assertTrue(dir.resolve("recipes/s0.json").toFile().exists(), "manifest must survive rejection");
             String onDisk = Files.readString(dir.resolve("recipes/s0.json"));
             helper.assertTrue(onDisk.contains(frozen), "the frozen recipe hash must remain on disk after rejection");

@@ -58,14 +58,14 @@ public final class WallFinePlanner {
         return begin(route, oracle, fromIndex, toIndex, cache, wideAt, null);
     }
 
-    /** walks 在切片间共享实测列。填充值取决于截面邻列，不能按单个世界坐标共享。 */
+    /** 切片间共享实测列，侧翼填充值则按各自截面的相邻列决定。 */
     public static Cursor begin(RoutePath route, NaturalTerrainOracle oracle, int fromIndex, int toIndex,
                                FineSampleCache cache, java.util.function.IntPredicate wideAt,
                                java.util.Map<Long, ColumnSample> walks) {
         return begin(route, oracle, fromIndex, toIndex, cache, wideAt, walks, null);
     }
 
-    /** claims 按世界坐标分配列的归属。未指定前序水况时，非起点切片保守继承遇水加密状态。 */
+    /** 按世界坐标分配列的归属，未指定前序水况的非起点切片继承遇水加密状态。 */
     public static Cursor begin(RoutePath route, NaturalTerrainOracle oracle, int fromIndex, int toIndex,
                                FineSampleCache cache, java.util.function.IntPredicate wideAt,
                                java.util.Map<Long, ColumnSample> walks, java.util.Set<Long> claims) {

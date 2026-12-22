@@ -11,7 +11,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 保护冲突必须在真实窄带之后出现，不能预塞计划断点替补采链背书。 */
+/** 验证窄带采样后发现保护冲突时的补采和收口。 */
 class RealizedCapSamplingTest {
     static final String H=PlanningFixtures.HASH;
     record Fixture(WorldRecipe recipe,SegmentPlan plan,FineHeightIndex index,List<Bounds> protection) {}
@@ -73,7 +73,7 @@ class RealizedCapSamplingTest {
         assertTrue(gap.range().fromQ8()<256L*256);
         assertTrue(gap.range().toQ8()>256L*256);
         var edge=new GroundExitDecision.Edge(gap.range().fromQ8(),false,new ArcInterval(0,gap.range().fromQ8()));
-        // 先钉住当前实际症状，后续用生产补采入口证明同一输入的收口能够落块。
+        // 使用同一输入对比补采前后的收口落块。
         assertEquals(FailureCode.T0_MISSING,assertThrows(WallFailure.class,()->planner.probeCap(inputs.get(3L),edge)).code());
     }
 

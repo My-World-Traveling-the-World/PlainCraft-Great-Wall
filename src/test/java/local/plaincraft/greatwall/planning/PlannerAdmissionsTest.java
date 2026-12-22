@@ -9,7 +9,7 @@ import local.plaincraft.greatwall.model.WallTypes.FailureCode;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 使用真实推进器和BudgetCache，直接验证迁出后的额度、共享及关闭契约。 */
+/** 使用真实推进器和预算缓存验证额度、共享与关闭契约。 */
 class PlannerAdmissionsTest {
     @Test void fourParentsReserveDependencyCapacityAndQueuedWorkResumes() throws Exception {
         try(var h=new Harness()) {

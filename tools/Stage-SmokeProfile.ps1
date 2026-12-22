@@ -29,7 +29,7 @@ foreach ($file in Get-ChildItem -LiteralPath (Join-Path $source 'mods') -Filter 
             try { $meta = $reader.ReadToEnd() | ConvertFrom-Json -AsHashtable } finally { $reader.Dispose() }
         }
         if ($Profile -ne 'pack-opencl' -and (!$meta -or $meta.id -notin $wanted)) { continue }
-        # Loom supplies this exact Fabric API version on its runtime classpath.
+        # 运行类路径复用 Loom 声明的 Fabric API 版本。
         if ($meta -and $meta.id -eq 'fabric-api') { continue }
         $selected.Add([pscustomobject]@{
             source = $file.FullName
@@ -55,7 +55,7 @@ foreach ($item in $selected) {
 }
 $configs = [Collections.Generic.List[object]]::new()
 if ($Profile -eq 'pack-opencl') {
-    # No saves, user accounts, options, or real instance caches are copied.
+    # 仅复制本测试配置需要的资源和依赖。
     foreach ($name in @('config', 'defaultconfigs', 'datapacks', 'kubejs', 'moonlight-global-datapacks')) {
         $from = Join-Path $source $name
         if (!(Test-Path -LiteralPath $from)) { continue }
@@ -69,8 +69,8 @@ if ($Profile -eq 'pack-opencl') {
         }
     }
 } else {
-    # Tectonic-default is deliberately separate from the full pack's modified terrain.
-    # For CPU C2ME use the real config verbatim; the OpenCL module is absent.
+    # 默认地形夹具与整合包修改后的地形分别记录。
+    # 处理器调度测试沿用实际配置，并省略显卡采样模块。
     if ($Profile -eq 'tectonic-c2me') {
         New-Item -ItemType Directory -Path (Join-Path $root 'config') -Force | Out-Null
         $from = Join-Path $source 'config\c2me.toml'

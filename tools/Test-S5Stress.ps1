@@ -12,7 +12,7 @@ $utf8 = [Text.UTF8Encoding]::new($false)
 $commit = (& git -C $project rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'Cannot read source commit' }
 
-# Stress root must live under build\run; refuse real instance/symlink escapes.
+# 压力目录须位于 build/run 内，并复核链接逃逸。
 $root = [IO.Path]::GetFullPath((Join-Path $project $TestRoot))
 $allowed = [IO.Path]::GetFullPath((Join-Path $project 'build\run')) + '\'
 if (!$root.StartsWith($allowed, [StringComparison]::OrdinalIgnoreCase)) {
@@ -23,8 +23,7 @@ $id = "s5-stress-$Profile-$((Get-Date).ToString('yyyyMMdd'))-$([Guid]::NewGuid()
 $evidence = Join-Path $project "test-output\s5\$id"
 New-Item -ItemType Directory -Path $evidence -Force | Out-Null
 
-# 24h stress: duration measured in hours by the driver, converted to minutes for the in-server
-# fixture; concurrency is validated upstream by StressController to {1,2,8,16}.
+# 驱动器将小时转换为服务端分钟数，并发量由控制器限定。
 $durationSeconds = [long]$Hours * 3600
 $arguments = @('--offline', '--dependency-verification=strict', 'runS5Stress',
     "-PgreatwallStressHours=$Hours", "-Ps5Stress=true", "-Ps5StressMinutes=$([long]$Hours * 60)",
@@ -61,7 +60,7 @@ $stdout = $process.StandardOutput.ReadToEndAsync()
 $stderr = $process.StandardError.ReadToEndAsync()
 Write-Output "RUN $id profile=$Profile hours=$Hours concurrency=$Concurrency seed=$Seed"
 $timeout = $false
-# 24h wall clock plus generous shutdown margin.
+# 总上限包含配置运行时长和收尾宽限。
 $timeoutMinutes = [double]($Hours * 60) + 90
 while (!$process.WaitForExit(1000)) {
     if ($timer.Elapsed.TotalMinutes -gt $timeoutMinutes) {
@@ -86,14 +85,8 @@ foreach ($relative in @('logs\latest.log', 'server-smoke-passed.txt')) {
 $crash = Join-Path $root 'crash-reports'
 if (Test-Path -LiteralPath $crash) { Copy-Item -LiteralPath $crash -Destination $evidence -Recurse }
 
-# The profile's own verdict is the authority, not the process exit code.
-#
-# StressFixture ends a failed profile with server.halt(false), which shuts the server down
-# gracefully and leaves the JVM exiting 0. Only FaultProcessMain signals through an exit
-# code (Runtime.halt(137)); nothing on the stress path does. So "exit code 0" only means
-# the process ended, and a run that recorded passed=false - as build/s5-stress-before-fix
-# did, with a CancellationException while draining - would still have been reported here as
-# a pass. The report written by the fixture is therefore read and required.
+# 读取夹具报告中的实际结论。
+# 服务端正常退出只表示进程结束，仍须核对测试是否达到时长且没有失败。
 $reportPath = $null
 $reportsRoot = Join-Path $root 'build\stress-reports'
 if (Test-Path -LiteralPath $reportsRoot) {

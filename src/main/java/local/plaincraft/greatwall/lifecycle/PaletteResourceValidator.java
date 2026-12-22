@@ -30,7 +30,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.shapes.BooleanOp;
 import net.minecraft.world.phys.shapes.Shapes;
 
-/** Startup/reload registry-owner validation, without reading a world or requesting chunks. */
+/** 启动和重载时在注册表所属线程核对资源，无需读取世界或请求区块。 */
 public final class PaletteResourceValidator {
     private static final String ROOT = "greatwall/palette_v1.json";
     private static final Set<String> GEOMETRY_PROPERTIES = Set.of(
@@ -78,7 +78,7 @@ public final class PaletteResourceValidator {
                         errors.add(entryPath + ": table overrides geometry property " + property);
                     }
                 }
-                // Parse authored properties before applying geometry; invalid values cannot be masked.
+                // 先解析资源声明的属性，再应用几何设置，使非法属性能直接报错。
                 try {
                     blocks.resolve(entry.block());
                 } catch (RuntimeException failure) {
@@ -157,7 +157,7 @@ public final class PaletteResourceValidator {
                 expected.getBlockSupportShape(view, BlockPos.ZERO), BooleanOp.NOT_SAME)) {
             throw invalid("support shape differs from the frozen part");
         }
-        // Natural foundation tags authorize terrain, not the structural skin of a built wall.
+        // 自然墙基标签只授权天然地形，已建墙体表皮仍按结构规则检查。
         for (var direction : Direction.values()) {
             if (state.isFaceSturdy(view, BlockPos.ZERO, direction)
                     != expected.isFaceSturdy(view, BlockPos.ZERO, direction)) {
@@ -239,7 +239,7 @@ public final class PaletteResourceValidator {
                 tags.put(path + "/count", Integer.toString(keys.size()));
                 keys.forEach(key -> tags.put(path + "/" + key, key));
             });
-            // Include both the frozen resource names and the pre-S4 adapter's existing names.
+            // 同时接受冻结资源名及适配器使用的资源别名。
             for (var names : List.of(
                     List.of("palette_sandstone", "palette_red_sandstone"),
                     List.of("sandstone_biomes", "red_sandstone_biomes"))) {

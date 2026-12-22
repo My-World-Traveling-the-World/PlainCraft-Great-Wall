@@ -10,9 +10,8 @@ $utf8 = [Text.UTF8Encoding]::new($false)
 $commit = (& git -C $project rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'Cannot read source commit' }
 
-# Release verification runs verifyReleaseArtifacts twice from two clean builds and
-# confirms the remapJar SHA matches. No run directory is required here, but keep
-# the same TestRoot/Profile signature for protocol consistency.
+# 独立执行两轮完整清理构建及发布校验，对比正式包摘要。
+# 沿用公共测试根目录和配置参数，证据保存在清理范围外。
 $root = [IO.Path]::GetFullPath((Join-Path $project $TestRoot))
 $allowedRun = [IO.Path]::GetFullPath((Join-Path $project 'build\run')) + '\'
 $allowedFault = [IO.Path]::GetFullPath((Join-Path $project 'build\fault-runs')) + '\'
@@ -20,17 +19,8 @@ if (!$root.StartsWith($allowedRun, [StringComparison]::OrdinalIgnoreCase) -and
     !$root.StartsWith($allowedFault, [StringComparison]::OrdinalIgnoreCase)) {
     throw "TestRoot must resolve under build\run\ or build\fault-runs\ (got $root)."
 }
-# Refuse to start while a stress profile is writing under build/.
-#
-# Both builds below begin with gradle 'clean', which deletes the whole build/ tree -
-# including build/run/serverSmoke/<profile>/s5stress*/. A long profile lives there for
-# hours, so starting this script alongside one destroys the run it was meant to be
-# verified against, and the loss is silent until the profile is inspected afterwards.
-# Checking first is cheaper than recovering from that.
-#
-# The signal is the profile log's write time: a live profile appends a tick-lag or
-# refill line continuously, so a recent write means it is still running. Presence of the
-# directory alone is not enough - a finished profile leaves its directory behind.
+# 清理构建会移除 build 下的运行数据。
+# 先检查压力日志是否仍在更新，存在活动任务时保留其运行和证据。
 $stressLogs = @(Get-ChildItem -LiteralPath (Join-Path $project 'build') -Filter 's5-stress-*.log' -ErrorAction SilentlyContinue)
 $liveStress = @($stressLogs | Where-Object { ((Get-Date) - $_.LastWriteTime).TotalMinutes -lt 5 })
 if ($liveStress.Count -gt 0) {
@@ -105,14 +95,7 @@ function Invoke-GradleBuild([string]$tag, [string[]]$extraArgs) {
 $buildA = Invoke-GradleBuild 'build-a' @()
 $buildB = Invoke-GradleBuild 'build-b' @()
 
-# Compare the remapJar (plaincraft-great-wall-0.1.0.jar) SHA across the two builds.
-#
-# The main jar is selected by excluding the classifier jars rather than by taking the
-# first name in sort order. Sorting currently happens to put the main jar first, but only
-# because '.' precedes '-' under the default culture-aware comparison; that is an
-# accident of punctuation, not a property of the names, and it would silently start
-# hashing the sources jar if a classifier ever sorted earlier. Excluding what is not
-# wanted states the intent.
+# 分别提取两轮的正式模组包，对比内容摘要。
 $remapA = @($buildA.jars | Where-Object { $_.name -like 'plaincraft-great-wall-*.jar' -and $_.name -notlike '*-sources.jar' -and $_.name -notlike '*-dev.jar' } | Sort-Object name)
 $remapB = @($buildB.jars | Where-Object { $_.name -like 'plaincraft-great-wall-*.jar' -and $_.name -notlike '*-sources.jar' -and $_.name -notlike '*-dev.jar' } | Sort-Object name)
 $shaMatch = $false

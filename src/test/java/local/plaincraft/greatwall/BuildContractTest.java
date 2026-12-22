@@ -31,8 +31,7 @@ class BuildContractTest {
                 entrypoints.getAsJsonArray("client").get(0).getAsString());
         assertFalse(entrypoints.has("fabric-gametest"));
         JsonObject dependencies = metadata.getAsJsonObject("depends");
-        // A floor, not an exact pin: an exact pin made the wall refuse to load on any pack whose
-        // loader or API differed by one patch release, which has nothing to do with this code.
+        // 前置版本使用最低要求，允许兼容的补丁版本。
         assertEquals(">=0.19.3", dependencies.get("fabricloader").getAsString());
         assertEquals(">=0.116.14+1.21.1", dependencies.get("fabric-api").getAsString());
         assertFalse(dependencies.has("ftbquests"));
@@ -49,22 +48,7 @@ class BuildContractTest {
         assertTrue(formats.get("max_inclusive").getAsInt() >= BuildContract.DATA_PACK_VERSION);
     }
 
-    /**
-     * Every mixin class must be reachable, either from the config's {@code mixins} list or from the
-     * plugin that loads the C2ME ones conditionally.
-     *
-     * <h2>Why this exists</h2>
-     * A mixin class that no configuration names is never applied and never reported: the build stays
-     * green, the class ships inside the jar, and the behaviour it was written to add simply does not
-     * happen. That is the same silent-gap shape as an unregistered GameTest entrypoint, and the count
-     * makes it concrete - at the time of writing there are 20 mixin classes, 18 named in the config and
-     * 2 returned by {@code ProbeMixinPlugin.getMixins()} only when the certified C2ME version is
-     * present.
-     *
-     * <p>The reverse direction is checked too: a name in the config with no class behind it would fail
-     * at load time, which is loud, but a test that only checks one direction would not notice the pair
-     * drifting apart.
-     */
+    /** 核对配置声明、条件插件和实际 Mixin 类的双向覆盖。 */
     @Test
     void everyMixinClassIsNamedByAConfiguration() throws IOException {
         JsonObject config = resource("plaincraft_great_wall.mixins.json");
@@ -73,8 +57,7 @@ class BuildContractTest {
         var declared = new java.util.HashSet<String>();
         for (var element : config.getAsJsonArray("mixins")) declared.add(element.getAsString());
 
-        // The two C2ME mixins are applied by the plugin rather than listed, because they target classes
-        // that only exist when that mod is installed.
+        // C2ME 专用 Mixin 由插件按依赖是否存在决定加载。
         var pluginLoaded = java.util.Set.of("C2meGateMixin", "C2meFeatureSkipMixin");
         for (String name : pluginLoaded) {
             assertFalse(declared.contains(name),
@@ -82,7 +65,7 @@ class BuildContractTest {
             declared.add(name);
         }
 
-        // The plugin is what makes those two reachable, so it must remain wired in.
+        // 配置必须登记条件插件，保证这些 Mixin 可达。
         assertEquals("local.plaincraft.greatwall.compat.c2me.ProbeMixinPlugin",
                 config.get("plugin").getAsString(),
                 "the conditional mixins are unreachable without their plugin");
@@ -109,24 +92,7 @@ class BuildContractTest {
                 "these names are configured but have no class behind them: " + dangling);
     }
 
-    /**
-     * A mixin may not declare a non-private static method.
-     *
-     * <h2>The failure this prevents</h2>
-     * Mixin copies a mixin class's members into its target and requires static
-     * members to be private — a static method with any other visibility is applied to
-     * the target class and changes its public surface. The check runs at APPLY time,
-     * so the build is green and the class loads fine until the transform happens;
-     * then it throws {@code InvalidMixinException} and takes the server down.
-     *
-     * <p>A real session crashed this way: a helper method kept "so the signature
-     * cannot drift" was the only thing in the file that was not private, and the
-     * server died in its tick loop the moment the target class was first loaded.
-     *
-     * <p>Only the shape is checked, not the intent — a declared helper is far more
-     * likely to be an oversight than a deliberate widening of a target's API, and if
-     * it is deliberate the annotation to say so is the fix.
-     */
+    /** 约束 Mixin 中静态辅助方法的可见性，避免应用到目标类时触发转换异常。 */
     @Test
     void mixinsDeclareNoNonPrivateStaticMethods() throws IOException {
         var violations = new java.util.TreeSet<String>();
@@ -139,7 +105,7 @@ class BuildContractTest {
             try (var files = java.nio.file.Files.list(root)) {
                 for (var file : files.filter(path -> path.toString().endsWith(".java")).toList()) {
                     var text = java.nio.file.Files.readString(file, StandardCharsets.UTF_8);
-                    // Strip block comments so a doc example is not mistaken for code.
+                    // 去除块注释，避免把文档示例识别为方法声明。
                     var code = text.replaceAll("(?s)/\\*.*?\\*/", "");
                     var matcher = staticMethod.matcher(code);
                     while (matcher.find()) {
@@ -154,27 +120,7 @@ class BuildContractTest {
                         + "server: " + violations);
     }
 
-    /**
-     * Every class in a mixin config's package must itself be named by that config.
-     *
-     * <h2>The failure this prevents</h2>
-     * Mixin treats a config's {@code package} as owned by that config: any class
-     * inside it becomes a mixin candidate, and Mixin then refuses to let ordinary
-     * code reference it. Putting an ordinary class there does not fail the build —
-     * it fails at the moment something first loads that class, with
-     * {@code IllegalClassLoadError: ... is in a defined mixin package ... and
-     * cannot be referenced directly}. A real session hit exactly this: the client
-     * config screen sat in the same package as the world-creation mixin, so
-     * pressing the button crashed the game.
-     *
-     * <p>The existing test above checks this in one direction only — that every
-     * declared mixin has a class. This one checks the other: that the package
-     * holds nothing <em>but</em> declared mixins. Together they pin the invariant
-     * that makes the package safe to reference from outside.
-     *
-     * <p>Client and server configs are both checked, because the crash came from
-     * the client one and there is no reason the server one could not drift next.
-     */
+    /** 核对客户端和服务端 Mixin 包只包含已登记的 Mixin，避免普通类被隔离。 */
     @Test
     void mixinPackagesContainOnlyNamedMixins() throws IOException {
         assertMixinPackageIsClosed("plaincraft_great_wall.mixins.json", "src/main/java");
@@ -189,8 +135,7 @@ class BuildContractTest {
             if (!config.has(key)) continue;
             for (var element : config.getAsJsonArray(key)) declared.add(element.getAsString());
         }
-        // The C2ME mixins live in the server package but are applied by a plugin,
-        // which the server config names through ProbeMixinPlugin.getMixins().
+        // 服务端包中的 C2ME 专用 Mixin 通过 ProbeMixinPlugin.getMixins() 登记。
         if ("local.plaincraft.greatwall.mixin".equals(packageName)) {
             declared.add("C2meGateMixin");
             declared.add("C2meFeatureSkipMixin");
@@ -214,26 +159,7 @@ class BuildContractTest {
                         + "Move them to a non-mixin package: " + foreign);
     }
 
-    /**
-     * Every translation key the code asks for must exist in every shipped language.
-     *
-     * <h2>The failure this prevents</h2>
-     * A missing key does not throw. Minecraft renders the key itself, so the button
-     * or label simply shows {@code text.plaincraft_great_wall.configButton} on
-     * screen, and nothing in the build or the log says a word about it. A one-letter
-     * typo is enough, and one was made here: the button asked for
-     * {@code config_button} while the language files carried {@code configButton}.
-     *
-     * <h2>Keys the code builds at runtime</h2>
-     * Not every key appears whole in the source. The loading card resolves its stage and detail
-     * lines by concatenation ({@code …loading_progress.stage." + id}, and the same family with
-     * {@code "_unknown"} appended), so only the family stem is a literal. A stem cannot be required
-     * to exist as a key; instead every language must carry the <em>same</em> set of members for it,
-     * which catches a member added to one language only - the way those keys are actually lost.
-     *
-     * <p>Only keys this mod owns are checked, so vanilla and other mods' keys
-     * referenced in passing are not reported.
-     */
+    /** 核对本模组引用的翻译键，并比较动态拼接键族在各语言中的成员集合。 */
     @Test
     void everyOwnedTranslationKeyExistsInEveryLanguage() throws IOException {
         var sourceRoots = java.util.List.of(
@@ -298,7 +224,7 @@ class BuildContractTest {
         }
     }
 
-    /** {@return the shipped keys belonging to a family stem, such as {@code …loading_progress.stage.}} */
+    /** 返回指定前缀下实际发布的翻译键，例如 {@code …loading_progress.stage.}。 */
     private static java.util.TreeSet<String> family(java.util.Set<String> keys, String stem) {
         var members = new java.util.TreeSet<String>();
         for (String key : keys) {
@@ -307,14 +233,7 @@ class BuildContractTest {
         return members;
     }
 
-    /**
-     * Whether a key belongs to this mod.
-     *
-     * <p>The five prefixes are the ones the shipped language files actually use. The earlier list
-     * stopped at {@code screen}/{@code option}/{@code text} and so quietly skipped the 47
-     * {@code plaincraft.great_wall.*} loading-card keys and the 42 {@code config.*} ones: the guard
-     * passed while covering a tenth of the surface it claimed to check.
-     */
+    /** 按本模组使用的五类命名空间判断翻译键归属。 */
     private static boolean owned(String key) {
         return key.startsWith("plaincraft.great_wall.")
                 || key.startsWith("config.plaincraft_great_wall")
@@ -323,19 +242,7 @@ class BuildContractTest {
                 || key.startsWith("text.plaincraft_great_wall");
     }
 
-    /**
-     * The startup backfill may not call {@code ServerChunkCache.getChunkFuture}.
-     *
-     * <h2>The failure this prevents</h2>
-     * On the server thread that method does not return a pending future: it calls
-     * {@code mainThreadProcessor.managedBlock(future::isDone)} and parks the thread until the chunk is
-     * generated. Called from inside the startup pump - itself a {@code managedBlock} that drains the
-     * world-local chunk queue only between calls - the promotion callbacks the wait needs never run.
-     * A real session froze for twenty-five minutes this way: the server thread sat in
-     * {@code getChunkFuture}, all fourteen c2me workers were idle, and no log line was written after
-     * the eleventh batch. The ticket + {@code getChunkFutureMainThread} pair is the fix, and this guard
-     * keeps the blocking call from coming back.
-     */
+    /** 启动补建通过异步区块请求取结果，禁止调用会阻塞主线程的 {@code ServerChunkCache.getChunkFuture}。 */
     @Test
     void startupBackfillNeverUsesTheBlockingChunkRequest() throws IOException {
         var file = java.nio.file.Path.of(
@@ -355,27 +262,7 @@ class BuildContractTest {
                         + "it cannot generate");
     }
 
-    /**
-     * The startup pass may not wait for a chunk, and the road gate may only open after the guard has been
-     * seeded from the compiled plans.
-     *
-     * <h2>The failure this prevents</h2>
-     * {@code prepareLevels} does not tick the chunk source, so a ticket added there never becomes a
-     * chunk-level update and the request never completes. A measured session spun its whole
-     * eight-minute budget on 343 chunks that never arrived - fourteen c2me workers idle, not one
-     * generation task queued - and another sat on a single request for twenty-five minutes. The pass
-     * therefore paints only chunks that are already loaded.
-     *
-     * <h2>Why this assertion changed at 0.7.53</h2>
-     * The old contract was "paint the loaded chunks at startup and hand the rest of the gate to the
-     * drain" ({@code deferGateToDrain}). 0.7.53 went further and made the startup pass paint
-     * <b>nothing at all</b>: the wall is written by the in-world drain and the gate opens immediately,
-     * which only stays safe because {@code seedRoadGuardFromPlans} marks every planned column first.
-     * This test pinned the retired mechanism (it kept asking for {@code deferGateToDrain} in
-     * {@code WorldServices}) and had been red since that commit, so it is re-pointed at the invariant
-     * that actually holds now - and the ordering it checks is stricter than the old one:
-     * seed the guard, <b>then</b> open the road.
-     */
+    /** 启动阶段只发布道路保护，落块交给游戏内补建，并验证先恢复保护再放行道路的入口接线。 */
     @Test
     void startupPaintsNothingAndSeedsTheGuardBeforeOpeningTheGate() throws IOException {
         var backfill = java.nio.file.Path.of(
@@ -405,16 +292,7 @@ class BuildContractTest {
                 "StartupRoadProtection.finishAfterRestore(() -> WallBodyBackfill.seedRoadGuardFromPlans(server.overworld()))"));
     }
 
-    /**
-     * The in-game drain runs on the tick thread and may not wait for anything.
-     *
-     * <h2>The failure this prevents</h2>
-     * The drain used to wait inside its loop for every unloaded chunk it asked for, with no bound on
-     * how many keys it would walk. One unloadable chunk therefore cost five seconds, and a queue of a
-     * few hundred cost the server minutes - on a path that runs every ten ticks. The fix keeps the
-     * requests in flight and writes whatever has arrived; a {@code managedBlock} or a chunk future
-     * inside this method is the shape that froze the game, so the guard refuses both.
-     */
+    /** 游戏内补建受每轮预算约束，区块请求通过后续轮次收取结果。 */
     @Test
     void drainNeverBlocksTheTickThread() throws IOException {
         var file = java.nio.file.Path.of(
@@ -444,7 +322,7 @@ class BuildContractTest {
 
     @Test
     void forcedWallChunkTicketsRequireAPlayerInTheOverworld() throws IOException {
-        // 启动过但还没人登录的服务端也会 tick；只允许自然加载，不为墙主动申请新票。
+        // 服务端尚无主世界玩家时，只处理自然加载的区块。
         var file = java.nio.file.Path.of("src/main/java/local/plaincraft/greatwall/generation/WallBodyBackfill.java");
         var code = java.nio.file.Files.readString(file, StandardCharsets.UTF_8)
                 .replaceAll("(?s)/\\*.*?\\*/", "").replaceAll("(?m)//.*$", "");
@@ -456,12 +334,12 @@ class BuildContractTest {
                 "启动结束但还没有玩家时，长城不能主动申请 FULL 区块");
     }
 
-    /** 行为由端口测试验证，这里补实际入口和结案接线，避免只测Fake而生产继续跳过。 */
+    /** 行为由端口测试覆盖，此处核对实际生产入口和结案接线。 */
     @Test void firstPaintingUsesPublishedPlanAndOnlyCompleteSweepSettles() throws IOException {
         String root="src/main/java/local/plaincraft/greatwall/generation/";
         String backfill=java.nio.file.Files.readString(java.nio.file.Path.of(root+"WallBodyBackfill.java"));
         String feature=java.nio.file.Files.readString(java.nio.file.Path.of(root+"WallFeature.java"));
-        // 两个入口分别钉死，不能用宽松“任意一个实现”掩盖补建外层未接线。
+        // 分别核对特征入口与补建事务入口的正式接线。
         assertTrue(feature.contains("PublishedPlanPainter.paint(plan,"));
         assertTrue(backfill.contains("new WallSettlementCursor<>(plan,"));
         assertTrue(backfill.contains("return createSettlementWorld(level,chunk,key,plan);"));
@@ -480,7 +358,7 @@ class BuildContractTest {
         assertTrue(feature.contains("WallBodyBackfill.enqueueUnfinished(server, plan.owner())"));
     }
 
-    /** 验证实际生产工厂和退出路径，缓存组件正确不能代替跨lane共享已接线。 */
+    /** 核对生产工厂共享跨通道缓存，并在退出路径释放缓存。 */
     @Test void productionSamplingSharesSessionCacheAndReleasesItOnClose() throws IOException {
         var root=java.nio.file.Path.of("src/main/java/local/plaincraft/greatwall");
         String inputs=java.nio.file.Files.readString(root.resolve("lifecycle/ProductionInputs.java"));

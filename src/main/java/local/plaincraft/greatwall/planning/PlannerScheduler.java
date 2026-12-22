@@ -272,7 +272,7 @@ public final class PlannerScheduler implements AutoCloseable {
                 var pending = Map.copyOf(values);
                 pendingFinalPlans = pending;
                 cacheIo.persistFinalPlans(frozen).whenComplete((ignored, failure) -> {
-                    // 关闭会撤销调度队列，必须在原 Future 上结案，不能再排入已停止的 pump。
+                    // 关闭会撤销调度队列，直接结束原异步结果，不再向已停止的推进器入队。
                     if (closed()) {
                         result.completeExceptionally(failure == null ? closedFailure() : failure);
                         return;
@@ -329,7 +329,7 @@ public final class PlannerScheduler implements AutoCloseable {
         dispatch();
     }
 
-    /** 动态收口只提交缺列；没有服务端tick或初采定时器时也能按原预算推进。 */
+    /** 动态收口只提交缺列，服务端游戏刻和初采定时器停止时仍按原预算推进。 */
     CompletableFuture<List<WallFinePlanner.FineColumn>> requireSupplementalColumns(
             List<WallFinePlanner.Target> targets,Priority priority) {
         return SupplementalColumnStage.sample(this,pump,targets,fineSamples.cache(),priority,laneState.size());
@@ -404,7 +404,7 @@ public final class PlannerScheduler implements AutoCloseable {
             }, 0, 1, TimeUnit.MILLISECONDS);
             // 此处就绪只表示按需推进可用，不表示首批计划已完成。
             state.put("startup-ready", 1L);
-            // 服务端暂停 tick 时由看门狗推进，避免启动等待阻塞规划。
+            // 服务端游戏刻暂停时由看门狗继续推进规划。
             startWatchdog();
         });
     }
@@ -441,7 +441,7 @@ public final class PlannerScheduler implements AutoCloseable {
     public void tick(SliceBudget budget) {
         Objects.requireNonNull(budget);
         if (closed()) return;
-        // 只保留最新 tick 预算，避免推进暂时阻塞时形成无界队列。
+        // 仅保留最新游戏刻预算，避免推进暂时阻塞时累积待处理任务。
         state.put("tick-operations", (long) budget.maxOperations()); state.put("tick-deadline", budget.deadlineNanos());
         state.put("last-tick-nanos", System.nanoTime());
         if (state.putIfAbsent("tick-enqueued", 1L) != null) return;
@@ -458,13 +458,13 @@ public final class PlannerScheduler implements AutoCloseable {
         });
     }
 
-    /** 首次 tick 撤掉启动定时器，以后由看门狗补足服务端暂停时的推进。 */
+    /** 首个游戏刻撤销启动定时器，随后由看门狗补足服务端暂停时的推进。 */
     private static final long WATCHDOG_STALL_NANOS =
             java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(
                     Math.max(500L, Long.getLong("greatwall.planner.watchdogStallMs", 3_000L)));
     private ScheduledFuture<?> watchdogTimer;
 
-    /** 每轮先检查 tick 时间，仅在停滞时领取预算。 */
+    /** 每轮先检查游戏刻时间，仅在停滞时领取预算。 */
     public void startWatchdog() {
         if (closed()) throw closedFailure();
         if (state.putIfAbsent("watchdog", 1L) != null) return;
@@ -481,10 +481,10 @@ public final class PlannerScheduler implements AutoCloseable {
     private void watchdogCheck() {
         if (closed()) return;
         long last = state.getOrDefault("last-tick-nanos", 0L);
-        // 首次 tick 前仍有初始化定时器，不需额外驱动。
+        // 首个游戏刻前仍有初始化定时器，无需额外驱动。
         if (last == 0L) return;
         if (System.nanoTime() - last < WATCHDOG_STALL_NANOS) return;
-        // tick 停止时补预算，恢复后交还服务端。
+        // 游戏刻停止时补充预算，恢复后交还服务端驱动。
         state.merge("watchdog-rescues", 1L, Long::sum);
         credits = 4096;
         deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(25);

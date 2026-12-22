@@ -11,11 +11,8 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
 /**
- * Preserves the v2.0 torch-ignites-wall-campfire interaction from inside
- * {@code ItemStack.useOn}, after the adventure CanPlaceOn check already passed.
- * Returns a custom SUCCESS only for a legal unlit wall fire pit; otherwise the
- * original call runs untouched. The client never builds a service or changes
- * LIT; a dedicated server never loads any client class.
+ * 在 ItemStack.useOn 通过冒险模式放置权限检查后，为未点燃的长城火塘提供火把点火交互。
+ * 仅合法目标返回自定义成功结果，客户端沿用服务端同步；其他交互交回原调用。
  */
 @Mixin(ItemStack.class)
 public abstract class TorchIgnitionMixin {
@@ -26,9 +23,7 @@ public abstract class TorchIgnitionMixin {
             Operation<InteractionResult> original) {
         var services = WorldServices.find(context.getLevel().getServer());
         if (services != null) {
-            // Non-throwing accessor: this mixin also runs in the client process and can fire before
-            // gameplay assembly, so an absent service must mean "ordinary torch behaviour" rather
-            // than an exception on a player interaction.
+            // 客户端或玩法服务尚未装配时保留普通火把行为，查询服务使用可空入口。
             var ignition = services.ignitionIfReady();
             if (ignition != null) {
                 var custom = ignition.useTorchAfterPermission(context);

@@ -9,11 +9,7 @@ import java.util.Collections;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
-/**
- * Locks the two rules the two-level sampler must never break: a coarse answer is never below the
- * highest ground in its cell (so a wall is never cut into a peak), and the refine decision is a pure
- * function of coarse data (so a recipe stays valid across runs).
- */
+/** 验证单元最大值不低于已记录样本，以及相同数据和规则的细化判断保持一致。 */
 class CoarseHeightLatticeTest {
 
     private static final CoarseHeightLattice.RefineRules DEFAULTS =
@@ -40,7 +36,7 @@ class CoarseHeightLatticeTest {
         assertEquals(CoarseHeightLattice.NO_DATA, lattice.cellMaxY(5, 5));
         assertTrue(lattice.unsampled(5, 5));
         assertTrue(lattice.needsRefine(5, 5, DEFAULTS));
-        // Out of coverage entirely: still "unsampled", never a silent zero height.
+        // 覆盖范围外应报告缺样。
         assertEquals(CoarseHeightLattice.NO_DATA, lattice.cellMaxY(-100, -100));
         assertTrue(lattice.needsRefine(-100, -100, DEFAULTS));
     }
@@ -75,7 +71,7 @@ class CoarseHeightLatticeTest {
                 .offer(0, 0, 70, false).offer(4, 0, 80, false).build();
         assertTrue(lattice.needsRefine(1, 1, DEFAULTS), "the high side of the step");
         assertTrue(lattice.needsRefine(5, 1, DEFAULTS), "the low side of the step");
-        // Both cells are flat on their own: only the neighbour rule can be firing here.
+        // 两格各自平坦，此处仅由邻格高差触发细化。
         assertEquals(0, lattice.cellSpread(1, 1));
         assertEquals(0, lattice.cellSpread(5, 1));
     }

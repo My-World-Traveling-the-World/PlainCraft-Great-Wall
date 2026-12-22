@@ -3,7 +3,7 @@ package local.plaincraft.greatwall.terrain;
 import static org.junit.jupiter.api.Assertions.*;
 import org.junit.jupiter.api.Test;
 
-/** Pins the lane-count policy: hardware-derived, bounded, and overridable only deliberately. */
+/** 验证通道数由硬件与明确覆盖参数决定，并保持上下限。 */
 final class LanePolicyTest {
     @Test void derivedPolicyStaysWithinDocumentedBounds() {
         var policy = LanePolicy.resolve();

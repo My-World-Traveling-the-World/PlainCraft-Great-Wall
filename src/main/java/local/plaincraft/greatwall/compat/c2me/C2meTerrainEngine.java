@@ -7,7 +7,7 @@ import local.plaincraft.greatwall.diagnostics.StageTrace;
 import local.plaincraft.greatwall.generation.TerrainEngine;
 import net.minecraft.world.level.ChunkPos;
 
-/** Calls the pinned engine's actual WORLDGEN locks; reflection never names mapped Minecraft methods. */
+/** 调用已锁定引擎的实际世界生成锁，反射仅涉及 C2ME 接口。 */
 public final class C2meTerrainEngine implements TerrainEngine {
     private final Object manager;
     public C2meTerrainEngine(Object manager) { this.manager = manager; }

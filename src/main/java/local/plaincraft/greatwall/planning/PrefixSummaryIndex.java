@@ -73,7 +73,7 @@ public final class PrefixSummaryIndex implements AutoCloseable {
                             if (failure != null) identity.completeExceptionally(failure);
                             else {
                                 cached.ifPresent(this::remember);
-                                // IO 等待期间可能已有较新的归约完成；仍须取不超过目标的摘要。
+                                // 磁盘等待期间可能已有较新的归约完成，仍须取不超过目标的摘要。
                                 var now = nearestBefore(segment);
                                 // 较早请求保存的摘要可能已经被淘汰，本次仍可从那里继续。
                                 var resume = now.terminal().isPresent() || now.beforeSegment() >= before.beforeSegment()

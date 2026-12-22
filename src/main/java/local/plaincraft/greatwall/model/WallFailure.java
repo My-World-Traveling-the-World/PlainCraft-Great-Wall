@@ -1,9 +1,7 @@
-/* 文件职责：万里长城统一业务异常，携带 FailureCode。 */
+/* 携带FailureCode的长城业务异常。 */
 package local.plaincraft.greatwall.model;
 
-/**
- * 统一业务异常。code 必须非空，message 描述可读原因，cause 保留原始异常。
- */
+/** 保留非空错误码和消息，并可携带原始异常。 */
 public final class WallFailure extends RuntimeException {
 
     private final WallTypes.FailureCode code;

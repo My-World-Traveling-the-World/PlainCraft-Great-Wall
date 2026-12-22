@@ -9,15 +9,11 @@ import local.plaincraft.greatwall.geometry.FixedMath;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 
 /**
- * Grid-hash spatial index over resolved structure boxes, for the detour stage's hot path.
- *
- * <p>{@link #blocked} answers "does this Q8-fixed point fall inside (or within {@code marginBlocks}
- * of) any structure footprint". The wall's ridge planner samples thousands of candidate offsets, so
- * the query is kept to a single grid-cell lookup plus a linear scan of the few boxes in that cell —
- * never a scan over every structure in the corridor.
+ * 已解析结构包围盒的网格空间索引，为候选绕行点提供带边距的占地查询。
+ * 查询先定位所在网格，再检查该网格内的结构盒。
  */
 public final class StructureObstacleIndex {
-    private static final int CELL_BITS = 6; // 64-block grid cells
+    private static final int CELL_BITS = 6; // 网格边长为 64 格。
     private static final int CELL_SIZE = 1 << CELL_BITS;
     private final Map<Long, List<BoundingBox>> cells = new HashMap<>();
     private final int marginBlocks;
@@ -51,18 +47,12 @@ public final class StructureObstacleIndex {
         }
     }
 
-    /** Whether the fixed-point column {@code (xQ8, zQ8)} collides with any structure footprint,
-     *  ignoring height: any structure whose XZ bounds cover the column blocks it. */
+    /** 仅按水平占地检查 Q8 列坐标，忽略结构高程。 */
     public boolean blocked(long xQ8, long zQ8) {
         return blocked(xQ8, zQ8, Integer.MIN_VALUE, Integer.MAX_VALUE);
     }
 
-    /**
-     * Same-horizontal-layer collision, mirroring RoadWeaver's
-     * {@code PieceOccupancy.intersects(x, z, minY, maxY, ...)}: a structure only blocks the wall when
-     * its Y-range overlaps the wall's own height band. Underground mines and floating structures are
-     * ignored, so the wall runs over/under them instead of needlessly detouring.
-     */
+    /** 同时检查水平占地和给定高度带，只有三维范围相交的结构才阻挡该候选。 */
     public boolean blocked(long xQ8, long zQ8, int minY, int maxY) {
         if (cells.isEmpty()) return false;
         int blockX = FixedMath.floorBlock(xQ8);

@@ -8,7 +8,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 深河的每列地基都要来自真实精采，不能用中心桥墩或附近仍有墙冒充连续跨水。 */
+/** 逐列验证深河墙体地基采用完整精采证据，并保持跨水连续。 */
 class ContinuousRiverWallTest {
     @BeforeAll static void bootstrap() { ImportedProductionPlanTest.bootstrap(); }
     @Test void aDeepHundredBlockRiverHasAContinuousWalkwayAndSolidWallDownToItsBed() {

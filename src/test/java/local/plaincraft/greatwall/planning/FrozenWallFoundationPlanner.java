@@ -1,4 +1,4 @@
-// 独立冻结d8364723分组与地基算法，只共用不可变值对象，禁止委托新分组实现。
+// 独立冻结 d8364723 的分组与地基算法，只共用不可变值对象。
 package local.plaincraft.greatwall.planning;
 
 import java.util.ArrayList;
@@ -10,29 +10,18 @@ import java.util.Objects;
 import local.plaincraft.greatwall.planning.WallFoundationPlanner.*;
 import local.plaincraft.greatwall.model.WallTypes.ColumnSample;
 
-/**
- * Planning-time wall-base + fill decision over the full-width cross-section.
- *
- * <p>Given the per-column cross-section samples (see {@link WallFinePlanner}), this planner decides,
- * for every centre-line column, the wall base height and how far each lateral column must be filled
- * down to its own ground surface. The base is the highest ground surface across the cross-section,
- * so no column can ever hang; every lower column is filled to its surface (a defensive wall never
- * carves a mountain). This is the "planning decides what every column is" step: the output is a pure
- * function of the samples and is consumed verbatim by the rasterizer.
- */
+/** 基于完整横截面采样计算墙基地面及各列回填，保留冻结实现作为独立参照。 */
 public final class FrozenWallFoundationPlanner {
     private FrozenWallFoundationPlanner() {
     }
 
     public static List<ColumnFoundation> plan(List<WallFinePlanner.FineColumn> samples) {
         Objects.requireNonNull(samples, "samples");
-        // WallFinePlanner emits one lateral-major cross-section per route point: -L..+L. The old
-        // code opened a group only at lateral==0, which silently discarded the negative half. A
-        // wrap from +L to -L (or the reverse) is the actual cross-section boundary.
+        // 断面按横向偏移连续发出，由正到负或由负到正的回绕标记下一个断面。
         var grouped = new java.util.TreeMap<Long, List<WallFinePlanner.FineColumn>>();
         for (var sample : samples) {
             if (!sample.hasSectionIdentity()) {
-                // Compatibility for analytic fixtures without a route id: each centre owns a section.
+                // 无路线身份的解析夹具按中心坐标分组。
                 grouped.computeIfAbsent(Long.MIN_VALUE + sample.centreX(), ignored -> new ArrayList<>()).add(sample);
             } else {
                 grouped.computeIfAbsent(sample.globalSQ8(), ignored -> new ArrayList<>()).add(sample);
@@ -46,11 +35,11 @@ public final class FrozenWallFoundationPlanner {
                 if (sample.lateral() == 0) { centre = sample; break; }
             }
             if (centre == null) continue;
-            // Base = highest ground surface across the complete cross-section.
+            // 墙基取完整断面的最高地面。
             int base = Integer.MIN_VALUE;
             for (var sample : columns) base = Math.max(base, sample.sample().groundTopY());
             if (base == Integer.MIN_VALUE) base = 0;
-            // Every column whose surface is below base needs a fill down to its surface.
+            // 低于墙基的列回填到自身地表。
             var fills = new ArrayList<FillColumn>();
             for (var sample : columns) {
                 int surface = sample.sample().groundTopY();

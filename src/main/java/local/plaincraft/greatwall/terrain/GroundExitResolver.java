@@ -11,7 +11,7 @@ import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.persistence.GroundExitCodec;
 import local.plaincraft.greatwall.terrain.GroundExitDecision.*;
 
-/** Lock-external asynchronous resolution. Accepted exits delimit stable, closed dependency intervals. */
+/** 在锁外异步解析出口，通过接受的出口界定稳定且封闭的依赖区间。 */
 public final class GroundExitResolver implements AutoCloseable {
     private static final long MAX_SUMMARY_BYTES=8L<<20;
     public interface Source {
@@ -53,7 +53,7 @@ public final class GroundExitResolver implements AutoCloseable {
     public GroundExitResolver(Source source,Executor worker,long summaryBytes) {
         this(source,worker,summaryBytes,null);
     }
-    /** Production must close this resolver before its one compiled arena; caches cannot migrate between arenas. */
+    /** 生产关闭顺序为先解析器、后其唯一编译分配域；缓存结果与所属分配域绑定。 */
     public GroundExitResolver(Source source,Executor worker,long summaryBytes,Supplier<AllocationBudget> compiledArena) {
         this.source=Objects.requireNonNull(source);this.worker=Objects.requireNonNull(worker);
         if(summaryBytes<1024)throw new IllegalArgumentException("summary budget must be at least 1024 bytes");
@@ -62,7 +62,7 @@ public final class GroundExitResolver implements AutoCloseable {
         this.temporary=new AllocationBudget(this.summaryBytes-cacheLimit);
         this.compiledArena=compiledArena;
     }
-    /** The returned view is independently cancellable; no caller owns the shared computation. */
+    /** 返回值可独立取消，共享计算由解析器持有。 */
     public CompletableFuture<List<GroundExitDecision>> require(CellKey cell) {
         CompletableFuture<List<GroundExitDecision>> promise=null;
         try {
@@ -99,12 +99,8 @@ public final class GroundExitResolver implements AutoCloseable {
             var exit=slice.exits().stream().filter(e->e.sQ8()<=before).max(Comparator.comparingLong(Exit::sQ8));
             if(exit.isPresent()){result.complete(exit.get());return;}
             if(cell.arcCell()==0) {
-                // The wall's anchor fort (FORT0) at s=0 is allowed to degrade when the terrain has
-                // no buildable ground entrance (RealizationPlanner records FORT0_DEGRADED), which
-                // leaves cell 0 with no real natural exit. s=0 is still the authoritative origin of
-                // the wall, so surface a synthetic root-anchor exit: it lets cover() seal the interval
-                // [0, nextExit) and, when a break exists, apply an EndCap. Without it, scanLeft throws
-                // ROOT_NOT_FOUND and the whole production session fails on a normal terrain boundary.
+                // 起始堡垒缺少可施工地面入口时，使用 s=0 的合成根锚点封闭 [0, 下一出口) 区间，
+            // 有断口时仍可据此生成端帽；该锚点只定义墙体原点。
                 long extent = 24L * 256;
                 String sentinelHash = digest("root-sentinel-" + cell.recipeHash() + "-" + slice.t0Hash());
                 result.complete(new Exit(new SiteId(cell.recipeHash(), SiteKind.FORT, 0), 0L,
@@ -207,7 +203,7 @@ public final class GroundExitResolver implements AutoCloseable {
     private CompletableFuture<GroundExitDecision> decide(Work work,Key key,Exit left,Right right,Evidence evidence) {
         long lo=left.footprint().toQ8(),hi=right.exit().map(e->e.footprint().fromQ8()).orElse(right.s());
         if(hi<lo)throw fail(FailureCode.OWNERSHIP_CONFLICT,"accepted ground exits overlap");
-        // This reservation includes clipped ranges, sort/copy scratch, retained lists and all run continuations.
+        // 容量预留包含裁切区间、排序及复制临时数据、保留列表与后续异步任务。
         var schedule=work.replace("schedule",4096L+1024L*(evidence.gaps().size()+1L)+exitTextBytes(left,right),()->{
             var clipped=new ArrayList<BreakInterval>();
             for(var b:evidence.gaps()) {
@@ -252,7 +248,7 @@ public final class GroundExitResolver implements AutoCloseable {
                         left.cap().ifPresent(c->{caps.add(c);exclusions.add(new ArcInterval(run.fromQ8(),c.footprint().toQ8()));});
                         right.cap().ifPresent(c->{caps.add(c);exclusions.add(new ArcInterval(c.footprint().fromQ8(),run.toQ8()));});
                     } else {
-                        // Withdraw before APPLY, retaining only an already-proven ground-exit footprint.
+                        // 落块前撤回时，只保留已经验证的地面出口占地。
                         long cutFrom=run.fromQ8(),cutTo=run.toQ8();
                         if(l&&left.cap().isPresent()) {var c=left.cap().get();caps.add(c);cutFrom=c.footprint().toQ8();}
                         if(r&&right.cap().isPresent()) {var c=right.cap().get();caps.add(c);cutTo=c.footprint().fromQ8();}
@@ -329,7 +325,7 @@ public final class GroundExitResolver implements AutoCloseable {
         try{return new Charge(local,reserveParent(bytes));}
         catch(Throwable failure){local.close();throw failure;}
     }
-    /** Explicitly owned across futures. A replacement is fully charged while its predecessor is still live. */
+    /** 跨异步任务显式持有，替换结果在前一份仍存活时就完整记账。 */
     private final class Work implements AutoCloseable {
         private final ConcurrentHashMap<String,Charge> held=new ConcurrentHashMap<>();
         private final Set<String> stopped=ConcurrentHashMap.newKeySet();
@@ -348,7 +344,7 @@ public final class GroundExitResolver implements AutoCloseable {
             }catch(Throwable failure){next.close();throw failure;}
         }
         void discard(String slot){var charge=held.remove(slot);if(charge!=null)charge.close();}
-        // Published immutable outputs can outlive their future. Their charges stay until owner/resolver close.
+        // 已发布输出可能长于异步结果视图的寿命，容量保留到所属解析器或持有者关闭。
         void finish(){discard("control");}
         @Override public void close(){
             if(!stopped.add("closed"))return;
@@ -361,7 +357,7 @@ public final class GroundExitResolver implements AutoCloseable {
         if(state.containsKey("closed")||parent!=null&&parent.stats().closed())throw fail(FailureCode.CLOSED,"exit resolver or compiled arena closed");
     }
     private void release(){state.compute("admitted",(k,n)->n-1);}
-    /** Tracks actual execution, independently of cancellable or exceptionally completed public views. */
+    /** 跟踪生产方实际执行，与公开结果视图的取消或异常完成分别处理。 */
     private <T> CompletableFuture<T> execute(Supplier<CompletableFuture<T>> operation){
         state.compute("running",(k,n)->{active();return Math.addExact(n==null?0:n,1);});
         try{return operation.get().whenComplete((value,error)->executionEnded());}
@@ -374,7 +370,7 @@ public final class GroundExitResolver implements AutoCloseable {
         });
         drainIfIdle();
     }
-    /** Completes only after close and all entered producers/queued continuations have terminated. */
+    /** 关闭请求发出且所有已进入的生产方及排队后续动作退出后，才报告完成。 */
     public CompletableFuture<Void> drained(){return drained.copy();}
     private void drainIfIdle(){
         state.compute("running",(k,n)->{

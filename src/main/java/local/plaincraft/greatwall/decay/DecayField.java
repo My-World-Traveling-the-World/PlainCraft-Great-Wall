@@ -7,7 +7,7 @@ import local.plaincraft.greatwall.geometry.FixedMath;
 import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/** Immutable Q16 field sampled by global arc length, never by chunk arrival order. */
+/** 按全局弧长计算确定性Q16衰变场，模板版本决定是否启用风化。 */
 public final class DecayField {
     private static final DecaySample BUILT_INTACT = new DecaySample(DecayState.INTACT, 0, 20);
     private final long seed;

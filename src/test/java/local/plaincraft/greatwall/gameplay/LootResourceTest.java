@@ -18,20 +18,7 @@ import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
-/**
- * 战利品资源契约（0.7.99 三层设计）。
- *
- * <p>这层测试只钉**资源文件**，不授权任何箱子初始化或生物掉落覆写。0.7.99 把四张宝箱表从
- * 「单池加权」改成「必给层 + 主池 + 稀有池」三层，主池/稀有池用标签引用（`#c:tools/swords`、
- * `#c:foods/bread`、`artifacts:artifacts`…）以便整合包 mod 物品自动进池。因此这里钉住：
- * <ul>
- *   <li>每张表恰好三层，且三层都不吃幸运附魔（任何池子都不得出现 `bonus_rolls`）；</li>
- *   <li>必给层固定 1 抽（保证不空手），主池抽数、稀有触发概率按设计值冻结；</li>
- *   <li>标签引用只允许出现在白名单里，且引用的标签文件必须真实存在；</li>
- *   <li>不出现钻石/下界合金/经验（平衡红线，与旧版一致）；</li>
- *   <li>`gate_be.jsonl` 里引用的战利品表 id 必须都有对应资源文件。</li>
- * </ul>
- */
+/** 验证宝箱战利品资源的三层池结构、抽取参数、标签白名单与资源引用，以及禁用物品边界。 */
 class LootResourceTest {
 
     /** 每张表：主池抽数 + 稀有触发概率。 */
@@ -41,7 +28,7 @@ class LootResourceTest {
             "ordinary", new double[] {2, 4, 0.06},
             "weathered", new double[] {2, 4, 0.05});
 
-    /** 允许被战利品表引用的外部标签（其余一律必须是我们自己的 `plaincraft_great_wall:loot/*`）。 */
+    /** 允许引用的外部标签，其余标签应属于本模组的战利品命名空间。 */
     private static final Set<String> ALLOWED_EXTERNAL_TAGS = Set.of(
             "artifacts:artifacts",
             "minecraft:decorated_pot_sherds");
@@ -63,13 +50,13 @@ class LootResourceTest {
             assertEquals(1, guaranteed.get("rolls").getAsInt(), name + ": 必给层固定 1 抽");
             assertEquals(1, guaranteed.getAsJsonArray("entries").size(), name + ": 必给层只有一条");
 
-            // 主池：uniform 抽数
+            // 主池采用均匀抽数分布。
             JsonObject common = pools.get(1).getAsJsonObject();
             assertEquals(Set.of("rolls", "entries"), common.keySet(), name + ": 主池不得带 bonus_rolls");
             uniform(common.getAsJsonObject("rolls"), (int) tier[0], (int) tier[1]);
             assertTrue(common.getAsJsonArray("entries").size() >= 4, name + ": 主池至少 4 条");
 
-            // 稀有池：binomial 触发概率
+            // 稀有池采用二项分布触发。
             JsonObject rare = pools.get(2).getAsJsonObject();
             assertEquals(Set.of("rolls", "entries"), rare.keySet(), name + ": 稀有池不得带 bonus_rolls");
             JsonObject rolls = rare.getAsJsonObject("rolls");

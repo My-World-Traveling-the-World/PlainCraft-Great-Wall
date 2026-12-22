@@ -24,11 +24,11 @@ import net.minecraft.world.level.levelgen.feature.configurations.SimpleRandomFea
 import net.minecraft.world.level.levelgen.feature.configurations.TreeConfiguration;
 import net.minecraft.world.level.levelgen.feature.treedecorators.TreeDecorator;
 
-/** Frozen configuration bounds. Unknown types/configurations fail before any tree writes. */
+/** 冻结可编码树配置的冠幅，未知配置在生成期使用有界保守半径。 */
 public final class TreeBoundsCatalog {
     private static final Set<String> FOLIAGE = Set.of("blob", "spruce", "pine", "acacia", "bush", "fancy",
             "jungle", "mega_pine", "dark_oak", "random_spread", "cherry");
-    /** Upper bound for the conservative fallback radius; keeps an exotic tree's footprint finite. */
+    /** 保守回退半径上限，限制未知树配置的保护范围。 */
     private static final int MAX_FALLBACK_RADIUS = 64;
     private final HolderLookup.Provider registries;
     private final Map<String, Integer> radii;
@@ -38,24 +38,16 @@ public final class TreeBoundsCatalog {
         this.registries = Objects.requireNonNull(registries);
         var values = new TreeMap<String, Integer>();
         long[] visited = {0};
-        // ConfiguredFeature is a value record whose getFeatures() walks nested
-        // configurations; a third-party RandomFeatureConfiguration that references an
-        // ancestor makes that walk (and even equals()) recurse forever. Walk the
-        // reference graph ourselves with an identity set and an explicit stack so a
-        // cycle terminates by construction instead of overflowing the JVM stack.
+        // 按实例身份遍历配置引用图，使用显式队列避免循环引用递归溢出。
         Set<ConfiguredFeature<?, ?>> seen =
                 java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
         var pending = new java.util.ArrayDeque<ConfiguredFeature<?, ?>>();
         for (var feature : configured) pending.add(feature);
-        // Log volume, not policy. A real pack reaches the unencodable-tree path about 164 times
-        // across ~30 types and every WARN carries a stack trace, which buried the rest of the freeze
-        // log (164 warnings + 77 stacks in one measured session). The first occurrence of each type
-        // keeps its WARN and stack; repeats drop to DEBUG. The skip itself is unchanged and remains
-        // the authorised behaviour documented at the catch below.
+        // 同类跳过首次告警，重复项和异常堆栈保留在调试级别。
         var warnedSkips = new java.util.HashSet<String>();
         while (!pending.isEmpty()) {
             var feature = pending.poll();
-            if (!seen.add(feature)) continue;  // already visited this exact instance
+            if (!seen.add(feature)) continue;  // 同一实例已遍历。
             if (++visited[0] > 262144) throw unsupported("configured feature traversal exceeds finite registry allowance");
             if (feature.config() instanceof TreeConfiguration tree) {
                 JsonObject encoded;
@@ -64,25 +56,10 @@ public final class TreeBoundsCatalog {
                     encoded = encode(tree);
                     radius = radius(encoded);
                 } catch (Throwable failure) {
-                    // ═══════════════════════════════════════════════════════════════════
-                    // 【用户明确授权的保留项 — 2026-10-05 拍板，禁止在未重新授权前回退】
-                    // 授权内容：编码失败 / 半径无法测量的第三方树，WARN 后跳过，不阻断 freeze。
-                    // 授权理由（真机取证）：真实整合包内 natures_spirit / regions_unexplored /
-                    //   biomesoplenty / goodending / galosphere / ecologics 等 mod 的树使用
-                    //   自有命名空间的 trunk/foliage placer 与自定义 decorator，原版 codec
-                    //   无法 round-trip；按 fail-closed 会让长城在这些树上直接拒绝启动
-                    //   （实测一次 freeze 触发 164 条此类路径），长城在达标硬件上无法生成。
-                    // 已知代价（用户知情）：被跳过的树不进入保护目录，长城可能穿过它们。
-                    //   这是用户主动接受的取舍，不是遗漏。
-                    // 红队报告 49b6fdd / 592bc84 建议恢复 fail-closed —— 已被用户明确否决。
-                    // 恢复条件：仅在用户重新授权后，且需同时给出这些 mod 的完整冠幅与
-                    //   post-generation writer 认证证据。
-                    // ═══════════════════════════════════════════════════════════════════
+                    // 第三方树配置无法编码或测量时告警后跳过，生成期使用保守半径。
                     String skipped = feature.feature().toString();
                     if (warnedSkips.add(skipped)) {
-                        // Type and message inline, the stack trace not: fourteen features each printed a
-                        // ten-line trace during the freeze, about a hundred and forty lines of noise
-                        // describing features this mod deliberately skips. The trace stays at debug.
+                        // 告警保留类型与消息，完整堆栈仅写调试日志。
                         GreatWallMod.LOGGER.warn("Skipping unencodable tree feature during freeze: {} ({})",
                                 skipped, failure.getClass().getSimpleName() + ": " + failure.getMessage());
                         GreatWallMod.LOGGER.debug("Skipping unencodable tree feature during freeze: {}",
@@ -106,17 +83,12 @@ public final class TreeBoundsCatalog {
     }
 
     public Bounds vanilla(BlockPos origin, TreeConfiguration config, DimensionBounds dimension) {
-        // 学 RoadWeaver 的抑制方式：它只看"这棵树是否落在路上"，从不依赖一张
-        // 可能查不到的目录表。这里同样不能在查不到时抛异常——异常发生在世界生成
-        // 线程里会把生成直接打断（真机证据：被跳过的树里包含原版
-        // net.minecraft.class_2944 = TreeFeature，而本方法唯一的生产调用点
-        // TreeFeatureMixin 正注入 TreeFeature.place）。
-        // 取不到精确半径时退化为保守半径：最坏情况是多抑制一点植被，绝不崩。
+        // 查询不到精确冠幅时使用有界保守半径，保持区块生成可继续。
         Integer radius = null;
         try {
             radius = radii.get(hash(encode(config)));
         } catch (Throwable unencodable) {
-            // 冻结期就编不了的配置，生成期同样编不了；按保守半径处理而不是抛。
+            // 生成期编码失败也使用保守半径。
             GreatWallMod.LOGGER.debug("Tree configuration not encodable at place time; "
                     + "falling back to the conservative radius", unencodable);
         }
@@ -127,11 +99,7 @@ public final class TreeBoundsCatalog {
                 Math.addExact(origin.getZ(), effective + 1));
     }
 
-    /**
-     * Radius used when a tree cannot be found in (or cannot be encoded for) the frozen
-     * catalog. Bounded by the largest radius actually observed so one exotic tree cannot
-     * demand an unbounded footprint.
-     */
+    /** 未知配置的回退半径，取已观测最大值并限制在 1..64 格内。 */
     private int conservativeRadius() {
         return Math.max(1, Math.min(maximumRadius, MAX_FALLBACK_RADIUS));
     }
@@ -197,22 +165,12 @@ public final class TreeBoundsCatalog {
         return TreeConfiguration.CODEC.encodeStart(RegistryOps.create(JsonOps.INSTANCE, registries), tree).getOrThrow().getAsJsonObject();
     }
 
-    /**
-     * Direct child features of one configuration, without the vanilla recursive walk.
-     *
-     * <p>{@code ConfiguredFeature.getFeatures()} concatenates itself with
-     * {@code config.getFeatures()}, and {@code RandomFeatureConfiguration} returns its
-     * placed features, which point back at configured features. Following that API on a
-     * self-referential pack recurses until {@code StackOverflowError}. Reading the
-     * public {@code features} list and resolving each placed feature's holder one level
-     * lets the caller keep an identity set and terminate cycles safely.</p>
-     */
+    /** 读取一层直接子特征，由调用方用实例身份集合控制遍历和循环。 */
     private static List<ConfiguredFeature<?, ?>> nestedFeatures(ConfiguredFeature<?, ?> feature) {
-        // 原版有三个配置类覆盖 getFeatures()（javap 实测）：
-        //   RandomFeatureConfiguration        -> features(List<WeightedPlacedFeature>) + defaultFeature
-        //   RandomBooleanFeatureConfiguration -> featureTrue + featureFalse
-        //   SimpleRandomFeatureConfiguration  -> features(HolderSet<PlacedFeature>)
-        // 早期实现只展开第一个，另外两类里的树会被静默漏出保护目录，因此这里三类都展开。
+        // 按三种原版随机配置读取直接子项。
+        // RandomFeatureConfiguration 读取 features 和 defaultFeature。
+        // RandomBooleanFeatureConfiguration 读取 featureTrue 和 featureFalse。
+        // SimpleRandomFeatureConfiguration 读取 features。
         var result = new java.util.ArrayList<ConfiguredFeature<?, ?>>();
         var config = feature.config();
         if (config instanceof RandomFeatureConfiguration random) {
@@ -230,7 +188,7 @@ public final class TreeBoundsCatalog {
         return result;
     }
 
-    /** Resolves one placed-feature holder to its configured feature, tolerating absent entries. */
+    /** 将放置特征持有者解析为配置特征，缺失条目返回空。 */
     private static void addPlaced(List<ConfiguredFeature<?, ?>> into,
             net.minecraft.core.Holder<net.minecraft.world.level.levelgen.placement.PlacedFeature> holder) {
         if (holder == null) return;

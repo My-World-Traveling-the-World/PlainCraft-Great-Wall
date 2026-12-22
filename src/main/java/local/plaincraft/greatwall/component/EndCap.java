@@ -11,22 +11,20 @@ import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.diagnostics.CompiledAllocation;
 
-/** A terminal-side taper connected to a complete ground exit; never creates a far-bank cap. */
+/** 在断点一侧连接完整地面出口的渐缩收口构件。 */
 public final class EndCap implements ComponentTemplate {
     private static final Bounds ENVELOPE=new Bounds(-30,-33,-15,30,3,15);
     private final DecayField decay;
     private final PaletteBinding palette;
     public EndCap(DecayField decay,PaletteBinding palette) {this.decay=Objects.requireNonNull(decay);this.palette=Objects.requireNonNull(palette);}
-    /** Shared envelope also covers both directions and every compound ramp orientation. */
+    /** 供双向及各复合坡道朝向共用的潜在占地范围。 */
     public static Bounds potentialLocalBounds() { return ENVELOPE; }
     @Override public Bounds localBounds(ComponentInput input) {Objects.requireNonNull(input);return ENVELOPE;}
-    /** Every retry samples the immutable station ribbon, including reverse-side caps. */
+    /** 各退让候选都从不可变站带重新取得位置和高程，反向收口同样适用。 */
     public static List<SiteRecord> candidates(SiteRecord site,List<Station> stations) {
         if(stations.size()<2)throw new IllegalArgumentException("cap needs station ribbon");
         Station[] original=edge(stations,site.globalSQ8());
-        // A route with a break has gaps between its station intervals. A cap whose own station lands
-        // in one cannot be anchored to a ribbon at all; the owner compiles with an empty cap rather
-        // than the whole window losing every owner it shares the window with.
+        // 断点超出站带时返回空候选，由调用方保留平直墙端。
         if(original==null)return List.of();
         long dx=original[1].point().xQ8()-original[0].point().xQ8();
         long dz=original[1].point().zQ8()-original[0].point().zQ8();
@@ -53,8 +51,7 @@ public final class EndCap implements ComponentTemplate {
     private static Station[] edge(List<Station> stations,long s) {
         for(int i=1;i<stations.size();i++)if(s>=stations.get(i-1).globalSQ8()&&s<=stations.get(i).globalSQ8())
             return new Station[]{stations.get(i-1),stations.get(i)};
-        // Measured: 324 of 2185 owners failed this way on a fallback-sited route, each one costing
-        // its whole window. A gap is a geometry fact, not an error: report "no anchor here".
+        // 弧长超出全部站点区间时无可用锚点。
         return null;
     }
     @Override public ComponentVoxels compile(ComponentInput input) {
@@ -71,11 +68,11 @@ public final class EndCap implements ComponentTemplate {
         return last==null?ComponentAssembly.empty(input.site().id(),input.site().bounds()):
                 ComponentAssembly.empty(input.site().id(),last.bounds());
     }
-    /** Compile one already-probed candidate; the realization planner owns retry publication. */
+    /** 编译一个已选退让位置，候选结果的发布由实现规划器负责。 */
     public ComponentVoxels compileAt(ComponentInput current) {
         return compileAt(current,result->true);
     }
-    /** Test every orientation at this retreat against the shared interval certificate. */
+    /** 在当前退让位置依次检查四种组合朝向，并应用传入的准入条件。 */
     public ComponentVoxels compileAt(ComponentInput current,Predicate<ComponentVoxels> admissible) {
         Objects.requireNonNull(admissible);
         for(int candidate=0;candidate<4;candidate++)try {

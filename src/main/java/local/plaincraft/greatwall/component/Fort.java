@@ -12,11 +12,7 @@ import local.plaincraft.greatwall.geometry.Rasterizer;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/**
- * The frozen 48x48 fort: foundation, perimeter ring, main passage, barbican,
- * four corner towers, ramps, barracks, armoury, stable, well and sockets.
- * Gameplay entities are emitted as data only, never created here.
- */
+/** 四十八格见方的堡垒，包含环道、门廊、角楼及附属设施，并输出玩法实体数据。 */
 public final class Fort implements ComponentTemplate {
     private static final int HALF = 24;
     private static final int SOCKET_INSET = -5;
@@ -65,8 +61,7 @@ public final class Fort implements ComponentTemplate {
         var entrance = Ramp.entrance(input, -2, -HALF, 2, HALF);
         int groundFeet = entrance.map(GroundEntranceContract.Certificate::lowerFeetY).orElse(Integer.MIN_VALUE);
         if (groundFeet == Integer.MIN_VALUE) {
-            // See FortPlaceholder: an unrealizable root fort is a gap in the wall, not a
-            // reason to abandon the run and its prewarm.
+            // 根堡垒无法实现时返回空构件，其余墙段由调用方继续生成并记录缺口。
             if (root) {
                 local.plaincraft.greatwall.GreatWallMod.LOGGER.warn(
                         "[GreatWall:S1C] FORT0_DEGRADED site={} walkY={} reason=no-supported-entrance "
@@ -79,16 +74,16 @@ public final class Fort implements ComponentTemplate {
         int lower = groundFeet - walkY;
         int height = -lower;
         int g = walkY - 20;
-        // Whole-footprint support check: any protected or over-height column suppresses the fort.
+        // 整幅检查支撑、探测深度及地表相对马道的高度。
         if (!footprintSupported(input, walkY, g)) {
             return ComponentAssembly.empty(input.site().id(), input.site().bounds());
         }
         var main = new ComponentAssembly(input, localBounds(input), decay, palette);
-        // Foundation and courtyard floor.
+        // 地基和院落地板。
         main.foundation(-HALF, -HALF, HALF, HALF, lower - 1);
         main.floor(-HALF, -HALF, HALF, HALF, lower, Part.FLOOR, "north");
         var shell = new ComponentAssembly(input, localBounds(input), decay, palette);
-        // Perimeter: 2-thick skin plus inner 2-wide support strip forming a 4-wide ring walk.
+        // 外侧两格表皮与内侧两格承重带组成四格宽环道。
         for (int z = -HALF; z < HALF; z++) for (int x = -HALF; x < HALF; x++) {
             boolean outer = x < -22 || x >= 22 || z < -22 || z >= 22;
             boolean inner = x < -20 || x >= 20 || z < -20 || z >= 20;
@@ -99,22 +94,22 @@ public final class Fort implements ComponentTemplate {
                 shell.box(x, -1, z, x + 1, 1, z + 1, Part.CORE, true);
             }
         }
-        // Six-wide crossing openings on both X sides.
+        // 两侧X端各留六格宽横向通口。
         for (int x : new int[] {-HALF, 20}) {
             shell.box(x, -1, -3, x + 4, 2, 3, Part.AIR, true);
         }
-        // Main passage and gate arch.
+        // 中央通道和门拱。
         shell.box(-2, lower, -HALF, 2, lower + 5, HALF, Part.AIR, true);
         shell.box(-2, lower + 5, -HALF, 2, lower + 7, HALF, Part.ARCH, true);
-        // South/north gate houses.
+        // 南北门楼。
         for (int zSide : new int[] {-HALF, 18}) {
             shell.box(-6, lower, zSide, 6, lower + 5, zSide + 6, Part.SKIN, true);
             shell.floor(-6, zSide, 6, zSide + 6, -1, Part.FLOOR, "north");
         }
-        // Barbican.
+        // 瓮城。
         shell.box(-10, lower, 8, 10, lower + 8, 22, Part.SKIN, true);
         shell.box(-2, lower, 8, 2, lower + 5, 22, Part.AIR, true);
-        // Corner towers: 6x6 shells with roofs.
+        // 四角采用六格见方的带顶角楼。
         for (int cx : new int[] {-HALF, 18}) for (int cz : new int[] {-HALF, 18}) {
             shell.box(cx, -1, cz, cx + 6, 4, cz + 6, Part.SKIN, true);
             shell.floor(cx, cz, cx + 6, cz + 6, 5, Part.ROOF, "north");
@@ -126,7 +121,7 @@ public final class Fort implements ComponentTemplate {
             if (cz < 0) shell.box(cx + 2, 0, cz + 6, cx + 4, 3, cz + 8, Part.AIR, true);
             else shell.box(cx + 2, 0, cz - 2, cx + 4, 3, cz, Part.AIR, true);
         }
-        // Climb ramps on both sides.
+        // 两侧登墙楼梯。
         int stairStart = Math.max(-19, 10 - height);
         int stairEnd = stairStart + Math.max(1, height);
         for (int side : new int[] {-20, 17}) {
@@ -141,24 +136,24 @@ public final class Fort implements ComponentTemplate {
             shell.foundation(lo, stairEnd, hi, stairEnd + 3, -1);
             shell.floor(lo, stairEnd, hi, stairEnd + 3, 0, Part.FLOOR, "north");
         }
-        // Barracks.
+        // 兵营。
         shell.box(-16, lower, -12, -6, lower + 4, -4, Part.SKIN, true);
         shell.box(-16, lower, -12, -6, lower + 3, -4, Part.AIR, true);
         shell.box(-10, lower, -4, -8, lower + 2, -4, Part.AIR, true);
         shell.box(-16, lower + 4, -12, -6, lower + 5, -4, Part.ROOF, true);
-        // Armoury.
+        // 武库。
         shell.box(8, lower, -12, 16, lower + 4, -4, Part.SKIN, true);
         shell.box(8, lower, -12, 16, lower + 3, -4, Part.AIR, true);
         shell.box(10, lower, -4, 12, lower + 2, -4, Part.AIR, true);
         shell.box(8, lower + 4, -12, 16, lower + 5, -4, Part.ROOF, true);
-        // Stable.
+        // 马厩。
         shell.box(-16, lower, 0, -8, lower + 4, 6, Part.SKIN, true);
         shell.box(-16, lower, 0, -8, lower + 3, 6, Part.AIR, true);
         shell.box(-8, lower, 1, -8, lower + 2, 5, Part.AIR, true);
-        // Well.
+        // 水井。
         shell.box(7, lower, 1, 10, lower, 4, Part.SKIN, true);
         shell.box(8, lower - 1, 2, 9, lower - 1, 3, Part.WATER, false);
-        // Sockets: NW and NE 11x11 reservations inside the footprint.
+        // 记录可吸收烽火台或敌楼的内部插槽位置。
         List<Point2i> sockets = new ArrayList<>();
         for (SiteRecord record : sortedAbsorbed) {
             if (record.id().kind() != SiteKind.BEACON && record.id().kind() != SiteKind.ENEMY_TOWER) {
@@ -168,7 +163,7 @@ public final class Fort implements ComponentTemplate {
             sockets.add(new Point2i(record.id().kind() == SiteKind.BEACON ? -12 : 12, -17));
         }
         var result = ComponentComposer.merge(input, List.of(main.finish(), shell.finish()));
-        // Emit block entities, spawn slots and routes as data.
+        // 合并方块实体和刷怪槽位，交给后续落块及玩法流程使用。
         var entities = new ArrayList<>(result.blockEntities());
         var spawns = new ArrayList<>(result.spawnSlots());
         entities.add(new BlockEntityIntent(new Point3i(-12, g, -9), "minecraft:chest",
@@ -184,7 +179,7 @@ public final class Fort implements ComponentTemplate {
         var merged = ComponentAssembly.hashed(result.id(), result.bounds(), result.voxels(), entities,
                 spawns, result.requiredRoutes());
         if (root && merged.voxels().isEmpty()) {
-            // Same reasoning as the entrance case above.
+            // 根堡垒的空结果记录为退化诊断。
             local.plaincraft.greatwall.GreatWallMod.LOGGER.warn(
                     "[GreatWall:S1C] FORT0_DEGRADED site={} walkY={} reason=footprint-not-supported "
                             + "(full template); the wall continues without its root fort",

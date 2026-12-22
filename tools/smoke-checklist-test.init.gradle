@@ -1,4 +1,4 @@
-// Explicit ledger contract runner; does not launch a client or alter project repositories.
+// 通过独立入口运行证据台账契约。
 gradle.projectsEvaluated {
     def project = gradle.rootProject
     if (!project.file('src/clientSmoke/java/local/plaincraft/greatwall/client/debug/SmokeVisualChecklistTests.java').isFile()) {

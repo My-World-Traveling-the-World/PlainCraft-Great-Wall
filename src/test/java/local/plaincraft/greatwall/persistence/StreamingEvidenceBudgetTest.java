@@ -35,7 +35,7 @@ import local.plaincraft.greatwall.terrain.TerrainTile;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** Independent legacy protocol writers and bounded-scope regressions; no Minecraft runtime. */
+/** 使用独立旧协议写入器验证流式证据与有限作用域的预算边界。 */
 class StreamingEvidenceBudgetTest {
     private static final String H = "a".repeat(64);
     private static final ChunkKey OWNER = new ChunkKey("minecraft:overworld", -1, -1);

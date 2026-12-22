@@ -15,7 +15,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 把真正的斜线/折返落成方块；不能用相位函数自证接线或依赖施工顺序填洞。 */
+/** 通过斜线与折返的实际落块结果核对几何连续性。 */
 class ImportedComplexWallTest {
     private static final String H = PlanningFixtures.HASH;
     @BeforeAll static void bootstrap() { SharedConstants.tryDetectVersion(); Bootstrap.bootStrap(); }

@@ -6,7 +6,7 @@ import local.plaincraft.greatwall.decay.DecayField;
 import local.plaincraft.greatwall.decay.PaletteBinding;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/** One frozen four-wide arch and two ground-supported ramps. Also used by later backfill. */
+/** 四格宽门拱与两侧落地坡道组成的完整模板，供初建和后续回填共用。 */
 public final class Gate implements ComponentTemplate {
     private final DecayField decay;
     private final PaletteBinding palette;
@@ -27,7 +27,7 @@ public final class Gate implements ComponentTemplate {
         a.box(-30,-8,-4,30,0,4,Part.CORE,false);
         a.floor(-30,-3,30,3,0,Part.FLOOR,"east");
         for(int x=-30;x<30;x++) {a.put(x,0,-4,Part.PARAPET,false,false);a.put(x,0,3,Part.PARAPET,false,false);}
-        // Ground route is planned before arch masonry and never clears foreign world blocks.
+        // 先声明地面通路净空，再组装门拱砌体；落块前仍按世界状态验证。
         a.floor(-2,-5,2,5,ground,Part.FLOOR,"north");
         a.box(-2,ground,-5,2,ground+5,5,Part.AIR,true);
         a.box(-1,ground+5,-5,1,ground+6,5,Part.AIR,true);

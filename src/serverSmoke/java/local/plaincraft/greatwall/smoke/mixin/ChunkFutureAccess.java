@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.gen.Invoker;
 
 @Mixin(ServerChunkCache.class)
 public interface ChunkFutureAccess {
-    // The public getChunkFuture performs managedBlock on the main thread in 1.21.1.
+    // 1.21.1 的公开入口会在主线程执行托管等待，此处暴露异步入口。
     @Invoker("getChunkFutureMainThread")
     CompletableFuture<ChunkResult<ChunkAccess>> greatwall$future(int x, int z, ChunkStatus status, boolean create);
 }

@@ -101,16 +101,10 @@ class WaterFortTest {
         }
     }
     @Test void waterDeeperThanTheFrozenEnvelopeIsSkippedNotThrown() {
-        // Fixture walk level is 84 and the template's frozen envelope stops at local y=-32, so the river
-        // surface is admitted at 52 (local -32, the last legal row) and refused at 51 (local -33).
-        // 0.7.101 threw "template escaped frozen bounds: Point3i[x=-2, y=-33, z=-5]" out of the whole cell
-        // realization there - 181 of one window's 461 owners lost their plan to it.
+        // 夹具墙面 Y=84，模板局部最低 Y=-32，水面 Y=52 为合法边界，Y=51 越界。
         assertTrue(gateAtWaterTop(51).voxels().isEmpty(),
                 "a river deeper than the pier is a break, not a floating gate");
-        // One row inside the envelope must still reach the template's own code: at the very boundary its
-        // bottom sits on the water line, so the support graph may refuse it. That is the designed
-        // degradation channel (WallFailure, which the realization turns into a break); what must never
-        // come out of here again is an IllegalArgumentException from the frozen-bounds invariant.
+        // 边界内的夹具应进入模板支撑检查，失败通过 WallFailure 表达。
         assertDoesNotThrow(()->{ try { gateAtWaterTop(52); } catch (WallFailure degraded) { } },
                 "no envelope escape is allowed at the boundary");
     }

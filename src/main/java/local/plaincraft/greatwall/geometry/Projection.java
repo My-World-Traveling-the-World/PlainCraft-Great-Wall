@@ -5,7 +5,7 @@ import java.util.HashMap;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/** Pure finite-window projection; it never requests another segment or any Minecraft object. */
+/** 在有限计划窗口内计算投影，不请求其他段或访问游戏世界。 */
 public final class Projection {
     private Projection() {}
 

@@ -10,12 +10,12 @@ import local.plaincraft.greatwall.geometry.FixedMath;
 import local.plaincraft.greatwall.geometry.Rasterizer;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/** Source-water-preserving narrow-river crossing; width 50 is never admitted here. */
+/** 保留源水的窄河水门，接受的河道宽度必须小于五十格。 */
 public final class WaterGate implements ComponentTemplate {
     private record Span(int from,int to) {}
     private final DecayField decay;
     private final PaletteBinding palette;
-    /** Crossings already reported for this planner: one deep river logs one line, not one per cell. */
+    /** 当前模板已报告过深度拒绝的跨越站点，同一站点仅记录一次。 */
     private final java.util.Set<SiteId> depthSkipped = java.util.concurrent.ConcurrentHashMap.newKeySet();
     public WaterGate(DecayField decay,PaletteBinding palette){this.decay=Objects.requireNonNull(decay);this.palette=Objects.requireNonNull(palette);}
     @Override public Bounds localBounds(ComponentInput input) {
@@ -44,14 +44,9 @@ public final class WaterGate implements ComponentTemplate {
         int from=FixedMath.floorBlock(evidence.crossing().fromQ8()-input.site().globalSQ8());
         int to=FixedMath.floorBlock(evidence.crossing().toQ8()-input.site().globalSQ8()+255);
         int water=evidence.waterTopY()-w;
-        // The frozen local envelope stops b.minY() (-32) blocks below the walk level. A river whose
-        // surface sits deeper than that is not a crossing this template can carry: the water carve
-        // starts outside the envelope, and the arch height (water+3+arc) would leave a hollow shell
-        // hanging over the river instead of piers standing in it. Refusing the crossing here is the
-        // same contract as the guards above - the caller records a NO_SUPPORT break - and it keeps
-        // "escaped frozen bounds" meaning what it says: our arithmetic, not the terrain.
+        // 水面低于局部模板下界时无法在冻结范围内建拱，返回空构件供调用方记录缺口。
         if(water<b.minY()) {
-            // Once per crossing: the same site is asked for by every cell that admits it.
+            // 同一跨越站点可能被多个单元请求，按站点身份去重告警。
             if(depthSkipped.add(input.site().id()))
                 local.plaincraft.greatwall.GreatWallMod.LOGGER.warn(
                         "[GreatWall:S1C] WATER_GATE_SKIPPED reason=below-frozen-envelope site={} s={} walkY={} "
@@ -91,8 +86,7 @@ public final class WaterGate implements ComponentTemplate {
         var result=new ArrayList<Span>();int cursor=4;
         while(bank-cursor>6) {
             int remaining=bank-cursor;
-            // A seven/eight-column tail cannot be two >=3 spans plus a two-column pier.
-            // Absorb its final two columns into the existing bank apron, not a >6 arch.
+            // 尾部七至八列不足以再分两座至少三列的拱和两列墩，末两列并入岸台。
             if(remaining<=8){result.add(new Span(cursor,bank-2));return List.copyOf(result);}
             result.add(new Span(cursor,cursor+4));cursor+=6;
         }

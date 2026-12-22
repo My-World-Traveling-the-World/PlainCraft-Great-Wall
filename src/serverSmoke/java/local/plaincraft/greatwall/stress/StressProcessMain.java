@@ -5,16 +5,8 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 
 /**
- * Standalone validator for the S5 stress profile parameters.
- *
- * <p>The stress profile itself must run inside a live dedicated server, because it demands chunks,
- * jumps across the corridor and triggers reloads — none of which exist in a bare JVM. So unlike
- * {@link FaultProcessMain}, this class does not execute the profile. It exists so the pipeline can
- * fail fast and loudly on a malformed or unsafe request before paying for a server start, and it
- * prints the exact properties the in-server fixture will read.
- *
- * <p>Validation mirrors the fault runner's isolation contract: the root must be an absolute strict
- * descendant of {@code build/stress-runs} and must contain the isolated world marker.
+ * 压力配置参数的独立校验入口，输出服务端夹具将读取的完整属性。
+ * 根目录须位于隔离压力测试目录内，并包含隔离世界标记。
  */
 public final class StressProcessMain {
     private static final String MARKER = "greatwall_test_world";
@@ -36,8 +28,8 @@ public final class StressProcessMain {
         if (root == null) throw new IllegalArgumentException("--root is required");
         if (minutes <= 0) throw new IllegalArgumentException("--minutes is required and must be positive");
         if (!root.isAbsolute()) throw new IllegalArgumentException("root must be absolute: " + root);
-        // The stress server reuses the isolated smoke directory. Accept only that subtree so a
-        // mistyped root can never point the profile at a real instance.
+        // 仅接纳隔离冒烟子目录，约束测试写入范围。
+
         Path smokeRuns = workspace.resolve("build").resolve("run").normalize();
         Path normalized = root.normalize();
         if (!normalized.startsWith(smokeRuns) || normalized.equals(smokeRuns)) {
@@ -47,8 +39,8 @@ public final class StressProcessMain {
         if (!Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS)) {
             throw new IllegalStateException("isolated test-world marker missing at " + marker);
         }
-        // Printed rather than set: the server-side fixture reads these as system properties, and they
-        // are supplied by the Gradle task, not by this validator process.
+        // 输出待转交的属性，由构建任务传入实际服务端子进程。
+
         System.out.println("STRESS_PROFILE_VALIDATED root=" + normalized + " minutes=" + minutes
                 + " mode=MIXED_24H requires=-Dgreatwall.s5.stress=true -Dgreatwall.stress.minutes=" + minutes);
     }

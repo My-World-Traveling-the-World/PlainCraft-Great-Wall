@@ -61,7 +61,7 @@ foreach ($spec in $specs) {
     $evidence = Join-Path $archive $spec.name
     New-Item -ItemType Directory -Path $workspace,$evidence | Out-Null
     Expand-Archive -LiteralPath $zip -DestinationPath $workspace
-    # Locked verification covers the existing remapped bytes, not a fresh remap of the same inputs.
+    # 严格校验针对已登记的重映射内容。
     $cacheSource = Join-Path $root '.gradle\loom-cache\remapped_mods'
     $cacheParent = Join-Path $workspace '.gradle\loom-cache'
     if (-not (Test-Path -LiteralPath $cacheSource)) { throw 'Verified local remapped cache is missing' }

@@ -39,7 +39,7 @@ public final class GateLedger {
         Objects.requireNonNull(approaches, "approaches");
         Objects.requireNonNull(completeBatchRoadIds, "completeBatchRoadIds");
         if (expectedRevision < 0) throw new IllegalArgumentException("expectedRevision >= 0 required");
-        // Recovery must have loaded this gate's journal history before mutation.
+        // 修改前必须先恢复该门在日志中的历史记录。
         return chain(planned.id(), () -> {
             RoadTypes.GateRecord current = records.get(planned.id());
             long revision = current == null ? 0L : current.revision();
@@ -50,7 +50,7 @@ public final class GateLedger {
             if (current != null && (current.state() == RoadTypes.GateState.FROZEN
                     || current.state() == RoadTypes.GateState.PENDING_CHUNKS
                     || current.state() == RoadTypes.GateState.APPLIED)) {
-                // Later roads adapt to the frozen contract; the gate itself never changes height.
+                // 后续道路使用冻结的门契约，已冻结门的高度保持固定。
                 return CompletableFuture.completedFuture(current);
             }
             List<RoadTypes.Approach> sorted = new ArrayList<>(approaches);
@@ -161,7 +161,7 @@ public final class GateLedger {
         return Map.copyOf(records);
     }
 
-    /** Test/inspection only: loads a record into memory without publishing a new journal event. */
+    /** 供测试和诊断载入记录，只更新内存，不追加日志事件。 */
     void adopt(RoadTypes.GateRecord record) {
         Objects.requireNonNull(record, "record");
         records.put(record.contract().id(), record);

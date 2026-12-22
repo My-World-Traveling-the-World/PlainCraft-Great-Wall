@@ -20,7 +20,7 @@ class WorldManifestTest {
     @TempDir Path temp;
     private static final GenerationConfig CONFIG = PlanningFixtures.recipe(1).config();
     private static final String CONFIG_HASH = WorldManifest.configHash(CONFIG);
-    /** The parameter identity the fixture config carries; the token stores it verbatim. */
+    /** 夹具配置的参数身份应原样保存在令牌中。 */
     private static final String PARAM_HASH = CONFIG.parametersHash();
 
     @Test void existingUnmarkedWorldIsRejected() throws Exception {
@@ -148,8 +148,7 @@ class WorldManifestTest {
     @Test void driftedGenerationParametersAreRefusedWithTheirOwnReason() throws Exception {
         var manifest = new WorldManifest(temp);
         manifest.authorize(false, 1, CONFIG_HASH, PARAM_HASH);
-        // Same seed, same structural config, different tuning: the wall those parameters would build is a
-        // different wall, and the frozen segments already planned came from the old choice.
+        // 种子和结构配置相同时，生成参数变化仍应使配方身份失效。
         var error = assertThrows(WallFailure.class,
                 () -> manifest.authorize(true, 1, CONFIG_HASH, "c".repeat(64)));
         assertEquals(FailureCode.RECIPE_MISMATCH, error.code());
@@ -168,10 +167,7 @@ class WorldManifestTest {
         assertTrue(error.getMessage().contains("predates parameter identity"), error.getMessage());
     }
 
-    /**
-     * Re-stamps an envelope after a deliberate payload edit, so the test exercises the payload check
-     * rather than the wrapper's integrity fields.
-     */
+    /** 修改载荷后重新封装完整性字段，使测试进入载荷校验分支。 */
     private static void rewriteEnvelope(Path path, com.google.gson.JsonObject wrapper) throws IOException {
         var gson = new com.google.gson.Gson();
         byte[] encoded = gson.toJson(wrapper.getAsJsonObject("payload")).getBytes(java.nio.charset.StandardCharsets.UTF_8);

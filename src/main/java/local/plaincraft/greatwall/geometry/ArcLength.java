@@ -5,7 +5,7 @@ import java.util.List;
 import local.plaincraft.greatwall.model.WallTypes.Point2q;
 import local.plaincraft.greatwall.model.WallTypes.SegmentGeometry;
 
-/** Arc distance is independent of projection-axis distance. All lengths are Q8. */
+/** 沿折线累计Q8弧长，投影轴上的位移不参与长度计算。 */
 public final class ArcLength {
     private ArcLength() {}
 

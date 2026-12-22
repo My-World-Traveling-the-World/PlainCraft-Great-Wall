@@ -29,7 +29,7 @@ class GroundExitReservationTest {
         public CompletableFuture<Void> persist(GroundExitDecision decision){persists.incrementAndGet();return CompletableFuture.completedFuture(null);}
     }
 
-    /** The list defines 65,536 disjoint ranges, but reading/copying any element is observable. */
+    /** 列表表示 65536 个互不相交范围，读取或复制任一元素都会被记录。 */
     private static final class DisjointGaps extends AbstractList<BreakInterval> {
         final AtomicInteger reads=new AtomicInteger();
         @Override public int size(){return 65536;}
@@ -204,7 +204,7 @@ class GroundExitReservationTest {
             long held=parent.stats().used();assertTrue(held>0);
             try {
                 resolver.close();assertFailure(FailureCode.CLOSED,pending);
-                // Only the now-finished request's 512-byte control may be released; the section is still entered.
+                // 仅释放已结束请求的 512 字节控制对象，作用域内其他预算继续保留。
                 assertEquals(held-512,parent.stats().used(),"public failure must retain every entered section allocation");
                 assertTrue(resolver.diagnostics().get("temporary-bytes")>0);
                 assertFalse(resolver.drained().isDone());
@@ -272,7 +272,7 @@ class GroundExitReservationTest {
         assertEquals(code,assertInstanceOf(WallFailure.class,root(failure)).code());
     }
     private static void assertReleased(GroundExitResolver resolver,AllocationBudget parent) throws Exception {
-        // close 是发起关闭；只有 drained 才承诺异步生产者和登记清理结束，不能用立即断言代替。
+        // 发起关闭后等待 drained，核对异步生产者退出及登记清理完成。
         resolver.drained().get(10,TimeUnit.SECONDS);
         var stats=resolver.diagnostics();
         assertEquals(0,stats.get("summary-bytes"));assertEquals(0,stats.get("temporary-bytes"));

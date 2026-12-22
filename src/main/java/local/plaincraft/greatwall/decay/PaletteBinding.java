@@ -2,7 +2,7 @@ package local.plaincraft.greatwall.decay;
 
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/** Pure binding port. S1 fixtures and the later S4 catalog share identical occupancy. */
+/** 将构件部位及坐标解析为方块状态，几何占位由构件模板决定。 */
 @FunctionalInterface
 public interface PaletteBinding {
     BlockSpec resolve(ComponentInput input, Part part, Point3i local,

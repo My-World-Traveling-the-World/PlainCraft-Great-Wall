@@ -6,12 +6,7 @@ import java.util.List;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import org.junit.jupiter.api.Test;
 
-/**
- * The cache's hot-path {@code get}/{@code put} are keyed by {@code ServerLevel}, which cannot be
- * constructed in a bare JUnit JVM. These tests cover the offline-verifiable contract: the write
- * plan shape the cache stores, and the cache's null-safety (every public entry point is a no-op on
- * null input so a half-initialized level can never crash the generation path).
- */
+/** 离线核对缓存计划的结构，以及各公开入口对空参数的处理。 */
 class WallWorldgenPlanCacheTest {
     private static final String HASH = "a".repeat(64);
 

@@ -8,10 +8,10 @@ import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
-/** Pins the biome scan that decides where a wall stops and which seas it bridges. */
+/** 验证沿线海洋群系扫描对收口与跨海的分类。 */
 class OceanRouteScanTest {
 
-    /** Builds keys and arc coordinates: one point every 4 blocks, as the ridge planner emits them. */
+    /** 根据重复计数展开群系键序列。 */
     private static List<String> keys(String... pattern) {
         var out = new ArrayList<String>();
         for (String step : pattern) {
@@ -37,7 +37,7 @@ class OceanRouteScanTest {
         var run = runs.getFirst();
         assertEquals(40, run.fromIndex());
         assertEquals(69, run.toIndex());
-        // 29 gaps of 4 blocks between 30 points.
+        // 30 个点之间包含 29 个四格间隔。
         assertEquals(116, run.widthBlocks());
         assertTrue(run.terminates());
         assertEquals(39, OceanRouteScan.shoreIndex(run), "the wall ends on the last land point");
@@ -46,7 +46,7 @@ class OceanRouteScanTest {
 
     @Test
     void aNarrowStraitIsBridgedNotTerminated() {
-        // 10 points of water = 36 blocks, under the 50-block limit.
+        // 10 个水体点覆盖 36 格，低于 50 格阈值。
         var keys = keys("minecraft:plains*20", "minecraft:ocean*10", "minecraft:plains*20");
         var runs = OceanRouteScan.scan(keys, arcs(keys.size()));
 

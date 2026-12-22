@@ -5,7 +5,7 @@ import java.util.concurrent.atomic.*;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 闩锁固定取消发生于前两项已启动时，不能用空集合或纯计数器替身冒充停止工作。 */
+/** 用闩锁固定取消发生于前两项已启动时，验证实际工作退出。 */
 class OwnerCompileCancellationTest {
     @Test void interruptStopsUnclaimedJobsAndWaitsForAlreadyRunningChildren() throws Exception {
         var entered=new CountDownLatch(2);var release=new CountDownLatch(1);

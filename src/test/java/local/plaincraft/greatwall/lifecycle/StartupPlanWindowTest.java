@@ -39,7 +39,7 @@ class StartupPlanWindowTest {
     }
 
     @Test void productionChecksCompletenessBeforeHeightSolvingAndPersistence() throws Exception {
-        // 配合行为用例锁住真实接线，避免辅助类有测试但会话从未调用。
+        // 配合组件行为用例，核对生产会话实际调用窗口计算入口。
         var source = java.nio.file.Files.readString(java.nio.file.Path.of(
                 "src/main/java/local/plaincraft/greatwall/lifecycle/ProductionSession.java"));
         int check = source.indexOf("var complete = StartupPlanWindow.complete(plans, snapshot.planner().startupRange().segments(), snapshot.recipe());");

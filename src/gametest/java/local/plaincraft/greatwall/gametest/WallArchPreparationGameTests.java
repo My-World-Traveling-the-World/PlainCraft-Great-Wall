@@ -23,18 +23,8 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
- * Negative owner-handoff tests only.
- *
- * <p>These pin the threading shape of a rejected owner turn: preparation must finish its failure
- * inline on the owner without hopping to a background pool and without writing or ACKing anything.
- *
- * <p>The failure is now injected through the durable plan reader rather than through plan-schema
- * construction. An earlier revision fabricated a write plan with an empty recipe hash, and these
- * tests used the resulting schema rejection as their failure trigger; that fabrication was itself the
- * defect, so it was removed and a frozen gate with no durable proof now stays PENDING instead. The
- * threading guarantees these tests protect are unchanged, so they are driven by a durable-read
- * failure, which is a real path, and the new PENDING behaviour is pinned separately. This is not
- * GW-011 certification.
+ * 验证归属线程准备失败时的回传和持久化边界。
+ * 通过真实计划读取失败触发拒绝，缺少持久化凭据则保持待定。
  */
 public final class WallArchPreparationGameTests implements FabricGameTest {
     @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 100)
@@ -57,11 +47,7 @@ public final class WallArchPreparationGameTests implements FabricGameTest {
         helper.succeed();
     }
 
-    /**
-     * A frozen gate whose owner has no durable proof yet is not an error: the owner may simply not be
-     * generated. It must stay PENDING with nothing written and nothing ACKed, and it must complete
-     * normally rather than reporting a failure the caller cannot act on.
-     */
+    /** 冻结门洞尚无归属凭据时保持待定，且不得写入或确认。 */
     @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 100)
     public void absentDurableProofKeepsGatePendingWithoutThrowingOrAcknowledging(GameTestHelper helper) {
         Fixture fixture = fixture(helper, RoadTypes.GateState.FROZEN);
@@ -140,7 +126,7 @@ public final class WallArchPreparationGameTests implements FabricGameTest {
         return fixture(helper, state, owner -> Optional.empty());
     }
 
-    /** A fixture whose durable plan reader fails, used to drive the rejected-turn threading shape. */
+    /** 注入持久化读取失败，验证拒绝回传的线程形态。 */
     private static Fixture fixtureWithFailingDurable(GameTestHelper helper, RoadTypes.GateState state) {
         return fixture(helper, state, owner -> {
             throw new IllegalStateException("durable plan store unavailable");
@@ -166,7 +152,7 @@ public final class WallArchPreparationGameTests implements FabricGameTest {
                 position, chunk.getBlockState(position));
     }
 
-    /** The injected durable-read failure must reach the caller with its own identity intact. */
+    /** 原始持久化读取异常应原样传递给调用方。 */
     private static void verifyDurableReadFailure(GameTestHelper helper, Throwable failure) {
         helper.assertTrue(failure instanceof IllegalStateException
                         && "durable plan store unavailable".equals(failure.getMessage()),
@@ -193,7 +179,7 @@ public final class WallArchPreparationGameTests implements FabricGameTest {
     private record Fixture(WallArchBackfill backfill, GateLedger ledger, RoadTypes.GateRecord request,
             BlockPos position, BlockState before) {}
 
-    /** Any journal access is a test failure; no fake BEGIN, ACK or receipt is supplied. */
+    /** 此夹具不应访问日志，任何访问均作为测试失败。 */
     private static final class NoJournalAccess implements DurableLog {
         @Override public CompletionStage<Receipt> append(Entry entry) { throw unexpected(); }
         @Override public CompletionStage<Optional<Record>> lookup(String type, String eventKey) { throw unexpected(); }

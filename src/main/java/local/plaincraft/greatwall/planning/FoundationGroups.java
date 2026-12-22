@@ -50,7 +50,7 @@ final class FoundationGroups {
     }
 
     private static int find(Group[] table, long key) {
-        // 混合高低位以处理Q8站号和负坐标；比较完整key，哈希碰撞不合并站组。
+        // 混合高低位以处理 Q8 站号和负坐标，完整键比较确保哈希碰撞时仍区分站组。
         long mixed = key ^ (key >>> 33);
         mixed *= 0xff51afd7ed558ccdL;
         mixed ^= mixed >>> 33;

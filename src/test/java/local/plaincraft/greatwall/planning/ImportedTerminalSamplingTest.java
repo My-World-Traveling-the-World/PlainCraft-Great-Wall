@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 驱动正式调度器，复现首段遇海、后续空段把整轮精采样打断的客户端故障。 */
+/** 驱动正式调度器，验证首段遇海后空段仍能完成精采样聚合。 */
 class ImportedTerminalSamplingTest {
     @TempDir Path directory;
     @BeforeAll static void bootstrap() { ImportedProductionPlanTest.bootstrap(); }
@@ -79,7 +79,7 @@ class ImportedTerminalSamplingTest {
         }
     }
 
-    /** 构造真实模板配方并重新盖语义哈希；不能拿非法配方测不到采样入口。 */
+    /** 构造模板配方并重算语义哈希，使夹具能够进入正式采样链。 */
     private static WorldRecipe recipe() {
         var old = PlanningFixtures.recipe(0, 1 << 30, 0, 7000);
         var c = old.config();

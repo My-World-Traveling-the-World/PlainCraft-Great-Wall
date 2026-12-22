@@ -1,4 +1,4 @@
-/* 文件职责：规划租约 —— 共享 future 的独占可取消视图，关闭时释放。 */
+/* 共享规划结果的独立可取消租约，关闭时释放使用权。 */
 package local.plaincraft.greatwall.model;
 
 import java.util.UUID;
@@ -6,10 +6,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * 规划租约。多个申请者共享同一个计算 future，但各自持有独立的可取消视图。
- * 完成不会自动释放：消费者用完 plan 才 close；超时/错误由消费者 finally close。
- */
+/** 多个租约共享计算结果，各自持有可取消视图；消费者用完后负责关闭租约。 */
 public final class PlanLease<T> implements AutoCloseable {
 
     private final UUID id;
@@ -24,7 +21,7 @@ public final class PlanLease<T> implements AutoCloseable {
         this.id = id;
         this.release = release;
         this.state = new ConcurrentHashMap<>();
-        // 转发 shared 的完成到 view，但 view 的取消绝不传回 shared
+        // 共享结果完成时转发给独立视图，取消视图只影响当前租约。
         this.view = new CompletableFuture<>();
         shared.whenComplete((value, err) -> {
             if (err != null) {

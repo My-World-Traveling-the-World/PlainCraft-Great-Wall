@@ -10,7 +10,7 @@ import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import org.junit.jupiter.api.Test;
 
-/** A flat, ten-wide ridge after a valid fort. Both ramp sides are deeper than the frozen support window. */
+/** 有效堡垒之后接十格宽平坦山脊，两侧坡道均超出冻结支撑窗口。 */
 class GroundExitFallbackTest {
     private static final String H="a".repeat(64);
     private static final PaletteBinding PALETTE=(i,p,l,w,s,h)->new BlockSpec(switch(p){
@@ -68,9 +68,7 @@ class GroundExitFallbackTest {
         var early=f.planner().resolve(f.early());
         assertTrue(early.components().stream().flatMap(c->c.voxels().stream()).anyMatch(VoxelIntent::walkable),
                 "an upstream independent cell already publishes a walkway before the distant failure");
-        // 2026-10-19: a break whose ground exit cannot be proven no longer fails the owner - that
-        // cost 560 of 2185 owners their whole window. The wall now ends flush without its cap, so
-        // the terminal cell still resolves and still publishes its walkway.
+        // 地面出口无法认证时，末端单元仍应发布通行层，并保留无端帽的收口。
         var terminal=f.planner().resolve(f.terminal());
         assertTrue(terminal.components().stream().flatMap(c->c.voxels().stream()).anyMatch(VoxelIntent::walkable),
                 "the wall still publishes once its end cap is degraded");
@@ -113,10 +111,7 @@ class GroundExitFallbackTest {
     @Test void missingFootprintColumnDropsTheComponentAndPublishesTheGap() {
         var f=fixture();var i=at(f,0);var columns=new HashMap<>(i.columns());columns.remove(new Point3i(-20,0,-20));
         var incomplete=new RealizationPlanner.Input(i.key(),i.plans(),i.tiles(),columns,i.protectedBounds(),i.frozenGateY(),i.gateRevision(),i.protectionHash());
-        // A cache hole is not physical infeasibility: the footprint screen refuses to place the
-        // component and the refusal is published as a realized break. It must never be read as
-        // "this component cannot prove a ground exit" and quietly replaced by an earlier exit —
-        // the gap has to be visible in the plan.
+        // 缓存缺列应在计划中保留明确缺口，避免被提前的地面出口掩盖。
         var slice=assertDoesNotThrow(()->f.planner().inspect(incomplete));
         assertTrue(slice.breaks().stream().anyMatch(b->b.scope()==BreakScope.REALIZED),
                 "the dropped component must be reported as a realized break, not swallowed");

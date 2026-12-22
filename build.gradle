@@ -207,7 +207,7 @@ tasks.named('runGameTest') {
     doFirst { layout.buildDirectory.dir('reports/gametest').get().asFile.mkdirs() }
 }
 
-// Explicit diagnostic selection changes only generated test resources, never the default suite.
+// 显式诊断筛选仅修改生成的测试资源，默认套件始终完整。
 tasks.named('processGametestResources') {
     def selection = providers.gradleProperty('greatwallGameTestClasses').orElse('')
     inputs.property('greatwallGameTestClasses', selection)

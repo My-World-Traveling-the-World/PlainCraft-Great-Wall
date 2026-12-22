@@ -13,7 +13,7 @@ import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.persistence.SegmentCacheStore;
 import org.junit.jupiter.api.Test;
 
-/** Read-only reconstruction of the archived request domain, not a world rerun. */
+/** 从归档重建请求范围，验证结构计划的覆盖关系。 */
 class ArchivedOwnerCoverageTest {
     @Test void archivedRequestsAreComparedWithActualDurableCaptureOwners() throws Exception {
         // 固定归档计划和日志中真实捕获的所有者；回归不需要整套测试存档和原始日志。
@@ -21,8 +21,7 @@ class ArchivedOwnerCoverageTest {
         var world=root.resolve("world/greatwall");
         var payload=JsonParser.parseString(Files.readString(world.resolve("manifest/world.json")))
                 .getAsJsonObject().getAsJsonObject("payload");
-        // The archive predates parameter identity, and WorldManifest.readWorld() refuses such worlds on
-        // purpose. This test replays only the structural plan, so stamp a placeholder before parsing.
+        // 归档缺少当前清单要求的参数身份，此处补占位标记以读取结构计划。
         payload.getAsJsonObject("config").addProperty("parametersHash","0".repeat(64));
         var recipe=new Gson().fromJson(payload,WorldRecipe.class);
         var store=new SegmentCacheStore(world.resolve("cache"),recipe);

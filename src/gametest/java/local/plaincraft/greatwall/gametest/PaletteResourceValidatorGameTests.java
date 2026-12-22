@@ -23,7 +23,7 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.ResourceLocation;
 
-/** Uses the actual GameTest registries, not a synthetic registry or a world block lookup. */
+/** 通过测试世界的真实注册表验证材料资源。 */
 public final class PaletteResourceValidatorGameTests implements FabricGameTest {
     @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
     public void all320DefaultTablesBindActualBlocksAndEveryTemplateShape(GameTestHelper helper) {
@@ -237,7 +237,7 @@ public final class PaletteResourceValidatorGameTests implements FabricGameTest {
                     new Table(Variant.STONE, DecayState.INTACT, example.part(),
                             List.of(new WeightedState(new BlockSpec(example.id(), example.properties()), 100))));
         }
-        // Independently encode the authored catalog so a stale hash cannot explain a negative test.
+        // 独立编码资源目录，排除陈旧哈希造成的负例。
         return new Catalog(tables, catalogHash(tables));
     }
 

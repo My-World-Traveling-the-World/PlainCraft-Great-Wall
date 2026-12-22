@@ -12,14 +12,7 @@ import local.plaincraft.greatwall.model.WallTypes.ColumnSample;
 import local.plaincraft.greatwall.model.WallTypes.Quality;
 import org.junit.jupiter.api.Test;
 
-/**
- * Locks what {@link FineSamplePlan} is allowed to do: a filled column is never below either probed
- * neighbour, thinning never reaches the centre band, water always escalates to a full cross-section,
- * and the whole schedule is a pure function of the probed values.
- *
- * <p>It also pins the blind spot honestly: a feature narrower than the stride, hiding between two
- * probed columns, is invisible to the plan. That is why the core band is exempt from thinning.
- */
+/** 验证侧翼抽稀保持中心带、回填不低于两侧实测值，以及水体触发完整断面的规则。探针间的窄特征由对应盲区用例明确覆盖。 */
 class FineSamplePlanTest {
 
     private static final int SIZE = 49;
@@ -44,7 +37,7 @@ class FineSamplePlanTest {
         int[] emitted = run(new FineSamplePlan(SIZE, AUTO), terrain, none(), order);
         assertArrayEquals(terrain, emitted, "a flat cross-section must come out unchanged");
         assertTrue(order.size() < SIZE, "a flat cross-section must probe fewer than every column");
-        // Flanks are thinned, core is not: 24 outer columns at stride two.
+        // 侧翼每两列采一次，中心带保持完整。
         assertTrue(order.size() <= 38, "only the flanks may thin (core 25 + even flank columns)");
     }
 
@@ -72,7 +65,7 @@ class FineSamplePlanTest {
     @Test
     void aHeightsStepOnTheFlankIsProbedNotFilled() {
         int[] terrain = flat(70);
-        terrain[4] = 85;                    // a cliff between probed flank columns 4 and 6
+        terrain[4] = 85;                    // 在已采侧翼第 4、6 列之间设置断崖。
         var order = new ArrayList<Integer>();
         int[] emitted = run(new FineSamplePlan(SIZE, AUTO), terrain, none(), order);
         assertTrue(order.contains(5), "the midpoint of a stepped pair must be probed");
@@ -101,10 +94,7 @@ class FineSamplePlanTest {
 
     @Test
     void carriedWaterEscalatesBeforeAnyProbeOfThisSectionSeesIt() {
-        // Two adjacent route points are one block apart, which is not enough for a water body to end.
-        // When the previous section escalated, the next one has to start escalated as well - even
-        // though none of its own probes has seen water yet. A skipped (redundant) section must not
-        // forget that flag, so this also pins the mechanism the skip path relies on.
+        // 前断面已因水体加密时，下一断面应继承加密状态。
         var order = new ArrayList<Integer>();
         var plan = new FineSamplePlan(SIZE, AUTO, true);
         run(plan, flat(70), none(), order);
@@ -133,7 +123,6 @@ class FineSamplePlanTest {
         assertFalse(plan.escalated(), "FULL never needs to escalate");
     }
 
-    // ── helpers ──
 
     private static int[] run(FineSamplePlan plan, int[] terrain, boolean[] water, List<Integer> order) {
         int[] emitted = new int[terrain.length];

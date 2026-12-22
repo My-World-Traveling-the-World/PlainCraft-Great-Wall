@@ -14,7 +14,7 @@ import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.FailureCode;
 import org.junit.jupiter.api.Test;
 
-/** Budget counters test admission and ownership, not observed JVM heap usage. */
+/** 验证预算准入和所有权计数。 */
 class CodecScratchBoundaryTest {
     @Test void bufferGrowthDenialKeepsOriginalCapacityAndContents() {
         long initial = 64 + CodecMemory.arrayBytes(8);

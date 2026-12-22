@@ -20,7 +20,7 @@ $manifest = Get-Content -LiteralPath $index -Raw | ConvertFrom-Json
 $objects = @($manifest.objects.PSObject.Properties | ForEach-Object {
     [pscustomobject]@{ Name = $_.Name; Hash = $_.Value.hash; Size = [long]$_.Value.size }
 })
-# Verify the complete source before changing the isolated destination.
+# 完整核对源文件后，再修改隔离目标。
 foreach ($object in $objects) {
     if ($object.Hash -notmatch '^[a-f0-9]{40}$') { throw 'Invalid asset hash.' }
     $path = Join-Path $source "objects\$($object.Hash.Substring(0, 2))\$($object.Hash)"

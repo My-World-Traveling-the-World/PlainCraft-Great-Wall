@@ -44,9 +44,7 @@ class WallFinePlannerTest {
             var cursor = WallFinePlanner.begin(route, oracle);
             while (WallFinePlanner.advance(cursor, 1) != WorkState.DONE) { }
             var columns = WallFinePlanner.finish(cursor);
-            // Each centre point yields up to 2*LATERAL+1 = 105 columns; straight runs deduplicate
-            // overlapping neighbours, so the count is bounded by points * 105 and at least points.
-            // Both route ends also contribute APRON_BLOCKS extra cross-sections (see below).
+            // 每个中心点最多发出 105 列，路线端部另有裙边断面，重叠列在输出前去重。
             assertTrue(columns.size() >= route.points().size(),
                     "at least one column per centre point, got " + columns.size());
             long widest = (long) (route.points().size() + 2 * WallFinePlanner.APRON_BLOCKS)
@@ -76,11 +74,7 @@ class WallFinePlannerTest {
     }
 
     @Test void theSampledBandCoversARotatedFootprintAtBothEnds() {
-        // Regression guard for "complete component T0 column missing": the compile step reads every
-        // column of a component's axis aligned world bounds - including the cells behind the route
-        // ends, where FORT0/GATE0 sit - and refuses to place the component when one is missing. The
-        // band therefore has to cover the widest template (FORT: half extents 24 along and 24 across)
-        // plus the one-cell padding Rasterizer.worldBounds adds, at whatever angle the ridge runs.
+        // 采样带应覆盖最宽模板及栅格化边缘，包含路线端点之后的构件占地。
         var recipe = PlanningFixtures.recipe(9282026);
         var route = route(recipe);
         try (var oracle = AnalyticTerrainOracle.ridge(true)) {
@@ -90,9 +84,7 @@ class WallFinePlannerTest {
             for (var c : WallFinePlanner.finish(cursor)) {
                 sampled.add(((long) c.x() << 32) ^ (c.z() & 0xffffffffL));
             }
-            // The cross-sections are one-cell-wide lines one route point apart, so the raw set is a
-            // ladder with occasional pinholes. The index fills those by dilating each column into its
-            // neighbours (never overwriting a real sample), so the guard checks the dilated set.
+            // 阶梯状断面之间的缺列通过邻域回填覆盖，实测列保持原值。
             var dilated = new java.util.HashSet<Long>(sampled);
             for (long key : sampled) {
                 int x = (int) (key >> 32), z = (int) key;
@@ -120,12 +112,7 @@ class WallFinePlannerTest {
     }
 
     @Test void skippingRedundantSectionsNeverDropsAColumn() {
-        // The planner drops a cross-section whose columns it has already sampled: consecutive route
-        // points sit a fraction of a block apart, so their sections round to the same integers, and a
-        // column's sample is a pure function of its (x, z) - repeating the walk only costs time. This
-        // guard walks every section the planner would have walked and asserts the finished set still
-        // holds all of them, so a regression in the skip condition shows up as a missing column rather
-        // than as a component that silently refuses to compile in production.
+        // 遍历全部应采断面，确认跳过重复断面后仍完整覆盖其列集合。
         var recipe = PlanningFixtures.recipe(9282026);
         var route = route(recipe);
         try (var oracle = AnalyticTerrainOracle.ridge(true)) {
@@ -153,11 +140,7 @@ class WallFinePlannerTest {
         return ((long) x << 32) ^ (z & 0xffffffffL);
     }
 
-    /**
-     * 每列只许发出一次。相邻路线点取整后压在同一个格子上，合并索引本来就会把它们去重，但发出这一层
-     * 以前会把每一份拷贝都追加进去：一次真机开局因此走了 134 万列，而走廊唯一列只有约 27 万（≈5 倍）。
-     * 这里的判据是最直接的——成品列表里不允许出现重复的 (x,z)。
-     */
+    /** 采样输出中每个坐标最多出现一次。 */
     @Test void everyColumnIsEmittedExactlyOnce() {
         var recipe = PlanningFixtures.recipe(9282026);
         var route = route(recipe);
@@ -176,14 +159,7 @@ class WallFinePlannerTest {
         }
     }
 
-    /**
-     * 采样网格（玩家可填的 {@code fineSampleGridStep}）必须真的抽稀，而且抽稀后每一列仍然挨着某个真采样。
-     *
-     * <p>网格是沿着（每 N 个路线点一条断面）与横向（每 N 格一列）两轴一起收的，缺一条轴就等于没提速；
-     * 洞由 {@code PlanningColumnProvider} 的格点回填补上（半径 {@code max(FILL_RADIUS, N)}）。真正要守的
-     * 是覆盖：回填补不到的格子在组件包围盒里出现一个，编译期就会整块拒绝那个组件——所以这里用全分辨率的
-     * 那一遍做底，逐列检查它每个格子身边都有网格采样点。
-     */
+    /** 同时抽稀纵向断面和横向列，以全分辨率输入核对每个原列均有回填半径内的实测点。 */
     @Test void aSamplingGridThinsTheWalkAndStillLeavesEveryColumnAProbeWithinTheFillRadius() {
         var recipe = PlanningFixtures.recipe(9282026);
         var route = route(recipe);
@@ -199,7 +175,7 @@ class WallFinePlannerTest {
             assertTrue(fullSet.contains(key(c.x(), c.z())),
                     "grid step 2 emitted a column the full walk never saw: " + c.x() + "," + c.z());
         }
-        int radius = 3; // PlanningColumnProvider.fillRadiusFor(2) == max(FILL_RADIUS, 2)
+        int radius = 3; // 步长为 2 时，回填半径为 max(FILL_RADIUS, 2)。
         var probes = new java.util.HashSet<Long>();
         for (var c : grid) probes.add(key(c.x(), c.z()));
         int worst = 0;
@@ -223,13 +199,7 @@ class WallFinePlannerTest {
                 + " columns, the same walk with the grid off " + full.size() + ": the grid did not thin");
     }
 
-    /**
-     * 会话级 memo：同一列在一局里被走到第二次时，必须直接复用第一次的采样，不再重走 oracle。
-     *
-     * <p>盘缓存（{@code FineSampleCache}）只是开局读、收尾写，所以一局内部它答不上第二次提问；相邻路线点
-     * 又频繁压在同一个格子上，于是同一列被反复走。这条测试把 memo 预置成一个哨兵高度：实现若真的先查
-     * memo、再查盘、最后才走 oracle，中心列发出的高度就必然是哨兵值。
-     */
+    /** 在会话缓存预置哨兵高度，验证重复列优先复用已有采样。 */
     @Test void aWalkedColumnIsAnsweredFromTheSessionMemoWithoutProbingAgain() {
         var recipe = PlanningFixtures.recipe(9282026);
         var route = route(recipe);
@@ -237,7 +207,7 @@ class WallFinePlannerTest {
         var centre = points.get(0);
         int cx = local.plaincraft.greatwall.geometry.FixedMath.floorBlock(centre.xQ8());
         int cz = local.plaincraft.greatwall.geometry.FixedMath.floorBlock(centre.zQ8());
-        // 中心列（lateral 0）在任何网格步长下都会被采，所以这条测试不受玩家配置里的网格影响。
+        // 中心列在各网格步长下均被采样。
         var centreTarget = WallFinePlanner.crossSection(points, 0, cx, cz).stream()
                 .filter(target -> target.lateral() == 0).findFirst().orElseThrow();
         int sentinelGround = 999;
@@ -255,13 +225,13 @@ class WallFinePlannerTest {
         }
     }
 
-    /** Walks the route with one sampling grid step frozen for the duration, then restores the snapshot. */
+    /** 按指定网格步长采样，并在结束后恢复原参数快照。 */
     private static java.util.List<WallFinePlanner.FineColumn> columns(RouteShape route, int gridStep) {
         var config = local.plaincraft.greatwall.config.GreatWallConfig.get();
         int saved = config.fineSampleGridStep();
         try {
             config.setFineSampleGridStep(gridStep);
-            // 就地冻结内存值：reload() 会重读玩家真实配置文件，既会撤销 setter 也会碰到玩家的设置。
+            // 就地冻结内存参数，避免重新加载玩家配置。
             local.plaincraft.greatwall.config.GreatWallConfig.freezeParameters();
             try (var oracle = AnalyticTerrainOracle.ridge(true)) {
                 var cursor = WallFinePlanner.begin(route, oracle);
@@ -285,20 +255,14 @@ class WallFinePlannerTest {
         assertThrows(IllegalStateException.class, () -> WallFinePlanner.advance(cursor, 1));
     }
 
-    /**
-     * The fine sample reads its polyline from the segment geometry, not from a freshly recomputed
-     * route (see PlannerScheduler.requireFineSamples). The geometry is built from the route and
-     * persists the same points and arc lengths, so swapping one for the other has to be exact: the
-     * same columns, with the same samples, and the same slice order key. A cached world samples from
-     * the geometry because that is the only view it has without paying for the ridge search again.
-     */
+    /** 比较路线与持久化几何的同一切片，核对坐标、采样证据和切片顺序键一致。 */
     @Test void aSegmentGeometrySamplesExactlyTheColumnsItsRouteDoes() {
         var recipe = PlanningFixtures.recipe(9282026);
         var route = route(recipe);
         var geometry = new SegmentGeometry(route.key(), route.points(), route.localSQ8(),
                 java.util.List.of(), java.util.Optional.empty(), route.start(), route.end(),
                 route.searchColumns() + route.boundaryColumns(), route.degradation(), "0".repeat(64));
-        // One 64-point slice is enough to compare the two views, and it keeps the walk short.
+        // 使用包含 64 个点的单切片进行对照。
         var fromRoute = slice(route, 0, 64);
         var fromGeometry = slice(geometry, 0, 64);
         assertEquals(fromRoute.size(), fromGeometry.size(), "column counts differ");
@@ -335,7 +299,7 @@ class WallFinePlannerTest {
         assertEquals(slice(path, 0, 192).stream().map(WallFinePlanner.FineColumn::globalSQ8).toList(), partitioned);
     }
 
-    /** Samples one point range of a polyline the way a fine-sample job does. */
+    /** 按精采任务的方式采样折线上的指定点范围。 */
     private static java.util.List<WallFinePlanner.FineColumn> slice(RoutePath path, int from, int to) {
         try (var oracle = AnalyticTerrainOracle.ridge(true)) {
             var cursor = WallFinePlanner.begin(path, oracle, from, to);

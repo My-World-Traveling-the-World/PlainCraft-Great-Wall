@@ -1,6 +1,6 @@
 package local.plaincraft.greatwall.lifecycle;
 
-/** 按逻辑屏幕约束完整卡片；先缩短装饰，再等比缩放，避免大GUI比例裁掉进度。 */
+/** 按逻辑屏幕约束卡片尺寸，先缩短装饰再等比缩放，保证大界面比例下进度仍可见。 */
 public record LoadingCardLayout(int width, int height, int bandHeight, float scale, float x, float y) {
     public static LoadingCardLayout fit(int screenWidth, int screenHeight, int minimumWidth, int detailLines) {
         int availableWidth = Math.max(1, screenWidth - 16);

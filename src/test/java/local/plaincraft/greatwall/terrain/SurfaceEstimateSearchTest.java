@@ -5,7 +5,7 @@ import net.minecraft.world.level.levelgen.DensityFunction;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 直接调用生产二分内核，防止负高度静默退回地底；不声称替代真实NoiseChunk验收。 */
+/** 直接验证生产二分内核对负高度的处理。 */
 class SurfaceEstimateSearchTest {
     @org.junit.jupiter.api.BeforeAll static void bootstrap() {
         // 独立运行也须初始化注册表，不能依赖其他测试碰巧先启动。

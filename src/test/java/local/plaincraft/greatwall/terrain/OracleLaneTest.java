@@ -2,10 +2,14 @@ package local.plaincraft.greatwall.terrain;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
 import local.plaincraft.greatwall.diagnostics.StageTrace;
+import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.planning.PlanningFixtures;
 import org.junit.jupiter.api.Test;
@@ -126,32 +130,120 @@ class OracleLaneTest {
         } finally { lane.close(); lane.drain().get(5, TimeUnit.SECONDS); }
     }
 
-    @Test void aFullQueueBackPressuresTheSubmitterInsteadOfFailingImmediately() throws Exception {
-        // 2026-10-19：满队列不再「立刻让整个会话失败」。真机那局在选完址一秒后就死在
-        // "oracle lane queue capacity" 上；现在提交方会等（默认 30 s，可用系统属性缩短）。
+    @Test void aFullQueueResumesTheWaitingSubmitterWhenActualWorkReleasesCapacity() throws Exception {
+        var entered = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         var lane = new OracleLane(UUID.randomUUID(), 0, HASH,
                 () -> new OwnedOracle(new AtomicInteger(), new AtomicInteger()));
+        var executed = new ConcurrentLinkedQueue<Integer>();
+        var extraSubmission = new FutureTask<>(() -> lane.submit(o -> {
+            executed.add(256);
+            return 256;
+        }));
+        var submitter = new Thread(extraSubmission, "oracle-lane-capacity-submitter");
+        submitter.setDaemon(true);
         String previous = System.getProperty("greatwall.oracleLaneWaitMillis");
-        System.setProperty("greatwall.oracleLaneWaitMillis", "300");
+        System.setProperty("greatwall.oracleLaneWaitMillis", "30000");
         try {
             lane.start().get(5, TimeUnit.SECONDS);
-            // 第一个动作把 lane 线程占住，后面的全部排队。
-            var blocker = lane.submit(o -> { await(release); return 1; });
-            for (int i = 0; i < 256; i++) lane.submit(o -> 1);
-            long started = System.nanoTime();
-            var extra = lane.submit(o -> 1);
-            long waitedMs = (System.nanoTime() - started) / 1_000_000L;
-            assertTrue(waitedMs >= 250L, "the submitter waits for room instead of failing at once: " + waitedMs + " ms");
-            ExecutionException failure = assertThrows(ExecutionException.class,
-                    () -> extra.get(1, TimeUnit.SECONDS));
-            assertTrue(String.valueOf(failure.getCause()).contains("queue capacity"), String.valueOf(failure.getCause()));
+            var blocker = lane.submit(o -> {
+                entered.countDown();
+                await(release);
+                executed.add(0);
+                return 0;
+            });
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            // 容量包含正在执行的任务，因此再排入 255 个任务即可填满。
+            var queued = new ArrayList<CompletableFuture<Integer>>();
+            for (int i = 1; i < 256; i++) {
+                int number = i;
+                queued.add(lane.submit(o -> {
+                    executed.add(number);
+                    return number;
+                }));
+            }
+            assertEquals(256L, lane.diagnostics().get("queued"));
+            var cancelledView = queued.get(127);
+            assertTrue(cancelledView.cancel(true));
+            assertThrows(CancellationException.class, cancelledView::join);
+            assertEquals(256L, lane.diagnostics().get("queued"), "取消结果视图不能提前归还生产任务容量");
+
+            submitter.start();
+            boolean waiting = false;
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (!waiting && !extraSubmission.isDone() && System.nanoTime() - deadline < 0L) {
+                waiting = submitter.getState() == Thread.State.TIMED_WAITING;
+                if (!waiting) LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+            }
+            assertTrue(waiting, "满队列的提交方应进入有界容量等待");
+            assertFalse(extraSubmission.isDone());
+            assertEquals(256L, lane.diagnostics().get("queued"));
+
             release.countDown();
-            assertEquals(1, blocker.get(20, TimeUnit.SECONDS));
+            var extra = extraSubmission.get(5, TimeUnit.SECONDS);
+            assertEquals(0, blocker.get(5, TimeUnit.SECONDS));
+            assertEquals(256, extra.get(5, TimeUnit.SECONDS));
+            var expected = new ArrayList<Integer>();
+            for (int i = 0; i <= 256; i++) expected.add(i);
+            assertEquals(expected, List.copyOf(executed), "已取消的结果视图对应任务仍应按通道次序执行");
         } finally {
-            if (previous == null) System.clearProperty("greatwall.oracleLaneWaitMillis");
-            else System.setProperty("greatwall.oracleLaneWaitMillis", previous);
-            release.countDown(); lane.close(); lane.drain().get(20, TimeUnit.SECONDS);
+            release.countDown();
+            submitter.interrupt();
+            lane.close();
+            try {
+                submitter.join(5_000L);
+                assertFalse(submitter.isAlive());
+                lane.drain().get(5, TimeUnit.SECONDS);
+            } finally {
+                if (previous == null) System.clearProperty("greatwall.oracleLaneWaitMillis");
+                else System.setProperty("greatwall.oracleLaneWaitMillis", previous);
+            }
+        }
+        assertEquals(0L, lane.diagnostics().get("queued"));
+    }
+
+    @Test void aFullQueueWithZeroWaitRejectsOnlyTheExtraTask() throws Exception {
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var completed = new AtomicInteger();
+        var extraCalls = new AtomicInteger();
+        var lane = new OracleLane(UUID.randomUUID(), 0, HASH,
+                () -> new OwnedOracle(new AtomicInteger(), new AtomicInteger()));
+        String previous = System.getProperty("greatwall.oracleLaneWaitMillis");
+        System.setProperty("greatwall.oracleLaneWaitMillis", "0");
+        try {
+            lane.start().get(5, TimeUnit.SECONDS);
+            var blocker = lane.submit(o -> {
+                entered.countDown();
+                await(release);
+                return 0;
+            });
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            CompletableFuture<Integer> last = null;
+            for (int i = 1; i < 256; i++) last = lane.submit(o -> completed.incrementAndGet());
+            assertEquals(256L, lane.diagnostics().get("queued"));
+
+            var extra = lane.submit(o -> extraCalls.incrementAndGet());
+            assertTrue(extra.isCompletedExceptionally());
+            var failure = assertThrows(ExecutionException.class, () -> extra.get(5, TimeUnit.SECONDS));
+            assertEquals(FailureCode.CAPACITY, assertInstanceOf(WallFailure.class, failure.getCause()).code());
+            assertEquals(256L, lane.diagnostics().get("queued"));
+            assertEquals(0, extraCalls.get());
+
+            release.countDown();
+            assertEquals(0, blocker.get(5, TimeUnit.SECONDS));
+            assertNotNull(last);
+            assertEquals(255, last.get(5, TimeUnit.SECONDS));
+            assertEquals(0, extraCalls.get(), "容量拒绝的动作不能随后进入执行队列");
+        } finally {
+            release.countDown();
+            lane.close();
+            try {
+                lane.drain().get(5, TimeUnit.SECONDS);
+            } finally {
+                if (previous == null) System.clearProperty("greatwall.oracleLaneWaitMillis");
+                else System.setProperty("greatwall.oracleLaneWaitMillis", previous);
+            }
         }
         assertEquals(0L, lane.diagnostics().get("queued"));
     }

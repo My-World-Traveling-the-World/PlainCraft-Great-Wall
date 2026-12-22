@@ -12,19 +12,7 @@ import java.util.Set;
 import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
 
-/**
- * Pins {@link BarrierFixtureLayout}, the S0 laboratory's chunk layout, which had no test.
- *
- * <h2>Why this exists</h2>
- * The layout maps a round number to four chunk positions and back again, and the S0 barrier rounds
- * are driven from that mapping. Its failure mode is arithmetic rather than loud: if {@code round()}
- * and {@code owners()} stopped agreeing, a round would operate on chunks another round owns - or on
- * none - and the barrier test would still look like it ran. The round-trip is therefore asserted
- * directly rather than assumed.
- *
- * <p>Pure logic: the only type involved is {@link ChunkPos}. {@code S0-01} is the only caller, and
- * the class header notes the footprint is unrelated to the wall route.
- */
+/** 核对实验场轮次与区块位置的双向映射，以及轮次间的区块隔离。 */
 class BarrierFixtureLayoutTest {
     private static final int ORIGIN = 2000;
 
@@ -45,8 +33,7 @@ class BarrierFixtureLayoutTest {
     }
 
     @Test void everyRoundOwnsTheSameNumberOfDistinctChunks() {
-        // Four chunks per round, and never the same chunk twice: owners() builds its list by hand, so a
-        // copy-paste slip there would show up here.
+        // 每轮应有四个不同的区块。
         var layout = new BarrierFixtureLayout(12);
         for (int round = 0; round < 12; round++) {
             List<ChunkPos> owners = layout.owners(round);
@@ -56,8 +43,7 @@ class BarrierFixtureLayoutTest {
     }
 
     @Test void roundsDoNotShareChunks() {
-        // Overlapping rounds would make two rounds fight over the same terrain, which is the one thing
-        // a per-round laboratory must not do.
+        // 各轮区块应互不重叠。
         var layout = new BarrierFixtureLayout(30);
         var seen = new HashSet<ChunkPos>();
         for (int round = 0; round < 30; round++) {
@@ -68,8 +54,7 @@ class BarrierFixtureLayoutTest {
     }
 
     @Test void roundAndOwnersAgreeInBothDirections() {
-        // The round trip is the property the layout exists for. An off-by-one in either direction
-        // would silently point a round at its neighbour's terrain.
+        // 轮次与所属区块应能往返映射。
         var layout = new BarrierFixtureLayout(40);
         for (int round = 0; round < 40; round++) {
             for (ChunkPos pos : layout.owners(round)) {
@@ -94,8 +79,7 @@ class BarrierFixtureLayoutTest {
     }
 
     @Test void roundsBeyondTheConfiguredCountAreNotOwnedEvenInsideTheFootprint() {
-        // The footprint is a fixed 80x80 region, so a short layout must stop claiming chunks past its
-        // own round count rather than owning the whole region.
+        // 较短布局只声明自身轮次数量对应的区块。
         var short_ = new BarrierFixtureLayout(1);
         assertTrue(short_.owns(new ChunkPos(ORIGIN, ORIGIN)), "round 0 is in range");
         assertFalse(short_.owns(new ChunkPos(ORIGIN + 8, ORIGIN)),
@@ -105,8 +89,7 @@ class BarrierFixtureLayoutTest {
     }
 
     @Test void theCellOfAnOwnerAlwaysContainsThatOwner() {
-        // cell() groups owners into the barrier's working sets; if a group omitted its own member the
-        // caller would mutate chunks it did not pass in.
+        // 工作集应包含被查询的所属区块。
         var layout = new BarrierFixtureLayout(4);
         for (int round = 0; round < 4; round++) {
             for (ChunkPos owner : layout.owners(round)) {
@@ -126,10 +109,7 @@ class BarrierFixtureLayoutTest {
     }
 
     @Test void theFeatureSourceIsTheEasternNeighbourOfAnOwnedChunk() {
-        // featureSource answers "is the chunk east of this one an owner". The direction is asserted
-        // explicitly because an earlier version of this test assumed west and failed: the production
-        // expression is owns(pos.x + 1, pos.z), and getting the sign wrong would put a feature on the
-        // wrong side of its cell while still looking deliberate.
+        // 核对特征来源位于所属区块西侧，即查询位置的东邻区块属于布局。
         var layout = new BarrierFixtureLayout(40);
         for (int round = 0; round < 40; round++) {
             for (ChunkPos owner : layout.owners(round)) {
@@ -137,10 +117,7 @@ class BarrierFixtureLayoutTest {
                         "featureSource(" + owner + ") must equal owns(east neighbour)");
             }
         }
-        // A direction check that does not depend on the owner block's shape. Owners form a 2x2 block,
-        // so comparing against the west neighbour does not discriminate (a second version of this test
-        // asserted that and failed). The eastern half of the block is owned and the chunk beyond it is
-        // not, so the query must return true for the first and false for the second.
+        // 分别查询 2×2 区块组的东半部及其东侧边界外，区分查询方向。
         var block = layout.owners(0);
         var westOfBlock = block.stream().min(java.util.Comparator.comparingInt(p -> p.x)).orElseThrow();
         var eastOfBlock = block.stream().max(java.util.Comparator.comparingInt(p -> p.x)).orElseThrow();
@@ -151,8 +128,7 @@ class BarrierFixtureLayoutTest {
     }
 
     @Test void ownerChunksAreAllDistinctAcrossTheFullFootprint() {
-        // Exhaustive over the whole 80x80 region: every chunk the layout claims must map back to
-        // exactly one round, and the total claimed must equal four per round.
+        // 遍历完整 80×80 区域，核对每个所属区块唯一对应一个轮次，总数为每轮四块。
         int rounds = 100;
         var layout = new BarrierFixtureLayout(rounds);
         var byRound = new ArrayList<Set<ChunkPos>>();

@@ -7,7 +7,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import org.junit.jupiter.api.Test;
 
-/** Deterministic lifecycle boundaries; these are accounting tests, not heap measurements. */
+/** 以确定性状态验证预算生命周期与计数归属。 */
 class BudgetReservationLifecycleAuditTest {
     @Test void cancellingBeforeOwnerDrainNeverCreatesAHeldPin() {
         var owner = new ManualOwner();

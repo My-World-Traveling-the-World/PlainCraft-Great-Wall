@@ -21,17 +21,10 @@ import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.diagnostics.CompiledAllocation;
 
-/** Invocation-owned template buffer; inverse rasterizes full components before owner clipping. */
+/** 单次构件编译拥有的模板缓冲区，按完整构件反向栅格化后交给区块裁切。 */
 final class ComponentAssembly {
     static final Comparator<Point3i> ORDER = Comparator.comparingInt(Point3i::y).thenComparingInt(Point3i::z).thenComparingInt(Point3i::x);
-    /**
-     * The air voxel, shared.
-     *
-     * <p>{@code BlockSpec} validates its resource key and copies the property map, so a fresh
-     * {@code new BlockSpec("minecraft:air", Map.of())} per air voxel costs ~1 us and ~1.7 kB of garbage. A
-     * wall section emits over a thousand of them and {@code BlockSpec} is an immutable record, so one
-     * instance is indistinguishable.
-     */
+    /** 共享不可变空气状态，避免逐空气体素重复校验资源键和复制属性表。 */
     private static final BlockSpec AIR = new BlockSpec("minecraft:air", Map.of());
     private final ComponentInput input;
     private final Bounds localBounds;
@@ -166,9 +159,7 @@ final class ComponentAssembly {
                         long columnKey = ((long) x << 32) ^ (z & 0xffffffffL);
                         Integer plannedSurface = input.foundationFloor().get(columnKey);
                         if (plannedSurface != null) {
-                            // The planning stage has already proven the natural surface for this exact
-                            // fill column. A deep valley must not be rejected by the legacy 12-block
-                            // probe envelope. Protection/water status is still required.
+                            // 精确地基列沿用已规划地表，放宽十二格探测深度；已有保护与水体判定继续参与。
                             support = new ProbeResult(
                                     support == null ? ProbeKind.SUPPORTED : support.kind(),
                                     plannedSurface,
@@ -187,10 +178,7 @@ final class ComponentAssembly {
                             || support.groundTopY() >= column.walkY()))
                         return empty(input.site().id(),worldBounds);
                 }
-                // groundTopY is the column's first block above its solid surface, so groundTopY-1 is that
-                // surface block: the lowest layer a template may write. Keep the -1. Fort's courtyard
-                // floor, Gate's threshold and Ramp's landing all live on exactly that layer
-                // (Fort:89 / Gate:31 / Ramp:113), and dropping to `y < groundTopY` deletes them wholesale.
+                // groundTopY为地表上方第一格，模板可写入的最低层为groundTopY-1，保留贴地地板。
                 if (y < support.groundTopY() - 1) continue;
                 // 水门拱洞只占用地表以上。实体可贴地承重，空气意图不能挖掉浅滩的表层。
                 if (input.site().id().kind() == SiteKind.WATER_GATE && !decay.weathers()
@@ -295,7 +283,7 @@ final class ComponentAssembly {
         for(int n=0;n<spans.size();n++)groups.add(new SupportGraph.Span(loads.get(n),lefts.get(n),rights.get(n)));
         return new SupportGraph().validate(result,roots,groups);
         } finally {
-            // No returned immutable component refers to this builder's local cell table.
+            // 返回的不可变构件不再引用此构建器的局部单元表。
             cells=Map.of();routes.clear();entities.clear();spawns.clear();spans.clear();
             CompiledAllocation.discard(cellBytes);cellBytes=0;
         }
@@ -338,7 +326,7 @@ final class ComponentAssembly {
     }
 
     static long identityHash(SiteId id) {
-        // Length-delimited identity avoids collisions between wallId, kind and ordinal.
+        // 身份字段按长度编码，区分墙标识、构件类型和序号。
         byte[] wall = id.wallId().getBytes(StandardCharsets.UTF_8);
         long hash = DeterministicHash.fields(0,"component-id",wall.length);
         for (byte b : wall) hash = DeterministicHash.fields(hash,"byte",b & 255);

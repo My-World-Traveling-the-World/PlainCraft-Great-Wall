@@ -14,7 +14,7 @@ import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 
-/** Analytic fixtures only. The native view never reads or loads a real neighboring chunk. */
+/** 解析地形夹具，邻居查询始终读取内存视图。 */
 final class ComponentFixtures {
     static final String H="a".repeat(64);
     static final PaletteBinding PALETTE=(i,p,l,w,s,h)->BlockCatalog.specification(switch(p){

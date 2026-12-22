@@ -12,46 +12,42 @@ import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import org.junit.jupiter.api.Test;
 
-/**
- * S4 JUnit acceptance for the piecewise-constant eight-block biome blend and the
- * biome -> family classification. The window is [S-1024, S+1024) in Q8 units, so it
- * spans exactly eight blocks (2048 Q8). Boundaries sit at adjacent-station midpoints.
- */
+/** 验证八格分段常值群系混合与材质族分类。窗口为 [S-1024, S+1024) Q8，群系边界位于相邻站点中点。 */
 class PaletteBlendTest {
     private static final long BLOCK = 256L;
 
     @Test
     void exactEightBlockBand() {
-        // Two stations: STONE at 0, DEEPSLATE at 2048*256. Boundary = floorDiv(0 + 2048*256, 2).
+        // 两站分别位于 0 和 2048*256 Q8，边界取两站弧长的整除中点。
         var ribbon = List.of(
                 new BiomeStation(0, "minecraft:plains", Variant.STONE),
                 new BiomeStation(2048L * BLOCK, "minecraft:plains", Variant.DEEPSLATE));
         long boundary = Math.floorDiv(0 + 2048L * BLOCK, 2);
 
-        // b-4: the whole window sits left of the boundary -> all STONE.
+        // b-4 的完整窗口位于边界左侧，应全部使用 STONE。
         var left = PaletteBlend.at(boundary - 1024, ribbon);
         assertEquals(List.of(new Weight(Variant.STONE, 65536)), left.weights());
         assertEquals(65536, sum(left));
 
-        // b: window is split exactly in half -> 50/50.
+        // b 的窗口由边界平分，两种材质各占一半。
         var center = PaletteBlend.at(boundary, ribbon);
         assertEquals(List.of(
                 new Weight(Variant.STONE, 32768),
                 new Weight(Variant.DEEPSLATE, 32768)), center.weights());
         assertEquals(65536, sum(center));
 
-        // b+4: the whole window sits right of the boundary -> all DEEPSLATE.
+        // b+4 的完整窗口位于边界右侧，应全部使用 DEEPSLATE。
         var right = PaletteBlend.at(boundary + 1024, ribbon);
         assertEquals(List.of(new Weight(Variant.DEEPSLATE, 65536)), right.weights());
         assertEquals(65536, sum(right));
 
-        // b±4 outside: no mixing ever bleeds past the eight-block window.
+        // 超出 b±4 后应结束混合。
         assertEquals(Variant.STONE, PaletteBlend.choose(PaletteBlend.at(boundary - 1025, ribbon), 0));
         assertEquals(Variant.STONE, PaletteBlend.choose(PaletteBlend.at(boundary - 1025, ribbon), -1));
         assertEquals(Variant.DEEPSLATE, PaletteBlend.choose(PaletteBlend.at(boundary + 1025, ribbon), 0));
         assertEquals(Variant.DEEPSLATE, PaletteBlend.choose(PaletteBlend.at(boundary + 1025, ribbon), Long.MAX_VALUE));
 
-        // Determinism: identical queries produce identical mixes and hashes.
+        // 重复查询应得到相同权重与摘要。
         assertEquals(center, PaletteBlend.at(boundary, ribbon));
         assertEquals(center.hash(), PaletteBlend.at(boundary, ribbon).hash());
         assertTrue(center.hash().matches("[0-9a-f]{64}"), "hash must be 64 lowercase hex");
@@ -59,7 +55,7 @@ class PaletteBlendTest {
 
     @Test
     void multipleBoundariesNormalizeExactly() {
-        // Three switches inside eight blocks: stations at 0/512/1024/1536/2048 Q8.
+        // 在 0/512/1024/1536/2048 Q8 设置站点，覆盖八格内多次群系切换。
         var ribbon = List.of(
                 new BiomeStation(0, "minecraft:plains", Variant.STONE),
                 new BiomeStation(512, "minecraft:plains", Variant.DEEPSLATE),
@@ -71,16 +67,16 @@ class PaletteBlendTest {
             Mix mix = PaletteBlend.at(s, ribbon);
             assertEquals(65536, sum(mix), "mix at S=" + s + " must normalize to 65536");
             for (Weight w : mix.weights()) assertTrue(w.weightQ16() > 0, "no zero weights at S=" + s);
-            // Hash is derived only from the sorted weight list, never the query order.
+            // 权重摘要应与查询顺序无关。
             assertEquals(expectedHash(mix.weights()), mix.hash(), "hash at S=" + s);
-            // Determinism across repeated query and across a far chunk-aligned shift.
+            // 重复查询及跨区块平移后保持确定性。
             assertEquals(mix, PaletteBlend.at(s, ribbon));
         }
-        // A far station (across a chunk boundary) still normalizes with the same hash rule.
+        // 远处站点沿用相同的权重归一化规则。
         var far = PaletteBlend.at(2048L * BLOCK * 3, ribbon);
         assertEquals(65536, sum(far));
         assertEquals(expectedHash(far.weights()), far.hash());
-        // Every mix must be usable by choose() with an unsigned roll.
+        // 混合结果应接受无符号随机值进行选择。
         for (long s : new long[] {0, 512, 768, 1024, 1280, 1792, 2048}) {
             Mix mix = PaletteBlend.at(s, ribbon);
             assertNotNull(PaletteBlend.choose(mix, 0));
@@ -91,10 +87,7 @@ class PaletteBlendTest {
 
     @Test
     void unknownBiomeFallsBackAndTagsWin() {
-        // Hand-built snapshot mirrors freeze(): red is a sandstone sub-family and only
-        // wins when the biome is in BOTH sets. classify() never queries the world and
-        // never calls possibleBiomes (verified by source: iteration is holder keys + tag
-        // membership only).
+        // 手工快照验证标签优先级，红砂岩需要同时属于砂岩与红砂岩集合。
         var snapshot = new Snapshot(
                 Set.of("minecraft:desert", "minecraft:badlands"),
                 Set.of("minecraft:dark_forest"),
@@ -103,14 +96,14 @@ class PaletteBlendTest {
                 "a".repeat(64));
         var index = new BiomePaletteIndex(snapshot);
 
-        // Tags win.
+        // 显式标签分类优先。
         assertEquals(Variant.SANDSTONE, index.classify("minecraft:desert"));
         assertEquals(Variant.DEEPSLATE, index.classify("minecraft:dark_forest"));
-        // red in BOTH red and sandstone sets -> red sandstone wins.
+        // 同时匹配两类标签时选择红砂岩。
         assertEquals(Variant.RED_SANDSTONE, index.classify("minecraft:badlands"));
-        // red alone (not part of the sandstone set) never wins on its own.
+        // 仅匹配红砂岩标签时仍使用默认材质族。
         assertEquals(Variant.STONE, index.classify("minecraft:mesa_red"));
-        // Unknown biome falls back to stone.
+        // 未知群系回退为石材。
         assertEquals(Variant.STONE, index.classify("minecraft:plains"));
         assertEquals(Variant.STONE, index.classify("minecraft:no_such_biome"));
         assertEquals(Variant.STONE, index.classify("examplemod:custom_forest"));
@@ -118,17 +111,17 @@ class PaletteBlendTest {
 
     @Test
     void emptyAndUnorderedRibbonsFailClosed() {
-        // Empty ribbon.
+        // 拒绝空材质带。
         invalid(() -> PaletteBlend.at(0, List.of()));
-        // Decreasing station order.
+        // 拒绝倒序站点。
         invalid(() -> PaletteBlend.at(0, List.of(
                 new BiomeStation(2048L * BLOCK, "minecraft:plains", Variant.STONE),
                 new BiomeStation(0, "minecraft:plains", Variant.DEEPSLATE))));
-        // Duplicate station (not strictly increasing).
+        // 拒绝重复弧长站点。
         invalid(() -> PaletteBlend.at(0, List.of(
                 new BiomeStation(0, "minecraft:plains", Variant.STONE),
                 new BiomeStation(0, "minecraft:plains", Variant.DEEPSLATE))));
-        // A single station still normalizes to one variant (positive sanity, not a failure).
+        // 单站材质带应归一化为一种材质。
         var single = PaletteBlend.at(0, List.of(
                 new BiomeStation(1024L * BLOCK, "minecraft:plains", Variant.STONE)));
         assertEquals(List.of(new Weight(Variant.STONE, 65536)), single.weights());

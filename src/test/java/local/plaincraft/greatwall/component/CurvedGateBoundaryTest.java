@@ -17,7 +17,7 @@ import org.junit.jupiter.api.Test;
 
 class CurvedGateBoundaryTest {
     private static final Point3i WITNESS=new Point3i(223,84,-3);
-    // Recorded from original native CURVED_SITES index 58, before the production repair.
+    // 夹具取自原生 CURVED_SITES 索引 58 的修复前边界。
     private static final Frame GATE=new Frame(new Point2q(64923,-120),1053829736,205826120,84,false);
     private static final ArcInterval CELL=new ArcInterval(192L*256,256L*256);
     private static final ArcInterval OLD_LEFT=new ArcInterval(192L*256,226L*256);

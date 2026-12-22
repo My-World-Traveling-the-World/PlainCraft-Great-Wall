@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 import static local.plaincraft.greatwall.lifecycle.PrewarmProgress.Stage.*;
 
-/** 主阶段并行发布与真实进度数据守卫，不启动Minecraft客户端。 */
+/** 验证并行阶段发布、进度数据与界面边界。 */
 class StartupProgressUiTest {
     @Test void zeroWorkWithoutConfirmationCannotReportComplete() {
         PrewarmProgress.clear(); PrewarmProgress.begin(0, 2);
@@ -138,18 +138,23 @@ class StartupProgressUiTest {
     @Test void rateClockBelongsToItsStageAndResetClearsPreviousWorld() throws Exception {
         PrewarmProgress.clear(); PrewarmProgress.begin(5, 2);
         PrewarmProgress.setStage(FINE_SAMPLE);
-        // 设置已知阶段账本，避免以长时间sleep换取一个计时断言。
+        // 直接设置已知阶段账本，验证计时展示。
         var field = PrewarmProgress.class.getDeclaredField("STAGE_NANOS"); field.setAccessible(true);
         var nanos = (java.util.concurrent.atomic.AtomicLongArray) field.get(null);
+        for (int i = 0; i < nanos.length(); i++) nanos.set(i, 0L);
         nanos.set(STRUCTURE_SCAN.ordinal(), 50_000_000_000L);
         var since = PrewarmProgress.class.getDeclaredField("stageSinceNanos"); since.setAccessible(true);
         since.setLong(null, System.nanoTime() - 100_000_000L);
         var s = PrewarmProgress.snapshot();
         assertEquals(50_000L, s.stageElapsedMillis(STRUCTURE_SCAN));
         assertTrue(s.stageElapsedMillis(FINE_SAMPLE) >= 100);
-        assertTrue(s.stageElapsedMillis(FINE_SAMPLE) < 10_000);
+        for (var stage : PrewarmProgress.Stage.values()) {
+            if (stage != STRUCTURE_SCAN && stage != FINE_SAMPLE) assertEquals(0L, s.stageElapsedMillis(stage));
+        }
         PrewarmProgress.clear();
-        assertEquals(0, PrewarmProgress.snapshot().stageElapsedMillis(STRUCTURE_SCAN));
+        var cleared = PrewarmProgress.snapshot();
+        for (var stage : PrewarmProgress.Stage.values()) assertEquals(0L, cleared.stageElapsedMillis(stage));
+        assertEquals(0L, since.getLong(null));
     }
 
     @Test void healthyLongStartupOutlivesItsStallWindow() {
@@ -164,7 +169,7 @@ class StartupProgressUiTest {
     }
 
     @Test void cardFitsEveryLogicalScreenWithoutDroppingRows() {
-        // 从小窗口到4K逻辑尺寸遍历；先断言实际有内容，再核对四条屏幕边界。
+        // 遍历小窗口至 4K 逻辑尺寸，先确认内容存在，再核对四条屏幕边界。
         for (int width : new int[] {160, 240, 320, 426, 854, 1920}) {
             for (int height : new int[] {90, 180, 240, 360, 480, 1080}) {
                 for (int rows : new int[] {1, 7, 8, 10, 11}) {

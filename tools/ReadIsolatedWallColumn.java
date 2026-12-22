@@ -35,7 +35,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.AABB;
 
-/** Read-only saved-column diagnosis, never a world loader or an acceptance runner. */
+/** 只读诊断已保存区块中的列数据。 */
 public final class ReadIsolatedWallColumn {
     public static void main(String[] args) throws Exception {
         if (args.length != 6) {
@@ -199,7 +199,7 @@ public final class ReadIsolatedWallColumn {
         var pos = BlockPos.ZERO;
         var shape = state.getCollisionShape(view, pos);
         var boxes = shape.toAabbs();
-        // Same 0.6 x 1.8 body and narrow support band as ComponentFixtures.CollisionView.
+        // 与组件碰撞夹具共用零点六格宽、一点八格高的身体及支撑范围。
         var supportBand = new AABB(.201, .99, .201, .799, 1, .799);
         var body = new AABB(.201, 1.0001, .201, .799, 2.7999, .799);
         var encodedBoxes = boxes.stream().map(b -> Map.of("minX", b.minX, "minY", b.minY,

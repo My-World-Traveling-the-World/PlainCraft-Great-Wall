@@ -1,4 +1,3 @@
-/* 文件职责：/greatwall 命令树 —— 管理只读诊断、有界规划与调试可视化，绝不同步规划。 */
 package local.plaincraft.greatwall.command;
 
 import com.mojang.brigadier.CommandDispatcher;
@@ -215,7 +214,7 @@ public final class GreatWallCommands {
     }
 
     // ------------------------------------------------------------------
-    // 命令 handler
+    // 命令处理
     // ------------------------------------------------------------------
 
     private static int status(CommandContext<CommandSourceStack> ctx) {
@@ -259,7 +258,7 @@ public final class GreatWallCommands {
             source.sendFailure(Component.literal("no active GreatWall session"));
             return 0;
         }
-        // WorldServices 不暴露 WallMetrics 实例；metrics 快照不可达。
+        // 会话未挂载 WallMetrics 统计存储。
         if (reset) {
             source.sendSuccess(() -> Component.literal("no WallMetrics store is wired into this session; nothing to reset"), false);
             return 1;
@@ -433,7 +432,7 @@ public final class GreatWallCommands {
             source.sendFailure(Component.literal("job " + id + " belongs to another caller"));
             return 0;
         }
-        // 只释放命令调用者的租约，绝不关闭共享 planner。
+        // 只释放命令调用者的租约，共享规划器继续服务其他调用。
         for (PlanLease<?> lease : local.leases()) lease.close();
         local.done().toCompletableFuture().cancel(false);
         source.sendSuccess(() -> Component.literal("job " + id + " canceled (caller lease released)"), false);
@@ -499,7 +498,7 @@ public final class GreatWallCommands {
         long from = IntegerArgumentType.getInteger(ctx, "from");
         long to = IntegerArgumentType.getInteger(ctx, "to");
         requireRange(from, to);
-        // SegmentCacheStore 未通过 WorldServices 暴露，命令无法触发 invalidation。
+        // WorldServices 未暴露缓存存储，本命令暂不执行缓存失效操作。
         source.sendFailure(Component.literal("rebuild cache: SegmentCacheStore is not exposed through WorldServices"));
         return 0;
     }
@@ -910,7 +909,7 @@ public final class GreatWallCommands {
                 .executes(ctx -> repaint(ctx, 6));
     }
 
-    /** 强制把玩家附近「已经画完」的墙区块重新排一遍，让 drain 的自补步骤把被挖掉的格子补回来。 */
+    /** 将玩家附近已完成的墙区块重新排入回填队列，恢复缺失的墙体方块。 */
     private static int repaint(CommandContext<CommandSourceStack> ctx, int radiusChunks) {
         CommandSourceStack source = ctx.getSource();
         var pos = BlockPos.containing(source.getPosition());
@@ -949,7 +948,7 @@ public final class GreatWallCommands {
                 });
     }
 
-    /** 把展台所有盖章件重置，下一 tick 从头再盖一遍（补洞 / 重画）。 */
+    /** 重置实际参与展台的盖章任务，由后续游戏刻重新绘制。 */
     private static int restamp(CommandContext<CommandSourceStack> ctx) {
         CommandSourceStack source = ctx.getSource();
         // 先复位门记账：否则本轮 done() 会把上一轮的计数打成负数，门提前开。
@@ -960,8 +959,7 @@ public final class GreatWallCommands {
         local.plaincraft.greatwall.generation.ShowcaseStamp.restartAll();
         // 与旧展台一起重画，重新登记新展位，避免旧任务结束时提前打开道路等待门。
         local.plaincraft.greatwall.generation.ImportedShowcase.restart(source.getLevel());
-        // TowerStamp 从来没接过 start()/tick()（WorldServices 不启动它，服务端 tick 也不驱动它），
-        // 复位它只会造成"复位但不重画"的假动作，所以这里显式跳过并说明。
+
         int pending = local.plaincraft.greatwall.generation.ShowcaseGate.remaining();
         if (pending <= 0) {
             source.sendFailure(Component.literal("GREATWALL_RESTAMP_NO_TASK：当前世界没有可重画的展台任务；"
@@ -969,7 +967,7 @@ public final class GreatWallCommands {
             return 0;
         }
         source.sendSuccess(() -> Component.literal("GREATWALL_RESTAMP queued; ShowcaseGate pending="
-                + pending + "（TowerStamp 未参与展台，已跳过）"), false);
+                + pending), false);
         return 1;
     }
 }

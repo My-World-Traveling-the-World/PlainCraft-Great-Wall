@@ -10,7 +10,7 @@ import local.plaincraft.greatwall.model.WallTypes.*;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 不用时间阈值冒充守卫，验证真实坐标查询、独立所有权及跨cell零复制契约。 */
+/** 验证真实坐标查询、独立所有权及跨单元零复制契约。 */
 class FoundationFloorSnapshotTest {
     @Test void collisionAndNegativeCoordinatesMatchWithoutMutableAliases() {
         var source=new HashMap<Long,Integer>();

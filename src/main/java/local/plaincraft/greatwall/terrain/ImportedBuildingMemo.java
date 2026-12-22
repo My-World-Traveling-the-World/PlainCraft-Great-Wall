@@ -12,7 +12,7 @@ import local.plaincraft.greatwall.component.GroundEntranceContract.Source;
 public final class ImportedBuildingMemo {
     public static final long MAX_BYTES = 64L * 1024 * 1024;
     private static final int MAX_ENTRIES = 8;
-    // 实物楼只消费site、证据和种子；普通墙截面地基/衰败/材料不是它的输入，不能混进键导致每单元必失配。
+    // 实物楼按站点、证据和种子生成，缓存键只纳入实际影响楼体的输入。
     private record Key(String recipe, SiteRecord site, Source source, DimensionBounds bounds,
             List<ColumnSample> columns, List<Bounds> protection, Map<GateId,Integer> gates,
             long gateRevision, String protectionHash) {}
@@ -33,7 +33,7 @@ public final class ImportedBuildingMemo {
         var key = key(candidate, input);
         var cached = key == null ? null : entries.get(key);
         if (cached != null) {
-            // 同一对象可被另一个输出arena拥有；该arena仍须登记保留字节，不能绕开分配守卫。
+            // 另一个分配作用域复用同一对象时，仍需登记其保留字节。
             CompiledAllocation.charge(CompiledAllocation.bytes(cached.body()));
             hits++;
             return cached.body();
@@ -57,7 +57,7 @@ public final class ImportedBuildingMemo {
         var samples = new ArrayList<ColumnSample>();
         for (int z=box.minZ();z<box.maxZExclusive();z++) for(int x=box.minX();x<box.maxXExclusive();x++) {
             var column=input.columns().get(new Point3i(x,0,z));
-            // 任意ColumnView可以带逐方块保护或可变状态；只缓存语义完全由冻结样本决定的生产列。
+            // 列视图可能包含逐方块保护或可变状态，此处只缓存完全由冻结样本决定的生产列。
             if (!(column instanceof PlanningColumnView frozen)) return null;
             samples.add(frozen.frozenSample());
         }
@@ -67,7 +67,7 @@ public final class ImportedBuildingMemo {
     }
 
     private static long weight(Key c, ComponentVoxels body) {
-        // 保守计入完整列样本与保护引用；不保留ComponentInput、整窗列图或普通墙地基表。
+        // 计入完整列样本和保护引用，缓存键仅保留楼体依赖的证据。
         return Math.addExact(CompiledAllocation.bytes(body), 4096L + 128L*c.columns().size()
                 + 128L*c.protection().size()+256L*c.gates().size());
     }

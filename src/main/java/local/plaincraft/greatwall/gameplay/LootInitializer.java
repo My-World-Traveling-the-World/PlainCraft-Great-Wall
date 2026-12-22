@@ -16,13 +16,11 @@ import net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity;
 import net.minecraft.world.level.storage.loot.LootTable;
 
 /**
- * Pure loot-table choice for wall containers. The seed is derived from the
- * recipe and site identity, never a random UUID, so a freshly generated chest
- * is reproducible and a looted chest never refills on reload. The four chest
- * tables and the garrison-entity table are frozen JSON resources.
+ * 根据配方和站点身份确定箱子战利品表及随机种子，使同一站点的新箱子结果可复现。
+ * 箱子是否首次初始化由施工调用方控制，此类负责表选择和初始化数据。
  */
 public final class LootInitializer {
-    /** Six hundred blocks in Q8, the supplies-vs-ordinary distance threshold. */
+    /** 普通与补给战利品的距离阈值为 600 格，采用 Q8 单位。 */
     private static final long NEAR_FORT_Q8 = 600L * 256;
 
     public LootInitializer() {}
@@ -34,7 +32,7 @@ public final class LootInitializer {
         Objects.requireNonNull(decay, "decay");
         Objects.requireNonNull(pos, "pos");
         if (containerId < 0) throw new IllegalArgumentException("container >= 0 required");
-        // Ruined or buried sites keep no chest; only intact/partial carry loot.
+        // 废墟和埋藏站点没有箱子，完整或部分损坏站点才继续分配。
         if (decay == DecayState.RUIN || decay == DecayState.BURIED) return Optional.empty();
         String table;
         if (site.id().kind() == SiteKind.FORT) {
@@ -44,7 +42,7 @@ public final class LootInitializer {
                 default -> "ordinary";
             };
         } else if (site.id().kind() == SiteKind.ENEMY_TOWER) {
-            // Most towers are deliberately empty; a stable 35% carries a chest.
+            // 敌楼由稳定散列决定是否带箱子，比例为 35%。
             long roll = DeterministicHash.fields(recipe.seed(), "loot-present",
                     site.id().ordinal(), site.id().kind().ordinal());
             if (DeterministicHash.bounded(roll, 100) >= 35) return Optional.empty();
@@ -56,9 +54,7 @@ public final class LootInitializer {
         }
         long seed = DeterministicHash.fields(recipe.seed(), "loot-seed",
                 site.id().ordinal(), containerId, site.id().kind().ordinal());
-        // The caller (ChunkWallWriter) supplies the real component proof when the
-        // block entity is first initialized; here the input hash is the recipe
-        // identity, which is stable and 64-hex, never a per-call random value.
+        // 这里以配方摘要标识输入；箱子首次落块时的构件凭证由施工调用方补齐。
         String inputHash = recipe.recipeHash();
         var id = ResourceLocation.fromNamespaceAndPath("plaincraft_great_wall", "chests/" + table);
         return Optional.of(new GameplayTypes.LootAssignment(site.id(), containerId, pos,

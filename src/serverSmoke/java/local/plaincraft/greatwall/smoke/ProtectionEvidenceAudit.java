@@ -12,7 +12,7 @@ import local.plaincraft.greatwall.persistence.WorldManifest;
 import local.plaincraft.greatwall.persistence.SegmentCacheStore;
 import local.plaincraft.greatwall.terrain.TerrainTile;
 
-/** Offline read-only audit of a marked fixture's original T0; no registry, game or live chunk reads. */
+/** 离线只读核对标记夹具的原始地形快照。 */
 public final class ProtectionEvidenceAudit {
     private ProtectionEvidenceAudit(){}
     public static void main(String[] args)throws Exception {

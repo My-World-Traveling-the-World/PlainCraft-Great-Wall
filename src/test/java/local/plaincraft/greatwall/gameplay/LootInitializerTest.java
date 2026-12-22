@@ -13,28 +13,10 @@ import local.plaincraft.greatwall.gameplay.GameplayTypes.LootAssignment;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import org.junit.jupiter.api.Test;
 
-/**
- * Pins {@link LootInitializer#assignment}, which had no test.
- *
- * <h2>Why this exists</h2>
- * The class makes two promises in its own documentation that are exactly the kind a unit test can
- * hold it to: the choice is "pure", and the seed is derived from recipe and site identity "never a
- * random UUID, so a freshly generated chest is reproducible and a looted chest never refills on
- * reload". Both fail silently if broken - a non-deterministic seed refills looted chests on every
- * reload, and a wrong table choice quietly changes what a fort or tower contains - and neither shows
- * up in a crash.
- *
- * <p>Pure logic: no world, no chest, no registries. The NBT and chest paths are covered elsewhere by
- * {@code LootResourceGameTests}; this file covers the table decision and the seed.
- */
+/** 验证战利品表选择、宝箱出现率与身份种子的确定性。箱子和注册表接线由对应资源测试覆盖。 */
 class LootInitializerTest {
     private static final Point3i POS = new Point3i(10, 64, 20);
-    /**
-     * Beyond {@code NEAR_FORT_Q8}, which is 600 blocks in Q8 = 600 * 256 = 153600. An earlier version
-     * of this file used 100000 and called it "far", but 100000 Q8 is about 390 blocks - inside the
-     * threshold - so a tower expected to be "ordinary" was correctly given supplies. The constant is
-     * now derived from the same unit the production class documents.
-     */
+    /** 远端距离取大于 {@code NEAR_FORT_Q8} 的值，其阈值为 600 格，即 153600 Q8。 */
     private static final long NEAR_FORT_Q8 = 600L * 256L;
     private static final long FAR_FROM_FORT = NEAR_FORT_Q8 + 1L;
 
@@ -59,8 +41,7 @@ class LootInitializerTest {
     }
 
     @Test void ruinedAndBuriedSitesCarryNoLoot() {
-        // A ruined or buried site must not hand out a chest; that is the difference between a wall the
-        // player can loot and one they cannot.
+        // 损毁或掩埋站点应不分配宝箱。
         for (SiteKind kind : new SiteKind[] { SiteKind.FORT, SiteKind.ENEMY_TOWER }) {
             assertTrue(assign(kind, 1, DecayState.RUIN, 0).isEmpty(), kind + " ruined must be empty");
             assertTrue(assign(kind, 1, DecayState.BURIED, 0).isEmpty(), kind + " buried must be empty");
@@ -77,15 +58,12 @@ class LootInitializerTest {
     }
 
     @Test void theRecipeSeedDecidesWhetherATowerHasALootTableAtAll() {
-        // The class promises purity: two calls with identical inputs must agree.
+        // 相同输入重复调用应得到相同分配。
         var a = assign(SiteKind.ENEMY_TOWER, 7, DecayState.INTACT, 0);
         var b = assign(SiteKind.ENEMY_TOWER, 7, DecayState.INTACT, 0);
         assertEquals(a, b, "identical inputs must produce an identical assignment");
 
-        // Which table a tower uses is decided by decay and distance, NOT by the seed; the seed decides
-        // only whether a chest exists at all. An earlier version of this test asserted that the table
-        // varies with the seed and failed for that reason. What the seed must influence is presence, so
-        // that is what is asserted: over many seeds some towers carry loot and some do not.
+        // 种子决定是否出现宝箱，表类型由损毁状态和距堡垒距离决定。
         int withLoot = 0;
         for (long seed = 0; seed < 64; seed++) {
             if (new LootInitializer().assignment(recipe(seed), site(SiteKind.ENEMY_TOWER, 7),
@@ -96,8 +74,7 @@ class LootInitializerTest {
     }
 
     @Test void mostEnemyTowersAreDeliberatelyEmpty() {
-        // The comment states a stable 35% of towers carry a chest. Asserting the actual rate over many
-        // ordinals pins the "most towers are empty" design rather than a single sample.
+        // 使用多组站点序号核对约 35% 的宝箱出现率。
         int withLoot = 0;
         int total = 400;
         for (long ordinal = 1; ordinal <= total; ordinal++) {
@@ -112,16 +89,14 @@ class LootInitializerTest {
 
     @Test
     void anIntactTowerNearAFortGetsSuppliesButAFarOneDoesNot() {
-        // Distance decides supplies versus ordinary for an intact tower: one beside a fort is
-        // provisioned, a remote one is not. This is the only branch that depends on world layout, and
-        // the boundary is inclusive at NEAR_FORT_Q8 (600 blocks).
+        // 完整敌台距堡垒不超过 NEAR_FORT_Q8 时使用补给表，包含 600 格边界。
         long ordinal = towerWithLoot();
         var near = new LootInitializer().assignment(recipe(3), site(SiteKind.ENEMY_TOWER, ordinal),
                 DecayState.INTACT, 0, POS, NEAR_FORT_Q8);
         var justOutside = new LootInitializer().assignment(recipe(3), site(SiteKind.ENEMY_TOWER, ordinal),
                 DecayState.INTACT, 0, POS, FAR_FROM_FORT);
 
-        // Presence is seed-decided and independent of distance, so both must agree on that half.
+        // 仅改变距离时，种子决定的宝箱出现结果应一致。
         assertEquals(near.isPresent(), justOutside.isPresent(),
                 "distance must not decide whether a chest exists, only which table it uses");
         if (near.isEmpty()) return;
@@ -135,14 +110,13 @@ class LootInitializerTest {
     @Test void aPartialTowerUsesTheWeatheredTable() {
         long ordinal = towerWithLoot();
         var assignment = assign(SiteKind.ENEMY_TOWER, ordinal, DecayState.PARTIAL, 0);
-        if (assignment.isEmpty()) return; // presence is seed-decided; the rate test covers that
+        if (assignment.isEmpty()) return; // 宝箱出现与否由种子决定，出现率由独立用例覆盖。
         assertEquals("plaincraft_great_wall:chests/weathered", assignment.orElseThrow().table(),
                 "a partially decayed tower uses the weathered table, not supplies and not ordinary");
     }
 
     @Test void otherSiteKindsNeverCarryLoot() {
-        // Only forts and enemy towers are loot sites; anything else must be refused rather than given
-        // a default table, or a gate or beacon would start dropping chests.
+        // 仅堡垒和敌台可分配战利品。
         for (SiteKind kind : SiteKind.values()) {
             if (kind == SiteKind.FORT || kind == SiteKind.ENEMY_TOWER) continue;
             assertTrue(assign(kind, 1, DecayState.INTACT, 0).isEmpty(),
@@ -151,8 +125,7 @@ class LootInitializerTest {
     }
 
     @Test void theSeedAndInputHashAreStableAndNeverRandom() {
-        // "never a random UUID" is the promise that stops a looted chest refilling on reload: the seed
-        // must be a function of identity alone, and the input hash must be the recipe hash.
+        // 种子应由稳定身份决定，输入摘要应保持配方归属。
         var first = assign(SiteKind.FORT, 4, DecayState.INTACT, 0).orElseThrow();
         var second = assign(SiteKind.FORT, 4, DecayState.INTACT, 0).orElseThrow();
         assertEquals(first.seed(), second.seed(), "the loot seed must be stable across calls");
@@ -181,7 +154,7 @@ class LootInitializerTest {
                 () -> initializer.assignment(recipe, site, DecayState.INTACT, -1, POS, 0L));
     }
 
-    /** The first ordinal (from 1) whose tower actually carries a chest, so branch tests can reach them. */
+    /** 查找首个携带宝箱的正整数站点序号，用于进入对应分支。 */
     private static long towerWithLoot() {
         for (long ordinal = 1; ordinal <= 500; ordinal++) {
             if (assign(SiteKind.ENEMY_TOWER, ordinal, DecayState.INTACT, 0).isPresent()) return ordinal;

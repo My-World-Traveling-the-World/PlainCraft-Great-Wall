@@ -18,7 +18,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 
-/** Pre-recipe native structures only. Closing a view cannot claim an entered producer has drained. */
+/** 配方冻结前的原版结构租约，关闭结果视图不代表已进入的生产任务排空。 */
 public final class StructureLease implements AutoCloseable {
     private static final TicketType<String> TYPE=TicketType.create("pgw_root_structures",Comparator.<String>naturalOrder());
     private final String id=UUID.randomUUID().toString();
@@ -69,11 +69,7 @@ public final class StructureLease implements AutoCloseable {
         });
     }
     private java.util.concurrent.Executor executor() {
-        // The global server queue, not the world-local chunk executor. The road side waits in
-        // managedBlock, which drains the global queue and - crucially - raises the in-managed-
-        // block depth so pollTask skips shouldRun(); a task posted to the world-local chunk
-        // queue is never seen by managedBlock, so the wall would deadlock waiting on its own
-        // chunk request. The global queue is also the thread-safe place for addTicket/request.
+        // 在服务器全局队列添加票据和请求，使开局 managedBlock 等待期间仍能推进。
         return level.getServer();
     }
     Map<ChunkPos,CompletableFuture<ChunkAccess>> chunks(){return chunks;}

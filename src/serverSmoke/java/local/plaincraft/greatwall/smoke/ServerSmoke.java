@@ -24,7 +24,7 @@ public final class ServerSmoke implements ModInitializer {
     private final TerrainBarrierFixture terrain = new TerrainBarrierFixture();
     private final RealTerrainFixture wall = new RealTerrainFixture();
     private final RootHydrologyFixture survey = new RootHydrologyFixture();
-    /** Lazily created on first tick when the S5 stress profile is selected. */
+    /** 选择压力测试配置后，在首个服务端刻按需创建。 */
     private local.plaincraft.greatwall.stress.StressFixture stressFixture;
 
     @Override
@@ -114,11 +114,8 @@ public final class ServerSmoke implements ModInitializer {
     }
 
     /**
-     * Drives the S5 stress profile. Returns false while the profile is still running and true once it
-     * has terminated, so the shared stop request fires exactly as it does for the other fixtures.
-     *
-     * <p>The fixture is created lazily on the first tick so a missing parameter surfaces as a start
-     * failure rather than a silently shortened run.
+     * 推进压力测试，运行中返回假，结束后返回真以触发统一停服请求。
+     * 首刻创建夹具，使缺少参数以明确的启动失败回传。
      */
     private boolean stress(MinecraftServer server) {
         if (stressFixture == null) {

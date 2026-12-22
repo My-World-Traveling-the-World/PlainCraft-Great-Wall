@@ -13,17 +13,12 @@ import local.plaincraft.greatwall.diagnostics.StageTrace;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.FailureCode;
 
-/** One session/lane owns one native producer. Public cancellation never substitutes for producer drain. */
+/** 单会话采样通道持有一个原生生产方，关闭时等待生产方实际退出。 */
 public final class OracleLane implements AutoCloseable {
     private static final ThreadLocal<OracleLane> INITIALIZING = new ThreadLocal<>();
-    /**
-     * Queued batches a lane accepts before submitters start waiting.
-     *
-     * <p>64 was enough while every session was sited by the strict contract; the fallback site samples
-     * more of the map, and the measured session filled a lane one second after the site was chosen.
-     */
+    /** 通道允许排队的批次数量上限，达到上限后提交方等待空位。 */
     private static final int MAX_QUEUED_BATCHES = 256;
-    /** How long a submitter waits for room before the lane is declared stuck. */
+    /** 提交方等待队列空位时的轮询间隔。 */
     private static final long LANE_QUEUE_POLL_MILLIS = 5L;
     private final UUID session;
     private final int index;
@@ -34,7 +29,7 @@ public final class OracleLane implements AutoCloseable {
     private final ConcurrentHashMap<String, Long> state = new ConcurrentHashMap<>();
     private final CompletableFuture<Void> ready = new CompletableFuture<>();
     private final CompletableFuture<Void> drained = new CompletableFuture<>();
-    // The admission monitor protects submission ordering only, never initialization or sampling.
+    // 准入锁只保护提交顺序，初始化和采样在专属执行器上执行。
     private final Object admission = new Object();
     private NaturalTerrainOracle oracle;
     private Throwable producerFailure;
@@ -53,7 +48,7 @@ public final class OracleLane implements AutoCloseable {
         });
     }
 
-    /** A detached view: cancelling it cannot cancel this lane's single initialization. */
+    /** 返回独立结果视图，取消该视图不取消通道唯一的初始化。 */
     public CompletableFuture<Void> start() {
         trace.assertOutsideLock();
         synchronized (admission) {
@@ -63,15 +58,12 @@ public final class OracleLane implements AutoCloseable {
         return ready.copy();
     }
 
-    /** The mutable oracle never travels in a future. Actions and cursors remain on this lane. */
+    /** 采样器和游标留在所属通道，任务在该通道中执行后返回结果。 */
     public <T> CompletableFuture<T> submit(Function<NaturalTerrainOracle, T> action) {
         Objects.requireNonNull(action);
         trace.assertOutsideLock();
         var result = new CompletableFuture<T>();
-        // Backpressure instead of an immediate failure. A full queue used to fail the whole session
-        // ("oracle lane queue capacity"), which is how a fallback-sited session died one second after
-        // the site was chosen: the fallback samples more of the map, the lanes fill, and a scheduling
-        // hiccup becomes "no wall at all". The wait is bounded so a genuinely stuck lane still fails.
+        // 队列满时有界等待空位，超时或被中断后返回明确失败。
         long waitMillis = Long.getLong("greatwall.oracleLaneWaitMillis", 30_000L);
         long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(waitMillis);
         while (true) {
@@ -81,9 +73,7 @@ public final class OracleLane implements AutoCloseable {
                     start();
                     state.merge("queued", 1L, Long::sum);
                     executor.execute(() -> {
-                        // Every heavy sampling unit in a session - the prewarm lanes and the fine sample
-                        // lanes alike - passes through here, so this is the one place that can hold the
-                        // whole startup to a single concurrency budget.
+                        // 预热与精采共用 StageBudget 并发许可，执行后归还。
                         boolean slot = StageBudget.acquireSlot();
                         try {
                             if (state.containsKey("closed")) throw closedFailure();
@@ -93,7 +83,7 @@ public final class OracleLane implements AutoCloseable {
                             trace.assertOutsideLock();
                             result.complete(action.apply(oracle));
                         } catch (Throwable failure) {
-                            // A failed action may leave an unfinished cursor; this lane is never silently reused.
+                            // 动作失败可能留下未完成游标，记录生产方失败并阻止后续动作继续使用该采样器。
                             producerFailure = failure;
                             state.merge("action-failures", 1L, Long::sum);
                             result.completeExceptionally(failure);
@@ -125,21 +115,18 @@ public final class OracleLane implements AutoCloseable {
     public Map<String, Long> diagnostics() {
         var result = new java.util.HashMap<>(state);
         trace.counts().forEach((key, value) -> result.put("sentinel-" + key, value));
-        // Baked-chunk reuse: the fine sample only gets its benefit if hits dominate misses, and that is
-        // only observable from a real session (a unit test cannot build a live NoiseChunk).
+        // 报告会话噪声单元缓存的实际命中与未命中计数。
         if (oracle instanceof CpuTerrainOracle cpu) {
             result.put("chunk-cache-hits", cpu.chunkCacheHits());
             result.put("chunk-cache-misses", cpu.chunkCacheMisses());
-            // Walked blocks and per-phase milliseconds: the only way to attribute the fine sample's
-            // cost between the descent, the slice fill of a new chunk, the cell switch and the biome
-            // lookup. Summed across lanes by PlannerScheduler.laneDiagnostic.
+            // 合并当前采样耗时与保留的诊断键，供规划器按通道汇总。
             result.putAll(cpu.costModel());
         }
         return Map.copyOf(result);
     }
     public CompletableFuture<Void> drain() { return drained.copy(); }
 
-    /** Native constructors must run only in this executor's initialization action, outside all region locks. */
+    /** 原生构造必须在专属通道的初始化动作内执行，且位于区域锁外。 */
     public static void assertNativeInitialization() {
         var lane = INITIALIZING.get();
         if (lane == null) throw new IllegalStateException("native oracle initialization requires an explicit OracleLane future");
@@ -151,7 +138,7 @@ public final class OracleLane implements AutoCloseable {
         }
     }
 
-    /** Consumed by the CPU constructor before allocating its private RandomState. Never renewable. */
+    /** CPU 构造分配私有 RandomState 前消费一次性构造许可。 */
     public static void claimNativeInitialization() {
         assertNativeInitialization();
         var lane = INITIALIZING.get();
@@ -182,8 +169,7 @@ public final class OracleLane implements AutoCloseable {
             state.put("initialization-nanos", System.nanoTime() - started);
             INITIALIZING.remove();
         }
-        // CompletableFuture completion can execute public continuations inline on this thread.
-        // Publish only AFTER revoking the constructor context, on both success and error paths.
+        // 完成异步结果可能内联执行外部回调，须先撤销当前线程的初始化上下文。
         if (failure == null) ready.complete(null); else ready.completeExceptionally(failure);
     }
 
@@ -198,11 +184,7 @@ public final class OracleLane implements AutoCloseable {
                     drained.complete(null);
                 } catch (Throwable failure) { drained.completeExceptionally(failure); }
             };
-            // Queue AFTER the actual constructor/actions; no shutdownNow/cancellation masquerading as drain.
-            // A rejected hand-off must still drain: PlannerScheduler.close() joins every lane's drained
-            // future on the world-exit path, so a lane whose executor is already stopped would otherwise
-            // hang the shutdown and leak its native oracle. Close the oracle inline instead - this thread
-            // is the caller's, and the lane is already being torn down - and complete drained either way.
+            // 在已提交的构造和采样动作之后排队关闭；执行器拒绝时同步关闭并完成排空回执。
             try {
                 executor.execute(drain);
             } catch (java.util.concurrent.RejectedExecutionException stopped) {

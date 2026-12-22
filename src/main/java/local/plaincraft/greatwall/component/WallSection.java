@@ -10,7 +10,7 @@ import local.plaincraft.greatwall.geometry.Rasterizer;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/** A 64-block arc cell, rasterized against the station chain rather than its straight chord. */
+/** 沿站点折线栅格化六十四格弧长单元。 */
 public final class WallSection implements IntervalWallTemplate {
     private final DecayField decay;
     private final PaletteBinding palette;
@@ -43,13 +43,13 @@ public final class WallSection implements IntervalWallTemplate {
                 input.decay().state()==DecayState.INTACT||input.decay().state()==DecayState.PARTIAL?intervals:List.of(),s->input.decay());
     }
 
-    /** Rendering and walkability are separate: low ruins remain visible without claiming a walkway. */
+    /** 低矮废墟可保留可见体素，通行区间只接受可行走马道。 */
     public ComponentVoxels compileIntervals(ComponentInput input,List<ArcInterval> intervals,
             List<ArcInterval> walkable,java.util.function.LongFunction<DecaySample> samples) {
         return compileIntervals(input,intervals,walkable,samples,List.of());
     }
 
-    /** A rigid gate replaces wall columns between its own end planes, not a curved S proxy. */
+    /** 刚性门楼按自身两个端面替换墙列。 */
     public ComponentVoxels compileIntervals(ComponentInput input,List<ArcInterval> intervals,
             List<ArcInterval> walkable,java.util.function.LongFunction<DecaySample> samples,List<Frame> gates) {
         final List<Frame> replacements=List.copyOf(gates);
@@ -133,7 +133,7 @@ public final class WallSection implements IntervalWallTemplate {
         return false;
     }
 
-    /** Curve routes use the same station ribbon as the rasterizer, not the center's straight tangent. */
+    /** 曲线通路与体素栅格化共用站带位置和高程。 */
     private static ComponentAssembly.RouteAnchor routeAnchor(ComponentInput input,Point3i local) {
         long s=input.site().globalSQ8()+local.x()*256L+128;
         var stations=input.stations();
@@ -184,7 +184,7 @@ public final class WallSection implements IntervalWallTemplate {
             long vx = b.point().xQ8()-a.point().xQ8(), vz = b.point().zQ8()-a.point().zQ8();
             long wx = px-a.point().xQ8(), wz = pz-a.point().zQ8(), den = vx*vx+vz*vz;
             if (den == 0) throw new IllegalArgumentException("zero station edge");
-            // The rounded projection stays inside the integer endpoint AABB. Equal-distance edges lose.
+            // 舍入投影位于整数端点包围盒内，等距时保留先遇到的边。
             long boxX=Math.max(0,Math.max(Math.min(a.point().xQ8(),b.point().xQ8())-px,
                     px-Math.max(a.point().xQ8(),b.point().xQ8())));
             long boxZ=Math.max(0,Math.max(Math.min(a.point().zQ8(),b.point().zQ8())-pz,
@@ -199,7 +199,7 @@ public final class WallSection implements IntervalWallTemplate {
             selected = i; selectedNumerator = num; selectedDenominator = den;
         }
         if (selected < 0) return null;
-        // Preserve the first nearest edge and its original rounding; interpolate only the winner.
+        // 保留首条最近边及原舍入规则，只对最终选中的边插值。
         Station a = stations.get(selected-1), b = stations.get(selected);
         long s = a.globalSQ8()+FixedMath.mulDiv(b.globalSQ8()-a.globalSQ8(),selectedNumerator,selectedDenominator);
         if (s < from || s >= to) return null;

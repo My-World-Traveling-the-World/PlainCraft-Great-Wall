@@ -26,17 +26,9 @@ import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Native datapack loading and sampling of the themed chest tables, not first-writer authorization or
- * entity loot integration.
- *
- * <p>The old tests froze each table to a hand-written four-item reward set. Commit {@code 30fe29d6}
- * ("gate loot: three themed layers plus tag-driven mod item pools") deliberately replaced that with
- * three pools per table - a guaranteed theme item, a themed common pool and a rare pool - whose items
- * come from {@code plaincraft_great_wall:loot/*} tags so other mods' items (Artifacts, conventional
- * food/tool tags) can join a chest. The frozen literal set is therefore no longer a product contract;
- * what still has to hold is that the runtime table samples <em>only</em> what its own JSON declares,
- * inside the roll/count envelope that JSON declares, deterministically per seed. That envelope is read
- * from the datapack itself, so a reward change is a data change and not a test edit.
+ * 通过原生数据包加载与抽样验证主题箱子战利品表。
+ * 奖励范围和数量边界从各表自身的资源声明读取，并按种子检查确定性。
+ * 可选模组标签允许贡献物品，空标签会降低实际可获得的下界。
  */
 public final class LootResourceGameTests implements FabricGameTest {
     private static final String MOD = "plaincraft_great_wall";
@@ -50,9 +42,8 @@ public final class LootResourceGameTests implements FabricGameTest {
 
     @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 100)
     public void weatheredNativeTableAlwaysYieldsItsGuaranteedThreadPool(GameTestHelper helper) throws IOException {
-        // The retired contract said a weathered chest may be empty (zero rolls). The themed table always
-        // rolls its fixed string pool, so the surviving contract is the opposite one: the guaranteed pool
-        // is present in every sample.
+        // 每次抽样均应包含固定奖励池声明的保底物品。
+
         sampleChest(helper, "weathered", "minecraft:string");
         helper.succeed();
     }
@@ -113,12 +104,12 @@ public final class LootResourceGameTests implements FabricGameTest {
                 + " envelope=" + declared.minTotal() + ".." + declared.maxTotal() + " seen=" + seen);
     }
 
-    /** Items, per-item count range and total envelope that one table's own JSON declares. */
+    /** 单表资源声明的物品、单物品数量范围及总量边界。 */
     private record Declared(Set<String> items, Map<String, int[]> counts, int minTotal, int maxTotal) {}
 
     private static Declared declaredTable(GameTestHelper helper, String name) throws IOException {
         var manager = helper.getLevel().getServer().getResourceManager();
-        // ResourceManager keys are file paths relative to the namespace root, extension included.
+        // 资源管理器的键使用命名空间内的相对文件路径，并包含扩展名。
         var resource = manager.getResource(ResourceLocation.fromNamespaceAndPath(MOD, "loot_table/chests/" + name + ".json"));
         if (resource.isEmpty()) {
             resource = manager.listResources("loot_table",
@@ -144,8 +135,8 @@ public final class LootResourceGameTests implements FabricGameTest {
                 var entry = entryElement.getAsJsonObject();
                 var entryItems = entryItems(entry);
                 var count = countRange(entry);
-                // A tag whose owner mod is absent (artifacts:artifacts) can be picked and yields nothing, so
-                // it lowers the achievable floor; it cannot raise the ceiling.
+                // 可选模组缺失时，抽中空标签会降低下界，上界保持原值。
+
                 poolMin = Math.min(poolMin, entryItems.isEmpty() ? 0 : count[0]);
                 if (entryItems.isEmpty()) continue;
                 poolMax = Math.max(poolMax, count[1]);

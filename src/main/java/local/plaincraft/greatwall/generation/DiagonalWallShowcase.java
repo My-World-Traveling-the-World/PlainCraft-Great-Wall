@@ -18,27 +18,13 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 
-/**
- * A separate showcase where an upright, axis-aligned gate is approached by a wall whose
- * centreline starts straight at the gate end and then bends away through two transition sectors
- * into a 45-degree run. The gate template is never rotated; only the wall's route changes.
- */
+/** 斜接展台保持门楼轴向不变，墙线先直行，经两段过渡转入 45° 方向。 */
 public final class DiagonalWallShowcase {
     private static final String WALL = "/assets/plaincraft-great-wall/templates/wall_module.csv";
     private static final int STRAIGHT = 24;
     private static final int TRANSITION = 8;
     private static final int STEPS = STRAIGHT + 2 * TRANSITION + 24;
-    /**
-     * 门楼端面处的起始相位。
-     *
-     * <p>墙模块的垛口是「垛垛垛缺」周期 4，缺口在 `phase % 4 == 3`；门楼自己那条压顶的缺口在世界
-     * `x % 4 == 0`（实测：184/188/…/324/328 都是缺）。墙从 `centreX + 73` 起铺，所以
-     * `phase = (offset + i) % 4` 的缺口落在世界 `x = 329 + i` 上：
-     * <ul>
-     *   <li>`offset = 3`（0.7.95 之前）：缺口落在 `x % 4 == 1`，拼缝处门楼 328 的缺 + 墙 329 的缺 = <b>连出两个缺</b>；</li>
-     *   <li>`offset = 0`：缺口落在 `x % 4 == 0`，和门楼完全同相位 —— 拼缝处是「门楼缺 → 墙垛垛垛 → 缺」，两侧墙都接得上。</li>
-     * </ul>
-     */
+    /** 起始相位取零，使墙模块 {@code phase % 4 == 3} 的垛口缺口与门楼压顶缺口对齐。 */
     private static final int PHASE_OFFSET = 0;
 
     private static final List<Job> JOBS = new ArrayList<>();
@@ -89,8 +75,8 @@ public final class DiagonalWallShowcase {
         }
         Job added = new Job(level, centreX, centreZ, rows, bend);
         JOBS.add(added);
-        // Gate template is never clipped; the wall finds its real outer end. 门楼「直接落地」：
-        // 模板最底层坐在该处地表（footprint 中位数）上，墙底也取同一口径，接口因此天然对齐。
+        // 门楼保留完整模板，墙线从其外端起铺。
+        // 门楼与墙段均按各自占地的地表中位数落位。
         ShowcaseStamp.startGateOnGround("gate.csv", 145, 42, 32, 72, 19, centreX, centreZ);
         ShowcaseLayout.add(bend ? "diagonal-wall" : "straight-wall",
                 centreX - 210, centreZ - 16, centreX + 210, centreZ + 110);
@@ -119,8 +105,7 @@ public final class DiagonalWallShowcase {
             }
             if (!chunksReady(level, current)) continue;
             if (current.baseY == 0) {
-                // 直接落地：墙底（depth=17）坐在该段 footprint 的地表上。取中位数而不是单点/最高点，
-                // 门楼和城墙用的都是同一口径，因此边缘相接时不会出现一格台阶。
+                // 墙底按该段占地的地表中位数落位。
                 int ground = GroundLevel.median(level, current.minX, current.minZ,
                         current.maxX - current.minX + 1, current.maxZ - current.minZ + 1);
                 if (ground == GroundLevel.MISSING) continue;
@@ -129,8 +114,7 @@ public final class DiagonalWallShowcase {
             int budget = 4000;
             while (current.cursor < current.blocks.size() && budget-- > 0) {
                 int[] p = current.blocks.get(current.cursor);
-                // 0.7.90：墙抬高 1 格。baseY 是地表上方第一层空气，墙底放到 baseY 上，
-                // 正好和门楼端面的墙接口（gate.csv 局部 y=3）对齐。
+                // baseY 为地表上方第一层空气，模板高度相对此层计算。
                 int y = current.baseY + p[1];
                 level.setBlock(new BlockPos(p[0], y, p[2]), current.states.get(current.cursor),
                         StampWrite.flags(current.states.get(current.cursor)));
@@ -168,13 +152,7 @@ public final class DiagonalWallShowcase {
         return true;
     }
 
-    /**
-     * 直线段直接按模板逐 phase 铺；只有弯曲段才用中心线扫掠。
-     *
-     * <p>直线段本来不需要任何几何处理，扫掠反而会在两端「鼓」出一圈：每列都被投影到折线端点再取整，
-     * 端点处会补出完整的横向截面，俯视就是墙端多出半个圆盘（真机表现为墙端多一截、石英檐露出来）。
-     * 所以直线段严格一 phase 一格，端面永远是模板剖面本身。
-     */
+    /** 直线段逐相位铺设，弯曲段使用中心线扫掠，避免端点投影扩大直线端面。 */
     private static void buildBlocks(Job job) {
         Bounds bounds = new Bounds();
         Set<Long> placed = new HashSet<>();

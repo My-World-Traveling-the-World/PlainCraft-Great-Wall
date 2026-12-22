@@ -4,7 +4,7 @@ import java.util.Objects;
 import java.util.OptionalInt;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/** Reads only captured T0 evidence. Missing pages are errors, never guessed air. */
+/** 只读取已捕获的 T0 地形证据，缺页时报告错误。 */
 public final class SurfaceProbe {
     public interface ColumnView {
         String state(int y);
@@ -35,7 +35,7 @@ public final class SurfaceProbe {
         if (column.highestNonPlantFeet() > hi || hi + 1 >= bounds.maxYExclusive()
                 || !column.airOrReplaceablePlant(hi + 1))
             return result(ProbeKind.UPPER_CENSORED, g, OptionalInt.empty(), 0, hash);
-        // Inspect the full potential write span before choosing a lower support surface.
+        // 选择更低支撑面前，先检查完整潜在写入高度范围。
         for (int y = hi; y >= lo - 3; y--)
             if (column.protectedAt(y)) return result(ProbeKind.PROTECTED, g, OptionalInt.empty(), 0, hash);
         OptionalInt water = OptionalInt.empty();

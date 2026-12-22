@@ -2,7 +2,7 @@ package local.plaincraft.greatwall.diagnostics;
 
 import java.io.ByteArrayOutputStream;
 
-/** Output buffer that rejects a write before the buffer can grow beyond its fixed bound. */
+/** 写入前检查固定容量上限，限制缓冲区扩容。 */
 public final class BoundedByteArrayOutputStream extends ByteArrayOutputStream {
     private static final byte[] EMPTY = new byte[0];
     private final int limit;
@@ -64,7 +64,7 @@ public final class BoundedByteArrayOutputStream extends ByteArrayOutputStream {
         catch (Throwable error) { CodecMemory.discard(bytes); throw error; }
     }
 
-    /** Transfers an exactly-sized buffer without a second payload-sized allocation. */
+    /** 移交长度精确的缓冲区，避免再次分配整份载荷。 */
     public synchronized byte[] takeBytes() {
         if (released) throw new IllegalStateException("output buffer was released");
         if (buf.length != count) {
@@ -80,7 +80,7 @@ public final class BoundedByteArrayOutputStream extends ByteArrayOutputStream {
         return result;
     }
 
-    /** Explicit disposal; close() retains the compatible ByteArrayOutputStream no-op semantics. */
+    /** 显式释放缓冲区；close() 保持 ByteArrayOutputStream 的空操作语义。 */
     public synchronized void releaseBuffer() {
         if (released) return;
         long bytes = 64 + CodecMemory.arrayBytes(buf.length);

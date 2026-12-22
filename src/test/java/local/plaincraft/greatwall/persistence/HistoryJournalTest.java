@@ -64,14 +64,12 @@ class HistoryJournalTest {
     }
 
     @Test void reopenedJournalReportsTheReplayedBeaconCountNotJustTheCheckpoint() throws Exception {
-        // A WAL tail that was never checkpointed is still verified history. Recovery must report the
-        // post-replay beacon total: seeding services from the checkpoint alone would undercount
-        // beacons that provably exist in the log.
+        // 检查点后的 WAL 尾部也是已验证历史，恢复总数应包含尾部记录。
         var running = create(temp, authorize(temp), new HistoryJournal.IoHooks() {});
         await(running.journal().open());
         for (int i = 1; i <= 3; i++) await(running.journal().append(credit(i)));
         await(running.journal().checkpoint());
-        // Two more beacon records land after the checkpoint, so they exist only in the WAL tail.
+        // 在检查点之后追加两条烽火记录，仅由 WAL 尾部持有。
         for (int i = 4; i <= 5; i++) await(running.journal().append(credit(i)));
         awaitClose(running);
 
@@ -84,7 +82,7 @@ class HistoryJournalTest {
         assertEquals(5, recovery.replayedSequence());
         assertTrue(recovery.replayedBeyondHead(),
                 "the tail carried records beyond the checkpoint, which must be visible");
-        // The public state accessor must agree with the replayed total, not the checkpoint.
+        // 公开状态应与回放后的总数一致。
         assertEquals(5, restarted.journal().state().beaconCount());
     }
 

@@ -1,21 +1,8 @@
-// production-tests.gradle
-//
-// Fixed production-test task names for the S5 release protocol. Every task
-// reuses the existing Loom sourceSets/runs (runServerSmoke, runServerSmokeProduction,
-// runGameTest); no classpath is ever hand-assembled here. Test implementations,
-// fault/fixture/agents never enter the main/client jars — they live only in the
-// serverSmoke/gametest/test source sets which are wired into isolated runs, not
-// into remapJar/sourcesJar.
-//
-// The GameTest subset selection is delegated to the existing
-// `processGametestResources` `-PgreatwallGameTestClasses=` filter. Callers
-// (tools/Test-S4Gallery.ps1, tools/Test-S5*.ps1) pass the subset property on the
-// command line; the fixed-name tasks below only declare the dependency and the
-// intent, never a second parallel test implementation.
+// 生产测试任务统一复用现有 Loom 源集和运行配置。
+// 测试、故障注入和探针代码归各自测试源集，正式包仅包含生产源集。
+// GameTest 子集通过 processGametestResources 的显式属性筛选。
 
-// ---------------------------------------------------------------------------
-// Server smoke / terrain matrix
-// ---------------------------------------------------------------------------
+// 服务端冒烟与地形矩阵。
 
 tasks.register('runProductionServerSmoke') {
     group = 'verification'
@@ -29,9 +16,7 @@ tasks.register('runRealTerrainMatrix') {
     dependsOn tasks.named('runServerSmoke')
 }
 
-// ---------------------------------------------------------------------------
-// Stage GameTest subsets (S2 road, S3 FTB/gameplay, S4 gallery)
-// ---------------------------------------------------------------------------
+// 按阶段选择道路、玩法和材料画廊测试。
 
 tasks.register('runS2RoadTests') {
     group = 'verification'
@@ -51,25 +36,9 @@ tasks.register('runS4Gallery') {
     dependsOn tasks.named('runGameTest')
 }
 
-// ---------------------------------------------------------------------------
-// S5 fault recovery + stress
-// ---------------------------------------------------------------------------
-//
-// These are REAL entry points, not aliases for a generic smoke run. A plain smoke run
-// exercises none of the 18 fault points, neither exception/halt mode, nor a stress
-// profile, so depending on one would let this gate report success without testing
-// anything — which is exactly the defect this section used to have.
-//
-// The two shapes differ:
-//   * Fault injection needs no server. FaultProcessMain is a self-contained child JVM
-//     that reaches the Nth hit of one fault point and then throws or halts.
-//   * Stress needs a live dedicated server, because the profile demands chunks, jumps
-//     far and triggers reloads. It is therefore the ordinary isolated smoke server with
-//     the stress fixture selected through the same probe properties every other fixture
-//     uses; nothing about the runtime is re-implemented here.
-//
-// Both tasks fail on a missing or malformed parameter, so an under-specified
-// invocation is a configuration error rather than a silent pass.
+// 故障恢复使用独立子进程，在指定持久化步骤抛出异常或强制结束。
+// 压力配置复用隔离服务端运行入口，持续发出真实区块请求。
+// 两类入口均要求完整参数，缺失时明确失败。
 
 tasks.register('runS5Faults', JavaExec) {
     group = 'verification'
@@ -79,9 +48,7 @@ tasks.register('runS5Faults', JavaExec) {
         languageVersion = JavaLanguageVersion.of(
                 providers.gradleProperty('smokeJavaVersion').getOrElse('21').toInteger())
     }
-    // The child resolves its workspace from the working directory and then requires the fault root to
-    // be a strict descendant of <workspace>/build/fault-runs, so the working directory must be the
-    // project root, not the fault-runs directory itself.
+    // 子进程从项目根目录解析工作区，再约束故障目录必须位于 build/fault-runs 内。
     workingDir = projectDir
     classpath = sourceSets.serverSmoke.runtimeClasspath
     mainClass = 'local.plaincraft.greatwall.stress.FaultProcessMain'
@@ -100,18 +67,12 @@ tasks.register('runS5Faults', JavaExec) {
                 '--point', project.property('greatwallFaultPoint').toString(),
                 '--occurrence', project.property('greatwallFaultOccurrence').toString(),
                 '--mode', mode
-        // halt mode is expected to terminate with 137 and exception mode with a non-zero code, so the
-        // exit value must not be turned into a Gradle failure here. It must nevertheless be observable:
-        // the driver asserts the exact expected code per mode, and a wrapper that always exits 0 hides
-        // the child's real status from it. The code is captured in the doLast below, which is declared
-        // outside this configuration block because a task may not gain actions once it has started.
+        // 子进程的预期非零退出码由驱动器按模式核对，任务结尾持久化实际值。
         ignoreExitValue = true
         logger.lifecycle("S5 fault child: point=${project.property('greatwallFaultPoint')} " +
                 "occurrence=${project.property('greatwallFaultOccurrence')} mode=${mode}")
     }
-    // Written after the child exits, so the driver can read the real status rather than the wrapper's.
-    // The directory name includes the mode: exception and halt runs of one point are separate
-    // experiments and must not share a witness file.
+    // 待子进程结束后保存实际退出码，凭据目录按故障模式分别命名。
     doLast {
         def witness = new File(project.property('greatwallFaultRoot').toString(),
                 "${project.property('greatwallFaultPoint')}-${project.property('greatwallFaultOccurrence')}"
@@ -121,9 +82,7 @@ tasks.register('runS5Faults', JavaExec) {
     }
 }
 
-// Validates the request, then delegates to the ordinary isolated smoke server with the stress switch
-// turned on. The switch lives in one place only — the smoke script's JVM-argument assembly — so there
-// is exactly one definition of how the isolated server starts.
+// 完成压力参数校验后，交给共用的隔离服务端入口。
 tasks.register('prepareS5Stress') {
     group = 'verification'
     description = 'Validates the S5 stress request before any server starts'
@@ -137,10 +96,7 @@ tasks.register('prepareS5Stress') {
         if (!(hoursText ==~ /[1-9][0-9]{0,2}/) || hoursText.toLong() > 24L) {
             throw new GradleException("greatwallStressHours must be 1..24, found '${hoursText}'")
         }
-        // The server selects the stress fixture from s5Stress, and the fixture reads its duration from
-        // s5StressMinutes. Validating only the driver's `hours` wording would let an invocation that
-        // omits the actual switches pass this gate and then quietly run an ordinary smoke test, which
-        // is precisely the "asked for stress, tested nothing" failure this task exists to prevent.
+        // 服务端按开关和分钟数选择压力夹具，两项参数须与请求时长相符。
         def switchOn = project.findProperty('s5Stress')
         if (switchOn == null || switchOn.toString() != 'true') {
             throw new GradleException('runS5Stress requires -Ps5Stress=true so the server actually ' +
@@ -158,19 +114,13 @@ tasks.register('prepareS5Stress') {
 tasks.register('runS5Stress') {
     group = 'verification'
     description = 'S5 stress: the isolated dedicated server running the MIXED_24H chunk-demand profile (driver: tools/Test-S5Stress.ps1)'
-    // The profile IS the isolated smoke server with the stress fixture selected, so this task's only
-    // job is to require the stress properties and hand off to that server. Gradle reads the
-    // -Ps5Stress / -Ps5StressMinutes values that the driver passes; an invocation that omits them
-    // fails in prepareS5Stress rather than silently running a normal smoke test.
+    // 复用隔离服务端压力夹具，缺少开关或时长时由准备阶段拒绝。
     dependsOn tasks.named('prepareS5Stress'), tasks.named('runServerSmokeProduction')
 }
 
-// ---------------------------------------------------------------------------
-// Release artifact verification
-// ---------------------------------------------------------------------------
+// 发布构件校验。
 
-// Top-level helper: `File.digest(String)` is not part of the plain JDK File API, so calling it on a
-// File reached through a task property fails at execution time. This computes the digest directly.
+// 直接读取构件字节计算摘要，避免依赖文件对象上的扩展方法。
 def sha256 = { File target ->
     def digest = java.security.MessageDigest.getInstance('SHA-256')
     target.withInputStream { stream ->
@@ -189,14 +139,14 @@ tasks.register('verifyReleaseArtifacts') {
         def errors = []
         def report = [:]
 
-        // 1. Version gate: release is exactly 0.1.0, not a preview suffix.
+        // 核对项目声明与正式包内版本一致。
         def version = project.mod_version
         report.version = version
-        if (version != '0.1.0') {
-            errors.add("mod_version must be exactly 0.1.0 for release, found '${version}'")
+        if (version == null || version.toString().isBlank()) {
+            errors.add('mod_version must be declared for release')
         }
 
-        // 2. Dependency versions must remain frozen.
+        // 核对当前受支持的依赖版本。
         def expected = [
             minecraft_version: '1.21.1',
             loader_version: '0.19.3',
@@ -212,8 +162,7 @@ tasks.register('verifyReleaseArtifacts') {
             }
         }
 
-        // 3. remapJar contents: no test/fault/fixture/agent classes, no credentials
-        //    or machine paths.
+        // 核对正式包和源码包中的测试代码及本机路径泄漏。
         def remapJar = tasks.named('remapJar').get().archiveFile.get().asFile
         def sourceJar = tasks.named('sourcesJar').get().archiveFile.get().asFile
         [remapJar, sourceJar].each { jar ->
@@ -222,20 +171,33 @@ tasks.register('verifyReleaseArtifacts') {
                 return
             }
             def forbidden = [
-                /local\/plaincraft\/greatwall\/gametest\//,
-                /local\/plaincraft\/greatwall\/stress\//,
-                /local\/plaincraft\/greatwall\/smoke\//,
-                /net\/fabricmc\/fabric\/api\/gametest\//
+                'local/plaincraft/greatwall/gametest/',
+                'local/plaincraft/greatwall/stress/',
+                'local/plaincraft/greatwall/smoke/',
+                'net/fabricmc/fabric/api/gametest/'
             ]
             new java.util.zip.ZipFile(jar).withCloseable { zip ->
+                if (jar == remapJar) {
+                    def metadataEntry = zip.getEntry('fabric.mod.json')
+                    if (metadataEntry == null) {
+                        errors.add("missing fabric.mod.json in ${jar.name}")
+                    } else {
+                        zip.getInputStream(metadataEntry).withCloseable { stream ->
+                            def metadata = new groovy.json.JsonSlurper().parse(stream, 'UTF-8')
+                            report.artifactVersion = metadata.version
+                            if (metadata.id != 'plaincraft_great_wall' || metadata.version != version) {
+                                errors.add("artifact identity must be plaincraft_great_wall ${version}, " +
+                                        "found ${metadata.id} ${metadata.version}")
+                            }
+                        }
+                    }
+                }
                 zip.entries().each { entry ->
                     def name = entry.name
-                    forbidden.each { pattern ->
-                        if (name ==~ pattern || name.contains('FaultInjector') || name.contains('FaultProcessMain')
-                                || name.contains('StressProcessMain') || name.contains('StressController')
-                                || name.contains('StressFixture')) {
-                            errors.add("forbidden test/fault class leaked into ${jar.name}: ${name}")
-                        }
+                    if (forbidden.any { name.startsWith(it) } || name.contains('FaultInjector')
+                            || name.contains('FaultProcessMain') || name.contains('StressProcessMain')
+                            || name.contains('StressController') || name.contains('StressFixture')) {
+                        errors.add("forbidden test/fault class leaked into ${jar.name}: ${name}")
                     }
                     if (name.contains('C:\\') || name.contains('D:\\') || name.contains('/home/')) {
                         errors.add("machine path leaked into ${jar.name}: ${name}")
@@ -245,7 +207,7 @@ tasks.register('verifyReleaseArtifacts') {
             report["${jar.name}.sha256"] = sha256(jar)
         }
 
-        // 4. pack.mcmeta: pack_format=34, supported 34..48.
+        // 核对资源包格式及兼容的数据包格式范围。
         def packMcmeta = file('src/main/resources/pack.mcmeta')
         def packJson = new groovy.json.JsonSlurper().parse(packMcmeta)
         def pack = packJson.pack

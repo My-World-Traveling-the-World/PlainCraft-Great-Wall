@@ -15,7 +15,7 @@ import local.plaincraft.greatwall.model.PlanLease;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.FailureCode;
 
-/** Asynchronous FIFO admission. Shared accounting is an immutable snapshot in a CHM. */
+/** 按 FIFO 顺序异步申请容量，共享记账通过并发映射发布不可变快照。 */
 public final class BudgetReservation implements AutoCloseable {
     public record Stats(long limit, long reserved, int waiting, int admitted,
                         long rejected, boolean closed) {}
@@ -41,7 +41,7 @@ public final class BudgetReservation implements AutoCloseable {
         state.put("budget", new State(0, List.of(), Map.of(), 0, false));
     }
 
-    /** Completion grants capacity before the producer may allocate; closing the lease releases it. */
+    /** 先授予容量再完成请求，生产方随后分配；关闭租约归还容量。 */
     public CompletionStage<PlanLease<Reservation>> acquire(long bytes) {
         if (bytes <= 0 || bytes > limit)
             return CompletableFuture.failedFuture(failure(FailureCode.CAPACITY, "reservation outside budget"));
@@ -93,7 +93,7 @@ public final class BudgetReservation implements AutoCloseable {
             }
             return new State(reserved, old.waiting().subList(n, old.waiting().size()), held, old.rejected(), false);
         });
-        // Completion can run arbitrary continuations; never run one inside CHM.compute.
+        // 完成回调可能执行任意后续逻辑，必须放在并发映射的 compute 之外。
         for (var job : granted) {
             var lease = new PlanLease<>(job.id(), CompletableFuture.completedFuture(new Reservation(job.bytes())),
                     () -> release(job.id()));
@@ -120,7 +120,7 @@ public final class BudgetReservation implements AutoCloseable {
             return new State(old.reserved(), List.of(), old.held(), old.rejected(), true);
         });
         cancelled.forEach(j -> j.future().completeExceptionally(reason));
-        // Delivered pins stay accounted for until the consumer closes them, even after shutdown.
+        // 已交付的容量在消费者关闭租约前持续计账，关闭管理器也不提前释放。
     }
 
     @Override public void close() { stop(failure(FailureCode.CLOSED, "reservation budget closed")); }

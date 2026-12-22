@@ -8,7 +8,7 @@ import net.minecraft.server.level.ChunkTaskPriorityQueueSorter;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 
-/** Vanilla's serial worldgen mailbox, not a fabricated C2ME-style region lock. */
+/** 通过原版区块生成事件循环串行执行授权操作。 */
 public final class VanillaTerrainEngine implements TerrainEngine {
     private final ChunkMapAccess access;
     public VanillaTerrainEngine(ServerLevel level) { access = (ChunkMapAccess) level.getChunkSource().chunkMap; }

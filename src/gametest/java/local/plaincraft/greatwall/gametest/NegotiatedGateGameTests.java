@@ -24,10 +24,8 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 
 /**
- * S5 negotiated-gate tests driven against the real {@link GateLedger} and the pure
- * {@link RoadTypes} DTOs. {@code NegotiatedGateService} now exists in the compat.road package, but these tests do not
- * call it: they assert its candidate-selection formula as the documented contract and verify the
- * durable gate semantics on the ledger it drives.
+ * 验证历史门洞台账与候选公式的独立契约。
+ * 当前道路按长城群系停铺，生产流程未接入该协商入口。
  */
 public final class NegotiatedGateGameTests implements FabricGameTest {
 
@@ -53,13 +51,13 @@ public final class NegotiatedGateGameTests implements FabricGameTest {
     public void roadBeforeWallUsesSameFrozenGate(GameTestHelper helper) {
         var id = new GateId("wall", "negotiated", 0);
 
-        // Road first: propose then freeze with the complete transaction set.
+        // 道路先提案，再按完整事务集合冻结。
         var roadFirst = new GateLedger(new MemLog(), Runnable::run);
         await(roadFirst.propose(contract(id), List.of(approach("roadA"), approach("roadB")),
                 List.of("roadA", "roadB"), 0));
         var frozenRoadFirst = await(roadFirst.freeze(id, 1));
 
-        // Wall first: the same transaction set arrives in the opposite order.
+        // 长城先到时，同一事务集合以相反顺序进入。
         var wallFirst = new GateLedger(new MemLog(), Runnable::run);
         await(wallFirst.propose(contract(id), List.of(approach("roadB"), approach("roadA")),
                 List.of("roadB", "roadA"), 0));
@@ -107,7 +105,7 @@ public final class NegotiatedGateGameTests implements FabricGameTest {
         helper.assertTrue(frozen.contract().groundY() == contract(id).groundY(),
                 "freezing must not change the hole Y");
 
-        // A later road adapts to the frozen contract; the gate itself never changes geometry.
+        // 后到道路适配已冻结契约，门洞几何保持不变。
         var adapted = await(gates.propose(contract(id), List.of(approach("roadC")),
                 List.of(), frozen.revision()));
         helper.assertTrue(adapted.contract().equals(frozen.contract()),
@@ -117,7 +115,7 @@ public final class NegotiatedGateGameTests implements FabricGameTest {
 
     @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
     public void noCandidatePreservesProtectedGap(GameTestHelper helper) {
-        // The spec candidate formula yields exactly seven candidates around the cell center.
+        // 候选公式在单元中心周围产生七个候选。
         long crossingSQ8 = 0L;
         long cell = Math.floorDiv(crossingSQ8, 128 * 256);
         long center = (cell * 128 + 64) * 256;
@@ -127,8 +125,8 @@ public final class NegotiatedGateGameTests implements FabricGameTest {
         helper.assertTrue(candidates.size() == 7,
                 "the candidate enumeration must produce exactly seven distinct SQ8 positions");
 
-        // All seven candidates failing means no frozen gate. Model the closed-batch failure:
-        // the batch demands roadB, but only roadA has proposed, so the gate cannot freeze.
+        // 批次要求两条道路提案，缺少其中一条时应保持未冻结。
+
         var id = new GateId("wall", "negotiated", cell);
         var gates = new GateLedger(new MemLog(), Runnable::run);
         await(gates.propose(contract(id), List.of(approach("roadA")),
@@ -141,22 +139,18 @@ public final class NegotiatedGateGameTests implements FabricGameTest {
                 && conflict.contract().apertureHeight() == 5,
                 "no wider gate may be invented when every candidate fails");
 
-        // Backfill refuses to carve anything without a frozen gate, and never force-loads a chunk:
-        // it reads only already-loaded chunks via getChunkNow. This proves no third-party block is
-        // removed.
+        // 回填仅查询已加载区块，缺少冻结门洞时保持待定。
+
         //
-        // The line number is deliberately not cited. An earlier revision pointed at
-        // "WallArchBackfill.java:81", which stopped being the getChunkNow call as soon as the file was
-        // edited; a stale line reference is worse than none because it looks authoritative. The
-        // property is pinned by the assertion below plus OwnershipGuard, which TerrainEvidenceTest
-        // exercises directly (a foreign block is rejected, an owned one is allowed).
+        // 下方验证回填读取入口，所有权守卫的实际放行与拒绝由独立测试覆盖。
+
         var backfill = new WallArchBackfill(helper.getLevel(), gates);
         helper.assertTrue(backfill.prepare(conflict).toCompletableFuture().isCompletedExceptionally(),
                 "a non-frozen gate must not authorize any backfill write");
         helper.succeed();
     }
 
-    /** Synchronous in-memory durable log; GateLedger is the unit under test, not the journal. */
+    /** 同步内存日志，用于隔离验证门洞台账行为。 */
     private static final class MemLog implements DurableLog {
         private long sequence;
 

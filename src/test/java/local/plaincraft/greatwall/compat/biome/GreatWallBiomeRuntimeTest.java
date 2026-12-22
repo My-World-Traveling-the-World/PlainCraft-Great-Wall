@@ -12,13 +12,7 @@ import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.planning.PlanningFixtures;
 import org.junit.jupiter.api.Test;
 
-/**
- * Pins the biome runtime contract: overworld-only, identity-gated, fail-closed, and drainable.
- *
- * <p>The identity holder is a Minecraft registry object and is intentionally not fabricated here;
- * tests that need a bound identity are covered by the holder-free paths plus the absence paths,
- * which are the ones that decide whether generation can silently degrade.
- */
+/** 验证主世界限制、身份缺失处理、发布掩码查询和关闭行为。身份绑定的注册表对象由对应入口验证。 */
 final class GreatWallBiomeRuntimeTest {
     private static final String OVERWORLD = "minecraft:overworld";
     private static final UUID SESSION = UUID.fromString("00000000-0000-0000-0000-0000000000bb");
@@ -30,8 +24,7 @@ final class GreatWallBiomeRuntimeTest {
 
     @Test void onlyTheOverworldMayOwnAnIdentity() {
         assertNotNull(runtime(OVERWORLD));
-        // Dimension safety is enforced at construction, so no later code path can leak an identity
-        // into the nether, the end or a modded dimension.
+        // 构造阶段拒绝其他维度，保持掩码的主世界归属。
         assertThrows(IllegalArgumentException.class, () -> runtime("minecraft:the_nether"));
         assertThrows(IllegalArgumentException.class, () -> runtime("minecraft:the_end"));
         assertThrows(IllegalArgumentException.class, () -> runtime("some_mod:custom"));
@@ -40,7 +33,7 @@ final class GreatWallBiomeRuntimeTest {
     @Test void unboundIdentityFailsClosedInsteadOfReturningNoBiome() {
         var runtime = runtime(OVERWORLD);
         assertFalse(runtime.identityBound());
-        // A missing identity must be loud: silently returning nothing would look like "no wall here".
+        // 身份缺失时应明确失败，避免被解释为当前位置没有长城。
         assertThrows(WallFailure.class, runtime::requireIdentity);
     }
 
@@ -53,7 +46,7 @@ final class GreatWallBiomeRuntimeTest {
 
     @Test void foreignDimensionNeverResolvesAMask() {
         var runtime = runtime(OVERWORLD);
-        // Even if another dimension asked with the same coordinates, it must not see this mask.
+        // 相同坐标在其他维度查询时不能读取主世界掩码。
         assertTrue(runtime.find(new ChunkKey("minecraft:the_nether", 3, 7)).isEmpty());
         assertEquals(0, runtime.leases());
     }
@@ -111,8 +104,7 @@ final class GreatWallBiomeRuntimeTest {
 
     @Test void corruptOwnerKeyStillFailsClosed() {
         var runtime = runtime(OVERWORLD);
-        // A right-dimension owner that was simply never published must fail loudly, never resolve to
-        // an empty mask that would read as "no wall here".
+        // 主世界区块尚未发布时应明确报告缺失。
         assertTrue(runtime.find(new ChunkKey(OVERWORLD, 99, 99)).isEmpty());
         assertThrows(WallFailure.class, () -> runtime.require(new ChunkKey(OVERWORLD, 99, 99)));
     }
@@ -120,8 +112,7 @@ final class GreatWallBiomeRuntimeTest {
     @Test void planWindowFromAnotherDimensionIsRejected() {
         var runtime = runtime(OVERWORLD);
         var owner = new ChunkKey(OVERWORLD, 0, 0);
-        // The shared box builder refuses a plan whose own dimension disagrees, so a mismatched
-        // window can never be compiled into an overworld mask.
+        // 构造走廊范围时拒绝维度不一致的计划。
         var foreign = new PlanWindow(List.of(planIn("minecraft:the_nether")));
         assertThrows(IllegalArgumentException.class, () -> runtime.publish(owner, foreign, 1));
         assertEquals(0, runtime.leases(), "a rejected window must not leave a lease behind");
@@ -137,7 +128,7 @@ final class GreatWallBiomeRuntimeTest {
         runtime.closeAsync().get(5, java.util.concurrent.TimeUnit.SECONDS);
         assertTrue(runtime.closed());
         assertEquals(0, runtime.leases());
-        // Closing twice must be harmless.
+        // 重复关闭应保持安全。
         runtime.closeAsync().get(5, java.util.concurrent.TimeUnit.SECONDS);
         assertTrue(runtime.closed());
         assertThrows(WallFailure.class, () -> runtime.publish(owner, plans(), 1));
@@ -147,7 +138,7 @@ final class GreatWallBiomeRuntimeTest {
         return new PlanWindow(List.of(planIn(OVERWORLD)));
     }
 
-    /** A single-segment plan whose geometry claims the given dimension. */
+    /** 构造声明指定维度的单段计划。 */
     private static SegmentPlan planIn(String dimension) {
         var recipe = PlanningFixtures.recipe(0, dimension);
         var geometry = PlanningFixtures.geometry(recipe, 0, Optional.empty());

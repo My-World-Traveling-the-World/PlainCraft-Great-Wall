@@ -7,7 +7,7 @@ import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 
-/** 仅 S0 调度实验需要 C2ME 内部锁与任务接口，正式长城通过 WallFeature 落块。 */
+/** 仅调度探针启用 C2ME 内部锁适配，正式长城通过 WallFeature 落块。 */
 public final class ProbeMixinPlugin implements IMixinConfigPlugin {
     @Override public void onLoad(String mixinPackage) {}
     @Override public String getRefMapperConfig() { return null; }

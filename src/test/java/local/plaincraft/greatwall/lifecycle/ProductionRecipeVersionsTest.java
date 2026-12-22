@@ -5,7 +5,7 @@ import com.google.gson.JsonPrimitive;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 生产默认与历史读取分开验证，不能靠手工创建 v2 夹具冒充真正启用。 */
+/** 分别核对生产默认版本和历史版本读取。 */
 class ProductionRecipeVersionsTest {
     @Test void newWorldUsesRealTemplatesAndLegacyDigestRemainsIdentical() throws Exception {
         // 独立钉住正式入口，否则新算法可能只在手工构造的夹具中运行。

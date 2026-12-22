@@ -7,7 +7,7 @@ import local.plaincraft.greatwall.model.WallTypes.BlockSpec;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 外层事务与独立冻结Painter联合对拍，不能用两个新游标互相证明等价。 */
+/** 外层事务使用独立冻结落块参照进行事件对照。 */
 class WallSettlementCursorTest {
     @Test void tickSlicesCapWorkAndOnlyPublishAfterAFullPaint() {
         var plan = plan(1100);
@@ -119,7 +119,7 @@ class WallSettlementCursorTest {
         }
     }
 
-    /** 迁移前settle次序加原外层finally，内核使用已有独立Frozen实现。 */
+    /** 保留迁移前的结案次序与 finally 外层，内部落块使用独立冻结实现。 */
     private static PublishedPlanPainter.Result frozen(ChunkWritePlan plan, Fake world) {
         try {
             if (world.preserveCompleted()) {
@@ -140,7 +140,7 @@ class WallSettlementCursorTest {
     private static ChunkWritePlan plan(int count) {
         String hash = "a".repeat(64);
         var id = new SiteId("wall", SiteKind.WALL, 1);
-        // 测试计划始终在同一 owner 内，不能靠跳过越界体素凑够分批数。
+        // 测试计划完整位于同一所属区块，分批处理应覆盖所有体素。
         var voxels = java.util.stream.IntStream.range(0, count).mapToObj(i -> new VoxelIntent(
                 new Point3i(i & 15, 1 + (i >> 8), (i >> 4) & 15),
                 IntentKind.SOLID, Part.CORE, new BlockSpec("minecraft:stone", Map.of()), id, 400, true, true)).toList();

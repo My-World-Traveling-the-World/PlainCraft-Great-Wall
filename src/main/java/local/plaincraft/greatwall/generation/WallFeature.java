@@ -35,8 +35,7 @@ public class WallFeature extends Feature<NoneFeatureConfiguration> {
         var marker = chunk.getAttached(TerrainMarkers.PRODUCTION);
         if (marker != null && PublishedPlanPainter.preserveCompleted(false,
                 marker.complete(),marker.planHash(),plan.hash())) {
-            // An already-written chunk still has to publish its ownership to the road guard and
-            // gameplay index after a restart; returning early here used to lose both forever.
+            // 已写完区块仍需恢复道路保护与玩法索引。
             WallPlanSupport.markPlannedColumns(plan);
             local.plaincraft.greatwall.lifecycle.WorldServices.onWallChunkReady(server, chunk, plan);
             return true;
@@ -76,7 +75,7 @@ public class WallFeature extends Feature<NoneFeatureConfiguration> {
         if(result.complete()) {
             local.plaincraft.greatwall.lifecycle.WorldServices.onWallChunkReady(server,chunk,plan);
         } else {
-            // feature阶段不会重跑，缺口交给已有加载事件与计划缓存补建，不能只返回成功丢失失败。
+            // 原版特征阶段不重跑，缺口交由加载事件与计划缓存补建。
             WallBodyBackfill.enqueueUnfinished(server, plan.owner());
         }
         return result.complete();

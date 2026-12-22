@@ -6,7 +6,7 @@ import local.plaincraft.greatwall.decay.DecayField;
 import local.plaincraft.greatwall.decay.PaletteBinding;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/** Full 11 by 11 tower: two chambers, five stair runs and a reachable roof. */
+/** 十一格见方的完整敌楼，包含两层室内空间、五段楼梯及可达屋顶。 */
 public final class EnemyTower implements ComponentTemplate {
     private final DecayField decay;
     private final PaletteBinding palette;
@@ -40,8 +40,7 @@ public final class EnemyTower implements ComponentTemplate {
         a.floor(-4,-4,-2,-2,0,Part.FLOOR,"north");
         for(int j=0;j<5;j++) a.floor(-2+j,-4,-1+j,-2,1+j,Part.STAIR,a.facing(1,0));
         a.floor(3,-4,5,-2,5,Part.FLOOR,"north");
-        // The lower end of the west run cannot also carry a horizontal W floor.
-        // Preserve the four-wide facade opening; its W connector uses the last stair.
+        // 西侧楼梯底端保留四格宽立面入口，马道连接沿用末级楼梯。
         a.floor(-5,-2,-4,2,0,Part.FLOOR,"north");
         a.floor(-4,-2,5,-1,0,Part.FLOOR,"north");
         a.floor(5,-2,6,2,0,Part.FLOOR,"north");
@@ -73,7 +72,7 @@ public final class EnemyTower implements ComponentTemplate {
         }
         return -1;
     }
-    /** Extend down inside the existing ring; the two chambers and upper stair runs stay fixed. */
+    /** 在既有环形占地内向下延伸入口，上部楼梯和两层房间保持固定布局。 */
     private static Point3i lowerEntrance(ComponentAssembly a,int drop) {
         if(drop==0)return new Point3i(-3,-20,-5);
         int lower=-20-drop,west=Math.min(drop,5);

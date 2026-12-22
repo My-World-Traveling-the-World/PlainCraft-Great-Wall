@@ -101,7 +101,7 @@ public final class CanonicalCodec {
         return decode(payload, 4096, CanonicalCodec::prefixBody);
     }
 
-    // 这是切区块前的内存构件；澄海楼单件已有 117425 个方块。区块计划的 8 MiB 落盘预算仍独立。
+    // 完整构件可跨区块，序列化容量与区块计划的8 MiB落盘预算分别约束。
     private static final int COMPONENT_BYTES = 64 * MIB;
 
     public static byte[] component(ComponentVoxels value) {

@@ -15,7 +15,7 @@ final class WallSettlementCursor<S> {
         PublishedPlanPainter.World<S> world();
         void publish();
         default void release() {}
-        /** 后续跨tick所有者在此验证世界、已加载区块租约和计划hash。 */
+        /** 跨刻续建时验证世界、已加载区块租约和计划摘要。 */
         default boolean current() { return true; }
     }
     private final ChunkWritePlan plan;
@@ -37,7 +37,7 @@ final class WallSettlementCursor<S> {
     boolean advance(int maxVoxels) {
         return advance(maxVoxels, () -> false);
     }
-    /** 体素之间也检查时间，避免少量昂贵的光照更新耗尽整 tick。 */
+    /** 每个体素之间检查时间，限制少量昂贵光照更新的累计耗时。 */
     boolean advance(int maxVoxels, BooleanSupplier shouldYield) {
         checkThread();
         if (maxVoxels <= 0) throw new IllegalArgumentException("体素预算必须为正数");

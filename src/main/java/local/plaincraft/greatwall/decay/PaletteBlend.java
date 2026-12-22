@@ -7,25 +7,14 @@ import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes;
 import local.plaincraft.greatwall.decay.PaletteTypes.Variant;
 
-/**
- * Piecewise-constant biome blend over an eight-block window. Pure function;
- * the ribbons and window lengths are frozen by the S4 contract.
- */
+/** 在八格弧长窗口内累计分段常量材料的覆盖比例。 */
 public final class PaletteBlend {
-    /** Half-window in Q8 arc units: the window is [S-4*256, S+4*256). */
+    /** Q8半窗长，对应窗口 [S-4*256, S+4*256)。 */
     public static final long HALF_WINDOW_Q8 = 4L * 256;
 
     private PaletteBlend() {}
 
-    /**
-     * The last ribbon whose monotonicity this thread checked, by identity.
-     *
-     * <p>The check below used to run on every call, and this method is called once per emitted voxel: with
-     * the opening segment's ~2048 stations that is ~2048 comparisons per voxel, ~20 us of the ~23 us this
-     * method costs - about 250 ms per wall component per owner for a property of an immutable list. One
-     * check per ribbon instance is exactly as strong, because the ribbon is immutable and the check is
-     * deterministic; the thread-local keeps it free of cross-thread state.
-     */
+    /** 按对象身份缓存本线程最近检查过单调性的材料带，供不可变站带重复查询。 */
     private static final ThreadLocal<List<?>> VALIDATED = new ThreadLocal<>();
 
     public static PaletteTypes.Mix at(long globalSQ8, List<PaletteTypes.BiomeStation> ribbon) {
@@ -48,7 +37,7 @@ public final class PaletteBlend {
         if (total <= 0) {
             throw new WallFailure(WallTypes.FailureCode.INVALID_RESOURCE, "palette window is empty");
         }
-        // Build piecewise-constant intervals from adjacent station midpoints.
+        // 以相邻站点的弧长中点划分材料区间。
         List<long[]> pieces = new ArrayList<>();
         List<Variant> variants = new ArrayList<>();
         int firstIndex = Math.max(0, indexBefore(ribbon, windowFrom) - 1);
@@ -84,7 +73,7 @@ public final class PaletteBlend {
             weights.add(new PaletteTypes.Weight(variant, (int) weight));
             assigned += weight;
         }
-        // Largest-remainder distribution keeps the total exactly 65536.
+        // 取整剩余权重补给当前权重最大的变体，使总和精确等于65536。
         long remainder = 65536L - assigned;
         if (remainder > 0 && !weights.isEmpty()) {
             int largest = 0;
@@ -110,7 +99,7 @@ public final class PaletteBlend {
                         text.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
     }
 
-    /** Deterministic weighted pick; the voxel hash is the only entropy source. */
+    /** 按Q16权重确定性选材，唯一随机输入为体素摘要。 */
     public static Variant choose(PaletteTypes.Mix mix, long voxelHash) {
         Objects.requireNonNull(mix, "mix");
         if (mix.weights().isEmpty()) {

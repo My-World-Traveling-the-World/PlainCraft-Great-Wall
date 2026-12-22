@@ -15,39 +15,26 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 
 /**
- * Drives one {@link StressController} profile inside a live dedicated server, writing a durable
- * report and stopping the server when the profile is complete.
- *
- * <p>This is the missing real entry point behind {@code runS5Stress}. Before it existed the task
- * merely depended on a generic smoke run, so a "passing" stress gate proved nothing about chunk
- * demand, far jumps, reloads or heap behaviour.
- *
- * <h2>What it refuses to fake</h2>
- * The report is written from observed counters only. A profile that never reached its duration, or
- * that hit any failure, is reported as failed and the server halts non-zero, so the driver cannot
- * read success out of an aborted run.
+ * 在真实专用服务端内推进压力配置，持久化观察结果并在完成后请求停服。
+ * 报告依据实际计数、运行时长和失败状态给出结果。
  */
 public final class StressFixture implements AutoCloseable {
     private static final int CHECKPOINT_INTERVAL_TICKS = 600;
-    /**
-     * Slack allowed between the observed run length and the requested one. Elapsed time is taken from
-     * the last checkpoint, so a profile that ends between checkpoints would otherwise look short by up
-     * to one interval and be failed on rounding rather than on substance.
-     */
+    /** 最后一次检查点与目标结束时刻之间允许的计时误差。 */
     private static final long DURATION_TOLERANCE_SECONDS = 120L;
 
     private final Path reportDir;
     private final long minutes;
     private final List<StressController.Checkpoint> checkpoints = new ArrayList<>();
     private StressController controller;
-    /** Non-null once the end-of-run drain has been started; polled, never waited on, by tick(). */
+    /** 结束收尾启动后持有其异步结果，由后续刻轮询。 */
     private CompletableFuture<Void> draining;
     private int ticks;
     private boolean started;
     private boolean finished;
     private Throwable failure;
     private long peakHeapBytes;
-    /** Latest observed elapsed time, taken from a checkpoint rather than guessed. */
+    /** 最近检查点记录的实际运行时长。 */
     private long lastElapsedSeconds;
     private final Path reportFile;
 
@@ -57,7 +44,7 @@ public final class StressFixture implements AutoCloseable {
         this.reportFile = reportDir.resolve("stress-report.json");
     }
 
-    /** Configuration read from the child-process system properties. */
+    /** 从子进程系统属性读取的配置。 */
     public static StressFixture fromSystemProperties(Path workspace) {
         String raw = System.getProperty("greatwall.stress.minutes");
         if (raw == null || raw.isBlank()) {
@@ -79,29 +66,23 @@ public final class StressFixture implements AutoCloseable {
         return new StressFixture(reports, minutes);
     }
 
-    /** Begins the profile. Throws rather than silently skipping when the world is unsuitable. */
+    /** 启动压力配置，世界不满足要求时显式抛出异常。 */
     public void start(MinecraftServer server) throws IOException {
         if (started) return;
         started = true;
-        // The controller creates and owns its report directory, and deliberately refuses one that
-        // already exists so a previous run's evidence can never be overwritten. Creating it here
-        // defeated that guard and made the profile fail to start, so the parent is prepared instead
-        // and the leaf is left for the controller.
+        // 控制器负责新建独立报告目录，此处仅准备父目录。
+
         Files.createDirectories(Objects.requireNonNull(reportDir.getParent()));
         ServerLevel level = server.overworld();
-        // Concurrency and seed are read here rather than hardcoded, because the driver's
-        // -PgreatwallStressConcurrency / -PgreatwallStressSeed were reaching Gradle and then being
-        // dropped: neither was forwarded to this process, so a request for concurrency 16 silently ran
-        // at 8, and the seed recorded in the evidence was never the one used. Concurrency is the
-        // parameter the profile's whole shape depends on, so a silently ignored value is the worse half.
+        // 从驱动器传入的系统属性读取并发量和种子，供运行与证据共同使用。
+
         int concurrency = Integer.getInteger("greatwall.stress.concurrency", 8);
         if (!java.util.Set.of(1, 2, 8, 16).contains(concurrency)) {
             throw new IllegalStateException("greatwall.stress.concurrency must be 1, 2, 8 or 16, found "
                     + concurrency);
         }
-        // The world seed is authoritative and cannot be overridden from here: it comes from
-        // server.properties, which the smoke task writes. A mismatch is reported rather than papered
-        // over, so evidence never claims a seed the world does not have.
+        // 世界种子以服务端配置为准，参数不匹配时明确报告。
+
         long requestedSeed = Long.getLong("greatwall.stress.seed", level.getSeed());
         if (requestedSeed != level.getSeed()) {
             throw new IllegalStateException("greatwall.stress.seed=" + requestedSeed
@@ -115,14 +96,8 @@ public final class StressFixture implements AutoCloseable {
     }
 
     /**
-     * Advances the profile. Returns true once the run has terminated (successfully or not), so the
-     * caller can stop the server.
-     *
-     * <p>This runs on the server thread, from the end-of-tick event. It must therefore never wait for
-     * the drain: chunk completions are delivered on this very thread, so blocking here would prevent
-     * the work being waited for from ever completing. An earlier revision called {@code stop().get()}
-     * with a 120s budget, which turned the end of every run into a single 120s tick and let the
-     * watchdog kill the server at 60s. The drain is now started once and polled.
+     * 从服务端刻末事件推进，结束后返回真。
+     * 区块完成回调依赖当前线程，收尾结果由后续刻轮询。
      */
     public boolean tick(MinecraftServer server) {
         if (!started || finished) return finished;
@@ -131,8 +106,8 @@ public final class StressFixture implements AutoCloseable {
             return true;
         }
         try {
-            // A drain already in progress owns the end of the run; keep ticking so its completions can
-            // be delivered, and only finish once it actually settles.
+            // 已开始收尾时继续逐刻接收完成回调，全部结束后再处理结果。
+
             if (draining != null) {
                 if (!draining.isDone()) return false;
                 if (draining.isCompletedExceptionally()) {
@@ -150,7 +125,7 @@ public final class StressFixture implements AutoCloseable {
                 peakHeapBytes = Math.max(peakHeapBytes, checkpoint.usedHeapBytes());
             }
             if (lastElapsedSeconds >= TimeUnit.MINUTES.toSeconds(minutes)) {
-                // Start the drain and return without blocking; the next ticks poll it to completion.
+                // 启动异步收尾并立即返回，下个刻继续检查。
                 draining = controller.stop().toCompletableFuture();
                 return false;
             }
@@ -166,14 +141,10 @@ public final class StressFixture implements AutoCloseable {
         if (finished) return;
         finished = true;
         long completed = checkpoints.isEmpty() ? -1L : checkpoints.getLast().completedChunks();
-        // The profile is only passed when it actually ran for the requested duration.
+        // 仅实际运行达到请求时长的配置可以通过。
         //
-        // The controller stops itself as soon as its pending queue drains, and that queue is finite
-        // (MAX_PENDING positions, polled without refill), so a long profile can end far short of its
-        // window: a 24h request was on course to finish in about 4.5h. Judging only "did any chunk
-        // complete" reported that as passed, which is an acceptance gate that certifies a duration it
-        // never observed. The elapsed time is therefore part of the verdict, with a small tolerance so
-        // a run that stops a tick or two early is not failed on rounding.
+        // 使用检查点实际时长判定，并允许有限的刻边界计时误差。
+
         long requestedSeconds = TimeUnit.MINUTES.toSeconds(minutes);
         boolean durationMet = lastElapsedSeconds >= requestedSeconds - DURATION_TOLERANCE_SECONDS;
         boolean passed = failure == null && completed > 0 && !checkpoints.isEmpty() && durationMet;
@@ -189,7 +160,7 @@ public final class StressFixture implements AutoCloseable {
             passed = false;
         }
         if (!passed) {
-            // A halted or failed profile must not look like a completed one.
+            // 中止或失败状态须在报告中保留。
             server.halt(false);
         }
     }
@@ -214,7 +185,7 @@ public final class StressFixture implements AutoCloseable {
         Files.writeString(reportFile, text.toString(), StandardCharsets.UTF_8);
     }
 
-    /** The report path, for the driver to locate. */
+    /** 向驱动器提供报告路径。 */
     public Path reportFile() { return reportFile; }
 
     public boolean finished() { return finished; }
@@ -225,12 +196,12 @@ public final class StressFixture implements AutoCloseable {
             try {
                 controller.close();
             } catch (RuntimeException ignored) {
-                // Closing during shutdown must not mask the recorded failure.
+                // 停服清理异常附加到诊断信息，保留原始失败。
             }
         }
     }
 
-    /** Guard used by the smoke entry point so a stress run cannot silently degrade to a normal run. */
+    /** 冒烟入口检查压力配置是否已经正确接管本次运行。 */
     public static void requireProfile(MinecraftServer server, String expected) {
         String profile = System.getProperty("greatwall.smoke.profile", "vanilla");
         if (!expected.equals(profile)) {

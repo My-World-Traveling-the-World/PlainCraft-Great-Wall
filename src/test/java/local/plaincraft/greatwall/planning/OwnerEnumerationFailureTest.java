@@ -17,7 +17,7 @@ class OwnerEnumerationFailureTest {
     @Test void incompleteFootprintCannotDisappearFromTheOwnerList() {
         var plan = oversizedFootprint();
         var coverage = new CoveragePlanner();
-        // 先证明覆盖预算真实失败，不能用夹具无墙、零循环得到预期异常。
+        // 先验证夹具真实触发覆盖预算失败，再核对异常传递。
         var reason = assertThrows(WallFailure.class, () -> coverage.prepareOwners(
                 new PlanWindow(List.of(plan))).forCell(new CellKey(H, "minecraft:overworld", 0)));
         assertEquals(FailureCode.CAPACITY, reason.code());

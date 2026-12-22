@@ -1,12 +1,13 @@
 package local.plaincraft.greatwall.component;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.HashMap;
 import java.util.Map;
 import local.plaincraft.greatwall.generation.SurfaceProbe;
-import local.plaincraft.greatwall.model.WallTypes.DimensionBounds;
 import local.plaincraft.greatwall.model.WallTypes.Frame;
 import local.plaincraft.greatwall.model.WallTypes.Point2q;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
@@ -14,17 +15,8 @@ import local.plaincraft.greatwall.model.WallTypes.ProbeKind;
 import local.plaincraft.greatwall.model.WallTypes.ProbeResult;
 import org.junit.jupiter.api.Test;
 
-/**
- * Admission must say why it refused, not only that it did.
- *
- * <p>Six distinct conditions end in the same empty result, and the difference decides
- * whether a site is simply unsuitable or the pre-screen and the build disagree about the
- * same site. That distinction has been guessed at repeatedly; these tests pin that the
- * reason is always available so it can be read instead.
- */
+/** 验证入口检查的拒绝结果包含可定位原因，并区分解析夹具与正式地形证据。 */
 class GroundEntranceContractDiagnosticsTest {
-    private static final DimensionBounds BOUNDS = new DimensionBounds(-64, 320, 30_000_000);
-
     private static ProbeResult supported(int groundTopY) {
         return new ProbeResult(ProbeKind.SUPPORTED, groundTopY,
                 java.util.OptionalInt.empty(), java.util.OptionalInt.empty(), 0, "0".repeat(64));
@@ -38,12 +30,19 @@ class GroundEntranceContractDiagnosticsTest {
         return GroundEntranceContract.Evidence.analytic(supports);
     }
 
+    private static Map<Point3i, ProbeResult> flatSupports(Frame frame, GroundEntranceContract.Corridor corridor) {
+        var supports = new HashMap<Point3i, ProbeResult>();
+        for (var point : GroundEntranceContract.columns(frame, corridor)) {
+            supports.put(point, supported(frame.walkY() - 20));
+        }
+        return supports;
+    }
+
     @Test
     void aMissingSupportIsReportedWithItsCoordinates() {
         GroundEntranceContract.clearRejection();
         var supports = new HashMap<Point3i, ProbeResult>();
-        // Nothing is supplied for the corridor's columns, so the first one tested is
-        // absent - the branch that used to return an unqualified empty.
+        // 支撑表为空时，首个走廊列应报告证据缺失。
         var result = GroundEntranceContract.inspect(frame(120), GroundEntranceContract.Corridor.fort(),
                 supports, evidence(supports));
 
@@ -57,13 +56,9 @@ class GroundEntranceContractDiagnosticsTest {
     void anOutOfRangeLowerBoundIsReportedWithTheNumbers() {
         GroundEntranceContract.clearRejection();
         var supports = new HashMap<Point3i, ProbeResult>();
-        // Ground far above the walkway: every column resolves, but the resulting lower
-        // bound cannot fit the level entrance floor.
+        // 所有列均有支撑，但地面高于入口，无法满足入口底面高度范围。
         //
-        // The key carries the frame's walkY, not zero - admission looks probes up by
-        // Point3i(x, frame.walkY(), z). A fixture keyed at y=0 reads as "absent" and takes
-        // the missing-support branch instead, which is exactly what the first version of
-        // this test did and why it failed.
+        // 支撑键使用 Point3i(x, frame.walkY(), z)，与入口检查的查询坐标一致。
         int walkY = 120;
         for (int x = -32; x <= 32; x++) {
             for (int z = -32; z <= 32; z++) {
@@ -76,69 +71,49 @@ class GroundEntranceContractDiagnosticsTest {
         assertTrue(result.isEmpty(), "ground above the walkway cannot be admitted");
         String reason = GroundEntranceContract.lastRejectionReason();
         assertNotNull(reason, "a refusal must record why");
-        // Three branches can legitimately reject this fixture, and which one fires first is
-        // an implementation detail: column-invalid because valid() requires groundTopY below
-        // the walkway, lower-out-of-range because the bound cannot fit, or floor-blocked
-        // because the level floor cannot be carved. The contract under test is that whichever
-        // fires identifies itself - not that a particular one does.
+        // 允许不同检查分支先拒绝此夹具，结果必须说明具体失败条件。
         assertTrue(reason.contains("column-invalid") || reason.contains("lower-out-of-range")
                         || reason.contains("floor-blocked"),
                 "the reason must name the failing test: " + reason);
         assertTrue(reason.contains("walkY=" + walkY), "the reason must include the walk height: " + reason);
-        // The probe's own numbers must appear, so a reader can see how far off it was rather
-        // than only that it failed.
+        // 拒因应包含原始地形高度，便于核对偏差。
         assertTrue(reason.contains("groundTopY=200"),
                 "the reason must include the probe that failed: " + reason);
     }
 
     @Test
-    void aWellFormedEntranceIsAdmittedSoTheReasonIsNotAlwaysSet() {
-        // The complement of the tests above: when admission succeeds there is no reason, and
-        // a caller reading the reason must not see a stale failure. This also proves the
-        // probes are keyed correctly - a fixture keyed at the wrong height would refuse.
+    void aCompleteFlatEntranceIsAdmittedWithoutARejectionReason() {
         GroundEntranceContract.clearRejection();
-        int walkY = 120;
-        var supports = new HashMap<Point3i, ProbeResult>();
-        for (int x = -32; x <= 32; x++) {
-            for (int z = -32; z <= 32; z++) {
-                supports.put(new Point3i(x, walkY, z), supported(walkY - 20));
-            }
-        }
-        var evidence = evidence(supports);
-        var result = GroundEntranceContract.inspect(frame(walkY), GroundEntranceContract.Corridor.fort(),
-                supports, evidence);
+        var frame = frame(120);
+        var corridor = GroundEntranceContract.Corridor.fort();
+        var supports = flatSupports(frame, corridor);
+        var result = GroundEntranceContract.inspect(frame, corridor, supports, evidence(supports));
 
-        if (result.isEmpty()) {
-            // Refusal is an acceptable outcome for this fixture - the corridor also needs a
-            // complete exterior portal, which a flat plane may not satisfy. What must hold is
-            // that a refusal explains itself.
-            assertNotNull(GroundEntranceContract.lastRejectionReason(),
-                    "a refusal must always carry a reason, even when the fixture is otherwise sound");
-        } else {
-            assertTrue(GroundEntranceContract.lastRejectionReason() == null,
-                    "a successful admission must not leave a reason behind");
-        }
+        assertTrue(result.isPresent(), GroundEntranceContract::lastRejectionReason);
+        var certificate = result.orElseThrow();
+        assertEquals(100, certificate.lowerFeetY());
+        assertEquals(4, certificate.approaches().size(), "堡垒端面四列均应取得独立入口证据");
+        assertNull(GroundEntranceContract.lastRejectionReason());
     }
 
     @Test
     void aSuccessfulInspectionClearsAnyEarlierReason() {
-        // A stale reason must not be read as this call's outcome: callers read the reason
-        // right after the call, and a previous site's failure would otherwise be attributed
-        // to a site that succeeded.
         GroundEntranceContract.clearRejection();
+        var frame = frame(120);
+        var corridor = GroundEntranceContract.Corridor.fort();
         var empty = new HashMap<Point3i, ProbeResult>();
-        GroundEntranceContract.inspect(frame(120), GroundEntranceContract.Corridor.fort(), empty, evidence(empty));
-        assertNotNull(GroundEntranceContract.lastRejectionReason(), "precondition: a failure was recorded");
+        assertTrue(GroundEntranceContract.inspect(frame, corridor, empty, evidence(empty)).isEmpty());
+        assertNotNull(GroundEntranceContract.lastRejectionReason(), "先确认入口失败已记录拒因");
 
-        GroundEntranceContract.clearRejection();
-        assertTrue(GroundEntranceContract.lastRejectionReason() == null,
-                "clearing must remove the previous reason before the next inspection");
+        var supports = flatSupports(frame, corridor);
+        var result = GroundEntranceContract.inspect(frame, corridor, supports, evidence(supports));
+        assertTrue(result.isPresent(), GroundEntranceContract::lastRejectionReason);
+        assertNull(GroundEntranceContract.lastRejectionReason(), "成功认证应自动清除同线程先前的拒因");
     }
 
     @Test
     void aCorridorRequiresAnExteriorFaceAndPositiveWidth() {
-        // The contract's own invariants, pinned so a future edit cannot quietly relax them
-        // into an entrance that no template can use.
+        // 走廊必须包含正宽度和外部门面。
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
                 () -> new GroundEntranceContract.Corridor(0, 0, 0, 10, 3,
                         java.util.List.of(GroundEntranceContract.Face.MIN_Z)));
@@ -151,14 +126,13 @@ class GroundEntranceContractDiagnosticsTest {
         var supports = new HashMap<Point3i, ProbeResult>();
         supports.put(new Point3i(0, 120, 0), supported(120));
         var evidence = evidence(supports);
-        // The source is what tells a reader whether this was a fixture or real terrain;
-        // a production refusal must never be reported as an analytic one.
+        // 解析证据应保留自身来源标记。
         assertTrue(evidence.source() == GroundEntranceContract.Source.ANALYTIC_FIXTURE,
                 "analytic evidence must identify itself so it cannot be mistaken for a durable proof");
         assertNotNull(evidence.bounds());
     }
 
-    /** Referenced so the unused-import checker does not flag the public surface under test. */
+    /** 验证探测列可作为入口检查的证据视图。 */
     @Test
     void probeColumnViewIsUsableAsEvidence() {
         var probe = supported(120);

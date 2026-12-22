@@ -103,7 +103,7 @@ class ImportedWallSeamTest {
     }
 
     private static List<ImportedWallPorts.Port> expectedPorts(Asset asset) {
-        // 按存档里实物端面列独立列出，不能用待测接口生成期望坐标。
+        // 按存档实物端面独立列出预期列坐标。
         return switch (asset) {
             case GATE -> List.of(port(0, 19, Direction.WEST, Direction.SOUTH), port(112, 19, Direction.EAST, Direction.SOUTH));
             case ENEMY_TOWER -> List.of(port(0, 13, Direction.WEST, Direction.SOUTH), port(70, 13, Direction.EAST, Direction.SOUTH));

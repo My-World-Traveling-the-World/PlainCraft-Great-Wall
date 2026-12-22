@@ -5,38 +5,17 @@ import java.util.concurrent.atomic.AtomicLong;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
 /**
- * Per-FEATURES-owner immutable snapshots of the wall corridor.
- *
- * <h2>A missing snapshot is not an error</h2>
- * This guard is consulted from inside vanilla's tree placement, on the chunk-generation thread.
- * Throwing there aborts the chunk's FEATURES stage, and the chunk then fails to load: a measured
- * session produced 51 {@code Failed to load chunk} entries around spawn, each one caused by
- * {@code missing lock-external vegetation snapshot} thrown from {@link #intersects}.
- *
- * <p>Snapshots are published at planning time, and only for the prewarmed window's chunks. Every
- * chunk outside that window therefore has no snapshot - and a chunk outside the corridor can never
- * need suppression, so "no snapshot" means "nothing to suppress", never "the wall is unprotected".
- * The wall's own corridor chunks do get their snapshot before the world generates them, which is
- * what makes suppression work where it matters.
- *
- * <h2>Spatial envelope</h2>
- * {@link #mayAffect} answers "could this chunk possibly touch a published corridor band" from a
- * single cached box, so the worldgen thread can reject the whole world outside the wall's band
- * without a map lookup or a miss.
+ * 按 FEATURES 归属区块保存冻结走廊，包围盒粗筛用于快速排除远离长城的查询。
+ * 缺少快照时不抑制植被并计入诊断，避免中断区块生成。
  */
 public final class VegetationGuard {
     private final ConcurrentHashMap<ChunkKey, CorridorIndex> corridors = new ConcurrentHashMap<>();
-    /** Union of every published corridor box: minX, minZ, maxXExclusive, maxZExclusive. */
+    /** 已发布走廊的并集包围盒，顺序为 minX、minZ、maxXExclusive、maxZExclusive。 */
     private volatile int[] envelope;
     private final AtomicLong misses = new AtomicLong();
     private final AtomicLong suppresses = new AtomicLong();
 
-    /**
-     * Publishes the corridor boxes for one FEATURES owner.
-     *
-     * <p>Idempotent: re-planning the same window republishes the same boxes for the same owner, and
-     * that must not abort the compile - it overwrites instead of failing.
-     */
+    /** 发布归属区块的走廊矩形，重复发布直接替换同一归属项。 */
     public void publish(ChunkKey featuresOwner, PlanWindow plans) {
         publishPrepared(featuresOwner, CorridorIndex.prepare(plans, featuresOwner.dimension()));
     }
@@ -51,7 +30,7 @@ public final class VegetationGuard {
         if (bounds != null) growEnvelope(bounds);
     }
 
-    /** True when {@code featuresOwner} could contain a tree that touches a published corridor band. */
+    /** 归属区块可能包含接触已发布走廊的树时返回真。 */
     public boolean mayAffect(ChunkKey featuresOwner, int marginBlocks) {
         int[] box = envelope;
         if (box == null) return false;
@@ -66,8 +45,7 @@ public final class VegetationGuard {
     public boolean intersects(ChunkKey featuresOwner, Bounds completeFeatureBounds) {
         var snapshot = corridors.get(featuresOwner);
         if (snapshot == null) {
-            // Outside the published window: nothing to suppress. Counted so a genuine hole inside
-            // the wall's own band stays visible in diagnostics instead of failing world generation.
+            // 缺快照时继续生成并计数，使保护窗口内的遗漏可从诊断发现。
             misses.incrementAndGet();
             return false;
         }
@@ -78,9 +56,9 @@ public final class VegetationGuard {
 
     public void release(ChunkKey featuresOwner) { corridors.remove(featuresOwner); }
     public int leases() { return corridors.size(); }
-    /** Queries that found no snapshot; expected for chunks outside the prewarmed window. */
+    /** 查询缺少快照的次数，预热窗口外也会累计。 */
     public long misses() { return misses.get(); }
-    /** Trees actually suppressed by a corridor band. */
+    /** 查询与走廊相交、需要抑制植被的次数。 */
     public long suppressed() { return suppresses.get(); }
 
     private synchronized void growEnvelope(Bounds box) {

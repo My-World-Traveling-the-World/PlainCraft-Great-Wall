@@ -16,7 +16,7 @@ import local.plaincraft.greatwall.geometry.Projection;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/** Global true-distance schedule. Absorption never renumbers a site or moves its semantic S. */
+/** 按全局真实里程安排站点，站点吸收保留原编号与语义里程 S。 */
 public final class SiteScheduler {
     private static final Comparator<SiteId> IDS = Comparator.comparing(SiteId::wallId)
             .thenComparing(v -> v.kind().name()).thenComparingLong(SiteId::ordinal);

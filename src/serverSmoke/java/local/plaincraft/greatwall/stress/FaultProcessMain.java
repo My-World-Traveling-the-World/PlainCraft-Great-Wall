@@ -14,11 +14,8 @@ import java.util.Locale;
 import local.plaincraft.greatwall.diagnostics.FaultInjector;
 
 /**
- * Standalone fault sub-process for the S5 crash matrix. It runs in its own JVM,
- * reaches the Nth hit of a chosen {@link FaultInjector.Point}, force-writes
- * {@code fault-hit.json}, then either throws (exception mode, parent expects a
- * failed run) or calls {@code Runtime.halt(137)} (halt mode, parent expects 137 —
- * never a build success). It never deletes or mutates the world to fake a pass.
+ * 崩溃矩阵的独立子进程，到达指定注入次数后写入故障凭据。
+ * 随模式抛出异常或以退出码 137 强制结束，供父进程验证失败与恢复。
  */
 public final class FaultProcessMain {
     private static final String MARKER = "greatwall_test_world";
@@ -91,7 +88,7 @@ public final class FaultProcessMain {
                 throw new IllegalStateException("symlink/special file forbidden in root path: " + p);
             }
         }
-        // Bounded walk over whatever already exists below the requested root.
+        // 在指定根目录内进行有限遍历。
         if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return;
         final int[] count = {0};
         Files.walkFileTree(path, new SimpleFileVisitor<>() {
@@ -116,7 +113,7 @@ public final class FaultProcessMain {
         });
     }
 
-    /** Exact fixed argument order with no optional switches. */
+    /** 固定参数顺序，所有参数均须显式提供。 */
     private record Arguments(Path root, FaultInjector.Point point, long occurrence, Mode mode) {
         static Arguments parse(String[] args) {
             if (args.length != 8) {
@@ -148,7 +145,7 @@ public final class FaultProcessMain {
 
     private enum Mode { EXCEPTION, HALT }
 
-    /** Counts hits and faults exactly on the configured Nth hit, in this subprocess only. */
+    /** 仅在当前子进程中计数，并在指定命中次数触发故障。 */
     private static final class ProcessFaultInjector implements FaultInjector {
         private final Path root;
         private final Arguments arguments;
@@ -179,9 +176,8 @@ public final class FaultProcessMain {
                     + "\"seq\":" + hits + ","
                     + "\"key\":\"" + key + "\"}";
             byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
-            // The witness goes in a per-run directory, never the shared root. The driver drives many
-            // runs against one root, so a root-level CREATE_NEW file made every run after the first
-            // fail with FileAlreadyExistsException and be reported as a failed fault injection.
+            // 每次运行使用独立凭据目录，支持同一根目录下重复执行不同实验。
+
             Path witness = root.resolve(runDirectoryName()).resolve("fault-hit.json");
             Files.createDirectories(witness.getParent());
             try (FileChannel channel = FileChannel.open(witness,
@@ -194,11 +190,10 @@ public final class FaultProcessMain {
             }
         }
 
-        /** The same directory name the driver uses, so the witness and the driver agree. */
+        /** 与驱动器共用的凭据目录命名规则。 */
         private String runDirectoryName() {
-            // The mode is part of the name: exception and halt runs of the same point and occurrence are
-            // separate experiments, and sharing a directory made the second mode fail on the witness the
-            // first mode had already written.
+            // 目录名包含故障模式，使异常与强制退出实验分别保存凭据。
+
             return arguments.point().name() + "-" + arguments.occurrence() + "-"
                     + arguments.mode().name().toLowerCase(Locale.ROOT);
         }

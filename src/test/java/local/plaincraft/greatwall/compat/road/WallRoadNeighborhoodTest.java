@@ -5,7 +5,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 旧逐列查询作独立oracle；不能用新行掩码自己计算期望值。 */
+/** 以旧逐列查询作为独立参照，验证行掩码的查询结果。 */
 class WallRoadNeighborhoodTest {
     @AfterEach void reset() { WallRoadGuard.clear(); }
 

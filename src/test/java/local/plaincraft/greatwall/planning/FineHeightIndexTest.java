@@ -54,8 +54,7 @@ class FineHeightIndexTest {
     }
 
     @Test void overlappingCrossSectionsResolveTheSameWayInEitherArrivalOrder() {
-        // One point probed this column (70), its neighbour filled it (the maximum of that neighbour's
-        // own probes, 72). Which slice finished first used to decide the published value.
+        // 同坐标分别提供实测高度 70 和邻列回填高度 72，核对冲突裁决与输入顺序无关。
         var probed = sample(1000, 0, 0, 70, Integer.MIN_VALUE, Quality.REFERENCE);
         var filled = sample(1000, 0, 3, 72, Integer.MIN_VALUE, Quality.REFERENCE);
         var forward = FineHeightIndex.of(List.of(probed, filled));
@@ -67,8 +66,7 @@ class FineHeightIndexTest {
     }
 
     @Test void conflictKeepsTheWaterReportOverAFilledNeighbour() {
-        // A fill never reports water, so the wet sample is the real probe: it must win even though the
-        // filled neighbour claims a higher, dry surface.
+        // 水体实测证据应优先于更高的干地回填值。
         var wetProbe = sample(1000, 0, 0, 70, 66, Quality.REFERENCE);
         var dryFill = sample(1000, 0, 4, 75, Integer.MIN_VALUE, Quality.REFERENCE);
         for (var order : List.of(List.of(wetProbe, dryFill), List.of(dryFill, wetProbe))) {
@@ -84,7 +82,7 @@ class FineHeightIndexTest {
         var reference = sample(1000, 0, 5, 70, Integer.MIN_VALUE, Quality.REFERENCE);
         assertEquals(Quality.REFERENCE, FineHeightIndex.of(List.of(coarse, reference)).at(1000, 0).quality());
         assertEquals(Quality.REFERENCE, FineHeightIndex.of(List.of(reference, coarse)).at(1000, 0).quality());
-        // Identical samples: the smaller |lateral| wins, because WallFoundationPlanner reads lateral.
+        // 相同采样内容按较小横向偏移绝对值裁决。
         var far = sample(1001, 0, 5, 70, Integer.MIN_VALUE, Quality.REFERENCE);
         var near = sample(1001, 0, -2, 70, Integer.MIN_VALUE, Quality.REFERENCE);
         assertEquals(-2, lateralAt(FineHeightIndex.of(List.of(far, near)), 1001, 0));
@@ -108,16 +106,8 @@ class FineHeightIndexTest {
         }
     }
 
-    /**
-     * 冲突序必须是**全序**：并列 ⇔ 两列的可观测内容完全相同。
-     *
-     * <p>这条不变量此前没有任何测试钉住，而它撑着整个世界的确定性：合并时并列不替换、保留先到者，
-     * 而「先到」由 12 条 lane 的完成顺序决定（受 25 ms 墙钟 deadline 影响）。只要比较器对
-     * {@code ColumnSample} 的某个字段视而不见，两列就会在语义不同的情况下判为并列 ⇒ 同一份输入在
-     * 不同负载下可能产出不同的墙，且只在多核偶发。给 ColumnSample 加字段却忘了加进比较器，就会
-     * 静默踩中；这条测试把那次遗忘变成红灯。
-     */
-    @Test void theConflictOrderIsTotalOverEveryObservableColumnField() {
+    /** 遍历此样本集中的地形字段，核对比较并列时采样内容相同。路线截面身份不在该样本集的变更范围内。 */
+    @Test void tiedConflictCandidatesHaveTheSameSampleAcrossTheGeneratedTerrainFields() {
         var qualities = Quality.values();
         var columns = new java.util.ArrayList<WallFinePlanner.FineColumn>();
         for (int ground = 60; ground <= 62; ground++) {
@@ -126,7 +116,7 @@ class FineHeightIndexTest {
                     for (int lateral = -2; lateral <= 2; lateral++) {
                         for (String biome : new String[] { "minecraft:plains", "minecraft:river" }) {
                             for (boolean censored : new boolean[] { false, true }) {
-                                // 同一个 (x, z)：比较器只在同一列的两个候选之间使用。
+                                // 同坐标候选之间比较冲突优先级。
                                 columns.add(new WallFinePlanner.FineColumn(1_000, 0, lateral,
                                         new ColumnSample(ground,
                                                 water == Integer.MIN_VALUE ? OptionalInt.empty() : OptionalInt.of(water),
@@ -152,11 +142,7 @@ class FineHeightIndexTest {
     }
 
     @Test void collapsingRepeatedColumnsUpFrontMergesToTheIdenticalIndexInTheIdenticalOrder() {
-        // WallFinePlanner 现在在“发出”这一层就把重复的 (x,z) 折成一个：相邻路线点取整后压在同一个
-        // 格子上，同一列被走过好几遍（真机一次开局走了 134 万列，走廊唯一列只有约 27 万）。以前是让
-        // 合并索引再把这些拷贝 merge 一遍。这条钉死的等价是：先在游标里按「首次出现保位、只有严格更优
-        // 才原位替换」折叠，与把原始重复流整个交给 of()，必须得到逐列相同、而且 columns() 顺序也相同
-        // 的索引——Provider 的回填在并列时按扫描顺序取源，顺序变了回填出来的高度就会变。
+        // 以首次出现位置保序，只有严格更优时替换，结果应与原始重复流直接建索引一致。
         var raw = new java.util.ArrayList<WallFinePlanner.FineColumn>();
         for (int x = 0; x < 40; x++) {
             raw.add(sample(x, 0, 0, 64 + x, Integer.MIN_VALUE, Quality.REFERENCE));

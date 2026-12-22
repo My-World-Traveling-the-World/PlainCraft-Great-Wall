@@ -6,7 +6,7 @@ import java.util.Optional;
 import local.plaincraft.greatwall.model.WallTypes;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/** Immutable, authoritative pre-APPLY agreement. No live chunks or cache-dependent votes. */
+/** 落块前冻结的权威出口约定，仅包含已解析证据及不可变结果。 */
 public record GroundExitDecision(Key key, Exit left, Optional<Exit> right, long terminalSQ8,
         List<BreakInterval> breaks, List<ArcInterval> exclusions, List<Cap> caps, String t0Hash, String hash) {
     public static final long CELL_Q8 = 64L * 256;
@@ -59,7 +59,7 @@ public record GroundExitDecision(Key key, Exit left, Optional<Exit> right, long 
     public record CapVote(Optional<Cap> cap, String t0Hash) {
         public CapVote { Objects.requireNonNull(cap); WallTypes.requireHash(t0Hash); }
     }
-    /** A bounded core slice, not the +/-192 capture halo. Terminal evidence is global. */
+    /** 截取有界核心区间，捕获证据的扩边范围另计，终端证据使用全局口径。 */
     public record Slice(CellKey cell, List<Exit> exits, List<BreakInterval> breaks,
             Optional<BreakInterval> terminal, String t0Hash) {
         public Slice {

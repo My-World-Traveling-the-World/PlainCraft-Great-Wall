@@ -184,19 +184,10 @@ class CoveragePlannerTest {
         }
     }
 
-    /**
-     * 站点中心落在本 cell 的 owner 窗口之外、但**会被本 cell realize** 时，它的足迹 chunk 必须也是本
-     * cell 的 owner。
-     *
-     * <p>{@code RealizationPlanner.resolveAccounted} 的站点准入窗口比 cell 宽 64 格
-     * （{@code from-64*256 .. to+64*256}），而 owner 枚举过去只按中心是否落在 {@code [from,to]} 判断：
-     * 于是存在一条 64 格宽的带——站点会被 realize，但它的足迹 chunk 从不进 owner 集，编译到该组件时
-     * 那些 chunk 的列缺失，组件被 T0_MISSING 丢弃、墙上留洞，**而编译仍然报成功**。这条钉住
-     * 「准入 ⊆ 覆盖」，并且约束 owner 预算不被提高。
-     */
+    /** 站点只要进入本单元的实现窗口，其足迹区块就应进入覆盖集合，并维持既定区块预算。 */
     @Test void aSiteRealizedPastTheCellWindowStillOwnsItsFootprintChunks(){
         var templates=local.plaincraft.greatwall.component.S1TemplateSet.create(0);
-        // cell 0 的 owner 窗口是 [-192, 256] 格；准入窗口到 320 格。取 300 格：旧规则必漏、准入必中。
+        // 本单元覆盖窗口为 [-192,256] 格，实现窗口延伸至 320 格，使用 300 格站点验证外侧足迹覆盖。
         long centre=300L*256;
         var base=window(1024).plans().getFirst();
         var frame=new Frame(new Point2q(centre,0),1<<30,0,84,false);

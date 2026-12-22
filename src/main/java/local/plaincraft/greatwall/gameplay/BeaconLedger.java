@@ -16,9 +16,8 @@ import local.plaincraft.greatwall.persistence.DurableLog;
 import local.plaincraft.greatwall.persistence.HistoryTypes;
 
 /**
- * Permanent beacon-credit ledger. A credit exists only after the durable
- * receipt returns; the in-memory state is an immutable published snapshot.
- * Membership is a hot exact map with an empty-means-unread contract.
+ * 永久烽火计数台账。持久化回执成功后才发布新的不可变内存快照。
+ * 成员查询使用精确映射，空结果表示该记录尚未读取。
  */
 public final class BeaconLedger implements AutoCloseable {
     private static final int MAX_PENDING = 128;
@@ -66,7 +65,7 @@ public final class BeaconLedger implements AutoCloseable {
 
     public String pendingError() { return pendingError; }
 
-    /** Empty means "not yet read", never "false". */
+    /** 空结果表示尚未读取该记录。 */
     public Optional<Boolean> known(BeaconId id) {
         Objects.requireNonNull(id, "id");
         return Optional.ofNullable(hotMembership.get(id));
@@ -183,7 +182,7 @@ public final class BeaconLedger implements AutoCloseable {
                     HistoryTypes.Kind.BEACON_CREDIT.name(), 1, fields);
             return journal.append(entry).thenAcceptAsync(receipt -> {
                 if (closed.get()) return;
-                // The durable receipt is the only thing that increments the count.
+                // 计数只随持久化成功回执增加。
                 long creditedCount = progress.credited() + 1L;
                 rememberMembership(id, true);
                 forgetRetry(id);

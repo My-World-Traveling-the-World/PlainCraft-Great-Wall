@@ -8,18 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
-/**
- * 门楼容器「兜底战利品规则」的回归（0.7.100）。
- *
- * <p>玩家在存档里新放一个箱子后，只要重采模板，它就应该自带战利品 —— 这靠 {@code GateBlockEntities}
- * 里的兜底规则完成，而不是每次人工往 {@code gate_be.jsonl} 补坐标。这里钉住：
- * <ul>
- *   <li>箱子/木桶按「上层 / 下层」分配表（上层军械，下层补给与杂物）；</li>
- *   <li>不是容器的方块（石砖等）与雕纹书架（走塞书规则）都不得被分到战利品表；</li>
- *   <li>兜底用到的表 id 必须都有真实资源文件（否则开箱时才报错就晚了）；</li>
- *   <li>雕纹书架兜底塞 2~3 本，其他方块为 0。</li>
- * </ul>
- */
+/** 验证门楼容器按楼层分配默认战利品，雕纹书架填书，并核对引用资源存在。 */
 final class GateBlockEntityDefaultsTest {
 
     @Test

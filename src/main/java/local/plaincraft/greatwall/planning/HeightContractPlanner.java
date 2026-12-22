@@ -17,7 +17,7 @@ import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/** Frozen walk-height contract. Only supplied columns are read; construction never adjusts W. */
+/** 根据给定采样列冻结步道高度 W，施工直接消费该高度。 */
 public final class HeightContractPlanner {
     private final WorldRecipe recipe;
     public HeightContractPlanner(WorldRecipe recipe) { this.recipe = Objects.requireNonNull(recipe); }
@@ -161,9 +161,7 @@ public final class HeightContractPlanner {
             int flags = node.flags | (cuts[i] || i + 1 < n && cuts[i + 1] ? 16 : 0);
             stations.add(new Station(node.s, node.point, y, flags));
         }
-        // Segment boundary stations (start/end) carry no sampled column of their
-        // own: their walk height is anchored to geometry, not terrain. Derive their
-        // biome from the nearest interior station so the ribbon stays complete.
+        // 边界站没有独立采样列，群系取最近内部站；其步道高度仍由分段几何锚定。
         var biomeKeys = new java.util.LinkedHashMap<Long, String>();
         for (int i = 0; i < n; i++) {
             var node = nodes.get(i);

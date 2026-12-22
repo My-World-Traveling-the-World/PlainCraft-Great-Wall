@@ -12,7 +12,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.*;
 import net.minecraft.world.level.block.FallingBlock;
 
-/** Full Cartesian product for isolated-component native survival; not an adjacency certificate. */
+/** 单组件原生存续行为的完整笛卡尔积矩阵。 */
 public final class ComponentSurvivalMatrixTests implements FabricGameTest {
     private record Case(SiteKind kind, DecayState state, int heading, int drop) {}
     private static final int[] HEADINGS = {0, 15, 30, 45, 60, 90};

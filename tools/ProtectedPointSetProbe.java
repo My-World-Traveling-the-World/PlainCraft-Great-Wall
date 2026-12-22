@@ -8,7 +8,7 @@ import java.util.HexFormat;
 import java.util.Set;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
 
-/** Pure JDK diagnostic: no world reads, metadata migrations or production edits. */
+/** 通过标准运行时执行只读集合诊断。 */
 public final class ProtectedPointSetProbe {
     private static final Comparator<Point3i> ORDER = Comparator.comparingInt(Point3i::x)
             .thenComparingInt(Point3i::y).thenComparingInt(Point3i::z);
@@ -69,7 +69,7 @@ public final class ProtectedPointSetProbe {
             points.clear();
             throw new AssertionError("frozen set accepted mutation");
         } catch (UnsupportedOperationException expected) {
-            // Both candidates must expose the same read-only contract.
+            // 两种候选实现均须满足相同的只读契约。
         }
     }
 }

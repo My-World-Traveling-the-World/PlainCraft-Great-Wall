@@ -35,7 +35,7 @@ import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.chunk.UpgradeData;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 
-/** Diagnostic controls only; no change to the running 547-case matrix or production serializers. */
+/** 相邻组件夹具的诊断对照，复用现有矩阵和生产序列化器。 */
 public final class AdjacentFixtureDiagnosticTests implements FabricGameTest {
     private static final String H = ComponentFixtures.H;
     private static final String DIMENSION = "minecraft:overworld";

@@ -5,7 +5,7 @@ import local.plaincraft.greatwall.decay.DecayField;
 import local.plaincraft.greatwall.decay.PaletteBinding;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/** S1's frozen base binding, promoted unchanged from the three-family component fixtures. Not S4 weights. */
+/** 基础解析模板及按材料族选材的固定绑定。 */
 public final class S1TemplateSet {
     private S1TemplateSet() {}
     public static Map<SiteKind, ComponentTemplate> create(long seed) {

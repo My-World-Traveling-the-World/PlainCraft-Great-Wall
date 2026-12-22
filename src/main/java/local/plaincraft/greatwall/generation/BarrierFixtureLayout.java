@@ -3,7 +3,7 @@ package local.plaincraft.greatwall.generation;
 import java.util.List;
 import net.minecraft.world.level.ChunkPos;
 
-/** Finite S0 laboratory footprint, unrelated to the future wall route. */
+/** 有限试验布局，与正式墙线独立。 */
 public final class BarrierFixtureLayout {
     public static final int WALK_Y = 112;
     public static final int MIN_Y = WALK_Y - 32;

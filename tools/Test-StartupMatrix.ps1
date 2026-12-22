@@ -92,7 +92,7 @@ foreach ($case in $cases) {
                 $attachOut = $attach.StandardOutput.ReadToEndAsync()
                 $attachErr = $attach.StandardError.ReadToEndAsync()
                 if (!$attach.WaitForExit(5000)) {
-                    # The inspector itself can hang while its target exits. Never kill the game here.
+                    # 目标结束时诊断工具本身也可能卡住，仅清理本次诊断子进程。
                     $attach.Kill()
                     $attach.WaitForExit()
                     "Thread inspection timed out; game was not terminated by this inspector." |
@@ -113,7 +113,7 @@ foreach ($case in $cases) {
         }
         if ($timer.Elapsed.TotalSeconds -gt 180) {
             $timedOut = $true
-            # This is the process tree created above, never a user game or shared daemon.
+            # 此处进程树仅包含上方创建的测试子进程。
             $process.Kill($true)
             $process.WaitForExit()
             break

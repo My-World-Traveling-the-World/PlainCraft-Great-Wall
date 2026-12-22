@@ -18,37 +18,18 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
 
 /**
- * Owns the Great Wall biome identity for the current production run.
- *
- * <h2>Design boundaries</h2>
- * <ul>
- *   <li><b>No registry mutation.</b> The identity is registered by the bundled Lithostitched
- *       datapack; this class only records whether that happened and hands out the resolved holder.
- *       It never enumerates, extends or modifies the biome source's identity set — doing so is a
- *       frozen red line for this project.</li>
- *   <li><b>No sampler identity table.</b> The reference sanctuary keys its state by
- *       {@code Climate.Sampler} instance, which is fragile across dimension lifecycle. Here the
- *       key is an explicit, immutable {@link RouteBiomeMask.MaskKey} carrying session, dimension,
- *       recipe hash, registry epoch and owner chunk.</li>
- *   <li><b>Overworld only.</b> {@link #publish} rejects every other dimension outright, so the
- *       nether and end can never observe a mask or a holder.</li>
- *   <li><b>Fail closed.</b> A worldgen thread asking for an owner that was never published gets a
- *       {@link WallFailure}, never an empty mask that would silently look like "no wall here".</li>
- * </ul>
- *
- * <h2>Threading</h2>
- * Masks are published through a {@link ConcurrentHashMap} as deeply immutable values. The mutable
- * compiler lives on the caller's owner thread and is never shared. Closing stops new admissions,
- * fails pending work, and drops the published table only after the owner confirms it is done.
+ * 持有当前主世界会话的长城群系身份，并按归属区块发布走廊掩码。
+ * 身份由数据包注册，掩码键包含会话、维度、配方、注册表代次及归属区块。
+ * 生成线程读取已发布快照；要求必备掩码的入口在缺失时报告失败。
  */
 public final class GreatWallBiomeRuntime {
-    /** The biome resource this runtime paints; also the injector's target. */
+    /** 本运行时写入的群系资源，也是注入器的目标身份。 */
     public static final ResourceLocation BIOME_ID =
             ResourceLocation.fromNamespaceAndPath("plaincraft_great_wall", "great_wall");
-    /** Our own density function used purely to make the injector's match condition unsatisfiable. */
+    /** 供数据包注入器使用的自有密度函数，使其匹配条件不成立。 */
     public static final ResourceLocation REGISTRATION_ZERO_ID =
             ResourceLocation.fromNamespaceAndPath("plaincraft_great_wall", "registration_zero");
-    /** The bundled data pack that carries the identity and the injector. */
+    /** 同时携带群系身份和注入器的内置数据包。 */
     public static final ResourceLocation PACK_ID =
             ResourceLocation.fromNamespaceAndPath("plaincraft_great_wall", "great_wall_biome");
 
@@ -80,15 +61,15 @@ public final class GreatWallBiomeRuntime {
     public long registryEpoch() { return registryEpoch; }
     public Map<String, Object> diagnostics() { return Map.copyOf(state); }
 
-    /** True once the resolved biome holder has been bound for this run. */
+    /** 本会话是否已绑定解析后的群系持有者。 */
     public boolean identityBound() { return holder != null; }
 
-    /** Records that the bundled pack was actually enabled; the caller owns that check. */
+    /** 记录数据包是否启用，实际启用状态由调用方核对。 */
     public void markPackEnabled(boolean enabled) {
         state.put(enabled ? "pack-enabled" : "pack-disabled", true);
     }
 
-    /** Binds the resolved biome holder. The holder must belong to the current registry epoch. */
+    /** 绑定当前注册表代次解析出的群系持有者，调用方负责保证其来源。 */
     public void bindIdentity(Holder<Biome> resolved) {
         Objects.requireNonNull(resolved, "resolved");
         if (state.containsKey("closed")) throw new WallFailure(FailureCode.CLOSED, "biome runtime closed");
@@ -109,10 +90,7 @@ public final class GreatWallBiomeRuntime {
         return current;
     }
 
-    /**
-     * Compiles and publishes the mask for one FEATURES owner. Must be called on the owner thread.
-     * Re-publishing the same owner is a protocol error, matching the existing guard's contract.
-     */
+    /** 在所属线程编译并首次发布归属区块掩码，重复发布由显式刷新入口处理。 */
     public RouteBiomeMask publish(ChunkKey owner, PlanWindow plans, int writeRadius) {
         requirePublishOwner(owner);
         return publishMask(owner, CorridorIndex.prepare(plans, dimension), writeRadius);
@@ -157,13 +135,13 @@ public final class GreatWallBiomeRuntime {
         return new RouteBiomeMask.MaskKey(session, dimension, recipeHash, registryEpoch, owner.x(), owner.z());
     }
 
-    /** The mask for an owner, or empty when this owner was legitimately skipped (pre-recipe pass). */
+    /** 查询已发布掩码，维度不符或尚未发布时返回空结果。 */
     public Optional<RouteBiomeMask> find(ChunkKey owner) {
         if (!owner.dimension().equals(dimension)) return Optional.empty();
         return Optional.ofNullable(masks.get(ownerKey(owner)));
     }
 
-    /** Fail-closed lookup used by the writer once the run is authorised. */
+    /** 写入入口要求掩码已经发布，缺失时报告明确失败。 */
     public RouteBiomeMask require(ChunkKey owner) {
         return find(owner).orElseThrow(() -> new WallFailure(FailureCode.MISSING_FEATURES_PLAN,
                 "missing biome mask for FEATURES owner " + owner));
@@ -173,7 +151,7 @@ public final class GreatWallBiomeRuntime {
     public int leases() { return masks.size(); }
     public boolean closed() { return state.containsKey("closed"); }
 
-    /** Stops admission, fails pending work, then drops published masks. Idempotent. */
+    /** 停止接受发布，再由所属执行器清理掩码和群系持有者。 */
     public CompletableFuture<Void> closeAsync() {
         if (state.putIfAbsent("closed", true) == null) {
             state.put("closed-at", System.nanoTime());
@@ -192,13 +170,13 @@ public final class GreatWallBiomeRuntime {
         return ((long) owner.x() << 32) | (owner.z() & 0xFFFFFFFFL);
     }
 
-    /** Diagnostics only: never used to make a decision. */
+    /** 仅用于输出运行时诊断信息。 */
     public List<String> describe() {
         return List.of("session=" + session, "dimension=" + dimension, "epoch=" + registryEpoch,
                 "masks=" + masks.size(), "identityBound=" + identityBound());
     }
 
-    /** The registry key of the biome this runtime paints. */
+    /** 返回本运行时写入群系的注册表键。 */
     public static ResourceKey<Biome> biomeKey() {
         return ResourceKey.create(net.minecraft.core.registries.Registries.BIOME, BIOME_ID);
     }

@@ -332,9 +332,7 @@ class PlannerSchedulerTest {
     @Test void heldNativeInitializationDoesNotStopStartupPumpOrNeedTicks() throws Exception {
         var recipe = PlanningFixtures.recipe(0);
         int lanes = LanePolicy.resolve().startupLaneCount();
-        // Demand-only startup means lanes initialize lazily, so hold just the first one. What this
-        // test protects is that a blocked native initialization neither stalls the pump nor requires
-        // a server tick to make progress.
+        // 按需初始化阶段只阻塞首个通道，核对原生初始化阻塞时推进器仍可工作。
         var entered = new CountDownLatch(1); var release = new CountDownLatch(1);
         var created = new AtomicInteger();
         try (var io = Executors.newSingleThreadExecutor()) {
@@ -346,14 +344,14 @@ class PlannerSchedulerTest {
             }, new SegmentCacheStore(directory.resolve("cache"), recipe), io);
             try {
                 scheduler.startupPump();
-                // The pump's first task runs asynchronously, so wait for it rather than asserting.
+                // 首个推进任务异步执行，等待其发布实际就绪状态。
                 long ready = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
                 while (!scheduler.diagnostics().containsKey("startup-ready") && System.nanoTime() < ready) {
                     Thread.sleep(2);
                 }
                 assertTrue(scheduler.diagnostics().containsKey("startup-ready"),
                         "demand-only startup is ready without waiting for any bulk prewarm");
-                // Demand the work that forces lane initialization.
+                // 提交会触发通道初始化的工作。
                 var held = scheduler.requireRoute(0, Priority.PLAYER);
                 try {
                     assertTrue(entered.await(5, TimeUnit.SECONDS), "a lane must begin initializing");
@@ -523,8 +521,7 @@ class PlannerSchedulerTest {
              var scheduler = new PlannerScheduler(recipe, () -> new AnalyticTerrainOracle(
                      (x, z) -> AnalyticTerrainOracle.dry(64), true),
                      new SegmentCacheStore(directory.resolve("cache"), recipe), io)) {
-            // Demand-only startup is ready as soon as the pump runs; the bulk prewarm is a separate,
-            // later phase so it can never contend with a blocking startup peer.
+            // 按需启动先进入就绪状态，大范围预热由后续阶段单独推进。
             scheduler.startupPump();
             long timeout = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
             while (!scheduler.diagnostics().containsKey("startup-ready") && System.nanoTime() < timeout) {
@@ -629,13 +626,9 @@ class PlannerSchedulerTest {
     }
 
     @Test void fineSampleIndexCompletesWhenTheEnvelopeHoldsFewerSegmentsThanTheTarget() throws Exception {
-        // The frozen envelope of this fixture holds exactly two segments (the second ends at the world
-        // limit), while the prewarm target is larger. The routes to sample must therefore be counted as
-        // they are enqueued: seeding the counter with the configured target left it stuck above zero,
-        // so the aggregate never completed, the fine-sample driver never stopped and the session sat in
-        // FINE_SAMPLE forever - the startup hang this test pins down.
+        // 夹具世界范围只能容纳两段，实际入队计数应使精采聚合正常结束。
         long configured = local.plaincraft.greatwall.config.GreatWallConfig.get().prewarmSegmentsTarget();
-        long effective = configured > 0L ? configured : 4; // PlannerScheduler.STARTUP_PREWARM_SEGMENTS
+        long effective = configured > 0L ? configured : 4; // 预热目标取正式启动段数。
         assertTrue(effective > 2, "precondition: prewarm target must exceed the two safe segments");
         var recipe = PlanningFixtures.recipe(0, 1 << 30, 0, 7000);
         try (var io = Executors.newSingleThreadExecutor();
@@ -646,13 +639,10 @@ class PlannerSchedulerTest {
                 var firstRoute = first.future().get(30, TimeUnit.SECONDS);
                 var secondRoute = second.future().get(30, TimeUnit.SECONDS);
                 var future = scheduler.requireFineSamples(Priority.PLAYER);
-                // The index is published from the completion callback, so a build defect there shows up
-                // as a timeout rather than a wrong answer. The budget is generous on purpose: the walk
-                // itself is seconds, and an unbounded wait would turn a hang into a stuck test run.
+                // 索引由完成回调发布，等待上限只用于终止卡住的用例。
                 var index = future.get(120, TimeUnit.SECONDS);
                 assertTrue(index.size() > 0, "the index must carry the sampled columns");
-                // Both enqueued segments have to be represented: the index may only be published once
-                // the enqueue loop has finished, or the last segments would be dropped silently.
+                // 入队循环结束后才能发布包含两段证据的完整索引。
                 var head = firstRoute.points().getFirst();
                 var tail = secondRoute.points().getLast();
                 assertTrue(index.contains(local.plaincraft.greatwall.geometry.FixedMath.floorBlock(head.xQ8()),

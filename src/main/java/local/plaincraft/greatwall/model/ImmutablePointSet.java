@@ -10,7 +10,7 @@ import java.util.Set;
 import java.util.function.Predicate;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
 
-/** Detached point snapshots without SetN's linear probing of dense coordinate hashes. */
+/** 使用独立只读散列表保存坐标快照，避免密集坐标在SetN中线性探测。 */
 public final class ImmutablePointSet extends AbstractSet<Point3i> {
     private final Set<Point3i> points;
 
@@ -23,7 +23,7 @@ public final class ImmutablePointSet extends AbstractSet<Point3i> {
     public static Set<Point3i> copyOf(Set<Point3i> source) {
         Objects.requireNonNull(source, "source");
         if (source.isEmpty()) return Set.of();
-        // The decoder already froze this private backing set under its scratch reservation.
+        // 同类实例已有独立只读后备集合，可直接复用。
         return source instanceof ImmutablePointSet ? source : new ImmutablePointSet(source);
     }
 

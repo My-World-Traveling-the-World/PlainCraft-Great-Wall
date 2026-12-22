@@ -328,7 +328,7 @@ public final class WallRoadGuard {
                 (long) x + reach, (long) z + reach, y);
     }
 
-    /** 保留旧逐列int坐标的回绕语义；拆区间而不缓存miss，新发布必须立即可查。 */
+    /** 拆分越过整数边界的查询区间，保留坐标回绕语义，不缓存未命中结果。 */
     private static boolean markedRectangle(long minX, long minZ, long maxX, long maxZ, int y) {
         return markedRectangle(minX, minZ, maxX, maxZ, y, y);
     }

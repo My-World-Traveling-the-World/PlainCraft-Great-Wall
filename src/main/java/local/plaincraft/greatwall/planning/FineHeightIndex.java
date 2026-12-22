@@ -58,7 +58,7 @@ public final class FineHeightIndex {
             map.merge(key(column.x(), column.z()), column, FineHeightIndex::prefer);
         }
         // 保留 HashMap 的散列表布局，避免 Map.copyOf 对打包坐标键重新构表的集中探测开销。
-        // map 只在此处构建，包装后以只读视图发布。
+        // 底层表在此处独立构建，包装后以只读视图发布。
         return new FineHeightIndex(java.util.Collections.unmodifiableMap(map), columns, exact);
     }
 

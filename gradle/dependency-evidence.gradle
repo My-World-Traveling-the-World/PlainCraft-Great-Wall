@@ -1,4 +1,4 @@
-// Opt-in trust-on-first-use snapshot of locally resolved artifacts, never a download.
+// 按需记录本地已解析构件的初次信任快照。
 tasks.register('writeLocalVerification') {
     group = 'verification'
     description = 'Record SHA-256 of the resolved offline inputs; review before trusting.'

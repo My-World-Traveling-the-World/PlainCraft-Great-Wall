@@ -18,17 +18,14 @@ public abstract class TreeFeatureMixin {
             at = @At("HEAD"), cancellable = true, require = 1)
     private void greatwall$guard(FeaturePlaceContext<TreeConfiguration> context,
             CallbackInfoReturnable<Boolean> callback) {
-        // Player bone meal uses ServerLevel, not a native FEATURES WorldGenRegion.
+        // 玩家骨粉使用 ServerLevel，此处仅处理原生 FEATURES 生成区域。
         if (!(context.level() instanceof WorldGenRegion region)) return;
         var services = WorldServices.find(region.getLevel().getServer());
         if (services == null || !services.productionFixture()) return;
         var center = region.getCenter();
         var owner = new ChunkKey(region.getLevel().dimension().location().toString(), center.x, center.z);
         if (!owner.dimension().equals("minecraft:overworld") || services.bootstrap().mayPassBeforeRecipe(owner)) return;
-        // Spatial pre-check, and it is the load-bearing one: the guard's snapshots only exist for
-        // the prewarmed window's chunks, so asking outside that band is a guaranteed miss. A chunk
-        // that cannot reach any published corridor band (inflated by the widest tree) cannot need
-        // suppression, so it passes here and the worldgen thread never queries a missing snapshot.
+        // 先检查完整树木足迹是否可能进入已发布走廊；范围外直接放行，避免查询不存在的区块快照。
         if (!services.vegetation().mayAffect(owner, services.trees().maximumRadius() + 1)) return;
         var bounds = new DimensionBounds(region.getMinBuildHeight(), region.getMaxBuildHeight(), 29_999_000);
         if (services.vegetation().intersects(owner, services.trees().vanilla(context.origin(), context.config(), bounds))) {

@@ -13,7 +13,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 直接执行生产发布编排；严格门仍要等实际施工，发布标志不能冒充已经建成。 */
+/** 执行生产发布编排，核对发布计数、失败汇总和下游门状态。 */
 class StartupWindowPublisherTest {
     private static final String H=PlanningFixtures.HASH;
     @BeforeEach void start(){PrewarmProgress.clear();PrewarmProgress.begin(1,2);}
@@ -65,7 +65,7 @@ class StartupWindowPublisherTest {
 
     @Test void failedCompilationCannotLookReadyWhenAllTwelveOutputsInstall() {
         var access = new Access();
-        // 复现现场：所有收到的计划都安装成功，但大部分工作在发布前已经失败。
+        // 安装成功只覆盖收到的计划，编译阶段的失败应单独统计。
         new StartupWindowPublisher(PlanningFixtures.recipe(0), () -> {}, (w, p, sink) -> {
             for (int x = 0; x < 12; x++) sink.accept(plan(x));
             return new CompileReport(291, 12, 279);

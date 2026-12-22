@@ -9,7 +9,7 @@ import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.diagnostics.CompiledAllocation;
 
-/** Internal composition only: all children must already belong to the same complete site. */
+/** 合并同一完整站点的子构件，保持共同的构件身份。 */
 final class ComponentComposer {
     private ComponentComposer() {}
     static ComponentVoxels merge(ComponentInput input,List<ComponentVoxels> children) {

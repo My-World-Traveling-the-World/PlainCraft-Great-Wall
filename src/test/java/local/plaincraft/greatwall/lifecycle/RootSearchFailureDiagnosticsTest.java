@@ -9,12 +9,7 @@ import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.NaturalTerrainOracle;
 import org.junit.jupiter.api.Test;
 
-/**
- * 2026-10-19：选址失败必须自报计数。
- *
- * <p>真机那一局唯一的失败行是 "all frozen 200..2500 ring/footprint/axis candidates rejected"，
- * 既没有走到哪个阶段、也没有各门计数，只能靠人把 15 条进度行和 10 条拒绝行拼起来读。
- */
+/** 验证选址失败汇总包含阶段与拒因计数。 */
 final class RootSearchFailureDiagnosticsTest {
 
     private static final DimensionBounds BOUNDS = new DimensionBounds(-64, 320, 30_000_000);
@@ -23,7 +18,7 @@ final class RootSearchFailureDiagnosticsTest {
     void theFailureMessageCarriesTheCountsNeededToReadIt() {
         var domain = new SpawnDomain();
         domain.authorize(new ChunkKey("minecraft:overworld", -63, -63), 11);
-        // No pad can carry a fort in this fixture, so the search ends without a site.
+        // 此夹具的所有基座均不满足支撑要求。
         var search = new RootSearch(new Point3i(-1000, 64, -1000), BOUNDS,
                 domain.snapshot(), (o, c) -> false);
         var oracle = new DryFixture();
@@ -37,12 +32,12 @@ final class RootSearchFailureDiagnosticsTest {
         assertTrue(message.contains("ranked="), message);
         assertTrue(message.contains("coarseRejected="), message);
         assertTrue(message.contains("pads={"), message);
-        // Every pad in this fixture is unsupported, so the tally must name support - not all zeros.
+        // 拒绝统计应包含支撑失败。
         assertTrue(!message.contains("support=0"),
                 "a pad was refused for support but the tally says zero: " + message);
     }
 
-    /** A flat, dry world; only the foundation predicate decides. */
+    /** 平坦干燥夹具，仅由地基判据决定准入。 */
     private static final class DryFixture implements NaturalTerrainOracle {
         private static final class Cursor implements ColumnCursor {
             private boolean done;
@@ -74,8 +69,7 @@ final class RootSearchFailureDiagnosticsTest {
         domain.authorize(new ChunkKey("minecraft:overworld", -63, -63), 11);
         var search = new RootSearch(new Point3i(-1000, 64, -1000), BOUNDS,
                 domain.snapshot(), (o, c) -> true);
-        // Every 8-block band steps 120 blocks: no 64x64 window on this ring is within the relief bound,
-        // which is exactly the shape that ended two real sessions with no wall at all.
+        // 每八格地形抬升 120 格，确保环上各窗口均超过起伏上限。
         var oracle = new SteepFixture();
 
         while (search.advance(oracle, 64) != WorkState.DONE) { }
@@ -91,7 +85,7 @@ final class RootSearchFailureDiagnosticsTest {
         var search = new RootSearch(new Point3i(-1000, 64, -1000), BOUNDS,
                 domain.snapshot(), (o, c) -> true, true);
         var oracle = new SteepFixture();
-        // 真正跑到生产结构投票点；不能用空候选让拒绝断言空转。
+        // 提供会进入生产结构投票的非空候选。
         while (!search.needsStructureScreen()) {
             org.junit.jupiter.api.Assertions.assertNotEquals(WorkState.DONE, search.advance(oracle, 256));
         }

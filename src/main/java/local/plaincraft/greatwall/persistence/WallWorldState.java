@@ -7,7 +7,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.world.level.saveddata.SavedData;
 
-/** Derived header only. Journal recovery remains the permanent source of truth. */
+/** 仅发布派生头部状态，永久状态以日志恢复结果为准。 */
 public final class WallWorldState extends SavedData {
     private HistoryTypes.State current;
 

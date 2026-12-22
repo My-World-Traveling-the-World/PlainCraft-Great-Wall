@@ -11,7 +11,7 @@ import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.GroundExitDecision;
 import local.plaincraft.greatwall.terrain.GroundExitDecision.*;
 
-/** Unchanged schema-2 certificate bytes, with exact buffers and allocation-free payload hashing. */
+/** 版本 2 凭证编码，使用精确缓冲区并直接计算载荷摘要。 */
 public final class GroundExitCodec {
     public static final int LIMIT = 8 * 1024 * 1024;
     private GroundExitCodec() {}

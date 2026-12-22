@@ -21,7 +21,7 @@ import java.util.stream.Collectors;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.ParticleStatus;
 
-/** Test-only evidence ledger. Neither case creation nor state observations certify visuals. */
+/** 测试专用证据台账，视觉结论需由对应人工检查记录确认。 */
 public final class SmokeVisualChecklist {
     public record Case(String id, boolean betterSmoke, int litPits, boolean hay,
             boolean roof, boolean rain, int distance, int particleSetting) {
@@ -51,7 +51,7 @@ public final class SmokeVisualChecklist {
                 throw new IllegalArgumentException("observer must be human or automated_state");
             }
             requireText(note, "observation note");
-            // The frozen schema has no quantified video evidence field.
+            // 固定模式中尚未定义可量化的视频证据字段。
             if ("automated_state".equals(observer) && (visible || merged)) {
                 throw new IllegalArgumentException("state evidence cannot attest visibility or smoke merging");
             }
@@ -73,12 +73,12 @@ public final class SmokeVisualChecklist {
                 () -> Minecraft.getInstance().gameDirectory.toPath());
     }
 
-    // Package-local ports let focused tests isolate filesystem and thread rejection.
+    // 包内端口便于分别验证文件系统与线程拒绝路径。
     SmokeVisualChecklist(BooleanSupplier clientThread, Supplier<Path> screenshotRoot) {
         this.clientThread = Objects.requireNonNull(clientThread, "clientThread");
         this.screenshotRoot = Objects.requireNonNull(screenshotRoot, "screenshotRoot");
         var matrix = new ArrayList<Case>();
-        // Official cases first; every roofed case is explicitly a negative control.
+        // 标准用例排在前面，所有带顶用例明确标记为负对照。
         for (boolean roof : new boolean[] {false, true}) {
             for (boolean better : new boolean[] {false, true}) {
                 for (int pits : new int[] {0, 1, 4}) {
@@ -145,7 +145,7 @@ public final class SmokeVisualChecklist {
         if (!resolved.startsWith(root)) {
             throw new IllegalArgumentException("screenshot path escapes the client game directory");
         }
-        // Reject linked ancestors as well as linked files, including Windows junctions.
+        // 同时检查文件与祖先目录的链接，包含 Windows 目录联接。
         Path cursor = root;
         for (Path component : root.relativize(resolved)) {
             cursor = cursor.resolve(component);

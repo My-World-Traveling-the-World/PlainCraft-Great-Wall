@@ -1,6 +1,6 @@
 package local.plaincraft.greatwall.diagnostics;
 
-/** 会话拥有的窗口保留量观测；不持有世界/计划引用，也不把缓存估算冒充JVM实际堆占用。 */
+/** 记录会话内各编译窗口的保留量估算，不持有世界或计划引用。 */
 public final class CompileWindowMemory {
     public record Retained(long buildingBytes,long projectionBytes,long derivedBytes) {
         public Retained {
@@ -20,7 +20,7 @@ public final class CompileWindowMemory {
     public synchronized Snapshot snapshot() {
         return new Snapshot(active,peakWindows,building,projection,derived,building+projection+derived,peak,opened,closed,samples);
     }
-    /** 每个编译窗口独占令牌；finally关闭只归还自己，不能把其他仍运行窗口的统计清零。 */
+    /** 每个编译窗口独占令牌，关闭时仅归还本窗口的统计量。 */
     public final class Window implements AutoCloseable {
         private Retained retained=new Retained(0,0,0);
         private boolean disposed;

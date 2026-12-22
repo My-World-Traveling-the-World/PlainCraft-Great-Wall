@@ -16,9 +16,11 @@ import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.GroundExitDecision;
 import local.plaincraft.greatwall.terrain.TerrainTile;
 
-/** Authoritative evidence, not a regenerable cache. Every operation is synchronous on its IO owner.
- * Call inside CompiledAllocation.run/retainAll. Reads retain only their returned value; writes/verification
- * release all codec charges. Scope-free fixture calls preserve the same protocol and validation. */
+/**
+ * 保存权威区块证据，所有操作在所属磁盘执行器同步进行。
+ * 生产调用在 CompiledAllocation 作用域中执行，读取保留返回值，写入与验证释放编解码临时容量。
+ * 无分配作用域的夹具调用沿用相同协议与验证规则。
+ */
 public final class ChunkEvidenceStore {
     private static final int MAGIC = 0x50475430;
     private static final int LIMIT = 2 * 1024 * 1024;
@@ -37,7 +39,7 @@ public final class ChunkEvidenceStore {
                 : root.resolve(digestText(key.identity()) + ".t0");
     }
 
-    /** Streams lengths only. This forecast is not a substitute for actual read admission. */
+    /** 流式读取长度用于容量预测，正式读取仍需通过实际分配准入。 */
     public OptionalLong tileAllocationHint(TerrainTile.Key key) throws IOException {
         try (var memory = CodecMemory.open()) {
             var file = path(key);
@@ -65,7 +67,7 @@ public final class ChunkEvidenceStore {
                     long retained = 512 + CodecMemory.stringBytes(key.dimension().length())
                             + 2 * CodecMemory.stringBytes(64) + CodecMemory.listBytes(count)
                             + CodecMemory.arrayBytes(4L * key.volume()) + strings;
-                    // Retained result plus the store's Optional; this is not scratch headroom.
+                    // 这里记账返回结果及其 Optional 包装的保留容量。
                     long legacyAllowance = 1024L + 4L * key.volume() + 128L * count + 4L * encodedTextBytes;
                     return OptionalLong.of(Math.max(retained + 64, legacyAllowance));
                 }
@@ -85,7 +87,7 @@ public final class ChunkEvidenceStore {
                 if (in.readInt() != 0x50474331 || in.readInt() != 1) throw new IOException("authoritative metadata header");
                 int raw = in.readInt();
                 if (raw < 0 || raw > RECORD_LIMIT || length != raw + 52L) throw new IOException("authoritative metadata length");
-                // A protected point costs 12 wire bytes and at most 192 retained allowance bytes.
+                // 每个保护点编码为 12 字节，保留对象容量按最多 192 字节预留。
                 return OptionalLong.of(16384L + 16L * raw);
             }
         }
@@ -133,7 +135,7 @@ public final class ChunkEvidenceStore {
         } catch (IllegalArgumentException invalid) { throw new IOException("T0_CORRUPT: invalid payload", invalid); }
     }
 
-    /** Returns the borrowed input tile after verifying/persisting equivalent authoritative evidence. */
+    /** 核对或持久化等价的权威证据后，返回借用的输入地形块。 */
     public TerrainTile persistBeforeApply(TerrainTile tile) throws IOException {
         try (var memory = CodecMemory.open()) {
             try (var validation = CodecMemory.open()) {
@@ -403,7 +405,7 @@ public final class ChunkEvidenceStore {
             }
         }
     }
-    /** Validate existing records with a bounded scratch buffer, without loading another payload copy. */
+    /** 使用有界临时缓冲区核验既有记录，避免再加载一份完整载荷。 */
     private static void verifyRecord(Path path, int magic, CodecIO.Summary expected) throws IOException {
         try (var memory = CodecMemory.open(); var scratch = CodecMemory.scratch(CodecMemory.arrayBytes(8192))) {
             long length = Files.size(path);

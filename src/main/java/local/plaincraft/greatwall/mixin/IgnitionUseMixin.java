@@ -14,11 +14,8 @@ import net.minecraft.world.phys.BlockHitResult;
 import org.spongepowered.asm.mixin.Mixin;
 
 /**
- * Observes {@code useItemOn} on the server owner so a flint-and-steel or fire
- * charge ignition of a wall-owned fire pit can be promoted to a durable beacon
- * credit. The wrapper only observes; it never mutates the result, and an
- * external protection cancellation with no edge keeps the count at zero. No
- * static ThreadLocal single-slot, and no +1 at HEAD just because a tool is held.
+ * 在服务器线程观察 useItemOn 前后的点火变化，为长城火塘提交永久烽火计数。
+ * 保持原交互结果，受保护而未真正点燃的动作不会产生计数。
  */
 @Mixin(ServerPlayerGameMode.class)
 public abstract class IgnitionUseMixin {
@@ -26,9 +23,7 @@ public abstract class IgnitionUseMixin {
     private InteractionResult greatwall$observe(ServerPlayer player, Level level, ItemStack stack,
             InteractionHand hand, BlockHitResult hit, Operation<InteractionResult> original) {
         var services = WorldServices.find(level.getServer());
-        // Non-throwing accessor: a player can interact before the journal has been recovered, and an
-        // unavailable ignition service must simply mean "no beacon credit" for this action rather than
-        // an exception that fails the interaction.
+        // 玩家可能先于台账恢复和玩法装配开始交互，服务尚未就绪时跳过烽火记账。
         var ignition = services == null ? null : services.ignitionIfReady();
         GameplayTypes.BeforeUse token = null;
         if (ignition != null) {

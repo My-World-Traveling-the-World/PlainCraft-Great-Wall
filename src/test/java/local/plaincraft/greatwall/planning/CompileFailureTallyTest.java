@@ -6,12 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * 0.8.435：编译失败的「按原因计数、只留前几条栈」。
- *
- * <p>真机一次 1783/2131 owner 因同一个异常失败，每条都打栈 ⇒ 约五万行日志。计数本身是信息，
- * 栈只在头几条有意义。这里钉住这个边界：前 N 条给栈、之后只计数、末尾一句汇总按次数排序。
- */
+/** 验证编译失败按原因计数，只保留限定数量的异常栈，并按次数输出汇总。 */
 final class CompileFailureTallyTest {
 
     private static Throwable failure(String message) {

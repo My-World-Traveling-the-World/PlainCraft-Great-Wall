@@ -13,7 +13,7 @@ import net.minecraft.server.Bootstrap;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-/** 缓存键与容量单测不冒充楼体生成测试，正式产物另由ImportedBuildingReuseTest覆盖。 */
+/** 验证缓存键和容量边界，楼体生成由 ImportedBuildingReuseTest 覆盖。 */
 class ImportedBuildingMemoTest {
     private static final String H="a".repeat(64);
     private static final DimensionBounds LIMITS=new DimensionBounds(-64,320,30000000);

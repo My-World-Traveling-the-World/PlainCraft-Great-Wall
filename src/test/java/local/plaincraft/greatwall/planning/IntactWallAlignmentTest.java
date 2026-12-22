@@ -17,7 +17,7 @@ import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** 按生产的锚点、采样和计划链验证有限墙新规则，旧配方由原测试继续守。 */
+/** 按生产锚点、采样和计划链验证有限长城的定高规则。 */
 class IntactWallAlignmentTest {
     @TempDir Path temp;
 
@@ -34,7 +34,7 @@ class IntactWallAlignmentTest {
         var recipe = ImportedSiteScheduleTest.recipe(3);
         var key = new SegmentKey(recipe.recipeHash(), recipe.dimension(), 0);
         var a = new Point2q(128, 128);
-        // 高点两边各留足128格；旧64格夹具只容得下二分之一陡坡，不能当缓坡可行例。
+        // 高点两侧各保留 128 格接坡距离。
         var b = new Point2q(256L * 256 + 128, 128);
         var geometry = new SegmentGeometry(key, List.of(a, b), List.of(0L, 256L * 256), List.of(), Optional.empty(),
                 new Boundary(0, a, 84, recipe.recipeHash()), new Boundary(1, b, 84, recipe.recipeHash()),

@@ -4,13 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import local.plaincraft.greatwall.GreatWallMod;
 
-/**
- * Startup-only footprint registry for the superflat showcase.
- *
- * <p>The showcase places many independently stamped pieces; a layout change can silently bury one
- * piece inside another (the 784x421 kitset board did exactly that). Registering each footprint before
- * stamping turns that into a named startup warning instead of a mystery hole in the world.
- */
+/** 超平坦展台启动期占地表，在盖章前对重叠构件输出具名警告。 */
 public final class ShowcaseLayout {
     public record Rect(String name, int minX, int minZ, int maxX, int maxZ) {
         public boolean intersects(Rect other) {

@@ -372,7 +372,7 @@ public final class CorridorStructureScan {
             ChunkPos pos = candidate.startChunk();
             List<StructureSet.StructureSelectionEntry> entries = structureSet.structures();
             if (entries.isEmpty()) return List.of();
-            // 整合包实测命中为零，暂只记账，不改变原生加权选择或跳过任何结构。
+            // 群系交集筛选仅记诊断，结构仍按原版权重选择。
             FILTER_TESTED.increment();
             if (impossibleInDimension.contains(setHolder)) FILTER_WOULD_SKIP.increment();
             long scanStarted = TRACE_OVERLAP ? System.nanoTime() : 0;

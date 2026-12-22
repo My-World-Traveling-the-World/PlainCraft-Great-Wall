@@ -61,7 +61,7 @@ public final class BeaconSpecificTask extends CustomTask {
         targetOrdinal = buffer.readLong();
         wallSelector = buffer.readUtf(64);
         validate();
-        // No synchronous setter here; the client only reflects the field.
+        // 这里只同步字段值，客户端显示该值，任务设置由配置入口处理。
     }
 
     @Override public void fillConfigGroup(ConfigGroup config) {

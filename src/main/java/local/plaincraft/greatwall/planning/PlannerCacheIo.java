@@ -9,7 +9,7 @@ import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.persistence.SegmentCacheStore;
 
-/** 缓存 IO 共用已有推进线程和磁盘执行器；队列归推进线程，磁盘每次只接一个操作。 */
+/** 缓存读写复用既有推进线程和磁盘执行器，队列由推进线程管理，磁盘每次执行一个操作。 */
 final class PlannerCacheIo {
     private static final int MAX_PENDING = 128;
     private final Executor pump, io;
@@ -68,7 +68,7 @@ final class PlannerCacheIo {
     }
 
     CompletableFuture<Void> persistFinalPlans(java.util.List<SegmentPlan> plans) {
-        // 与前序原始计划共用串行IO队列，最终高度不能被迟到的旧写盘覆盖。
+        // 与原始计划共用串行磁盘队列，确保最终高度不会被较早计划的写入覆盖。
         return requiredWrite(() -> {
             for (var plan : plans) {
                 if (closed()) throw new WallFailure(FailureCode.CLOSED, "计划写入时调度器已关闭");

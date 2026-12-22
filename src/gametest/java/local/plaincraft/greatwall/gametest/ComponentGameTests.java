@@ -239,7 +239,7 @@ public final class ComponentGameTests implements FabricGameTest {
         helper.assertTrue(!c.voxels().isEmpty(),"49-wide crossing built");
         var origin=helper.absolutePos(new BlockPos(0,150,200));
         var level=helper.getLevel();
-        // A small physical slice preserves the full central arch and water on both sides.
+        // 有限实体切片包含完整中央拱洞及两侧水体。
         for(int z=-9;z<=9;z++)for(int x=-4;x<=4;x++)for(int y=55;y<72;y++)
             level.setBlock(origin.offset(x,y-56,z),y<56?Blocks.STONE.defaultBlockState():
                     y<65?Blocks.WATER.defaultBlockState():Blocks.AIR.defaultBlockState(),2);

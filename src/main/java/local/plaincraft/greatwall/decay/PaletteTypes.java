@@ -1,4 +1,4 @@
-/* 文件职责：材质族类型闭包。S1B 前置数据类型，S4 只补真实分类与权重。 */
+/* 材料变体、群系站带及Q16权重的不可变模型。 */
 package local.plaincraft.greatwall.decay;
 
 import local.plaincraft.greatwall.model.WallTypes;
@@ -7,9 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * 材质族类型闭包。Variant 为三族（+红砂岩细分），权重 Q16，Mix 由 PaletteBlend 生成。
- */
+/** 材料分为石质、深板岩、砂岩及红砂岩变体，混合权重使用Q16。 */
 public final class PaletteTypes {
 
     private PaletteTypes() {
@@ -38,7 +36,7 @@ public final class PaletteTypes {
         public Mix {
             weights = List.copyOf(weights);
             WallTypes.requireHash(hash);
-            // 仅非零项且 sum==65536
+            // 混合结果仅保留正权重，权重总和必须为65536。
             long sum = 0;
             for (Weight w : weights) {
                 if (w.weightQ16() == 0) throw new IllegalArgumentException("zero weight not allowed in Mix");

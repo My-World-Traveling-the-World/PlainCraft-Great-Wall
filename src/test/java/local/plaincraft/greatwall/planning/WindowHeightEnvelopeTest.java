@@ -8,7 +8,7 @@ import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 高点距段缝128格，旧64格预览看不到；最终全窗仍必须抬缝且保留四格缓坡。 */
+/** 高点距段缝 128 格，验证全窗定高抬升接缝并保留四格缓坡。 */
 class WindowHeightEnvelopeTest {
     private static final String H = PlanningFixtures.HASH;
     @Test void irregularShortStationsCannotBorrowGradeFromTheNextFourBlockPhase() {

@@ -14,7 +14,7 @@ import local.plaincraft.greatwall.model.WallTypes.Point3i;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.phys.Vec3;
 
-/** Standalone cache assertions only; no automatic registration or visual acceptance. */
+/** 独立缓存契约断言，由测试入口显式调用。 */
 public final class GreatWallDebugClientCacheTests {
     private static final UUID A = new UUID(0, 1);
     private static final UUID B = new UUID(0, 2);
@@ -41,7 +41,7 @@ public final class GreatWallDebugClientCacheTests {
         System.out.println("actual_client_thread=NOT_RUN networking=NOT_RUN overlay_visuals=NOT_RUN");
     }
 
-    /** Optional actual-client owner check. Invoke explicitly on a real client, not in main(). */
+    /** 在真实客户端线程上显式验证线程归属。 */
     public static CompletionStage<Void> runClientOwnerCheck() {
         var client = Minecraft.getInstance();
         require(client != null && client.isSameThread(), "actual client owner required");
@@ -293,7 +293,7 @@ public final class GreatWallDebugClientCacheTests {
             action.run();
             throw new AssertionError("page snapshot must be immutable");
         } catch (UnsupportedOperationException expected) {
-            // Expected detached immutable snapshot.
+            // 快照应独立且不可修改。
         }
     }
 

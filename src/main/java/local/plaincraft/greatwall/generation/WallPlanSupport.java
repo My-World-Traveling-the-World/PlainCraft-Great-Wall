@@ -20,7 +20,7 @@ public final class WallPlanSupport {
     private WallPlanSupport() {
     }
 
-    /** Every planned wall column is protected, including columns already at their target state. */
+    /** 保护全部计划墙列，包括已经匹配目标状态的列。 */
     public static void markPlannedColumns(ChunkWritePlan plan) {
         publishPlannedColumns(plan);
     }
@@ -87,7 +87,7 @@ public final class WallPlanSupport {
         }
     }
 
-    /** 只在有实体且跨 tick 施工时复核已落块的实体列，防止使用暂停前的满足记录。 */
+    /** 只在有实体且跨刻 施工时复核已落块的实体列，防止使用暂停前的满足记录。 */
     static void requireCurrentEntityBlocks(ChunkAccess chunk, ChunkWritePlan plan, Set<Point3i> touched) {
         if (plan.blockEntities().isEmpty()) return;
         Set<Point3i> entityPositions = new HashSet<>();
@@ -106,19 +106,18 @@ public final class WallPlanSupport {
         }
     }
 
-    /** Writes the custom block-entity payload for positions this pass actually placed. */
+    /** 给本轮成功落块或已匹配目标的位置安装计划方块实体数据。 */
     public static int writeBlockEntities(ChunkAccess chunk, ChunkWritePlan plan, Set<Point3i> touched) {
         if (chunk == null || plan == null) return 0;
         int written = 0;
         for (BlockEntityIntent entity : plan.blockEntities()) {
             Point3i p = entity.pos();
             if (!owns(plan, p)) continue;
-            // 部分施工只给已成功落块/已匹配目标的位置安装实体，不能给失败位置预写payload。
+            // 部分施工只给已落块或已匹配目标的位置安装实体数据。
             if (touched != null && !touched.contains(p)) continue;
             BlockPos pos = new BlockPos(p.x(), p.y(), p.z());
             var existing = chunk.getBlockEntity(pos);
-            // A block entity that was already present belongs to the world/player. Only fill one we
-            // just created, or a missing one from an older wall, never overwrite custom data.
+            // 已有实体未列入本轮满足集合时跳过，避免写入未经确认的位置。
             if (existing != null && (touched == null || !touched.contains(p))) continue;
             String receipt = PlannedBlockEntityNbt.lootReceipt(plan.recipeHash(), entity);
             if (receipt != null) {
@@ -147,12 +146,12 @@ public final class WallPlanSupport {
         return written;
     }
 
-    /** Persistent production and ownership data used by gameplay, spawning and tombstone tracking. */
+    /** 供玩法、驻军和墓碑跟踪使用的持久施工与归属数据。 */
     public static void writeMarkers(ChunkAccess chunk, ChunkWritePlan plan) {
         writeMarkers(chunk, plan, true);
     }
 
-    /** {@code complete=false} keeps a chunk retryable when writes were skipped or failed. */
+    /** complete=false 表示仍有跳过或失败写入，保留区块重试资格。 */
     public static void writeMarkers(ChunkAccess chunk, ChunkWritePlan plan, boolean complete) {
         if (chunk == null || plan == null) return;
         Set<Point3i> owned = new HashSet<>();

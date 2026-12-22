@@ -24,19 +24,7 @@ import local.plaincraft.greatwall.persistence.DurableLog;
 import local.plaincraft.greatwall.persistence.HistoryTypes;
 import org.junit.jupiter.api.Test;
 
-/**
- * Pins {@link BeaconLedger}, including the invariant its own comment states: "The durable receipt is
- * the only thing that increments the count."
- *
- * <h2>Why this exists</h2>
- * The ledger decides whether a player's beacon ignition counts toward the wall. It had no test at
- * all, and its counting rule is the kind that fails silently: if the increment moved off the receipt,
- * every ignition would appear credited even when nothing was durable, and the wall would look
- * complete on a world where the write never landed.
- *
- * <p>Pure logic: the only collaborator is {@link DurableLog}, stubbed the same way
- * {@code RoadAdapterStateTest} already does.
- */
+/** 验证烽火台账只在持久化回执成功后计数，并覆盖拒绝、重试与查询状态。 */
 class BeaconLedgerTest {
     private static final UUID SESSION = UUID.fromString("00000000-0000-0000-0000-0000000000ff");
     private static final UUID PLAYER = UUID.fromString("00000000-0000-0000-0000-0000000000aa");
@@ -378,22 +366,13 @@ class BeaconLedgerTest {
         var log = new FakeLog();
         var ledger = new BeaconLedger(SESSION, WALL, log, Runnable::run, empty());
 
-        // Empty means "not yet read", never "false": conflating the two would let a caller treat an
-        // unread beacon as permanently denied.
+        // 空结果表示尚未读取，调用方应继续等待读取结果。
         assertTrue(ledger.known(new BeaconId(WALL, 1)).isEmpty(),
                 "an unread beacon must report unknown, not false");
         assertInstanceOf(Optional.class, ledger.known(new BeaconId(WALL, 1)));
     }
 
-    /**
-     * A refusal that needs no disk access reports {@code durable=true}.
-     *
-     * <p>That reads backwards at first — this assertion originally expected {@code false} and failed.
-     * The flag means "this verdict is final and consistent with the durable state", not "a write
-     * happened": a not-lit ignition is refused without touching the log, and returning false would
-     * wrongly suggest a retry might succeed. Only {@code DEFERRED_IO} reports false, and that is
-     * asserted separately in {@link #aFailedAppendDefersWithoutCounting}.
-     */
+    /** 无需写盘的确定拒绝也返回 {@code durable=true}，IO 延后状态由独立用例验证。 */
     private static void assertRefused(FakeLog log, BeaconLedger ledger,
             GameplayTypes.VerifiedIgnition ignition, String why) throws Exception {
         var result = ledger.credit(ignition).toCompletableFuture().get(10, TimeUnit.SECONDS);
@@ -402,7 +381,7 @@ class BeaconLedgerTest {
         assertEquals(0L, result.sequence(), why + ": a refusal must carry no durable sequence");
     }
 
-    /** Minimal DurableLog stub, mirroring the one already used by RoadAdapterStateTest. */
+    /** 提供最小持久化日志替身，供台账行为测试使用。 */
     private static final class FakeLog implements DurableLog {
         final List<Entry> entries = new ArrayList<>();
         final Deque<CompletableFuture<Receipt>> receipts = new ArrayDeque<>();

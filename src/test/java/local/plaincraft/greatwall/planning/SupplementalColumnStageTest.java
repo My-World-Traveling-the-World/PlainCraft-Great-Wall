@@ -37,7 +37,7 @@ class SupplementalColumnStageTest {
                     return AnalyticTerrainOracle.dry(x-z);
                 },true),new SegmentCacheStore(directory.resolve("columns"),recipe),io)) {
             var targets=List.of(new WallFinePlanner.Target(-2,3,0),new WallFinePlanner.Target(16,-1,0),new WallFinePlanner.Target(31,31,0));
-            // 不调用startupPump/tick/requireFineSamples，专用驱动必须独立完成这三列。
+            // 补列驱动独立完成三列采样，无需启动推进器、刻推进或全段精采请求。
             var columns=scheduler.requireSupplementalColumns(targets,Priority.PLAYER_PREFETCH).get(10,TimeUnit.SECONDS);
             assertEquals(3,columns.size());
             assertEquals(List.of(-5,17,0),columns.stream().map(c->c.sample().groundTopY()).toList());

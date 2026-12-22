@@ -17,7 +17,7 @@ import local.plaincraft.greatwall.geometry.DeterministicHash;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.planning.PrefixSummaryIndex;
 
-/** 可重建的规划缓存；所有文件操作均由调用方的 IO 执行器串行处理。 */
+/** 可重建的规划缓存，文件操作由调用方的磁盘执行器串行处理。 */
 public final class SegmentCacheStore {
     private static final int MIB = 1024 * 1024;
     private final Path root;
@@ -73,15 +73,9 @@ public final class SegmentCacheStore {
         if (index < 0 || index % 256 != 0) throw new IllegalArgumentException("prefix checkpoint must be 256-aligned");
         if (index == 0) return Optional.of(PrefixSummaryIndex.origin());
         if (readPrefixPayload(index).isEmpty()) return Optional.empty();
-        // Start from the nearest earlier checkpoint instead of replaying from segment zero. A checkpoint is
-        // a cumulative summary and is stored through the same hash-verified slot as everything else, so
-        // re-deriving it from genesis proves nothing the slot's own hash does not - while costing one
-        // geometry read per segment since the beginning of the wall. The replay still walks the last stretch
-        // and still compares every checkpoint it crosses, so a checkpoint that disagrees with the segments
-        // after it is still caught.
+        // 从最近的较早检查点开始回放。检查点自身先经槽位摘要核验，再逐段重放后续区间并对照途经的检查点。
         long from = Math.max(0L, index - 256L);
-        // The origin is not a persisted checkpoint: it is the empty summary, so a replay that starts at
-        // segment zero starts from it rather than from a payload.
+        // 起始点使用空摘要，分段零之前没有持久化检查点载荷。
         var prefix = PrefixSummaryIndex.origin();
         if (from > 0) {
             var start = readPrefixPayload(from);
@@ -146,7 +140,7 @@ public final class SegmentCacheStore {
                 String number = name.substring(11).split("[_.]", 2)[0];
                 try {
                     if (Long.parseLong(number) > fromInclusive) Files.deleteIfExists(checked(p));
-                } catch (NumberFormatException ignored) { /* Not a cache filename owned by this protocol. */ }
+                } catch (NumberFormatException ignored) { /* 忽略该协议不拥有的缓存文件名。 */ }
             }
         }
     }

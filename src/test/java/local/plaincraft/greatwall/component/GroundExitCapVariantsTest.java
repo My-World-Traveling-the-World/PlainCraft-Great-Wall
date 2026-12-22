@@ -7,7 +7,7 @@ import local.plaincraft.greatwall.model.WallTypes.*;
 import org.junit.jupiter.api.Test;
 
 class GroundExitCapVariantsTest {
-    /** 拒绝水中出口时不分配主体；有效陆地正对照证明palette计数接在真实编译链上。 */
+    /** 用水中拒绝和陆地成功两类输入验证调色板计数接入真实编译链。 */
     @Test void waterExitRejectsBeforeBodyAllocationAndPaletteWorkInEveryState() {
         var calls=new java.util.concurrent.atomic.AtomicInteger();
         PaletteBinding palette=(i,p,l,w,s,h)->{calls.incrementAndGet();return TemplateFixtures.PALETTE.resolve(i,p,l,w,s,h);};
@@ -30,7 +30,7 @@ class GroundExitCapVariantsTest {
         }
     }
 
-    /** 在移动入口检查之前冻结四个朝向的完整产物hash，不能用新实现自我回放作等价证据。 */
+    /** 固定四个朝向的完整产物摘要，参照来自入口检查迁移前。 */
     @Test void validOrientationGeometryMatchesFrozenImplementation() {
         var input=TemplateFixtures.input(SiteKind.END_CAP,new Bounds(-30,-33,-15,30,3,15));
         var hashes=new ArrayList<String>();

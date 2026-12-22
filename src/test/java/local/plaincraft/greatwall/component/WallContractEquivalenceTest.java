@@ -46,7 +46,7 @@ class WallContractEquivalenceTest {
         assertTrue(tied.globalSQ8()<1024,"equidistant return edge must not replace first edge");
     }
 
-    // Frozen pre-optimization implementation, kept independent of production helpers.
+    // 冻结优化前实现，保持参照独立于生产辅助方法。
     private static WallSection.ColumnContract original(List<Station> stations,int x,int z) {
         long px=x*256L+128,pz=z*256L+128,best=Long.MAX_VALUE;
         WallSection.ColumnContract result=null;

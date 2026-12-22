@@ -21,7 +21,7 @@ import local.plaincraft.greatwall.model.WallTypes.WorkState;
 import local.plaincraft.greatwall.terrain.CpuTerrainOracle;
 import local.plaincraft.greatwall.terrain.NaturalTerrainOracle;
 
-/** Test-only primitive ledger; no file IO or per-batch object allocation inside root.advance. */
+/** 测试专用原始类型台账，在根搜索推进内复用缓冲区。 */
 public final class RootBatchLedger {
     public static final int MAGIC = 0x50524754;
     public static final int SCHEMA = 1;

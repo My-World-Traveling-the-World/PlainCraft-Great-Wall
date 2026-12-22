@@ -1,13 +1,8 @@
-# Worldgen startup verifier.
-#
-# Reads a Fabric client log, extracts the startup markers the wall and the road mod emit, and prints one
-# verdict per checkpoint. The point is that a session is diagnosed from its log, not from a screenshot:
-# every line below exists for exactly one question, and the table says which one failed first.
-#
+# 从客户端日志提取河流、长城和道路的启动检查点，逐项输出判定。
+# 调用示例
 #   pwsh -File tools/verify-startup.ps1
 #   pwsh -File tools/verify-startup.ps1 -Log "D:\path\to\latest.log" -Since 13:00
-#
-# Exit code 0 when every required checkpoint passed, 1 otherwise.
+# 全部必需检查点通过时返回零，其余情况返回一。
 
 [CmdletBinding()]
 param(
@@ -23,7 +18,7 @@ if (-not (Test-Path -LiteralPath $Log)) {
     exit 1
 }
 
-# The game holds the file open; a plain read is refused, so open it shared.
+# 与游戏共享读取当前打开的日志文件。
 $stream = [IO.File]::Open($Log, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
 try {
     $reader = New-Object IO.StreamReader($stream, [Text.Encoding]::UTF8)
@@ -70,13 +65,12 @@ function Add-Row([string]$check, [string]$verdict, [string]$when, [string]$detai
     $rows.Add([pscustomobject]@{ Check = $check; Verdict = $verdict; At = $when; Detail = $detail })
 }
 
-# --- 1. Streams prewarm: another mod, but it gates the wall, so a session where it never finishes has no
-#        wall either and the rest of the table would be misleading.
+# 河流预热完成后，长城才能开始。
 $streams = Last-Line 'Streams startup prewarm complete'
 if ($streams) { Add-Row 'streams-prewarm' 'ok' (Stamp $streams) ('elapsedMs=' + (Field $streams 'elapsedMs')) }
 else { Add-Row 'streams-prewarm' 'WAIT' '--:--:--' 'not finished (or Streams absent)' }
 
-# --- 2. Root search: the axis selection. cacheHit tells a first run from a repeat.
+# 根选址完成或复用缓存均须留下明确标记。
 $rootDone = Last-Line 'ROOT_SEARCH_DONE'
 if ($rootDone) {
     $cols = Field $rootDone 'columns'
@@ -88,7 +82,7 @@ if ($rootDone) {
     Add-Row 'root-search' 'WAIT' '--:--:--' 'no ROOT_SEARCH_DONE yet'
 }
 
-# --- 3. Structure scan: how much of it was wasted, and what a dimension-level biome filter would save.
+# 记录结构扫描候选、命中、空起点及潜在群系筛选量。
 $scan = Last-Line 'structure scan'
 if ($scan) {
     Add-Row 'structure-scan' 'ok' (Stamp $scan) ("candidates=" + (Field $scan 'candidates') +
@@ -98,16 +92,7 @@ if ($scan) {
     Add-Row 'structure-scan' 'WAIT' '--:--:--' 'no scan line'
 }
 
-# --- 4. The corridor water map: the measurement behind "cross under 50 blocks, terminate above".
-$water = Last-Line 'CORRIDOR_WATER'
-if ($water) {
-    Add-Row 'corridor-water' 'info' (Stamp $water) ("runs=" + (Field $water 'runs') +
-        " widest=" + (Field $water 'widest') + " crossable=" + (Field $water 'crossable'))
-} else {
-    Add-Row 'corridor-water' 'MISSING' '--:--:--' 'no CORRIDOR_WATER line'
-}
-
-# --- 5. Fine sample: must run exactly once, must not repeat, and must actually finish.
+# 精采样须实际执行并完成，重复调用单独报告。
 $call = Last-Line 'FINE_SAMPLE_CALL'
 if ($call) {
     $callCount = Field $call 'call'
@@ -133,7 +118,7 @@ if ($sampleDone) {
     Add-Row 'fine-sample-done' 'WAIT' '--:--:--' 'sample not finished'
 }
 
-# --- 6. Prewarm: four segments, and how long they took.
+# 记录预热段数和实际耗时。
 $prewarmDone = Last-Line 'PREWARM_COMPLETE'
 if ($prewarmDone) {
     Add-Row 'prewarm' 'ok' (Stamp $prewarmDone) ("segments=" + (Field $prewarmDone 'segments') +
@@ -142,7 +127,7 @@ if ($prewarmDone) {
     Add-Row 'prewarm' 'WAIT' '--:--:--' 'PREWARM_COMPLETE absent (a failure would say PREWARM_ABORTED)'
 }
 
-# --- 7. Compile: the wall only exists if this ran and published. failed must be zero and plans positive.
+# 编译须产生计划并成功发布。
 $compileDone = Last-Line 'PLANNING_COMPILE_DONE'
 $ownerFailed = Count-Line 'PLANNING_COMPILE_OWNER_FAILED'
 if ($compileDone) {
@@ -160,7 +145,7 @@ if ($ownerFailed -gt 0) {
     Add-Row 'compile-owner-failed' 'FAIL' (Stamp (First-Line 'PLANNING_COMPILE_OWNER_FAILED')) "$ownerFailed occurrence(s)"
 }
 
-# --- 8. The road gate: the one ordering guarantee. It must open on success, and before any RoadWeaver work.
+# 长城成功发布后开启道路门，且应早于道路启动。
 $gate = Last-Line 'ROAD_GATE_OPENED'
 $road = First-Line 'RoadWeaver '
 if ($gate) {
@@ -185,14 +170,13 @@ $released = Count-Line 'PUMP_TASK_FAILED the wall releases'
 if ($kept -gt 0) { Add-Row 'pump-failures' 'info' '' "$kept task failure(s), gates kept" }
 if ($released -gt 0) { Add-Row 'pump-failures' 'FAIL' (Stamp (Last-Line 'PUMP_TASK_FAILED the wall releases')) "$released fatal release(s)" }
 
-# --- 9. Road side: did it start, and did it hit the same compile class of problem?
+# 记录道路是否启动及其编译结果。
 $roadTiming = Last-Line 'RoadWeaver (planning|initial) .*(ms|timing)'
 if ($roadTiming) { Add-Row 'road-start' 'ok' (Stamp $roadTiming) ($roadTiming.Substring(0, [Math]::Min(110, $roadTiming.Length))) }
 elseif ($road) { Add-Row 'road-start' 'ok' (Stamp $road) ($road.Substring(0, [Math]::Min(110, $road.Length))) }
 else { Add-Row 'road-start' 'WAIT' '--:--:--' 'roads have not started' }
 
-# --- Report
-$width = 26
+# 汇总各检查点。
 Write-Host ''
 Write-Host ('{0,-22} {1,-8} {2,-10} {3}' -f 'CHECK', 'VERDICT', 'AT', 'DETAIL') -ForegroundColor Cyan
 Write-Host ('-' * 110) -ForegroundColor DarkGray

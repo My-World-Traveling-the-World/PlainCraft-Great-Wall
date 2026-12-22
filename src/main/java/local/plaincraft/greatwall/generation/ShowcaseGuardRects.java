@@ -1,27 +1,11 @@
 package local.plaincraft.greatwall.generation;
 
 /**
- * Road-guard footprints for showcase templates whose content is laid out in bands.
- *
- * <h2>Why not one rectangle</h2>
- * Every rectangle published here is a hard "no road and no roadside decoration" answer, and the
- * kitset bench is 784 x 421 with 78.66% of its columns holding nothing - the eight module rows are
- * separated by ten-block aisles and the tail of the layout is empty. One box round the whole bench
- * therefore answered "blocked" for 330,064 columns of which 259,640 were air, and it also cut the
- * road short at the bench edge: eight of the twelve {@code ROAD_WALL_CONTACT} points sat inside it.
- *
- * <h2>Why bands, and why these numbers</h2>
- * The occupied columns form eight bands along z with 10-block gaps between them; no column of x is
- * empty across every band, so the cut can only run along z. Each band starts at the layout's west
- * edge and ends at that row's last occupied column, which makes the union a superset of every
- * non-air column: the bench itself stays fully protected, the aisles between rows open up.
- *
- * <p>Offsets are relative to the layout's north-west corner, which both publishing paths compute -
- * {@link ShowcaseStamp#start} from the stamped origin and {@link ShowcaseMarker#publishGuardLayout}
- * from the spawn - never relative to the world origin.
+ * 按模板占用行带发布展台道路保护矩形，保留行间通道。
+ * 坐标相对布局西北角，盖章与完成标记恢复共用同一张表。
  */
 final class ShowcaseGuardRects {
-    /** {@code {relMinX, relMinZ, relMaxX, relMaxZ}} - one entry per occupied row of the bench. */
+    /** 每个占用行带一项，格式为 {@code {relMinX, relMinZ, relMaxX, relMaxZ}}。 */
     private static final int[][] KITSET_BANDS = {
             {0, 0, 531, 54},
             {0, 65, 442, 126},
@@ -36,12 +20,7 @@ final class ShowcaseGuardRects {
     private ShowcaseGuardRects() {
     }
 
-    /**
-     * Publishes the guard footprints for {@code csvName}, relative to the layout's north-west corner.
-     *
-     * @return {@code false} when the template has no band table, so the caller publishes its own
-     *         single rectangle instead of guessing one here
-     */
+    /** 发布相对布局西北角的行带保护范围，无对应表时返回假，由调用方发布完整矩形。 */
     static boolean publish(String csvName, int originX, int originZ) {
         int[][] bands = bandsFor(csvName);
         if (bands == null) return false;
@@ -53,8 +32,7 @@ final class ShowcaseGuardRects {
     }
 
     private static int[][] bandsFor(String csvName) {
-        // Exact, never a suffix: "watergate.csv".endsWith("gate.csv") is true, and that mistake
-        // already cost the water gate its block-entity table once.
+        // 按完整模板文件名匹配，避免相似后缀误用其他模板的分带表。
         return "kitset.csv".equals(csvName) ? KITSET_BANDS : null;
     }
 }

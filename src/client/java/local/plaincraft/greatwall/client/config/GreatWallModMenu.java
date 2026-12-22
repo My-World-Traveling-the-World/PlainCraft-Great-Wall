@@ -6,17 +6,8 @@ import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 
 /**
- * Mod Menu entry point.
- *
- * <p>Mod Menu is a soft dependency: the class is referenced only through the
- * {@code modmenu} entrypoint in {@code fabric.mod.json}, which the loader
- * resolves lazily. Nothing else in this mod links against it, so a session
- * without Mod Menu never loads this class.
- *
- * <p>The factory is written as an explicit lambda rather than a constructor
- * reference so the erased type is unambiguous: {@code ConfigScreenFactory<?>}
- * alone leaves the compiler unable to see that the produced screen is a
- * {@code Screen}, which it needs in order to check the override.
+ * Mod Menu 配置入口，由加载器通过 {@code modmenu} 入口按需加载。
+ * 工厂显式构造配置界面，使返回类型满足 {@code ConfigScreenFactory} 契约。
  */
 @Environment(EnvType.CLIENT)
 public final class GreatWallModMenu implements ModMenuApi {

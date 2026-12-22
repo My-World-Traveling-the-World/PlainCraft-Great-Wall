@@ -30,19 +30,14 @@ public abstract class VanillaGateMixin {
         var barrier = services.barrier(access.greatwall$level());
         java.util.concurrent.Executor executor = command -> access.greatwall$worldgenMailbox()
                 .tell(ChunkTaskPriorityQueueSorter.message(holder, command));
-        // The wall now lands through the registered WallFeature (decoration stage), not through this
-        // applyStep gate. A production fixture no longer intercepts INITIALIZE_LIGHT / FEATURES here;
-        // the only remaining gate is the S0 laboratory's barrier below.
+        // 正式会话通过装饰阶段的 WallFeature 落块，此处仅保留启动探针会话的阶段屏障。
         if (barrier != null && step.targetStatus() == ChunkStatus.INITIALIZE_LIGHT && barrier.layout().owns(pos)) {
             return barrier.beforeLight(pos, holder.getChunkIfPresentUnchecked(ChunkStatus.FEATURES),
                     new VanillaTerrainEngine(access.greatwall$level())).thenComposeAsync(ignored ->
                     original.call(holder, step, chunks), executor);
         }
         if (step.targetStatus() != ChunkStatus.FEATURES) return original.call(holder, step, chunks);
-        // require() is the S0 laboratory's ProbePlanner entry and throws outright under a production
-        // session ("Production cannot use ProbePlanner"). This mixin is registered in the main config, not
-        // in a probe-only one, so a production chunk reaching FEATURES would hit that throw; the wall does
-        // not need this gate in production anyway, it lands through WallFeature at the decoration stage.
+        // require() 属于探针规划入口，正式会话在此直接放行，避免进入不适用的探针服务。
         if (!services.probeOnly()) return original.call(holder, step, chunks);
         return services.require(dimension, pos.x, pos.z, "vanilla:features").thenCompose(plan -> barrier == null
                         ? CompletableFuture.completedFuture(null) : barrier.delayFeatures(pos))

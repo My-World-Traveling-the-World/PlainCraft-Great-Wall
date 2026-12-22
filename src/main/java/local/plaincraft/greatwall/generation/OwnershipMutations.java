@@ -13,7 +13,7 @@ import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 
-/** Permanent loss of ownership, observed only on already loaded server chunks. */
+/** 只在已加载服务端区块上写入永久归属墓碑。 */
 public final class OwnershipMutations {
     private record Authorization(ChunkKey owner,long revision) {}
     private static final ThreadLocal<ArrayDeque<Authorization>> WRITES=new ThreadLocal<>();

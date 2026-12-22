@@ -24,14 +24,7 @@ final class VegetationGuardTest {
         assertEquals(new Bounds(-30, -33, -15, 30, 3, 15),
                 local.plaincraft.greatwall.component.EndCap.potentialLocalBounds());
     }
-    /**
-     * A missing snapshot means "outside the published window", which means "nothing to suppress".
-     *
-     * <p>This guard is queried from inside vanilla's tree placement on the chunk-generation thread.
-     * Treating a miss as an error there aborted the chunk's FEATURES stage: a measured session
-     * produced 51 {@code Failed to load chunk} entries around spawn, every one of them this
-     * exception. Nothing in this class may throw on the worldgen path.
-     */
+    /** 已发布范围外的查询应返回无保护，避免中断区块植被生成。 */
     @Test void unknownOrReleasedOwnerIsNotSuppressedAndNeverThrows() {
         var guard = new VegetationGuard();
         var bounds = new Bounds(1000, 0, 0, 1010, 100, 1);
@@ -39,8 +32,7 @@ final class VegetationGuardTest {
         assertEquals(1L, guard.misses(), "and the miss stays observable");
         guard.publish(OWNER, new PlanWindow(List.of()));
         assertFalse(guard.intersects(OWNER, bounds), "explicit empty proof differs from missing snapshot");
-        // Re-planning the same window republishes the same owner; that must not abort the compile,
-        // and the republished corridor must take effect.
+        // 重复发布同一区块应更新走廊范围。
         guard.publish(OWNER, plans());
         assertTrue(guard.intersects(OWNER, bounds), "the republished corridor suppresses again");
         guard.release(OWNER);
@@ -48,15 +40,12 @@ final class VegetationGuardTest {
         assertEquals(0, guard.leases());
     }
 
-    /**
-     * The spatial envelope is what keeps the worldgen thread off the missing-snapshot path: a chunk
-     * that cannot reach any published corridor band is rejected without a lookup.
-     */
+    /** 无法触及任何已发布走廊的区块，应在空间粗筛阶段返回。 */
     @Test void envelopeRejectsFarChunksAndAdmitsTheBandAndItsMargin() {
         var guard = new VegetationGuard();
         assertFalse(guard.mayAffect(OWNER, 8), "nothing published yet: nothing to suppress");
         guard.publish(OWNER, plans());
-        // OWNER covers blocks x 992..1007, z 0..15; the published band sits at x 1000..1004.
+        // 所属区块覆盖 X=992..1007、Z=0..15，发布范围位于 X=1000..1004。
         assertTrue(guard.mayAffect(OWNER, 8), "the owning chunk itself is inside the band");
         assertTrue(guard.mayAffect(new ChunkKey("minecraft:overworld", 62, 0), 8), "same chunk, same answer");
         assertFalse(guard.mayAffect(new ChunkKey("minecraft:overworld", 200, 0), 8),

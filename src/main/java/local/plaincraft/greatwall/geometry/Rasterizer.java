@@ -8,7 +8,7 @@ import java.util.Objects;
 import java.util.TreeSet;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/** Pure inverse-cell rasterization. No Minecraft objects or shared mutable state. */
+/** 将世界坐标反算到模板单元，计算不依赖游戏对象或共享可变状态。 */
 public final class Rasterizer {
     private static final BigInteger Q30 = BigInteger.ONE.shiftLeft(30);
     private static final BigInteger CELL = Q30.multiply(BigInteger.valueOf(256));

@@ -10,15 +10,8 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Cancels vanilla {@code serverTick} only for a certified wall-owned spawner;
- * every other cage, patrol and raid keeps its original behaviour. The client
- * still observes the vanilla sync animation and never makes a birth decision
- * here.
- *
- * <p>Block entities begin ticking as soon as their chunk loads, which can precede the journal
- * recovery and gameplay assembly that publish the spawner guard. So this asks for the guard through
- * the non-throwing accessor and falls through to vanilla behaviour while it is absent, rather than
- * demanding a service that legitimately does not exist yet.
+ * 只接管已认证的长城刷怪笼服务端刻，其他刷怪笼、巡逻与袭击沿用原版行为。
+ * 区块可能先于台账恢复和玩法装配开始刻更新，守卫暂缺时交回原版。
  */
 @Mixin(BaseSpawner.class)
 public abstract class WallSpawnerMixin {

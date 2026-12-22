@@ -7,7 +7,7 @@ import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.FailureCode;
 import org.junit.jupiter.api.Test;
 
-/** Scope restoration and transfer tests, independent of Minecraft and object-size estimates. */
+/** 验证分配作用域的恢复与所有权转移。 */
 class CompiledAllocationScopeAuditTest {
     @Test void explicitReturnedEvidenceKeepsItsPrechargedArenaUntilConsumerRelease() {
         try(var budget=new AllocationBudget(64)) {

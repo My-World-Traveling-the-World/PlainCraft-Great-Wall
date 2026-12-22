@@ -10,49 +10,25 @@ import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
 /**
- * An immutable, per-FEATURES-owner corridor mask compiled from a frozen {@link PlanWindow}.
- *
- * <h2>What it answers</h2>
- * For a World-Generation owner chunk it answers, at block resolution, whether an XZ column is
- * inside the hard protection domain {@code H}, inside the biome band {@code B} (the hard domain
- * grown by {@link #BIOME_GROWTH}), or inside one of the two outward landscape bands. Two query
- * shapes exist because the two consumers differ:
- *
- * <ul>
- *   <li>{@link #paintQuart} is conservative and operates on a 4×4 quart footprint, because a biome
- *       array has quart resolution and cannot express sub-quart detail.</li>
- *   <li>{@link #touchesHard} is exact and block-level, because tree suppression must not lose a
- *       single block to quart rounding. It is a rectangle-intersection test over the whole box
- *       union, so it covers the complete footprint rather than sampling corners — the union of
- *       boxes may contain holes.</li>
- * </ul>
- *
- * <h2>Why it is bounded</h2>
- * The wall is effectively infinite, so the whole corridor can never be cached. Each owner compiles
- * only the 16×16-block tiles covering its own write halo {@code D}. Distances are always measured
- * against the global box union, so a column inside {@code D} still receives the correct value even
- * when the nearest box lies outside {@code D}.
- *
- * <h2>Threading</h2>
- * Every field is immutable and every array is defensively copied and never handed out, so an
- * instance may be published to world-generation threads. The mutable builder is owner-local and
- * never escapes.
+ * 由冻结窗口编译归属区块的水平走廊掩码。
+ * 硬保护域 H、外扩群系域 B 和两条景观带分别存为位图。群系写入检查四格列，完整树木足迹向共享走廊索引查询。
+ * 编译器在所属线程构建位图，发布后的位图按只读约定使用。
  */
 public final class RouteBiomeMask {
-    /** Outward growth of {@code H} that defines the biome band {@code B}. */
+    /** 硬保护域 H 向外扩展的格数，得到群系域 B。 */
     public static final int BIOME_GROWTH = 64;
-    /** Low landscape band: {@code LOW_MIN <= d < LOW_MAX}. */
+    /** 低景观带距离区间为 LOW_MIN <= d < LOW_MAX。 */
     public static final int LOW_MIN = 8;
     public static final int LOW_MAX = 32;
-    /** Edge landscape band: {@code EDGE_MIN <= d < EDGE_MAX}. */
+    /** 边缘景观带距离区间为 EDGE_MIN <= d < EDGE_MAX。 */
     public static final int EDGE_MIN = 32;
     public static final int EDGE_MAX = 64;
-    /** One tile is 16×16 block columns and 32 bytes per plane. */
+    /** 每个瓦片覆盖 16×16 列，每个位平面占 32 字节。 */
     private static final int TILE_BITS = 16;
     private static final int PLANE_LONGS = 4;
     private static final int PLANES = 4;
 
-    /** Identity of the production run this mask was compiled for. */
+    /** 生成该掩码的生产会话身份。 */
     public record MaskKey(UUID session, String dimension, String recipeHash, long registryEpoch,
                           int ownerX, int ownerZ) {
         public MaskKey {
@@ -62,7 +38,7 @@ public final class RouteBiomeMask {
         }
     }
 
-    /** Four 256-bit planes covering one 16×16-block tile. */
+    /** 一个 16×16 列瓦片的四个位平面，每个平面包含 256 位；数组按只读约定使用。 */
     public record TileBits(long[] hard, long[] biome, long[] low, long[] edge) {
         public TileBits {
             requirePlane(hard, "hard");
@@ -97,13 +73,10 @@ public final class RouteBiomeMask {
     public List<Bounds> hardBoxes() { return corridor.boxes(); }
     public int writeRadius() { return writeRadius; }
     public int tileCount() { return tiles.size(); }
-    /** The half-open XZ rectangle this mask can answer for. */
+    /** 该掩码位图可回答的水平半开矩形范围。 */
     public Bounds domain() { return domain; }
 
-    /**
-     * Conservative quart test for the writer: true when any block in the 4×4 footprint lies in
-     * {@code B}. Over-coverage is bounded by at most 3 blocks per side and is deliberate.
-     */
+    /** 四格列中任一方块属于群系域 B 即命中，四格取整最多向各侧扩展三格。 */
     public boolean paintQuart(int blockX, int blockZ) {
         for (int dx = 0; dx < 4; dx++) {
             for (int dz = 0; dz < 4; dz++) {
@@ -113,31 +86,28 @@ public final class RouteBiomeMask {
         return false;
     }
 
-    /**
-     * Exact block-level test for {@code H} over a complete feature footprint. A tree write that
-     * intersects the hard domain is refused.
-     */
+    /** 完整特征足迹与硬保护盒并集的精确水平相交检查。 */
     public boolean touchesHard(Bounds completeFeatureBounds) {
         // 树冠可伸出本区块的掩码范围，因此仍向共享索引查询整片足迹。
         return corridor.intersects(completeFeatureBounds);
     }
 
-    /** Exact block-level membership in {@code H}. */
+    /** 查询单格列是否属于硬保护域 H。 */
     public boolean hardAt(int blockX, int blockZ) {
         return test(0, blockX, blockZ);
     }
 
-    /** Membership in {@code B}, the hard domain grown by {@link #BIOME_GROWTH}. */
+    /** 查询单格列是否属于由 H 外扩得到的群系域 B。 */
     public boolean biomeAt(int blockX, int blockZ) {
         return test(1, blockX, blockZ);
     }
 
-    /** Membership in the low outward band. */
+    /** 查询单格列是否属于低景观带。 */
     public boolean lowAt(int blockX, int blockZ) {
         return test(2, blockX, blockZ);
     }
 
-    /** Membership in the edge outward band. */
+    /** 查询单格列是否属于边缘景观带。 */
     public boolean edgeAt(int blockX, int blockZ) {
         return test(3, blockX, blockZ);
     }
@@ -164,12 +134,12 @@ public final class RouteBiomeMask {
         return ((long) tileX << 32) | (tileZ & 0xFFFFFFFFL);
     }
 
-    /** A fresh owner-local builder. It is mutable and must never be published. */
+    /** 创建仅供所属线程使用的可变编译器。 */
     public static Builder builder(MaskKey key, PlanWindow plans, int writeRadius) {
         return new Builder(key, CorridorIndex.prepare(plans, key.dimension()), writeRadius);
     }
 
-    /** Owner-local compiler that publishes exactly one immutable {@link RouteBiomeMask}. */
+    /** 所属线程的掩码编译器，生成后续只读使用的 RouteBiomeMask。 */
     public static final class Builder {
         private final MaskKey key;
         private final CorridorIndex corridor;
@@ -187,10 +157,8 @@ public final class RouteBiomeMask {
         }
 
         /**
-         * Compiles the {@code (2 * writeRadius + 1)²} tile union centred on the owner chunk. This is
-         * exactly the chunk area the native FEATURES step may write, so no extra halo is needed:
-         * tree suppression uses {@link #touchesHard}, which intersects the box union directly and
-         * is therefore never limited by the compiled domain.
+         * 编译以归属区块为中心、边长 2 * writeRadius + 1 个区块的位图。
+         * 完整树木足迹查询仍使用共享走廊索引，不受本地位图范围限制。
          */
         public void compile(int chunkMinX, int chunkMinZ) {
             int span = 2 * writeRadius + 1;
@@ -249,7 +217,7 @@ public final class RouteBiomeMask {
         }
     }
 
-    /** Compile a single-owner mask; used by tests and diagnostics. */
+    /** 编译单个归属区块的掩码，供测试和诊断使用。 */
     public static RouteBiomeMask compile(MaskKey key, PlanWindow plans, int writeRadius,
                                          int chunkMinX, int chunkMinZ) {
         var builder = builder(key, plans, writeRadius);

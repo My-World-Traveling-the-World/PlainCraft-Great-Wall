@@ -209,7 +209,7 @@ public final class RootSearch {
         claimOwner();
         if (phase != 3 || best == null) throw new IllegalStateException("root search is incomplete");
         logPadRejects();
-        // 2026-10-05 已确认，单批超过 40 毫秒只记入统计，选址结果由地形与结构证据决定。
+        // 单批超过 40 毫秒只记入统计，选址结果由地形与结构证据决定。
         return new Selection(best.axis(), best.radiusIndex(), best.angleIndex(), best.axisIndex(), best.ridgeScore(),
                 columns + (macroSurvey == null ? 0 : macroSurvey.sampleCount()), maxBatchNanos, over40msBatches);
     }

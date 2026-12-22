@@ -68,7 +68,7 @@ class ImportedSiteHeightTest {
         assertEquals(SiteState.SUPPRESSED, solved.sites().getFirst().state());
         for (var station : solved.stations().stations()) assertEquals(
                 ArcLength.pointAt(geometry, station.globalSQ8() - f.plan().prefix().lengthBeforeQ8()), station.point());
-        // 兼容只取站表的调用也必须保留拒绝原因，不能绑定时又恢复为PLANNED。
+        // 仅取站点表时也应保留拒因，绑定失败后保持拒绝状态。
         var bound = new SiteScheduler(recipe).bindHeights(List.of(f.site()), solved.stations()).getFirst();
         assertEquals(SiteState.SUPPRESSED, bound.state());
         assertEquals(Optional.of(BreakReason.WORLD_LIMIT), bound.reason());

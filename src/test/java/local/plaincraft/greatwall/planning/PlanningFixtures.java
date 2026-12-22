@@ -16,7 +16,7 @@ public final class PlanningFixtures {
         return recipe(seed, "minecraft:overworld", 1 << 30, 0, 29_000_000);
     }
 
-    /** A recipe whose segment keys claim the given dimension, for cross-dimension rejections. */
+    /** 构造声明指定维度的段键配方，用于维度不一致的拒绝回归。 */
     public static WorldRecipe recipe(long seed, String dimension) {
         return recipe(seed, dimension, 1 << 30, 0, 29_000_000);
     }

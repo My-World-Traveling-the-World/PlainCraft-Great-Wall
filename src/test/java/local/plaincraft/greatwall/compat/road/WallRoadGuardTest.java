@@ -6,7 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-/** Regression tests for the guard's two cache/coverage failures. */
+/** 覆盖道路保护守卫的缓存失效与范围查询回归。 */
 class WallRoadGuardTest {
     @BeforeEach
     void reset() {

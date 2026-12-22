@@ -30,24 +30,14 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.loot.LootTable;
 
 /**
- * 门楼的**方块实体（BlockEntity）模板**：箱子/木桶挂战利品表、雕纹书架塞书、吊牌写文字。
- *
- * <p>为什么要单独一层：{@code gate.csv} 只记录「方块 + 方块状态」，箱子里装什么、书架有几本书、
- * 吊牌写什么字，全部存在区块的 {@code block_entities} 里，CSV 带不出来。于是把存档里
- * **门楼范围内**的方块实体抽成 {@code gate_be.jsonl}（一行一个，局部坐标），盖章结束时按坐标回填。
- *
- * <p>战利品表设计（见 {@code data/plaincraft_great_wall/loot_table/chests/*.json}）：
- * 必给层 + 主池 + 稀有池三层，<b>不吃幸运附魔</b>（所有池子 {@code bonus_rolls} 省略 = 0），
- * 主池/稀有池用标签引用（{@code #c:tools/swords}、{@code #c:foods/bread}、{@code artifacts:artifacts}…）
- * ，所以整合包里打对了标签的 mod 物品会自动进池，不需要逐个枚举。
- *
- * <p>种子：用「世界坐标派生」的固定值而不是 0。0 在部分版本里表示「每次打开都重掷」，
- * 这里要的是**同一个箱子在世界里永远同一份、不同箱子之间不同**，所以取 {@code pos.asLong()} 派生。
+ * 门楼方块实体模板，按局部坐标回填容器战利品、书架和吊牌数据。
+ * {@code gate_be.jsonl} 提供显式数据，其余容器按类型和楼层补默认战利品表。
+ * 战利品种子由世界坐标派生。
  */
 public final class GateBlockEntities {
     private static final String RESOURCE = "/assets/plaincraft-great-wall/templates/gate_be.jsonl";
     private static final long SEED_SALT = 0x9E3779B97F4A7C15L;
-    /** 一行模板：{@code loot} = 战利品表 id；{@code books} = 随机塞几本书；{@code nbt} = 原始 SNBT。 */
+    /** 单行模板含战利品表标识 {@code loot}、书本数 {@code books} 和原始 SNBT {@code nbt}。 */
     private record Entry(int x, int y, int z, String loot, int books, String nbt) {
     }
 
@@ -61,14 +51,9 @@ public final class GateBlockEntities {
     }
 
     /**
-     * 先按 {@code gate_be.jsonl} 显式回填，再对**模板里其余容器**套用兜底规则。
-     *
-     * <p>兜底规则的存在意义：玩家在存档里新放一个箱子，只要重采模板，它就应该自带战利品，
-     * 而不是每次都要人工往 jsonl 里补一行坐标。反过来，玩家删掉容器时这里只会找不到方块实体
-     * 而跳过（计入 {@code missing}），不会凭空造内容、也不会抛异常。
-     *
-     * @param coords 模板格子的局部坐标（可空：为空时只做显式回填）
-     * @param states 与 {@code coords} 一一对应的方块状态
+     * 先应用门楼显式坐标表，再为其余模板容器补默认战利品，缺失实体计入 missing。
+     * @param coords 模板局部坐标，可为空，为空时只应用显式坐标表
+     * @param states 与 coords 一一对应的方块状态
      */
     public static void apply(ServerLevel level, int originX, int originY, int originZ,
                              List<int[]> coords, List<BlockState> states) {
@@ -76,13 +61,7 @@ public final class GateBlockEntities {
         apply(level, originX, originY, originZ, coords, states, true, "gate.csv");
     }
 
-    /**
-     * 兜底专用入口：**不读** {@code gate_be.jsonl}，只按方块 id 给容器挂默认战利品。
-     *
-     * <p>非门楼模板（水门、堡垒、信标…）走这条。{@code gate_be.jsonl} 里是**门楼局部坐标**
-     * （x 63..76，而水门模板只有 x 0..45），套到别的模板上必然全部落空 —— 0.7.101 的超平坦水门
-     * 就是这样报出 {@code missing=17} 的：方块全对，但 17 个坐标一个都没有落在水门身上。
-     */
+    /** 非门楼模板仅按容器类型补默认战利品，不使用门楼局部坐标表。 */
     public static void applyDefaults(ServerLevel level, int originX, int originY, int originZ,
                                      List<int[]> coords, List<BlockState> states, String template) {
         apply(level, originX, originY, originZ, coords, states, false, template);
@@ -145,7 +124,7 @@ public final class GateBlockEntities {
                 if (p == null || p.length < 3) continue;
                 if (explicit.contains(localKey(p[0], p[1], p[2]))) continue;
                 BlockState state = states.get(i);
-                // 一个大模板能有四十多万格（kitset.csv），只有本身带方块实体的方块才值得查注册表。
+                // 只有携带方块实体的方块才查询实体注册表，减少大型模板的逐格开销。
                 if (state == null || !state.hasBlockEntity()) continue;
                 String blockId = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
                 BlockPos pos = new BlockPos(originX + p[0], originY + p[1], originZ + p[2]);
@@ -176,12 +155,7 @@ public final class GateBlockEntities {
                 looted, stocked, restored, missing, autoLoot, autoBooks, originX, originY, originZ, template);
     }
 
-    /**
-     * 兜底规则（纯函数，便于回归）：容器方块 id + 模板局部 y → 用哪张表。
-     *
-     * <p>「上层」判定用 y ≥ 20（门楼室内的楼层分界），上层是军械/值钱的，下层是补给/杂物。
-     * 返回 {@code null} 表示不是我们要管的容器。
-     */
+    /** 按容器标识与局部高度选择战利品表，y ≥ 20 使用上层表，无匹配容器时返回空。 */
     static String defaultTableFor(String blockId, int localY) {
         // 展台和正式模板必须使用同一楼层分界，调表时不需要同步两处。
         return local.plaincraft.greatwall.gameplay.TemplateLoot.tableFor(blockId, localY);

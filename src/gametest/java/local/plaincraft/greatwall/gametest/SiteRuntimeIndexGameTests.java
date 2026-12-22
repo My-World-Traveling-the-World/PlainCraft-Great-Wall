@@ -16,18 +16,8 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 
 /**
- * Pins {@link SiteRuntimeIndex}, the per-chunk runtime index the garrison and spawn paths read.
- *
- * <h2>Why this exists</h2>
- * The class had no test anywhere, and it sits between durable markers and live gameplay: every "is
- * there a firepit / spawner / spawn slot here" question the spawn guard asks goes through it. Its
- * failure mode is a wrong answer rather than an exception - a slot reported at the wrong distance, a
- * marker from another wall accepted, or a half-written chunk indexed would each send a mob or a beacon
- * somewhere the plan never authorised, and nothing downstream re-derives the index.
- *
- * <p>These drive real objects rather than mocks: {@code loaded()} takes a {@link LevelChunk} and a
- * {@link TerrainMarkers.Marker}, so a GameTest supplies both. Assertions use
- * {@link GameTestHelper} rather than JUnit, because the gametest source set has no JUnit classpath.
+ * 在真实区块和持久化标记上验证驻军与烽火查询共用的站点运行时索引。
+ * 覆盖距离、配方归属及未完成区块的接纳规则。
  */
 public final class SiteRuntimeIndexGameTests implements FabricGameTest {
     private static final String H = "a".repeat(64);
@@ -45,13 +35,7 @@ public final class SiteRuntimeIndexGameTests implements FabricGameTest {
         return new TerrainMarkers.Marker(recipe, H, H, 0L, complete, List.of(), List.of(), slots, realized);
     }
 
-    /**
-     * A recipe whose hash the markers below carry.
-     *
-     * <p>Built inline rather than taken from {@code PlanningFixtures}: that helper lives in the
-     * {@code test} source set, which the {@code gametest} source set cannot see. This mirrors the
-     * recipe already constructed by {@code ProductionPipelineTests}.
-     */
+    /** 在当前源码集内构造与夹具标记匹配的配方。 */
     private static WorldRecipe recipe() {
         return new WorldRecipe(new UUID(0, 1), "fixture", 0L, "minecraft:overworld", new Point3i(0, 64, 0),
                 new Axis(new Point3i(0, 64, 0), 1 << 30, 0), new DimensionBounds(-64, 320, 29_999_000),
@@ -63,7 +47,7 @@ public final class SiteRuntimeIndexGameTests implements FabricGameTest {
         return recipe().recipeHash();
     }
 
-    /** The level's chunk position, so every case works at whatever coordinates this run landed on. */
+    /** 使用测试世界的实际区块位置，适应不同运行坐标。 */
     private static ChunkPos pos(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(0, 0, 0));
         return new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
@@ -103,8 +87,8 @@ public final class SiteRuntimeIndexGameTests implements FabricGameTest {
 
     @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
     public void aMarkerForAnotherRecipeIsIgnoredRatherThanIndexed(GameTestHelper helper) {
-        // A foreign recipe means the chunk belongs to a different wall; indexing it would let this
-        // session's spawn logic act on another world's site.
+        // 外来配方标记属于另一座长城，应拒绝纳入当前运行时索引。
+
         var p = pos(helper);
         var index = index();
         index.loaded(chunk(helper, p), marker("b".repeat(64), true,
@@ -118,8 +102,8 @@ public final class SiteRuntimeIndexGameTests implements FabricGameTest {
 
     @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
     public void anIncompleteMarkerIsIgnoredRatherThanIndexed(GameTestHelper helper) {
-        // "complete" gates half-written chunks: without it a partially generated chunk would publish
-        // slots for terrain that does not exist yet.
+        // 仅完成的区块可以发布站点槽位。
+
         var p = pos(helper);
         var index = index();
         index.loaded(chunk(helper, p), marker(recipeHash(), false,
@@ -133,8 +117,8 @@ public final class SiteRuntimeIndexGameTests implements FabricGameTest {
 
     @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
     public void unloadingRemovesTheChunkAndItsSlotsTogether(GameTestHelper helper) {
-        // Leaving slots behind would let the index answer with sites whose terrain is no longer loaded,
-        // which is exactly what the guard exists to prevent.
+        // 卸载时移除槽位，后续查询仅返回仍然加载的站点。
+
         var p = pos(helper);
         var index = index();
         var feet = new Point3i(p.getMinBlockX() + 4, 70, p.getMinBlockZ() + 4);
@@ -170,8 +154,8 @@ public final class SiteRuntimeIndexGameTests implements FabricGameTest {
 
     @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
     public void anOutOfRangeRadiusIsRejectedRatherThanSilentlyUnbounded(GameTestHelper helper) {
-        // An unbounded radius would turn the guard's proximity question into "any slot anywhere",
-        // letting a garrison activate from across the world.
+        // 查询半径须有上限，使驻军激活限制在附近站点。
+
         var index = index();
         var query = new Point3i(0, 70, 0);
         boolean negativeRejected = false;
@@ -199,10 +183,8 @@ public final class SiteRuntimeIndexGameTests implements FabricGameTest {
     public void aClosedIndexRefusesFurtherUseRatherThanAnsweringStaleData(GameTestHelper helper) {
         var index = index();
         index.close();
-        // The index fails closed with IllegalStateException("STALE_SESSION: ..."), not WallFailure.
-        // This assertion originally expected WallFailure and failed, which was the test being wrong
-        // about the contract rather than the code being wrong; the message is asserted too so a
-        // different refusal cannot be mistaken for this one.
+        // 过期会话须抛出带 STALE_SESSION 标识的 IllegalStateException。
+
         boolean refused = false;
         String message = null;
         try {

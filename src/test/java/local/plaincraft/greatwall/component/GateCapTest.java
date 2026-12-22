@@ -16,7 +16,7 @@ class GateCapTest {
             assertTrue(cap.requiredRoutes().isEmpty());
             assertTrue(cap.voxels().stream().noneMatch(VoxelIntent::walkable));
             assertTrue(cap.blockEntities().isEmpty());
-            // This is the old accessor, retained as a concrete counterexample to the old assumption.
+            // 保留旧访问器的结果作为错误假设的反例。
             assertThrows(java.util.NoSuchElementException.class,()->cap.requiredRoutes().getFirst());
         }
     }
@@ -44,14 +44,14 @@ class GateCapTest {
         assertEquals(new Point2q(24*256,0),at24.frame().center());
         assertEquals(83,at24.frame().walkY());
         assertEquals(1<<30,at24.frame().txQ30());
-        // Original translation incorrectly places this retry at (32,-8), still at W=86.
+        // 旧平移结果为 (32,-8)，高度仍为 W=86。
         assertNotEquals(local.plaincraft.greatwall.geometry.Projection.local(site.frame(),-24*256,0),at24.frame().center());
         var reverse=new SiteRecord(site.id(),site.globalSQ8(),new Frame(site.frame().center(),0,-(1<<30),86,true),
                 site.bounds(),site.state(),site.absorbedBy(),site.reason());
         var downstream=EndCap.candidates(reverse,stations).get(1);
         assertEquals(52*256,downstream.globalSQ8());
         assertEquals(new Point2q(32*256,20*256),downstream.frame().center());
-        assertEquals(86,downstream.frame().walkY()); // Frozen roundDiv resolves exact halves downward.
+        assertEquals(86,downstream.frame().walkY()); // 冻结的 roundDiv 在恰好半格时向下取整。
         assertEquals(87,EndCap.candidates(reverse,stations).get(2).frame().walkY());
     }
     @Test void rampsNeverBlockGateApproach() {

@@ -16,7 +16,7 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 
-/** Appends bounded diagnostic primitives to vanilla's buffers without flushing them. */
+/** 向原版缓冲区追加有数量上限的诊断图元，由调用方统一提交。 */
 public final class OverlayRenderer {
     private static final double RANGE_SQUARED = 256.0 * 256.0;
     private static final int LINE_LIMIT = 2048;
@@ -40,7 +40,7 @@ public final class OverlayRenderer {
         try {
             var view = new Matrix4f(poses.last().pose());
             poses.translate(-camera.x, -camera.y, -camera.z);
-            // Equivalent camera/origin translation, without subtracting large GPU floats.
+            // 先在双精度坐标中计算相对原点的偏移，保持远坐标精度。
             poses.last().pose().set(view).translate((float) (origin.x - camera.x),
                     (float) (origin.y - camera.y), (float) (origin.z - camera.z));
             var vertices = buffers.getBuffer(RenderType.lines());
@@ -54,7 +54,7 @@ public final class OverlayRenderer {
                     lines++;
                 }
                 for (var box : page.boxes()) {
-                    // A wire box contributes twelve lines to the same frame budget.
+                    // 每个线框包围盒计入同一帧的十二条线段预算。
                     if (LINE_LIMIT - lines < 12) break;
                     if (!near(box.bounds(), camera)) continue;
                     box(poses, vertices, box, origin);
@@ -95,7 +95,7 @@ public final class OverlayRenderer {
     }
 
     static boolean near(Bounds bounds, Vec3 camera) {
-        // Every corner must be in range; remote vertices are never emitted for a crossing box.
+        // 所有顶点均须处于显示范围内，跨界盒子整体跳过。
         double x = Math.max(Math.abs((double) bounds.minX() - camera.x),
                 Math.abs((double) bounds.maxXExclusive() - camera.x));
         double y = Math.max(Math.abs((double) bounds.minY() - camera.y),

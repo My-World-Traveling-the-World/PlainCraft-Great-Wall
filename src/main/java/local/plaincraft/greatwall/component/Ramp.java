@@ -6,7 +6,7 @@ import local.plaincraft.greatwall.decay.PaletteBinding;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.model.WallFailure;
 
-/** Two filled three-wide stair runs, with a separate ground and wall landing. */
+/** 两段三格宽实心楼梯，分别连接地面平台和马道平台。 */
 public final class Ramp implements ComponentTemplate {
     private static final Bounds LOCAL=new Bounds(-30,-33,4,-6,3,15);
     private final DecayField decay;
@@ -31,7 +31,7 @@ public final class Ramp implements ComponentTemplate {
         }
         return ComponentAssembly.empty(input.site().id(),input.site().bounds());
     }
-    /** A compound template fixes its own connector frame and must not silently rotate one child. */
+    /** 复合模板固定连接坐标系，单个子坡道须按该坐标系编译。 */
     ComponentVoxels compileInFrame(ComponentInput input) {
         int lower=ground(input);
         if(lower==Integer.MIN_VALUE)return ComponentAssembly.empty(input.site().id(),input.site().bounds());
@@ -100,9 +100,9 @@ public final class Ramp implements ComponentTemplate {
     }
 
     private static void groundEntrance(ComponentAssembly a,int lower) {
-        // The upper landing's filled end rail must not seal the ground landing underneath.
+        // 上层平台端栏留出下方地面落脚平台。
         landing(a,-30,5,-29,8,lower);
-        // A tangent neighboring fort may occupy the front apron; retain a three-wide side exit.
+        // 前方空地可能被相邻堡垒占用，保留三格宽侧出口。
         landing(a,-29,8,-26,12,lower);
     }
 

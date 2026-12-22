@@ -13,11 +13,7 @@ import net.minecraft.world.level.levelgen.feature.configurations.NoneFeatureConf
 import net.minecraft.world.level.levelgen.placement.PlacedFeature;
 import local.plaincraft.greatwall.BuildContract;
 
-/**
- * Registers the wall's vanilla-feature landing entry, mirroring RoadWeaver's RoadFeatureRegistry:
- * the wall is a {@code Feature<NoneFeatureConfiguration>} placed in {@code TOP_LAYER_MODIFICATION},
- * so vanilla dispatches it per chunk like any ore/tree and the wall never blocks on a neighbour.
- */
+/** 将长城注册到 TOP_LAYER_MODIFICATION，由原版特征入口逐区块落地。 */
 public final class WallFeatureRegistry {
     private WallFeatureRegistry() {
     }

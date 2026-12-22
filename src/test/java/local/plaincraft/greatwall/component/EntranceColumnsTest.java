@@ -33,7 +33,7 @@ class EntranceColumnsTest {
         var field=EntranceColumns.class.getDeclaredField("columns");field.setAccessible(true);
         @SuppressWarnings("unchecked") var backing=(Map<Point3i,SurfaceProbe.ColumnView>)field.get(frozen);
         var lookups=new java.util.concurrent.atomic.AtomicInteger();var scans=new java.util.concurrent.atomic.AtomicInteger();
-        // 仅测试包装内部不可变表，保持真实Point3i的equals/hashCode；不用不对称假键或墙钟阈值背书。
+        // 仅包装不可变支撑表，保留真实 Point3i 的相等与散列语义。
         field.set(frozen,new AbstractMap<Point3i,SurfaceProbe.ColumnView>() {
             public SurfaceProbe.ColumnView get(Object key){lookups.incrementAndGet();return backing.get(key);}
             public boolean containsKey(Object key){lookups.incrementAndGet();return backing.containsKey(key);}

@@ -15,15 +15,8 @@ import local.plaincraft.greatwall.terrain.RealizationWindow;
 import local.plaincraft.greatwall.diagnostics.CompileWindowMemory;
 
 /**
- * Planning-time chunk compiler: runs the whole realization + chunk-plan compilation in the planning
- * phase, with no per-block T0 snapshot, no mailbox lock and no neighbour read. It produces the exact
- * {@link ChunkWritePlan} the landing {@code WallFeature} paints verbatim, so the generation stage is
- * pure painting.
- *
- * <p>Reuses {@link RealizationPlanner} (unchanged — its column source is a planning
- * {@code PlanningColumnView}) and {@link ChunkPlanCompiler} (a pure function), and derives the
- * {@code Coverage} from the plan window alone (also planning-only). No {@code GroundExitResolver} is
- * needed: the decision-free {@code RealizationPlanner.resolve(input)} path computes its own end caps.
+ * 在规划阶段完成构件解析和区块写入计划编译，落块阶段消费编译结果。
+ * 整窗共享精采索引、结构上下文与覆盖信息，按归属区块组织输入。
  */
 public final class PlanningChunkCompiler {
     // 限制同时保留的区块取证快照；区块的完整输入仍从整个窗口确定。
@@ -60,7 +53,7 @@ public final class PlanningChunkCompiler {
         this(window,compiler,index,structures);this.memory=Objects.requireNonNull(memory);
     }
 
-    /** 最终补采索引与最终归属一起安装，旧provider或coverage都不能跨过这条边界复用。 */
+    /** 最终补采索引与最终归属一起安装，旧提供器和旧覆盖信息均须失效。 */
     PlanningChunkCompiler(RealizationWindow window,ChunkPlanCompiler compiler,FineHeightIndex index,
             List<Bounds> structures,CompileWindowMemory memory,CoveragePlanner coverage){
         this(window,compiler,index,structures,memory);this.coverage=Objects.requireNonNull(coverage);
@@ -86,14 +79,7 @@ public final class PlanningChunkCompiler {
         this.context = Objects.requireNonNull(context, "context");
     }
 
-    /**
-     * Reports how many owners of the window have been compiled out of how many the window holds.
-     *
-     * <p>The total is a real count, not an estimate: it is the owner list discovered by the walk
-     * below. A sink that only received the done count had to publish an indeterminate total, which
-     * the loading card renders as a stage parked at 0 % - the compile then looked frozen for its
-     * whole duration and the bar jumped at the end.
-     */
+    /** 报告本窗口已编译及总归属区块数，总数来自预先枚举的实际区块清单。 */
     @FunctionalInterface
     public interface OwnerProgress {
         void accept(int done, int total);
@@ -102,19 +88,12 @@ public final class PlanningChunkCompiler {
     /** 空覆盖可以正常结案；只能用明确的失败计数，不能拿区块总数减产出推断失败。 */
     public record CompileReport(int owners, int emitted, int failed) {}
 
-    /** Compiles every wall-touched chunk of the given plan window into a {@link ChunkWritePlan}. */
+    /** 将给定窗口涉及的全部归属区块编译为 ChunkWritePlan。 */
     public Map<ChunkKey, ChunkWritePlan> compileWindow(PlanWindow plans, String recipeHash, String dimension) {
         return compileWindow(plans, recipeHash, dimension, null);
     }
 
-    /**
-     * Compiles the window, reporting per-owner progress against a known total.
-     *
-     * <p>Two passes: the first enumerates the owners (a pure coverage lookup, no realization and no
-     * chunk-plan work), the second compiles them. Splitting them is what makes an honest total
-     * possible - the owner set is discovered cell by cell, so a single pass cannot know its size
-     * before it has already done the expensive part.
-     */
+    /** 先枚举覆盖到的归属区块，再编译并报告确定总量的进度。 */
     public Map<ChunkKey, ChunkWritePlan> compileWindow(PlanWindow plans, String recipeHash,
                                                        String dimension, OwnerProgress progress) {
         return compileWindow(plans, recipeHash, dimension, progress, OWNER_BATCH_SIZE, compileWorkers());
@@ -172,7 +151,7 @@ public final class PlanningChunkCompiler {
         List<PlanningOwnerIndex.OwnerWork> owners;
         try{owners=PlanningOwnerIndex.prepare(plans,recipeHash,dimension,coverage,cancellation);}
         catch(RuntimeException|Error failure){
-            // 枚举尚未进入编译finally时也要归还调用方预先填充的窗口状态。
+            // 枚举阶段也需在结束时归还调用方预先填充的窗口状态。
             if(realizationWindow!=null)realizationWindow.close();
             throw failure;
         }
@@ -212,7 +191,7 @@ public final class PlanningChunkCompiler {
         if(realizationWindow!=null)retained.sample(realizationWindow.windowMemoStats());
     }
 
-    // 大楼体只在本次窗口循环中保留，发布回调抛错也通过外层finally归还。
+    // 大楼体仅在当前窗口循环中保留，发布回调抛错时也由外层清理归还。
     private CompileReport compileOwnersWindow(List<PlanningOwnerIndex.OwnerWork> owners, String recipeHash, OwnerProgress progress,
             int batchSize, int workers, Consumer<ChunkWritePlan> output, CompileWindowMemory.Window retained, CompileCancellation cancellation) {
         Objects.requireNonNull(output, "output");
@@ -357,9 +336,7 @@ public final class PlanningChunkCompiler {
         if (failed > 0) {
             local.plaincraft.greatwall.GreatWallMod.LOGGER.warn(
                     "[GreatWall:S1C] PLANNING_COMPILE_PARTIAL owners={} failed={}", emitted, failed);
-            // The whole point of the tally: a hundred owners failing for one reason is one bug, and the
-            // summary says which. A hundred owners failing for a hundred reasons is not, and the summary
-            // says that too - without a hundred stack traces.
+            // 按原因汇总失败数量，明细堆栈受每类原因的上限控制。
             local.plaincraft.greatwall.GreatWallMod.LOGGER.warn(
                     "[GreatWall:S1C] COMPILE_FAILURES failed={} distinct={} {}", failed, tally.distinct(),
                     tally.summary(FAILURE_SUMMARY_LIMIT));
@@ -394,11 +371,8 @@ public final class PlanningChunkCompiler {
     }
 
     /**
-     * How many owners to compile at once.
-     *
-     * <p>Capped at eight: the pool exists to use idle cores during startup, and the tally and the
-     * result map are the only shared state, both of which are concurrent. Override with
-     * {@code -Dgreatwall.compileWorkers}.
+     * 决定同时编译的归属区块数。默认最多 8 个，可由 greatwall.compileWorkers 覆盖，
+     * 最终至少为 1，且最多使用可用处理器数减 1。
      */
     private static int compileWorkers() {
         int available = Runtime.getRuntime().availableProcessors();
@@ -406,26 +380,12 @@ public final class PlanningChunkCompiler {
         return Math.max(1, Math.min(requested, Math.max(1, available - 1)));
     }
 
-    /** {@return the realization of one cell, as the compile input describes it} */
-
-    /** How many owner failures of one cause keep their stack trace; the rest are only counted. */
+    /** 同类原因保留堆栈明细的失败次数上限，后续仅累计数量。 */
     static final int FAILURE_DETAIL_LIMIT = 5;
-    /** How many distinct causes the end-of-window summary names. */
+    /** 窗口结束汇总时列出的不同原因数量上限。 */
     static final int FAILURE_SUMMARY_LIMIT = 5;
 
-    /**
-     * Counts compile failures by their one-line cause, so a mass failure stays one screen of log.
-     *
-     * <p>Measured: a real run failed 1783 of 2131 owners with the same exception, and printing the
-     * throwable for each wrote roughly fifty thousand lines. The first few traces are what a diagnosis
-     * needs; after that the count is the information, and the order of magnitude is all that matters.
-     */
-    /**
-     * Counts failures by cause.
-     *
-     * <p>Synchronized because the compile tasks record from several threads: the counters are a
-     * LinkedHashMap, and concurrent merge() both loses counts and can throw.
-     */
+    /** 按单行原因统计编译失败，多线程写入通过同步方法保护有序映射。 */
     static final class FailureTally {
         private final java.util.Map<String, Integer> counts = new java.util.LinkedHashMap<>();
         private final int detailLimit;
@@ -440,12 +400,12 @@ public final class PlanningChunkCompiler {
             return kind;
         }
 
-        /** {@return whether this occurrence still gets its stack trace} */
+        /** {@return 本次失败是否仍需记录完整堆栈} */
         synchronized boolean shouldLogDetail(String kind) {
             return count(kind) <= detailLimit;
         }
 
-        /** {@return how many occurrences of this cause were already suppressed} */
+        /** {@return 此类原因已被省略堆栈的失败次数} */
         synchronized int suppressed(String kind) {
             return Math.max(0, count(kind) - detailLimit);
         }
@@ -460,7 +420,7 @@ public final class PlanningChunkCompiler {
             return total;
         }
 
-        /** {@return "219x Type: message | 178x Type: message | +13 more"} */
+        /** {@return 各原因的次数与摘要，超出上限时附加剩余原因数} */
         synchronized String summary(int limit) {
             var sorted = new java.util.ArrayList<>(counts.entrySet());
             sorted.sort((a, b) -> Integer.compare(b.getValue(), a.getValue()));
@@ -478,13 +438,7 @@ public final class PlanningChunkCompiler {
         }
     }
 
-    /**
-     * {@return a one-line type-and-message for a failure}
-     *
-     * <p>The stack trace still goes to the log as the trailing throwable, but a tail-truncated or
-     * rotated log loses it - and a run where every owner failed identically then reads as "no reason
-     * given" for a thousand lines. This field keeps the reason greppable and countable.
-     */
+    /** 提取单行异常类型和消息，便于日志检索、统计和截断后的原因定位。 */
     static String summarize(Throwable failure) {
         if (failure == null) return "null";
         String type = failure.getClass().getSimpleName();

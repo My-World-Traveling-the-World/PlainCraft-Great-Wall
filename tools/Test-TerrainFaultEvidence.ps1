@@ -15,7 +15,7 @@ $target=@($before | Where-Object {
     "$digest.t0" -ceq $name
 })
 if ($before.Count -ne 4 -or $target.Count -ne 1) { throw 'Cannot identify the damaged T0 owner from pre-crash evidence' }
-# The one-round laboratory cell membership must match BarrierFixtureLayout.cell.
+# 单轮实验室成员划分须与夹具单元规则保持一致。
 $cells=@{
     '2000:2000'=@('2000:2000','2001:2000')
     '2001:2000'=@('2001:2000','2001:2001')

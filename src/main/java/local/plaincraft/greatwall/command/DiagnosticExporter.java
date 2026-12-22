@@ -1,4 +1,3 @@
-/* 文件职责：诊断导出器 —— 把有界段范围的计划流式写成 JSON/CSV/SVG 到安全导出目录。 */
 package local.plaincraft.greatwall.command;
 
 import java.io.BufferedWriter;
@@ -29,9 +28,9 @@ import local.plaincraft.greatwall.model.WallTypes.WaterEvidence;
 import local.plaincraft.greatwall.planning.PlannerScheduler;
 
 /**
- * 诊断导出器。导出根固定为隔离/生产 world 下的 {@code greatwall-exports} 子目录，绝不接受
+ * 导出目录固定为当前世界下的 {@code greatwall-exports} 子目录，绝不接受
  * 任意系统目录；文件名恒为 {@code <jobUUID>.<format>}，不拼接任何用户路径。范围上限 64 段，
- * 逐页 4 段 require/plan 并在 finally 释放，流式写盘，最后输出字节数与 SHA-256。
+ * 每页请求 4 段计划，使用后释放租约，流式写盘并输出字节数与 SHA-256。
  */
 public final class DiagnosticExporter {
 
@@ -128,13 +127,8 @@ public final class DiagnosticExporter {
     private record Page(long from, long to) {}
 
     /**
-     * Blocks until every plan in the page is available.
-     *
-     * <p>This waits on planner futures, so it is only legal on a thread that is <em>not</em> part of
-     * the world-generation or planner pump: waiting there would stall the very work being awaited.
-     * {@link #export} dispatches onto {@code ioOwner}, which is a dedicated export executor, and the
-     * guard below makes that a checked precondition instead of a silent hazard — an accidental call
-     * from the planner thread now fails loudly rather than deadlocking the server.
+     * 等待本页所有计划，仅由独立导出执行器调用。
+     * 入口复核当前线程，避免在规划线程中等待自身任务；取得结果或失败后均释放计划租约。
      */
     private PlanWindow requireWindow(Page page) {
         planner.assertOutsidePlanningThread("diagnostic export");
@@ -156,13 +150,13 @@ public final class DiagnosticExporter {
     }
 
     // ------------------------------------------------------------------
-    // JSON schema1
+    // JSON 格式，协议版本 1。
     // ------------------------------------------------------------------
 
     private void writeJson(Request request, BufferedWriter w) throws IOException {
-        // 构造函数不接收 WorldRecipe；仅能从已加载 plan 的 SegmentKey 得到
-        // recipeHash/dimension。seed/axis/wallId/instance/config 不在 planner 公开面，
-        // 按 NOT_CAPTURED 标记，不编造数值（与 h 缺 T0 时同一约定）。
+        // 配方身份仅能从已取得计划的 SegmentKey 读取，
+        // 种子、主轴、长城与会话标识、配置不在规划器公开接口内，
+        // 未取得的字段统一标为 NOT_CAPTURED。
         RecipeIdentity recipe = recipeIdentity(request);
         w.write("{");
         w.write("\"schema\":1,");
@@ -192,7 +186,7 @@ public final class DiagnosticExporter {
         w.write("]}");
     }
 
-    /** 从首段 plan 的 SegmentKey 推导 recipe 身份；无段时 dimension/recipeHash 标 NOT_CAPTURED。 */
+    /** 从首段计划读取维度和配方摘要，无计划时标为 NOT_CAPTURED。 */
     private RecipeIdentity recipeIdentity(Request request) {
         String dimension = "NOT_CAPTURED";
         String recipeHash = "NOT_CAPTURED";
@@ -325,7 +319,7 @@ public final class DiagnosticExporter {
     }
 
     // ------------------------------------------------------------------
-    // CSV
+    // CSV 表格导出。
     // ------------------------------------------------------------------
 
     private void writeCsv(Request request, BufferedWriter w) throws IOException {
@@ -364,7 +358,7 @@ public final class DiagnosticExporter {
     }
 
     // ------------------------------------------------------------------
-    // SVG
+    // SVG 矢量导出。
     // ------------------------------------------------------------------
 
     private void writeSvg(Request request, BufferedWriter w) throws IOException {

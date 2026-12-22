@@ -29,11 +29,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/**
- * Command/diagnostics S5 tests. These assert the range/path half against
- * the pure-IO confinement primitives DiagnosticExporter reuses, and the payload half against DebugPayload
- * directly (Minecraft is on the test classpath — see diagnostics/DebugPayloadTest).
- */
+/** 验证诊断导出的路径约束、持久化回放边界与调试负载编解码。 */
 class DiagnosticsTest {
     private static final UUID SESSION = new UUID(Long.MIN_VALUE, Long.MAX_VALUE);
     private static final Point3i POINT = new Point3i(-1_000_000, 5999, 1_000_000);
@@ -56,8 +52,7 @@ class DiagnosticsTest {
         Path other = temp.resolve("elsewhere");
         java.nio.file.Files.createDirectories(exportsRoot);
 
-        // (1) The exporter's filename is the job UUID; a user-supplied path is never accepted.
-        //     Any relative path that escapes the confined root must be rejected.
+        // 导出文件以任务 UUID 命名，越过导出根目录的相对路径应被拒绝。
         assertThrows(IOException.class, () -> AtomicFiles.resolveUnder(exportsRoot, "../escape.json"),
                 "a path escaping the export root must be rejected");
         assertThrows(IOException.class, () -> AtomicFiles.resolveUnder(exportsRoot, "a/../../escape.json"),
@@ -72,21 +67,18 @@ class DiagnosticsTest {
                 () -> AtomicFiles.resolveUnder(exportsRoot, other.toAbsolutePath().toString()),
                 "an absolute injected path must be rejected");
 
-        // (2) An injected path must never reach the filesystem outside the export root.
+        // 路径注入不能在导出根目录外创建文件。
         try {
             AtomicFiles.writeImmutable(exportsRoot, "../escaped.json",
                     "x".getBytes(StandardCharsets.UTF_8));
             fail("writeImmutable must reject an escaping relative path before any APPLY");
         } catch (IOException expected) {
-            // confinement holds
+            // 核对越界写入未发生。
         }
         assertFalse(other.resolve("escaped.json").toFile().exists(),
                 "no file may be written outside the confined export root");
 
-        // (3) Negative indices are rejected at the replay/boundary layer (DiagnosticExporter's
-        //     >64-segment range clamp lives in the not-yet-present class; the negative-index
-        //     contract is asserted on the durable log's own replay bound, which must be called
-        //     from its IO-owner thread).
+        // 在持久化日志的所属 IO 线程上验证负索引回放边界。
         var recipe = freeze(temp.resolve("world"));
         var io = Executors.newSingleThreadExecutor();
         var journal = new HistoryJournal(temp.resolve("world"), recipe.instance(), io);
@@ -118,7 +110,7 @@ class DiagnosticsTest {
         var buffer = buffer();
         try {
             DebugPayload.CODEC.encode(buffer, value);
-            // y = 5999 is a three-int coordinate, not a packed Y: it survives the round-trip verbatim.
+            // Y=5999 以独立整数坐标编码，往返后保持原值。
             assertEquals(5999, buffer.getInt(40));
             assertEquals(POINT.y(), buffer.getInt(40));
             assertEquals(value, DebugPayload.CODEC.decode(buffer));
@@ -127,7 +119,7 @@ class DiagnosticsTest {
             buffer.release();
         }
 
-        // Count bounds are enforced before any huge array is allocated.
+        // 在分配大数组前检查声明的数量上限。
         assertThrows(IllegalArgumentException.class,
                 () -> new DebugPayload(SESSION, 0, 0, 1,
                         java.util.Collections.nCopies(257, new DebugPayload.Line(POINT, POINT, 0)),
@@ -137,8 +129,8 @@ class DiagnosticsTest {
                         java.util.Collections.nCopies(Integer.MAX_VALUE, new DebugPayload.Line(POINT, POINT, 0)),
                         List.of(), List.of()));
 
-        // The fixed limits keep every legal payload under the 32 KiB wire bound: the maximum page
-        // (256 lines + 64 boxes + 32 labels of 128 UTF-8 bytes) encodes to exactly 13612 bytes.
+        // 最大合法页面由 256 行、64 个框和 32 个标签组成，每段文本最多 128 个 UTF-8 字节。
+        // 编码结果为 13612 字节，低于 32 KiB 传输上限。
         var maxLabel = new DebugPayload.Label(POINT, "x".repeat(128));
         var maxPage = new DebugPayload(SESSION, 0, 0, 1,
                 java.util.Collections.nCopies(256, new DebugPayload.Line(POINT, POINT, 0)),
@@ -154,7 +146,7 @@ class DiagnosticsTest {
             maxBuffer.release();
         }
 
-        // Decode rejects a huge declared count before allocating the backing list.
+        // 解码在分配列表前拒绝越界的声明数量。
         for (int count : new int[] {-1, 257, Integer.MAX_VALUE}) {
             var wire = buffer();
             try {

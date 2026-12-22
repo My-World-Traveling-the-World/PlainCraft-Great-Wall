@@ -14,7 +14,7 @@ import local.plaincraft.greatwall.geometry.DeterministicHash;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/** Whole-component support and route checks. Working collections are invocation-local. */
+/** 校验完整构件的支撑和通路，工作集合仅在单次调用内保留。 */
 public final class SupportGraph {
     public record Span(Set<Point3i> load,Set<Point3i> left,Set<Point3i> right) {
         public Span {load=Set.copyOf(load);left=Set.copyOf(left);right=Set.copyOf(right);}
@@ -34,7 +34,7 @@ public final class SupportGraph {
         Objects.requireNonNull(component); Objects.requireNonNull(foundationRoots);
         Map<Point3i,VoxelIntent> blocks = occupancy(component);
         Map<Point3i,VoxelIntent> retained = new HashMap<>(blocks);
-        // Remove unstable nodes simultaneously, then flood again; decoration cannot root masonry.
+        // 同轮撤除不稳定节点后重新连通搜索，装饰不能作为砌体的根支撑。
         while (true) {
             Set<Point3i> connected = rootedSpans(retained, foundationRoots,spans);
             var removed = new HashSet<Point3i>();
@@ -49,10 +49,7 @@ public final class SupportGraph {
             if (removed.isEmpty()) break;
             removed.forEach(retained::remove);
         }
-        // A wall segment is one component spanning a hundred chunks, and a single voxel the template left
-        // unsupported discarded all of them: a measured run lost 246 chunks to two voxels. Large components
-        // therefore tolerate a rare blemish and drop just that voxel; small ones stay strict, which is the
-        // rule removesFloatingIslandsButRejectsRequiredIsland protects - an island IS the whole component.
+        // 必需体素不足200时不容忍失支；更大构件允许少量缺陷，失支体素仍会被裁除。
         java.util.List<VoxelIntent> unsupported = new java.util.ArrayList<>();
         for (VoxelIntent v : blocks.values())
             if (v.required() && !retained.containsKey(v.pos())) unsupported.add(v);

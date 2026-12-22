@@ -84,9 +84,7 @@ final class WorldBootstrapTest {
                 var recipe = bootstrap.ready().get(30, TimeUnit.SECONDS);
                 assertEquals(recipe, manifest.read().orElseThrow());
                 assertEquals(new Point3i(-1000, 64, -1000), recipe.frozenSpawn());
-                // Timing is recorded, never enforced: the hard 40ms rejection was removed by explicit
-                // user authorization, so a loaded machine legitimately produces counter-examples. The
-                // observable contract is that the counters exist and are non-negative.
+                // 耗时仅作记录，核对计数存在且非负。
                 var rootProgress = bootstrap.progress().get("root");
                 assertNotNull(rootProgress, "root progress must be reported");
                 assertTrue(rootProgress.maxBatchNanos() >= 0L, "max batch time must be recorded");

@@ -7,15 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
-/**
- * 展示区「这块模板该不该套门楼方块实体坐标表」判定的回归。
- *
- * <p>0.7.101 用 {@code resource.endsWith("gate.csv")} 判断「这是不是门楼」，可
- * {@code "watergate.csv".endsWith("gate.csv")} 也为真：水门盖章时套用了门楼手写的
- * {@code gate_be.jsonl}（x 63..76，而水门模板只有 x 0..45），17 条坐标全部落在空地上 ——
- * 超平坦真机日志 {@code GATE_BE_APPLIED loot=0 books=0 nbt=0 missing=17 autoLoot=0 autoBooks=0}，
- * 而同一份表在门楼上 {@code missing=0 loot=13 books=4}。
- */
+/** 验证水门与门楼模板名称精确匹配，避免水门误用门楼方块实体坐标表。 */
 final class ShowcaseTemplateNameTest {
 
     @Test

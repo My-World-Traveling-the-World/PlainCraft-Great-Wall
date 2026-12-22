@@ -52,7 +52,7 @@ public final class CorridorStructureScanner implements AutoCloseable {
     }
 
     private CorridorStructureScanner(int threads, boolean hasRemoteSegments) {
-        // 历史 16384 格开局共约 3.4 万个候选及部件，按两个远段窗口的量级保留最近结果。
+        // 仅无限墙保留有界候选缓存，供相邻远段窗口复用。
         candidateCache = hasRemoteSegments ? new StructureCandidateCache(32_768) : null;
         pool = Executors.newFixedThreadPool(Math.max(1, threads), task -> {
             Thread thread = new Thread(task, "pgw-corridor-scan");

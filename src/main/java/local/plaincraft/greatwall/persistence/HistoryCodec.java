@@ -8,7 +8,7 @@ import java.util.zip.CRC32C;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.persistence.HistoryTypes.*;
 
-/** Canonical bounded frames. A complete bad frame is never a recoverable torn tail. */
+/** 规范化的有界日志帧，完整但损坏的帧按损坏处理；尾部截断单独恢复。 */
 final class HistoryCodec {
     static final int PAGE_LIMIT = 1 << 20, ENTRY_LIMIT = 64 << 10, TEXT_LIMIT = 4096;
     static final int RECORD_LIMIT = ENTRY_LIMIT + 20, KEY_LIMIT = TEXT_LIMIT * 2 + 1;

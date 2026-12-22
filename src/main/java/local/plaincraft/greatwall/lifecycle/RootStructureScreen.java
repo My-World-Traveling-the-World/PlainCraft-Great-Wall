@@ -5,7 +5,7 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/** Immutable, lock-external root votes. This port must never request FEATURES or await a recipe. */
+/** 在锁外返回不可变的根选址结构判定，仅使用已取得的证据，禁止请求 FEATURES 或等待配方。 */
 public interface RootStructureScreen extends AutoCloseable {
     record Candidate(Point3i origin, int radiusIndex, int angleIndex, List<Axis> axes,
                      int endpointAxis, Bounds endpointBounds) {

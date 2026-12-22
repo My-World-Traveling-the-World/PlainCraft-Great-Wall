@@ -14,7 +14,7 @@ class WallFoundationPlannerTest {
     }
 
     @Test void baseIsHighestColumnAndLowerColumnsFill() {
-        // Centre at x=1000,z=0, cross-section: centre=90, -5 side=60 (drops 30), +5 side=85.
+        // 中心位于 (1000,0)，高度为 90，横向 -5 为 60，横向 +5 为 85。
         var samples = List.of(
                 col(1000, 0, 0, 90),
                 col(1000, -5, -5, 60),
@@ -31,7 +31,7 @@ class WallFoundationPlannerTest {
         assertEquals(1, plan.size());
         var foundation = plan.get(0);
         assertEquals(90, foundation.baseY(), "base = highest surface");
-        // Fills for every column below 90 (all except the centre at 90).
+        // 低于 90 的列均应有回填。
         assertTrue(foundation.fills().size() >= 9, "all lower columns filled");
         for (var fill : foundation.fills()) {
             assertTrue(fill.surfaceY() < foundation.baseY(), "fill only when below base");

@@ -44,10 +44,8 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 
 /**
- * S5 stress driver for the serverSmoke source set. It never ships and never
- * waits on a normal server tick: {@link #tick()} is the only scheduling entry
- * point and runs on the server main thread, issuing at most four outer chunk
- * demands per tick while in-flight demand stays under the configured concurrency.
+ * 服务端冒烟源码集中的压力驱动器，由主线程逐刻调度。
+ * 每刻最多发出四个外围区块请求，同时约束在途并发量。
  */
 public final class StressController implements AutoCloseable {
     private static final com.google.gson.Gson GSON = new GsonBuilder().setPrettyPrinting().create();
@@ -55,15 +53,10 @@ public final class StressController implements AutoCloseable {
             Comparator.comparingInt((ChunkPos p) -> p.x).thenComparingInt(p -> p.z));
     private static final int MAX_TICK_SCHEDULE = 4;
     private static final int MAX_PENDING = 65_536;
-    // How long the drain may take after the profile window closes.
+    // 配置窗口结束后，允许在途任务收尾的时间范围。
     //
-    // This is a grace period for work that is already running, not a bound on how fast the machine is.
-    // The profile deliberately overloads the server, and chunk completions are delivered on the server
-    // thread, so while the server is behind the drain makes little progress. A one-hour run at
-    // concurrency 8 measured single chunks taking up to 10.3s with a 7.4/8GB heap; a 30s window
-    // therefore expired with work still legitimately in flight and reported a completed profile as
-    // failed. The window now scales with the requested duration so it cannot be shorter than the
-    // workload it is draining.
+    // 收尾宽限随请求时长缩放，并设置上下限。
+
     private static final long STOP_TIMEOUT_FLOOR_SECONDS = 120L;
     private static final long STOP_TIMEOUT_CEILING_SECONDS = 600L;
     private static final Set<Integer> ALLOWED_CONCURRENCY = Set.of(1, 2, 8, 16);
@@ -91,7 +84,7 @@ public final class StressController implements AutoCloseable {
     private final Set<ChunkPos> inFlight = ConcurrentHashMap.newKeySet();
     private final List<CompletableFuture<?>> inFlightFutures = new CopyOnWriteArrayList<>();
     private final AtomicLong completedChunks = new AtomicLong();
-    /** How many times the finite position list has been refilled to cover the requested window. */
+    /** 为覆盖请求时长而重新填充有限坐标列表的次数。 */
     private final AtomicLong refills = new AtomicLong();
     private final AtomicBoolean started = new AtomicBoolean();
     private final AtomicBoolean stopping = new AtomicBoolean();
@@ -138,18 +131,12 @@ public final class StressController implements AutoCloseable {
     public void tick() {
         if (!started.get() || stopping.get() || closed.get()) return;
         if (failure != null) throw new IllegalStateException("stress run failed", failure);
-        // The window is the contract, not the queue. The position list is finite (MAX_PENDING), so a
-        // long profile would otherwise drain it and stop far short of its requested duration — a 24h
-        // request was on course to end after roughly 4.5h. Both the S5 spec and this class document the
-        // long mode as "2..24h rotating walk / far jump / concurrency / re-entry into already generated
-        // regions", so once the list is exhausted it is refilled and revisited for as long as the run
-        // still has time left. Refilling keeps the same deterministic order, so the workload stays
-        // reproducible and the extra time is spent re-entering terrain rather than inventing new work.
+        // 在配置窗口结束前按固定顺序补充坐标，持续覆盖重复进入已生成区域的负载。
+
         if (pending.isEmpty() && inFlight.isEmpty() && !windowElapsed()) {
             pending.addAll(generatePositions());
-            // Logged because the refill is the only thing separating a real full-window profile from one
-            // that quietly drained its queue and stopped hours early; it should be visible while the run
-            // is still going, not only in the final report.
+            // 即时记录补充次数，便于确认长时间测试持续产生负载。
+
             long ordinal = refills.incrementAndGet();
             GreatWallMod.LOGGER.info("[GreatWall:S5] STRESS_REFILL ordinal={} completed={} elapsedSeconds={} "
                             + "remainingSeconds={}", ordinal, completedChunks.get(),
@@ -172,7 +159,7 @@ public final class StressController implements AutoCloseable {
         }
     }
 
-    /** True once the requested profile window has been observed. */
+    /** 已实际观察到完整配置窗口时返回真。 */
     private boolean windowElapsed() {
         return (System.nanoTime() - startedWallNanos) / 1_000_000_000L >= config.durationSeconds();
     }
@@ -198,8 +185,8 @@ public final class StressController implements AutoCloseable {
         stopping.set(true);
         pending.clear();
         CompletableFuture<?>[] snapshot = inFlightFutures.toArray(new CompletableFuture<?>[0]);
-        // A short profile drains quickly; a long one is allowed proportionally longer, bounded on both
-        // ends so the grace period is never zero and never hides a genuinely stuck future.
+        // 收尾时间随测试时长增长，并限制最短与最长等待。
+
         long drainSeconds = Math.max(STOP_TIMEOUT_FLOOR_SECONDS,
                 Math.min(STOP_TIMEOUT_CEILING_SECONDS, config.durationSeconds() / 6L + 60L));
         CompletableFuture.allOf(snapshot)
@@ -225,12 +212,12 @@ public final class StressController implements AutoCloseable {
         if (!closed.compareAndSet(false, true)) return;
         stopping.set(true);
         pending.clear();
-        // Best-effort release of any tickets still outstanding; completion paths already remove them.
+        // 尝试释放尚未由完成回调移除的区块票据。
         for (ChunkPos pos : inFlight) {
             try {
                 level.getChunkSource().removeRegionTicket(TICKET, pos, 0, pos);
             } catch (RuntimeException ignored) {
-                // Ticket already gone or level mid-teardown; nothing further to release.
+                // 票据已移除或世界正在结束时，可直接完成清理。
             }
         }
         inFlight.clear();
@@ -239,8 +226,8 @@ public final class StressController implements AutoCloseable {
             stoppedFuture.completeExceptionally(new CancellationException("stress controller closed"));
         }
         io.shutdownNow();
-        // No player connections or run handles are ever created by this controller; there is
-        // nothing else to release, and cancelling one stress run never cancels another user's work.
+        // 控制器仅释放自身创建的区块票据和请求。
+
     }
 
     private void scheduleChunk(ChunkPos pos) {
@@ -265,14 +252,10 @@ public final class StressController implements AutoCloseable {
                         failed(t);
                     }
                 }, server);
-        // Only unsettled futures are retained, and each removes itself on completion.
+        // 仅保留尚未完成的任务，完成回调立即移除引用。
         //
-        // The list is drained by stop() to await in-flight work, so it must hold exactly the work that is
-        // still running. Adding every future and never removing it leaked one entry per chunk forever:
-        // harmless for a short run, but the long profile refills its position list and revisits terrain
-        // for its whole window, which would have accumulated roughly a million retained futures and the
-        // chunk references they hold. That is what pushed the heap to the 8G ceiling, and the resulting
-        // GC pressure stalled a chunk-save tick past the 60s watchdog limit and killed the run.
+        // 停止阶段等待此集合收尾，及时移除已完成任务可控制长时间运行的内存占用。
+
         inFlightFutures.add(future);
         future.whenComplete((ignored, error) -> inFlightFutures.remove(future));
     }
@@ -327,8 +310,8 @@ public final class StressController implements AutoCloseable {
     }
 
     private boolean isFixedGcSample() {
-        // Explicit GC belongs only to the long-run mode's fixed 30-minute snapshots (every 30th
-        // sample at the 60s cadence). The measured pause is reported, never hidden from stats.
+        // 长时间模式每三十分钟快照才执行显式垃圾回收，并记录暂停时长。
+
         if (config.mode() != Mode.MIXED_24H) return false;
         return (sampleCount % 30) == 29;
     }
@@ -360,8 +343,8 @@ public final class StressController implements AutoCloseable {
                 if (out.isEmpty()) out.add(new ChunkPos(0, 0));
             }
             case CHUNKY -> {
-                // u0..100000 with a 96-block-wide corridor: a bounded rectangle along the route,
-                // not a full 100000-radius disc. lane count = 96 / 16 = 6.
+                // 沿纵向零至十万格构造九十六格宽带状区域，每行六个区块。
+
                 int lanes = 96 / 16;
                 for (int u = 0; u < 100_000 && out.size() < MAX_PENDING; u += 16) {
                     for (int lane = 0; lane < lanes; lane++) out.add(new ChunkPos(u / 16, lane - lanes / 2));
@@ -371,7 +354,7 @@ public final class StressController implements AutoCloseable {
                 for (int i = 0; i < MAX_PENDING; i++) out.add(new ChunkPos(i, 0));
             }
             case MIXED_24H -> {
-                // Deterministic rotation across walk / far jump / chunky for the 24h run.
+                // 长时间模式按固定次序轮换步行、远跳和区块预生成负载。
                 for (int i = 0; i < MAX_PENDING; i++) {
                     switch (i % 3) {
                         case 0 -> out.add(new ChunkPos(i, 0));
@@ -419,8 +402,8 @@ public final class StressController implements AutoCloseable {
             summary.put("seed", config.seed());
             summary.put("mode", config.mode().name());
             summary.put("completedChunks", completedChunks.get());
-            // Reported so a reader can tell a genuine full-window run from one that drained its queue
-            // and stopped early; re-entry into already generated terrain is part of the long profile.
+            // 报告补充次数，以确认测试实际覆盖完整时长和已生成地形的再次进入。
+
             summary.put("positionRefills", refills.get());
             summary.put("elapsedSeconds", (System.nanoTime() - startedWallNanos) / 1_000_000_000L);
             summary.put("failure", failure == null ? "" : failure.toString());

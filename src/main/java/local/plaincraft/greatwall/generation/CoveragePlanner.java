@@ -18,7 +18,7 @@ import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.persistence.EvidenceCodec;
 import local.plaincraft.greatwall.planning.ImportedSamplingFootprint;
 
-/** A canonical per-owner envelope includes every potential local template/retreat, not just accepted cells. */
+/** 逐归属区块计算规范覆盖包络，包含潜在模板和退让范围。 */
 public final class CoveragePlanner {
     private final java.util.Map<SiteKind,ComponentTemplate> templates;
     private final int version;
@@ -43,7 +43,7 @@ public final class CoveragePlanner {
         templates=imported()?S2TemplateSet.create(0,(i,p,l,w,s,h)->S1TemplateSet.material(i.family(),i.redSandstone(),p), version)
                 :S1TemplateSet.create(0);
     }
-    /** 新配方的跨段半单元必须都保留，不能沿用旧版择一策略。 */
+    /** 判断当前配方是否使用作者模板，决定跨段半单元与模板占地的处理规则。 */
     public boolean imported() { return WallRecipeRules.usesAuthoredTemplates(version); }
     public Coverage forChunk(ChunkKey chunk,PlanWindow plans,DimensionBounds bounds) {
         var stations=stations(plans);
@@ -62,12 +62,7 @@ public final class CoveragePlanner {
                 max=Math.max(max,Math.max(site.frame().walkY()+8,b.maxYExclusive()));
             }
         }
-        // An owner chunk can be admitted by realizationOwners because it falls inside a site's real
-        // Rasterizer.worldBounds (the template footprint), which can be wider than the fixed 196/128
-        // windows used above. That chunk then has no station or site.bounds() hit here, but it still
-        // must be captured for its cell. Falling back to the whole dimension Y range is the safe
-        // conservative coverage - it captures more pages, never fewer - rather than failing the
-        // session on a radius-assumption mismatch.
+        // 模板实际占地可能超出固定站点或楼址窗口，这类已接纳区块按整个维度高度采集。
         if(min==Integer.MAX_VALUE) {
             min=bounds.minY();max=bounds.maxYExclusive();
         } else {
@@ -85,11 +80,7 @@ public final class CoveragePlanner {
         if(plans.plans().isEmpty())return List.of();
         var geometries=plans.plans().stream().map(SegmentPlan::geometry).toList();
         var prefixes=plans.plans().stream().map(SegmentPlan::prefix).toList();
-        // A chunk that is not within the wall's projection window is a normal, expected case when
-        // the player (or a bulk pre-generator like Chunky) walks far from the wall: that chunk has
-        // no wall to build. Projection.nearest throws OUT_OF_BOUNDS for it, which must be treated
-        // as "no cells here", never as a session failure - otherwise a single far-away chunk fails
-        // the whole production pipeline and stops the server.
+        // 投影窗口外的区块没有长城单元，OUT_OF_BOUNDS 按空集合处理。
         final ProjectionResult projection;
         try {
             projection = Projection.nearest(chunk.x()*16+8,chunk.z()*16+8,new GeometryWindow(geometries,prefixes));
@@ -99,11 +90,7 @@ public final class CoveragePlanner {
         }
         if(Math.abs(projection.lateralQ8())>196L*256)return List.of();
         long min=Math.max(0,projection.globalSQ8()-192L*256),max=projection.globalSQ8()+192L*256;
-        // Nothing exists past the terminal, so nothing there needs an owner. The plans already stop
-        // their stations and sites at that arc (RealizationPlanner breaks on geometry.terminal()), but
-        // this enumeration is driven by the projection rather than by the plans, so it kept asking for
-        // cells across the whole route: a measured session compiled 559 owners for a wall whose
-        // terminal sat 1750 blocks into a 8192 block route. One cell of margin keeps the end cap covered.
+        // 终点之后仅保留一个单元的余量覆盖端帽，避免继续枚举整条原始路线。
         long terminalLimit = Long.MAX_VALUE;
         for (var limited : plans.plans()) {
             var terminal = limited.geometry().terminal();
@@ -126,7 +113,7 @@ public final class CoveragePlanner {
         return prepareOwners(plans).forCell(cell);
     }
 
-    /** 同一个冻结窗口的多次 owner 查询共用站点顺序和模板足迹，仍逐单元判预算。 */
+    /** 冻结窗口内的多次归属查询共用站点顺序和模板足迹，逐单元核对预算。 */
     public OwnerLookup prepareOwners(PlanWindow plans) {
         // 单段站表已校验弧长严格递增；只有多段才需要合并并检查接缝。
         var orderedStations = plans.plans().size() == 1
@@ -180,7 +167,7 @@ public final class CoveragePlanner {
                     for(int cz=Math.floorDiv(z-16,16);cz<=Math.floorDiv(z+16,16);cz++)
                         owners.add(new ChunkKey(cell.dimension(),cx,cz));
             }
-            // 模板仍按原次序增加 owner：前面站点和模板占了多少额度，决定后面足迹能否加入。
+            // 模板按原次序增加归属区块，前面占用的额度会影响后续模板足迹。
             for (var footprint : footprints) {
                 long arc = footprint.arc(), reach = footprint.reach();
                 if(arc+reach<from-64L*256||arc-reach>to+64L*256)continue;
@@ -200,21 +187,14 @@ public final class CoveragePlanner {
                 owners.add(new ChunkKey(dimension,cx,cz));
     }
 
-    /** 整个矩形格数等于原独立足迹集合大小；不能用与已选 owner 的差集大小替代。 */
+    /** 统计整个矩形的区块数，不能用与已选归属区块的差集大小替代。 */
     private static long footprintOwnerCount(Bounds b){
         long columns = Math.floorDiv(b.maxXExclusive(),16) - (long)Math.floorDiv(b.minX()-1,16) + 1;
         long rows = Math.floorDiv(b.maxZExclusive(),16) - (long)Math.floorDiv(b.minZ()-1,16) + 1;
         return Math.max(0,columns) * Math.max(0,rows);
     }
 
-    /**
-     * {@return how far, in arc space, this footprint can reach from its site centre}
-     *
-     * <p>The footprint is the template's axis-aligned world envelope, so the largest distance from the
-     * centre to any of its corners bounds the arc distance to any voxel it can write. Deliberately
-     * conservative in the admitting direction: it can admit a site whose voxels never enter this cell,
-     * never the other way around.
-     */
+    /** 按站点中心至包围盒各边的最大轴向偏移，估算 Q8 弧长扩展量。 */
     private static long footprintReach(SiteRecord site,Bounds b){
         long cx=FixedMath.floorBlock(site.frame().center().xQ8()),cz=FixedMath.floorBlock(site.frame().center().zQ8());
         long dx=Math.max(Math.abs(b.minX()-cx),Math.abs((long)b.maxXExclusive()-cx));

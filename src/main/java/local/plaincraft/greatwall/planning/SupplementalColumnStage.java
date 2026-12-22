@@ -37,7 +37,7 @@ final class SupplementalColumnStage {
                         result.complete(List.copyOf(columns));
                     });
                 } catch(Throwable failure){result.completeExceptionally(failure);}
-                // 关闭可以和入队并发；完成先于timer赋值时也必须取消刚装上的表。
+                // 关闭可能与入队并发，结果先于定时器赋值完成时仍须取消新装定时器。
                 if(result.isDone()){var task=timer.get();if(task!=null)task.cancel(false);}
             });
         } catch(RejectedExecutionException closed){result.completeExceptionally(closed);}

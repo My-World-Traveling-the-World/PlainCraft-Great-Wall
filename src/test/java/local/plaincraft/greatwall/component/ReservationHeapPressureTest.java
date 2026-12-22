@@ -16,8 +16,7 @@ import local.plaincraft.greatwall.terrain.TerrainTile;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
-/** Real heap measurements for the admission primitive with real tile/component objects.
- * Does not certify the production capture/compile allocation closure. */
+/** 使用真实瓦片和构件对象测量准入分配量，范围仅覆盖准入原语。 */
 class ReservationHeapPressureTest {
     private record Pinned(List<TerrainTile> tiles, ComponentVoxels component,
                           PlanLease<BudgetReservation.Reservation> terrain,

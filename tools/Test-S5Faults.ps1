@@ -12,7 +12,7 @@ $utf8 = [Text.UTF8Encoding]::new($false)
 $commit = (& git -C $project rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'Cannot read source commit' }
 
-# Fault runs land under build\fault-runs; refuse real instance/symlink escapes.
+# 故障目录须位于 build/fault-runs 内，并复核链接逃逸。
 $root = [IO.Path]::GetFullPath((Join-Path $project $TestRoot))
 $allowed = [IO.Path]::GetFullPath((Join-Path $project 'build\fault-runs')) + '\'
 if (!$root.StartsWith($allowed, [StringComparison]::OrdinalIgnoreCase)) {
@@ -24,7 +24,7 @@ $evidence = Join-Path $project "test-output\s5\$id"
 New-Item -ItemType Directory -Path $evidence -Force | Out-Null
 New-Item -ItemType Directory -Path $root -Force | Out-Null
 
-# 18 fault points, each x {exception,halt} x Repeats rounds.
+# 每个持久化故障点分别执行异常、强制退出模式及指定轮数。
 $points = @('CACHE_HALF_WRITE', 'MANIFEST_BEFORE_MOVE', 'MANIFEST_AFTER_MOVE',
     'T0_BEFORE_FORCE', 'T0_AFTER_FORCE', 'HISTORY_BEFORE_APPEND', 'HISTORY_AFTER_APPEND',
     'HISTORY_BEFORE_FORCE', 'HISTORY_AFTER_FORCE', 'HEAD_BEFORE_MOVE', 'HEAD_AFTER_MOVE',
@@ -36,9 +36,7 @@ $overall = $true
 foreach ($point in $points) {
     $pointOk = $true
     for ($occurrence = 1; $occurrence -le $Repeats; $occurrence++) {
-        # FaultProcessMain is run as an isolated subprocess. halt mode is expected
-        # to exit 137; exception mode is expected to exit non-zero after writing
-        # fault-hit.json.
+        # 故障子进程先写入凭据，异常模式返回非零，强制退出模式返回 137。
         $faultArgs = @("--root", $root, "--point", $point, "--occurrence", "$occurrence",
             "--mode", $FaultMode)
         $runDir = Join-Path $root "$point-$occurrence-$FaultMode"
@@ -75,13 +73,11 @@ foreach ($point in $points) {
         [IO.File]::WriteAllText((Join-Path $runDir 'stdout.log'), $outText, $utf8)
         [IO.File]::WriteAllText((Join-Path $runDir 'stderr.log'), $errText, $utf8)
 
-        # Expected exit: exception → non-zero; halt → 137 (Runtime.halt).
+        # 按故障模式核对预期退出码。
         $expectedExit = if ($FaultMode -eq 'halt') { 137 } else { -1 }
         $hitFile = Join-Path $runDir 'fault-hit.json'
         $hitWritten = (Test-Path -LiteralPath $hitFile)
-        # The Gradle wrapper always exits 0 because the task ignores the child's status on purpose, so
-        # the real code is read from the witness the task writes after the child exits. Without this the
-        # driver's non-zero expectation could never be satisfied and every point would report failure.
+        # 构建任务记录子进程实际退出码，此处读取凭据核对。
         $codeFile = Join-Path $runDir 'exit-code.txt'
         $childCode = if (Test-Path -LiteralPath $codeFile) {
             [int](Get-Content -LiteralPath $codeFile -Raw).Trim()

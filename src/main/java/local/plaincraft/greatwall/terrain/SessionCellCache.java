@@ -7,7 +7,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.function.Supplier;
 
-/** 会话拥有缓存，结果只读共享；烘焙在调用lane执行，不把可变NoiseChunk交给其他线程。 */
+/** 缓存由会话持有，结果只读共享，烘焙在调用通道执行，可变 NoiseChunk 留在所属线程。 */
 final class SessionCellCache<V> implements AutoCloseable {
     record Lookup<V>(V value,boolean built) {}
     private final int capacity;
@@ -40,7 +40,7 @@ final class SessionCellCache<V> implements AutoCloseable {
             synchronized(this) {
                 ensureOpen();
                 if(flights.get(key)!=flight)throw new IllegalStateException("采样认领已失效");
-                // 完成结果有限FIFO淘汰；在途任务不进入结果表，不会被驱逐成重复烘焙。
+                // 已完成结果按先进先出顺序淘汰，在途任务单独登记，以合并并发烘焙请求。
                 while(values.size()>=capacity)values.remove(values.keySet().iterator().next());
                 values.put(key,value);
                 flights.remove(key);

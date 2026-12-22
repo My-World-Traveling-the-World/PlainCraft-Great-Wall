@@ -10,21 +10,7 @@ import java.util.Map;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import org.junit.jupiter.api.Test;
 
-/**
- * Pins {@link ComponentComposer#merge}, the internal composition step, which had no test.
- *
- * <h2>Why this exists</h2>
- * Composition combines already-built children into one component. The rule its own javadoc gives is
- * the one worth protecting - "all children must already belong to the same complete site" - and its
- * failure mode is silent rather than loud: the voxel merge is a priority resolution, so if foreign
- * children were accepted or the priority order were wrong, the result would still be a plausible
- * component built from another site's pieces, and nothing downstream compares identities again.
- *
- * <p>The cases below drive the two explicit guards (empty composition, foreign identity) and the
- * observable consequences of correct merging (bounds union, voxel deduplication by position, priority
- * order, and the empty-child short circuit). Child payloads are built directly rather than by running
- * the assembly, so a failure points at the composer rather than at the assembler.
- */
+/** 使用直接构造的子构件验证组合身份、空构件传播、边界并集和同位置体素的优先级。 */
 class ComponentComposerTest {
     private static final Bounds BOUNDS = new Bounds(-2, -32, -2, 3, 4, 3);
 
@@ -39,7 +25,7 @@ class ComponentComposerTest {
                 priority, required, walkable);
     }
 
-    /** A child carrying the given voxels, with an explicit identity and bounds. */
+    /** 按给定身份、范围和体素构造子构件。 */
     private static ComponentVoxels child(SiteId id, Bounds bounds, VoxelIntent... voxels) {
         return new ComponentVoxels(id, bounds, List.of(voxels), List.of(), List.of(), List.of(),
                 "0".repeat(64));
@@ -66,12 +52,7 @@ class ComponentComposerTest {
 
     @Test void theBoundsAreTheUnionOfEveryChild() {
         var input = input(SiteKind.ENEMY_TOWER);
-        // Two fixture constraints decide where a voxel may sit for it to survive validate():
-        // composer roots a voxel only when supports() has an entry at (x, frame.walkY(), z) AND the
-        // voxel's y is at or below that ProbeResult's groundTopY, and TemplateFixtures reports
-        // groundTopY = 64 over the frame's world columns at walkY = 84. A voxel at y = 84 therefore
-        // gets no root and is pruned, which is what made the first two versions of this test fail with
-        // an empty result rather than a wrong bounds. y = 64 satisfies both.
+        // 夹具在 walkY=84 处提供 groundTopY=64 的支撑，体素取 Y=64 以保留地面根节点。
         var world = input.site().bounds();
         int y = 64;
         var left = childOf(input,
@@ -104,8 +85,7 @@ class ComponentComposerTest {
     }
 
     @Test void mergingIsNotOrderDependentForTheSameChildren() {
-        // The composer may not depend on the order children arrive in: the same set must produce the
-        // same component either way, or the result becomes sensitive to construction order.
+        // 相同子构件集合按不同次序输入时，组合结果应一致。
         var input = input(SiteKind.ENEMY_TOWER);
         var a = childOf(input, new Bounds(-4, -1, -1, 0, 1, 1),
                 voxel(-2, 0, 0, IntentKind.SOLID, 0, true, false));
@@ -118,8 +98,7 @@ class ComponentComposerTest {
     }
 
     @Test void aChildWithNoVoxelsYieldsAnEmptyComponentRatherThanAPartialOne() {
-        // The short circuit returns empty for the whole composition as soon as one child is empty, so a
-        // half-built site can never be published as if it were finished.
+        // 任一子构件为空时，整个组合应为空。
         var input = input(SiteKind.ENEMY_TOWER);
         var full = childOf(input, BOUNDS, voxel(0, 0, 0, IntentKind.SOLID, 0, true, false));
         var empty = childOf(input, BOUNDS);
@@ -131,8 +110,7 @@ class ComponentComposerTest {
     }
 
     @Test void anOwnedRequiredVoidWinsOverAnyOtherClaimAtTheSamePosition() {
-        // An owned required void is what keeps a doorway open. If a solid voxel could outrank it, the
-        // opening would be filled in and the entrance would silently disappear.
+        // 必需空域应优先于实体占位，保证门口保持开通。
         var input = input(SiteKind.ENEMY_TOWER);
         var solid = childOf(input, BOUNDS, voxel(0, 0, 0, IntentKind.SOLID, 9, true, false));
         var voidRequired = childOf(input, BOUNDS, voxel(0, 0, 0, IntentKind.OWNED_VOID, 0, true, false));
@@ -146,8 +124,7 @@ class ComponentComposerTest {
     }
 
     @Test void aWalkableVoxelWinsOverANonWalkableOneAtTheSamePosition() {
-        // Walkability is what the route and spawn checks read, so losing it would close a passage the
-        // component was built to provide.
+        // 同位置冲突应保留可通行体素。
         var input = input(SiteKind.ENEMY_TOWER);
         var blocked = childOf(input, BOUNDS, voxel(0, 0, 0, IntentKind.SOLID, 0, false, false));
         var passable = childOf(input, BOUNDS, voxel(0, 0, 0, IntentKind.SOLID, 0, false, true));
@@ -175,7 +152,7 @@ class ComponentComposerTest {
     }
 
     @Test void reframingLeavesTheOriginalInputUnchanged() {
-        // ComponentInput is shared, so reframing must build a new record rather than mutate in place.
+        // 重定坐标系时创建新记录，保留调用方输入。
         var input = input(SiteKind.ENEMY_TOWER);
         var originalFrame = input.site().frame();
         var replacement = new Frame(new Point2q(1L, 2L), 1 << 30, 0, 100, false);

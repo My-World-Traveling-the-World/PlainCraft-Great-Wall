@@ -8,7 +8,7 @@ import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 检查真实落块的台阶层，不能用名义脚点连通代替坡面高度正确。 */
+/** 核对实际落块的台阶层与坡面高度。 */
 class ImportedRibbonSlopeTest {
     @BeforeAll static void bootstrap() { SharedConstants.tryDetectVersion(); Bootstrap.bootStrap(); }
 

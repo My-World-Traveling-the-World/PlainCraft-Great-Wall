@@ -7,7 +7,7 @@ import local.plaincraft.greatwall.model.WallTypes.*;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 用有效计划和真实列合同核对旧五表估算公式，命中不能重复记账，清理不能残留隐形引用。 */
+/** 验证窗口估算、缓存命中记账和清理后的引用释放。 */
 class RealizationWindowTest {
     static final String H="a".repeat(64);
     @Test void everyMemoInsertionAndIdentityKeyUsesTheOriginalEstimateWithoutCountingHitsAgain(){
