@@ -3,6 +3,7 @@ package local.plaincraft.greatwall.planning;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import local.plaincraft.greatwall.GreatWallMod;
+import local.plaincraft.greatwall.component.ImportedRibbonFootprint;
 import local.plaincraft.greatwall.diagnostics.CompileWindowMemory;
 import local.plaincraft.greatwall.generation.ChunkPlanCompiler;
 import local.plaincraft.greatwall.generation.CoveragePlanner;
@@ -11,7 +12,7 @@ import local.plaincraft.greatwall.terrain.GroundExitResolver;
 import local.plaincraft.greatwall.terrain.RealizationPlanner;
 import local.plaincraft.greatwall.terrain.RealizationWindow;
 
-/** 先发现真实收口，再局部补列并重建归属；生产发布前不允许把缺证据当成空地。 */
+/** 先补齐墙体投影，再发现真实收口并补列重建归属，完整取证后才进入生产发布。 */
 public final class StartupCapEvidence {
     public record Prepared(FineHeightIndex terrain,CoveragePlanner coverage,RealizationWindow realization,
             int passes,int inspectedPlans,int supplementalColumns) implements AutoCloseable {
@@ -79,6 +80,8 @@ public final class StartupCapEvidence {
         var coverage=new CoveragePlanner(realization.templateVersion(),terrain.exact(),previous);
         // 老横截面已包含完整附件带；新版精确窄带才需要动态扩列。
         if(!terrain.exact())return new Inspection(previous,coverage,List.of());
+        var ribbon=missingRibbonColumns(terrain,previous);
+        if(ribbon!=null)return ribbon;
         var first=plans.getFirst().geometry().key();
         var owners=PlanningOwnerIndex.prepare(new PlanWindow(plans),first.recipeHash(),first.dimension(),coverage);
         var provider=new PlanningColumnProvider(terrain);
@@ -118,6 +121,40 @@ public final class StartupCapEvidence {
             attachments.forEach(a->boxes.add(a.bounds()));
         }
         var frozen=Map.copyOf(result);
+        return new Inspection(frozen,new CoveragePlanner(realization.templateVersion(),true,frozen),List.copyOf(boxes));
+    }
+
+    private Inspection missingRibbonColumns(FineHeightIndex terrain,
+            Map<Long,List<ImportedSamplingFootprint.Attachment>> previous) {
+        var extra=new HashMap<Long,List<ImportedSamplingFootprint.Attachment>>(previous);
+        var boxes=new ArrayList<Bounds>();
+        int missingCells=0;
+        for(var plan:plans) {
+            active.run();
+            var stations=plan.stations().stations();
+            if(stations.size()<2)continue;
+            var footprint=new ImportedRibbonFootprint(stations,plan.sites());
+            var attachments=new LinkedHashSet<>(previous.getOrDefault(plan.geometry().key().index(),List.of()));
+            long first=stations.getFirst().globalSQ8(),last=stations.getLast().globalSQ8();
+            for(long from=Math.floorDiv(first,64L*256)*64L*256;from<last;from+=64L*256) {
+                active.run();
+                int before=attachments.size();
+                footprint.forEach(Math.max(first,from),Math.min(last,from+64L*256),(x,z,contract)->{
+                    if(terrain.contains(x,z))return;
+                    var box=new Bounds(x,contract.walkY()-15,z,x+1,contract.walkY()+3,z+1);
+                    // 按真实投影弧长登记归属，让新增列同时进入本单元和最终区块输入。
+                    var attachment=new ImportedSamplingFootprint.Attachment(contract.globalSQ8(),box);
+                    if(attachments.add(attachment))boxes.add(box);
+                });
+                if(attachments.size()>before)missingCells++;
+            }
+            if(!attachments.isEmpty())extra.put(plan.geometry().key().index(),List.copyOf(attachments));
+        }
+        if(boxes.isEmpty())return null;
+        var first=boxes.getFirst();
+        GreatWallMod.LOGGER.warn("[GreatWall:收口补采] WALL_RIBBON_EVIDENCE_MISSING cells={} columns={} first={},{} retained={}",
+                missingCells,boxes.size(),first.minX(),first.minZ(),terrain.size());
+        var frozen=Map.copyOf(extra);
         return new Inspection(frozen,new CoveragePlanner(realization.templateVersion(),true,frozen),List.copyOf(boxes));
     }
 }

@@ -20,6 +20,12 @@
 
 ## 二、启动与加载期问题
 
+### `配套墙缺少终态列证据` 与道路 `WALL_FAILED`
+
+2026 年 12 月 23 日现场确认，转角正式投影会读取窄采样带之外的列。第 `1` 段、第 `61` 单元漏采六列，`113` 个归属区块共享该单元，因此出现大量相同坐标的错误。W34 在正式编译前按共用的实际墙体足迹补采，再重新判定地基与净空。
+
+查看 `WALL_RIBBON_EVIDENCE_MISSING`、`PLANNING_COMPILE_CELL_FAILED`、`COMPILE_FAILURES failedCells=...` 和最终 `PLANNING_COMPILE_TRIGGERED`。单元失败数和区块失败数应分别记录。完整保护发布成功后道路才能预热，详细复核见[W34 分析](../maintenance/2026-12-23-ribbon-evidence.md)。
+
 ### 1. `IllegalStateException: Uncertified C2ME adapter version: ...`
 
 - **原因**：启用了 S0 探针，检测到的 `c2me-rewrites-chunk-system` 版本与探针的注入点不匹配。

@@ -203,6 +203,7 @@ public final class PlanningChunkCompiler {
         record CellWork(Map<Point3i, SurfaceProbe.ColumnView> columns, RealizationCell cell, CellVoxelOwners voxels) { }
         var cellWork = new java.util.IdentityHashMap<PlanningOwnerIndex.CellWork, CellWork>();
         var cellFailures = new java.util.IdentityHashMap<PlanningOwnerIndex.CellWork, Throwable>();
+        int failedCells = 0;
         // 按完整归属表标记最后一次使用，批次边界和区块失败都不决定共享证据的寿命。
         var lastOwner = new java.util.IdentityHashMap<PlanningOwnerIndex.CellWork, Integer>();
         int ordinal = 0;
@@ -249,9 +250,11 @@ public final class PlanningChunkCompiler {
                     }
                     var work = cellWork.get(item);
                     if (work == null) {
+                        int evidenceColumns = 0;
                         try {
                             // 单元只读取枚举它的段的列，不能拿整窗路线去这一小片证据中找出口。
                             var evidence = columns.columnsFor(item.captureOwners());
+                            evidenceColumns = evidence.size();
                             RealizationCell cell;
                             try { cell = realization.resolve(context.input(item, evidence)); }
                             finally { sampleMemory(retained); }
@@ -263,6 +266,14 @@ public final class PlanningChunkCompiler {
                             indexedVoxels += work.voxels().indexedVoxels();
                         } catch (Throwable unavailable) {
                             cancellation.rethrowCancellation(unavailable);
+                            failedCells++;
+                            if (failedCells <= FAILURE_DETAIL_LIMIT) {
+                                local.plaincraft.greatwall.GreatWallMod.LOGGER.error(
+                                        "[GreatWall:S1C] PLANNING_COMPILE_CELL_FAILED segment={} arcCell={} "
+                                                + "captureOwners={} evidenceColumns={} failure={}",
+                                        item.plan().geometry().key().index(), item.cell().arcCell(),
+                                        item.captureOwners().size(), evidenceColumns, summarize(unavailable));
+                            }
                             // 同一工作项共享失败，另一段即使同弧长也可以独立编译。
                             cellFailures.put(item, unavailable);
                             cellFailure = unavailable;
@@ -338,8 +349,8 @@ public final class PlanningChunkCompiler {
                     "[GreatWall:S1C] PLANNING_COMPILE_PARTIAL owners={} failed={}", emitted, failed);
             // 按原因汇总失败数量，明细堆栈受每类原因的上限控制。
             local.plaincraft.greatwall.GreatWallMod.LOGGER.warn(
-                    "[GreatWall:S1C] COMPILE_FAILURES failed={} distinct={} {}", failed, tally.distinct(),
-                    tally.summary(FAILURE_SUMMARY_LIMIT));
+                    "[GreatWall:S1C] COMPILE_FAILURES failed={} distinct={} failedCells={} {}", failed, tally.distinct(),
+                    failedCells, tally.summary(FAILURE_SUMMARY_LIMIT));
         }
         local.plaincraft.greatwall.GreatWallMod.LOGGER.info(
                 "[GreatWall:S1C] PLANNING_COMPILE_DONE owners={} plans={} failed={} elapsedMs={} publishMs={}",

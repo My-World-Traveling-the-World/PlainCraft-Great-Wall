@@ -40,31 +40,19 @@ public final class ImportedRibbonSection implements IntervalWallTemplate {
         long from = Math.max(stations.getFirst().globalSQ8(), Math.max(0, input.site().globalSQ8() - 32L * 256));
         long to = Math.min(stations.getLast().globalSQ8(), input.site().globalSQ8() + 32L * 256);
         var phases = new ImportedRibbonPhase(sites, from, to);
-        int x0 = Integer.MAX_VALUE, z0 = Integer.MAX_VALUE, x1 = Integer.MIN_VALUE, z1 = Integer.MIN_VALUE;
-        int y0 = Integer.MAX_VALUE, y1 = Integer.MIN_VALUE;
-        var candidates = new ArrayList<Station>();
-        candidates.add(at(stations, from)); candidates.add(at(stations, to));
-        for (var station : stations) if (station.globalSQ8() > from && station.globalSQ8() < to) candidates.add(station);
-        for (var station : candidates) {
-            int x = FixedMath.floorBlock(station.point().xQ8()), z = FixedMath.floorBlock(station.point().zQ8());
-            x0 = Math.min(x0, x - 8); x1 = Math.max(x1, x + 9);
-            z0 = Math.min(z0, z - 8); z1 = Math.max(z1, z + 9);
-            y0 = Math.min(y0, station.walkY() - 15); y1 = Math.max(y1, station.walkY() + 3);
-        }
+        var footprint = new ImportedRibbonFootprint(stations, sites, projection);
+        var scanBounds = footprint.bounds(from, to);
+        int x0 = scanBounds.minX(), z0 = scanBounds.minZ(), x1 = scanBounds.maxXExclusive(), z1 = scanBounds.maxZExclusive();
+        int y0 = scanBounds.minY(), y1 = scanBounds.maxYExclusive();
         var voxels = new ArrayList<VoxelIntent>();
         var columns = input.entranceEvidence().columns();
         long identity = ComponentAssembly.identityHash(input.site().id());
-        var buildingBoxes = sites.stream().filter(s -> s.state() == SiteState.PLANNED).map(ImportedSiteGeometry::bounds).toList();
         for (int z = z0; z < z1; z++) for (int x = x0; x < x1; x++) {
-            var contract = projection.contract(x, z);
+            var contract = footprint.contract(x, z, from, to);
             if (contract == null) continue;
             long s = contract.globalSQ8();
             int lateral = contract.lateralCell(), w = contract.walkY();
-            if (s < from || s >= to || lateral < -5 || lateral > 5 || !contains(intervals, s)) continue;
-            final int columnX = x, columnZ = z;
-            // 楼体内部及门洞都由完整模板拥有；不能把普通墙塞进整楼空气里。
-            if (buildingBoxes.stream().anyMatch(b -> columnX >= b.minX() && columnX < b.maxXExclusive()
-                    && columnZ >= b.minZ() && columnZ < b.maxZExclusive())) continue;
+            if (!contains(intervals, s)) continue;
             var column = columns.get(new Point3i(x, 0, z));
             if (column == null) throw new WallFailure(FailureCode.T0_MISSING, "配套墙缺少终态列证据: " + x + "," + z);
             int surface = column.highestNonPlantFeet();
