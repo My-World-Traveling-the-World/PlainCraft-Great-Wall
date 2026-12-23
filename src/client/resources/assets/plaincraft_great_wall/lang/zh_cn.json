@@ -26,8 +26,6 @@
   "config.plaincraft_great_wall.ridge_departure_weight.tooltip": "偏离锚点中轴的权重。负值惩罚偏离。",
   "config.plaincraft_great_wall.ridge_accumulated_slope_weight": "累计坡度惩罚",
   "config.plaincraft_great_wall.ridge_accumulated_slope_weight.tooltip": "连续爬坡的惩罚。负值避免墙一路往上爬。",
-  "config.plaincraft_great_wall.obstacle_margin_blocks": "结构避让余量（格）",
-  "config.plaincraft_great_wall.obstacle_margin_blocks.tooltip": "中心线接近结构足迹此距离内视为障碍。越大避让越远。",
   "config.plaincraft_great_wall.category.performance": "性能调度",
   "config.plaincraft_great_wall.fine_sample_driver_interval_ms": "细采样驱动器间隔（毫秒）",
   "config.plaincraft_great_wall.fine_sample_driver_interval_ms.tooltip": "默认 1，即每秒驱动 1000 次。此前细采样没有专用驱动器，只剩 tick 驱动（约 20 次/秒），真机上 27 分钟没跑完一个切片。调大此值会按比例降低采样吞吐，只在需要给其它模组让出 CPU 时才调。",

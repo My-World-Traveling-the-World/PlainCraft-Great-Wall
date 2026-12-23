@@ -7,7 +7,7 @@ final class LandSeam {
     private static final int LOOK_AHEAD_BLOCKS = 512;
     private static final int CENTER_COST = 1 + MAX_STATIONS * (ACROSS.length - 1);
     private static final int OBSTACLE_COST = (MAX_STATIONS + 1) * CENTER_COST;
-    // 即使两端分别偏向相反方向，扣掉接缝直线后，也有足够的距离转向。
+    // 大湖可认证较远的共享岸线，段内可达包络按两个实际端点计算。
     private static final int[] DISTANCES = {0, 16, 32, 48, 64, 96, 128, 160, 192, 256, 320, 384, 448, 496,
             544, 592, 640, 696, 704, 768, 832, 896, 960, 1024, 1152, 1280, 1512};
 
@@ -15,7 +15,7 @@ final class LandSeam {
     private int stationCount = stations.length - 2;
     private int lookAhead = -24;
     private int candidate, probe, cost, bestCost = Integer.MAX_VALUE, best;
-    private long heightCost, bestHeightCost = Long.MAX_VALUE;
+    private long heightCost, bestTerrainCost = Long.MAX_VALUE;
     private int centerGround;
     private boolean wetAhead;
 
@@ -46,17 +46,19 @@ final class LandSeam {
         probe++;
         // 同分候选也要完成全部取样，不能用首列累计高度与上一候选的整组高度比较。
         if (cost <= bestCost && probe < ACROSS.length * stationCount) return false;
+        // 水体和障碍仍先比较。干岸之间把高差与侧移一起计价，避免为几格高程收益绕出千格。
+        long terrainCost = heightCost * 8 + Math.abs(offset());
         if (cost < bestCost) {
             bestCost = cost;
-            bestHeightCost = heightCost;
+            bestTerrainCost = terrainCost;
             best = offset();
-        } else if (cost == bestCost && heightCost < bestHeightCost) {
-            bestHeightCost = heightCost;
+        } else if (cost == bestCost && terrainCost < bestTerrainCost) {
+            bestTerrainCost = terrainCost;
             best = offset();
         }
         probe = cost = 0;
         heightCost = 0;
-        return bestCost == 0 && (!wetAhead || bestHeightCost == 0)
+        return bestCost == 0 && (!wetAhead || bestTerrainCost == 0)
                 || ++candidate == DISTANCES.length * 2 - 1;
     }
 }

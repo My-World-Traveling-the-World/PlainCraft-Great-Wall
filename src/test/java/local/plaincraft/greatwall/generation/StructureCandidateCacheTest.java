@@ -13,7 +13,7 @@ import java.util.function.Function;
 import java.util.stream.Stream;
 import local.plaincraft.greatwall.generation.CorridorStructureScan.Candidate;
 import local.plaincraft.greatwall.generation.CorridorStructureScan.Corridor;
-import local.plaincraft.greatwall.generation.CorridorStructureScan.OwnedBox;
+import local.plaincraft.greatwall.planning.StructureObstacleIndex.OwnedBox;
 import local.plaincraft.greatwall.planning.StartupWallRange;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.Holder;

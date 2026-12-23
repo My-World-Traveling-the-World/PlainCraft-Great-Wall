@@ -7,7 +7,7 @@ import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.function.Function;
 import local.plaincraft.greatwall.generation.CorridorStructureScan.Candidate;
-import local.plaincraft.greatwall.generation.CorridorStructureScan.OwnedBox;
+import local.plaincraft.greatwall.planning.StructureObstacleIndex.OwnedBox;
 import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
 
 /**

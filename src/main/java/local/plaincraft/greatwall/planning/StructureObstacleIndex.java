@@ -4,7 +4,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import local.plaincraft.greatwall.generation.CorridorStructureScan.OwnedBox;
 import local.plaincraft.greatwall.geometry.FixedMath;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 
@@ -13,6 +12,9 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
  * 查询先定位所在网格，再检查该网格内的结构盒。
  */
 public final class StructureObstacleIndex {
+    /** 显式障碍输入的部件边界及原始起点，索引不负责加载或生成其它建筑。 */
+    public record OwnedBox(String structureId, long startChunkKey, BoundingBox box) {}
+
     private static final int CELL_BITS = 6; // 网格边长为 64 格。
     private static final int CELL_SIZE = 1 << CELL_BITS;
     private final Map<Long, List<BoundingBox>> cells = new HashMap<>();

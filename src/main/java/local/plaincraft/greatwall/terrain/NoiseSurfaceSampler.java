@@ -37,9 +37,11 @@ final class NoiseSurfaceSampler {
     private final boolean ownsCache;
     private final java.util.concurrent.atomic.AtomicLong cacheHits = new java.util.concurrent.atomic.AtomicLong();
     private final java.util.concurrent.atomic.AtomicLong cacheMisses = new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.atomic.AtomicLong waitNanos = new java.util.concurrent.atomic.AtomicLong();
 
     public long cacheHits() { return cacheHits.get(); }
     public long cacheMisses() { return cacheMisses.get(); }
+    long waitNanos() { return waitNanos.get(); }
     private long sweeps;
     private long corrections;
 
@@ -78,6 +80,15 @@ final class NoiseSurfaceSampler {
         return support == null ? null : support.clone();
     }
 
+    /** 一次查表交付同列的三份自然证据，支撑数组仅在包内借读，游标自行复制所需层。 */
+    record Column(int surface, int solid, BlockState[] support) {}
+    Column column(int x, int z) {
+        int width = noiseSettings.getCellWidth();
+        int index = (x & (width - 1)) + (z & (width - 1)) * width;
+        var heights = heightsFor(x, z);
+        return new Column(heights.worldSurface()[index], heights.solidTop()[index], heights.support()[index]);
+    }
+
     long sweeps() { return sweeps; }
     long corrections() { return corrections; }
     void countedCorrection() { corrections++; }
@@ -89,6 +100,7 @@ final class NoiseSurfaceSampler {
         int cellX = Math.floorDiv(x, cellWidth);
         int cellZ = Math.floorDiv(z, cellWidth);
         var result=cache.get(key,()->sweep(cellX,cellZ));
+        waitNanos.addAndGet(result.waitNanos());
         if(result.built()) { cacheMisses.incrementAndGet();sweeps++; }
         else cacheHits.incrementAndGet();
         return result.value();

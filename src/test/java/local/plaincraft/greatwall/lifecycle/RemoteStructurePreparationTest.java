@@ -7,7 +7,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
-import local.plaincraft.greatwall.generation.CorridorStructureScan.OwnedBox;
+import local.plaincraft.greatwall.planning.StructureObstacleIndex.OwnedBox;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import org.junit.jupiter.api.Test;
 

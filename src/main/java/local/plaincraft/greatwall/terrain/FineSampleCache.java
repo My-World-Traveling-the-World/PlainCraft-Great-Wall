@@ -36,12 +36,14 @@ public final class FineSampleCache {
     }
 
     private static final int MAGIC = 0x50475743; // 文件魔数对应 ASCII 标识 PGWC。
-    private static final int FORMAT = 1;
+    private static final int FORMAT = 2;
     private static final int MAX_ENTRIES = 8_000_000;
     private static final int MAX_BIOMES = 65_536;
     private static final int NO_Y = Integer.MIN_VALUE;
     private static final int UPPER_CENSORED = 1;
     private static final Quality[] QUALITIES = Quality.values();
+    private static final Object[] FILE_LOCKS = new Object[64];
+    static { Arrays.setAll(FILE_LOCKS, ignored -> new Object()); }
 
     /** 无文件缓存，每次查询均未命中，写入时直接返回。 */
     private static final FineSampleCache NONE = new FineSampleCache(null, null, new long[0], new int[0],
@@ -91,10 +93,20 @@ public final class FineSampleCache {
     public static FineSampleCache load(Path file, String identity) {
         Objects.requireNonNull(file, "file");
         Objects.requireNonNull(identity, "identity");
+        synchronized (fileLock(file)) { return loadLocked(file, identity); }
+    }
+
+    private static Object fileLock(Path file) {
+        return FILE_LOCKS[Math.floorMod(file.toAbsolutePath().normalize().hashCode(), FILE_LOCKS.length)];
+    }
+
+    private static FineSampleCache loadLocked(Path file, String identity) {
         var empty = new FineSampleCache(file, identity, new long[0], new int[0], new int[0], new int[0],
                 new byte[0], new byte[0], new int[0], new String[0]);
         if (!Files.isRegularFile(file)) return empty;
-        try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(file), 1 << 16))) {
+        var checksum = new java.util.zip.CRC32C();
+        try (var in = new DataInputStream(new java.util.zip.CheckedInputStream(
+                new BufferedInputStream(Files.newInputStream(file), 1 << 16), checksum))) {
             if (in.readInt() != MAGIC) {
                 GreatWallMod.LOGGER.warn("[GreatWall:S1C] fine sample cache {} has an unknown format; ignoring", file);
                 return empty;
@@ -114,9 +126,13 @@ public final class FineSampleCache {
             int biomeCount = in.readInt();
             if (biomeCount < 0 || biomeCount > MAX_BIOMES) throw new EOFException("biome table " + biomeCount);
             var biomes = new String[biomeCount];
-            for (int i = 0; i < biomeCount; i++) biomes[i] = in.readUTF();
+            for (int i = 0; i < biomeCount; i++) {
+                biomes[i] = in.readUTF();
+                local.plaincraft.greatwall.model.WallTypes.requireResourceKey(biomes[i]);
+            }
             int count = in.readInt();
-            if (count < 0 || count > MAX_ENTRIES) throw new EOFException("entry count " + count);
+            if (count < 0 || count > MAX_ENTRIES || 26L * count > Files.size(file))
+                throw new EOFException("entry count " + count);
             var keys = new long[count];
             var ground = new int[count];
             var water = new int[count];
@@ -130,14 +146,17 @@ public final class FineSampleCache {
                 water[i] = in.readInt();
                 bed[i] = in.readInt();
                 quality[i] = in.readByte();
-                if (quality[i] < 0 || quality[i] >= QUALITIES.length) throw new IOException("invalid sample quality");
+                if (quality[i] != Quality.REFERENCE.ordinal()) throw new IOException("non-reference sample quality");
                 flags[i] = in.readByte();
+                if (flags[i] != 0) throw new IOException("censored or unknown sample flags");
                 biomeIndex[i] = in.readInt();
                 if (biomeIndex[i] < 0 || biomeIndex[i] >= biomeCount) throw new EOFException("biome index");
             }
             for (int i = 1; i < count; i++) {
                 if (keys[i - 1] >= keys[i]) throw new EOFException("keys are not strictly increasing");
             }
+            long actual = checksum.getValue();
+            if (in.readLong() != actual || in.read() != -1) throw new IOException("sample cache CRC/length mismatch");
             GreatWallMod.LOGGER.info("[GreatWall:S1C] FINE_SAMPLE_CACHE loaded columns={} file={}", count, file);
             return new FineSampleCache(file, identity, keys, ground, water, bed, quality, flags, biomeIndex, biomes);
         } catch (IOException | RuntimeException e) {
@@ -191,12 +210,17 @@ public final class FineSampleCache {
     }
 
     /** 区分写失败与无需写入，调用方据此决定是否保留样本供停服重试。 */
-    public boolean tryStore(Collection<Entry> entries) {
+    public synchronized boolean tryStore(Collection<Entry> entries) {
         if (file == null || identity == null || entries.isEmpty()) return true;
+        // Windows 上读取中的句柄可能拒绝原子改名，同文件的载入和替换使用同一把有界锁。
+        synchronized (fileLock(file)) { return storeLocked(entries); }
+    }
+
+    private boolean storeLocked(Collection<Entry> entries) {
         var kept = new ArrayList<Entry>(entries.size() + keys.length);
         for (var entry : entries) {
             var sample = entry.sample();
-            if (sample.quality() == Quality.CENSORED || sample.upperCensored()) continue;
+            if (sample.quality() != Quality.REFERENCE || sample.upperCensored()) continue;
             kept.add(entry);
         }
         if (kept.isEmpty()) return true;
@@ -207,54 +231,64 @@ public final class FineSampleCache {
         }
         kept.sort(Comparator.comparingLong(entry -> pack(entry.x(), entry.z())));
         int carried = keys.length;
+        Path temp = null;
         try {
-            Path parent = file.getParent();
-            if (parent != null) Files.createDirectories(parent);
-            Path temp = file.resolveSibling(file.getFileName() + ".tmp");
+            Path parent = file.toAbsolutePath().getParent();
+            Files.createDirectories(parent);
+            temp = Files.createTempFile(parent, file.getFileName().toString() + "-", ".tmp");
             var biomeTable = new HashMap<String, Integer>();
             var biomeNames = new ArrayList<String>();
-            int written = 0;
-            try (var out = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(temp), 1 << 16))) {
+            // 先确定去重后的列和群系表，再直接写流，省去整份正文的字节数组副本。
+            var unique = new ArrayList<Entry>(kept.size());
+            long previous = 0;
+            boolean hasPrevious = false;
+            for (var entry : kept) {
+                long key = pack(entry.x(), entry.z());
+                if (hasPrevious && key == previous) continue;
+                hasPrevious = true;
+                previous = key;
+                unique.add(entry);
+                String biome = entry.sample().biomeKey();
+                if (!biomeTable.containsKey(biome)) {
+                    biomeTable.put(biome, biomeNames.size());
+                    biomeNames.add(biome);
+                }
+            }
+            if (unique.size() > MAX_ENTRIES || biomeNames.size() > MAX_BIOMES)
+                throw new IOException("sample cache capacity exceeded");
+            var checksum = new java.util.zip.CRC32C();
+            try (var out = new DataOutputStream(new java.util.zip.CheckedOutputStream(
+                    new BufferedOutputStream(Files.newOutputStream(temp), 1 << 16), checksum))) {
                 out.writeInt(MAGIC);
                 out.writeInt(FORMAT);
                 out.writeUTF(identity);
-                // 先缓冲列记录以收集群系编号，再写群系表；按列键排序并去重。
-                var body = new java.io.ByteArrayOutputStream();
-                long previous = Long.MIN_VALUE;
-                try (var bodyOut = new DataOutputStream(new BufferedOutputStream(body, 1 << 16))) {
-                    for (var entry : kept) {
-                        long key = pack(entry.x(), entry.z());
-                        if (key == previous) continue;
-                        previous = key;
-                        var sample = entry.sample();
-                        Integer biome = biomeTable.get(sample.biomeKey());
-                        if (biome == null) {
-                            biome = biomeNames.size();
-                            biomeTable.put(sample.biomeKey(), biome);
-                            biomeNames.add(sample.biomeKey());
-                        }
-                        bodyOut.writeLong(key);
-                        bodyOut.writeInt(sample.groundTopY());
-                        bodyOut.writeInt(sample.waterTopY().orElse(NO_Y));
-                        bodyOut.writeInt(sample.bedTopY().orElse(NO_Y));
-                        bodyOut.writeByte(sample.quality().ordinal());
-                        bodyOut.writeByte(sample.upperCensored() ? UPPER_CENSORED : 0);
-                        bodyOut.writeInt(biome);
-                        written++;
-                    }
-                }
                 out.writeInt(biomeNames.size());
                 for (String name : biomeNames) out.writeUTF(name);
-                out.writeInt(written);
-                body.writeTo(out);
+                out.writeInt(unique.size());
+                for (var entry : unique) {
+                    var sample = entry.sample();
+                    out.writeLong(pack(entry.x(), entry.z()));
+                    out.writeInt(sample.groundTopY());
+                    out.writeInt(sample.waterTopY().orElse(NO_Y));
+                    out.writeInt(sample.bedTopY().orElse(NO_Y));
+                    out.writeByte(sample.quality().ordinal());
+                    out.writeByte(0);
+                    out.writeInt(biomeTable.get(sample.biomeKey()));
+                }
+                out.writeLong(checksum.getValue());
             }
-            Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
+            Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             GreatWallMod.LOGGER.info("[GreatWall:S1C] FINE_SAMPLE_CACHE stored columns={} fresh={} carried={} file={}",
-                    written, fresh, carried, file);
+                    unique.size(), fresh, carried, file);
             return true;
         } catch (IOException e) {
             GreatWallMod.LOGGER.warn("[GreatWall:S1C] fine sample cache {} could not be written ({})", file, e.toString());
             return false;
+        } finally {
+            if (temp != null) try { Files.deleteIfExists(temp); }
+            catch (IOException cleanup) {
+                GreatWallMod.LOGGER.warn("[GreatWall:采样] 缓存临时文件清理失败 file={} reason={}", temp, cleanup.toString());
+            }
         }
     }
 

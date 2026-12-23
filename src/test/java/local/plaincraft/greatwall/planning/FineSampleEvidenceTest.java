@@ -49,13 +49,13 @@ class FineSampleEvidenceTest {
         var file = directory.resolve("columns.bin");
         var persistence = new FineSamplePersistence(FineSampleCache.load(file, "world"), Runnable::run);
         var evidence = new FineSampleEvidence(persistence);
-        var temp = Files.createDirectory(directory.resolve("columns.bin.tmp"));
+        var blocker = Files.createDirectory(file);
         var sampled = column(-7, 55, 256);
         assertTrue(evidence.accept(256, List.of(sampled), List.of(sampled)));
         assertEquals(sampled.sample(), evidence.finish().at(-7, 0));
         assertFalse(persistence.finish().join(), "真实IO故障必须可辨认");
-        assertFalse(Files.exists(file), "临时路径是目录，第一次必须写失败");
-        Files.delete(temp);
+        assertTrue(Files.isDirectory(file), "正式目标不可替换时必须保留原目标");
+        Files.delete(blocker);
         evidence.close();
         persistence.close();
         assertEquals(sampled.sample(), FineSampleCache.load(file, "world").get(-7, 0));

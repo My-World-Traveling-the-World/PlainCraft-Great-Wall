@@ -18,7 +18,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 
-/** 配方冻结前的原版结构租约，关闭结果视图不代表已进入的生产任务排空。 */
+/** 旧选址参照使用的结构租约；不编入正式模组。 */
 public final class StructureLease implements AutoCloseable {
     private static final TicketType<String> TYPE=TicketType.create("pgw_root_structures",Comparator.<String>naturalOrder());
     private final String id=UUID.randomUUID().toString();

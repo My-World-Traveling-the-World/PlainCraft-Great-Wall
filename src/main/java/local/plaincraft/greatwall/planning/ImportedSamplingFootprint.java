@@ -33,9 +33,11 @@ public record ImportedSamplingFootprint(Map<Integer, List<Bounds>> byStation) {
         var entries = new ArrayList<Attachment>();
         var stations = plan.stations().stations();
         if (stations.size() < 2) return List.of();
-        long base = plan.prefix().lengthBeforeQ8(), end = stations.getLast().globalSQ8();
+        long base = plan.prefix().lengthBeforeQ8();
+        long end = Math.min(stations.getLast().globalSQ8(),
+                local.plaincraft.greatwall.model.WallRecipeRules.activeEnd(plan));
         for (var site : plan.sites()) {
-            if (site.state() != SiteState.PLANNED) continue;
+            if (site.state() != SiteState.PLANNED || site.globalSQ8() > end) continue;
             var box = ImportedSiteGeometry.bounds(site);
             // 地表出口检查会读楼体边界外的相邻列。
             entries.add(new Attachment(site.globalSQ8(), new Bounds(box.minX() - 1, box.minY(), box.minZ() - 1,
@@ -46,7 +48,7 @@ public record ImportedSamplingFootprint(Map<Integer, List<Bounds>> byStation) {
             // 没有水门双岸契约的连续墙不需要整段矩形附件，墙带逐列已覆盖其河床。
             if (water.banks().isEmpty()) continue;
             long center = base + (water.crossing().fromQ8() + water.crossing().toQ8()) / 2;
-            if (base + water.crossing().fromQ8() < 0) continue;
+            if (base + water.crossing().fromQ8() < 0 || center >= end) continue;
             // 跨缝水门允许读到段外；按实现器的站线外推取证。
             var frame = frameAt(stations, center);
             if (frame != null) entries.add(new Attachment(center, Rasterizer.worldBounds(frame,
@@ -74,7 +76,8 @@ public record ImportedSamplingFootprint(Map<Integer, List<Bounds>> byStation) {
         var stations=plan.stations().stations();
         if(stations.size()<2)return List.of();
         var caps=new LinkedHashSet<CapCandidate>();
-        long from=stations.getFirst().globalSQ8(),to=stations.getLast().globalSQ8();
+        long from=stations.getFirst().globalSQ8(),to=Math.min(stations.getLast().globalSQ8(),
+                local.plaincraft.greatwall.model.WallRecipeRules.activeEnd(plan));
         for(var gap:breaks) {
             addCapArcs(caps,gap.range().fromQ8(),false,from,to);
             addCapArcs(caps,gap.range().toQ8(),true,from,to);

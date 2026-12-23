@@ -332,7 +332,13 @@ public final class PlannerScheduler implements AutoCloseable {
     /** 动态收口只提交缺列，服务端游戏刻和初采定时器停止时仍按原预算推进。 */
     CompletableFuture<List<WallFinePlanner.FineColumn>> requireSupplementalColumns(
             List<WallFinePlanner.Target> targets,Priority priority) {
-        return SupplementalColumnStage.sample(this,pump,targets,fineSamples.cache(),priority,laneState.size());
+        return requireSupplementalColumns(targets,priority,null);
+    }
+
+    CompletableFuture<List<WallFinePlanner.FineColumn>> requireSupplementalColumns(
+            List<WallFinePlanner.Target> targets,Priority priority,
+            local.plaincraft.greatwall.terrain.FineSampleCache cache) {
+        return SupplementalColumnStage.sample(this,pump,targets,cache==null?fineSamples.cache():cache,priority,laneState.size());
     }
 
     /** 收口足迹稳定后再合并提交，正常启动只写一次初采与补采的并集。 */

@@ -14,8 +14,8 @@ stateDiagram-v2
     FreezingInputs --> AuthorizingManifest: 冻结方块/树/河网/模板资源 (ProductionInputs)
     AuthorizingManifest --> RootSearching: 校验 creation.json / world.json (未触发 RECIPE_MISMATCH)
     AuthorizingManifest --> Rejected: EXISTING_WORLD 或 RECIPE_MISMATCH
-    RootSearching --> ScanningAndSampling: 主轴选定 (WorldBootstrap.ready) -> installRecipe
-    ScanningAndSampling --> CompilingWindow: 结构扫描 + 分段规划 + 占地精采齐全
+    RootSearching --> PlanningAndSampling: 主轴选定 (WorldBootstrap.ready) -> installRecipe
+    PlanningAndSampling --> CompilingWindow: 分段规划与完整占地精采齐全
     CompilingWindow --> ReadyForRoads: 缓坡包络 + 收口预检 + 计划写盘 + 占地保护发布
     ReadyForRoads --> ActiveGameplay: HistoryJournal 恢复完成 -> GameplayServices 装配
     ActiveGameplay --> Stopping: SERVER_STOPPING / 资源释放
@@ -49,13 +49,15 @@ stateDiagram-v2
 2. **建档中断后重新进入**：`creation.json` 已写入但 `world.json` 尚未冻结（或仅刚写出 `creation.json` 时崩溃），复用已记录的 `creation.json` 参数核对并继续生成。
 3. **已初始化的旧存档首次加入本模组**：`vanillaInitialized == true` 但无 `creation.json`，直接抛出 `WallFailure(FailureCode.EXISTING_WORLD)`。
 
-### 5. 配方安装与双轨推进（`ProductionSession.installRecipe`）
+### 5. 配方安装与异步推进（`ProductionSession.installRecipe`）
 
 当 `WorldBootstrap.ready()` 得出最终主轴与 `WorldRecipe`：
 - 若启用了 `great_wall_biome` 数据包，创建并绑定 `GreatWallBiomeRuntime`。
-- 启动 `PlannerScheduler.startupPump()`，并行触发 `CorridorStructureScanner` 与前 `startupSegments` 段规划。
+- 安装允许覆盖普通建筑的空障碍索引，再启动 `PlannerScheduler.startupPump()` 与前 `startupSegments` 段规划，实际足迹就绪后立即进入精采。
 - 异步打开 `HistoryJournal`，恢复完成后通过 `GameplayServices.assemble()` 装配 `SiteRuntimeIndex`、`BeaconLedger`、`IgnitionService`、`GarrisonController`，并与 `LoadedSiteChunks` 对早先加载完成的区块进行补登记。
 
 ### 6. 关闭与会话失效（W20）
 
-- 发生停服或会话拒绝时，`ProductionSession` 依次关闭：`GameplayServices`、异步等待 `HistoryJournal.closeAsync()` 完成、`CorridorStructureScanner`、`PlannerScheduler`、`WorldBootstrap`、`ProductionInputs`、`WallRoadGuard.clear()`，确保迟到的异步回调和旧区块计划无法跨会话污染下一个打开的存档。
+- 停服或会话拒绝时先拒收新任务，关闭玩法、规划与输入，再等待历史写盘和 `StartupBackgroundWork` 的实际任务排空。编译及其异步续接都使用会话拥有的执行器。
+- `PrewarmProgress` 的终态在同轮不可逆，排队任务开始前核对世代，旧会话迟到回调不能清除新世界保护或重启失败进度。
+- 远段接缝修订必须给出先前读取的计划摘要，权威记录原子提交后才更新缓存、补建队列及保护。取消不提前释放仍在读取证据的工作。

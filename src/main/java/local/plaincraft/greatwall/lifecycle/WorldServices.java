@@ -249,10 +249,13 @@ public final class WorldServices {
                 if (services.production != null) {
                     // 先封住发布临界区再清理静态保护，避免停服中的迟到发布把旧走廊重新写回来。
                     services.production.close();
+                    long stoppingEpoch = PrewarmProgress.epoch();
                     services.production.drain().whenComplete((ignored, error) -> {
-                        // 只有会话真正排空后才清理静态表，避免在途写盘或发布回调重新留下旧状态。
-                        local.plaincraft.greatwall.generation.WallBodyBackfill.clearAll();
-                        local.plaincraft.greatwall.compat.road.WallRoadGuard.clear();
+                        // 排空可能晚于下一世界启动；编号核对与清理共锁，旧回调不能清掉新世界。
+                        PrewarmProgress.ifCurrent(stoppingEpoch, () -> {
+                            local.plaincraft.greatwall.generation.WallBodyBackfill.clearAll();
+                            local.plaincraft.greatwall.compat.road.WallRoadGuard.clear();
+                        });
                     });
                     services.production.export("STOPPING"); return;
                 }

@@ -109,6 +109,17 @@ class StartupWindowPublisherTest {
         assertFalse(PrewarmProgress.isPublished());
     }
 
+    @Test void previousWorldsEmptyPublicationCannotFinishTheNewWorld() {
+        var old = new StartupWindowPublisher(PlanningFixtures.recipe(0), () -> {},
+                (w, p, sink) -> fail("空窗不能编译"), new Access());
+        PrewarmProgress.clear();
+        PrewarmProgress.beginRootSearch(3);
+        old.publish(List.of());
+        assertTrue(PrewarmProgress.isActive());
+        assertFalse(PrewarmProgress.isFinished());
+        assertFalse(PrewarmProgress.isPublished());
+    }
+
     private static SegmentPlan segment() {
         var recipe=PlanningFixtures.recipe(0);var g=PlanningFixtures.geometry(recipe,0,Optional.empty());
         return new SegmentPlan(g,PrefixSummaryIndex.origin(),new StationTable(List.of(

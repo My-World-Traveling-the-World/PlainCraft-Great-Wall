@@ -21,7 +21,9 @@ import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.terrain.RealizationPlanner;
 import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
 import local.plaincraft.greatwall.terrain.FineSampleCache;
+import local.plaincraft.greatwall.persistence.ChunkEvidenceStore;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -72,6 +74,37 @@ class PlanningChunkCompilerRealizationTest {
         assertTrue(seam.voxels().stream().anyMatch(v -> v.pos().x() == SEAM));
         refreshed.forEach((key, actual) -> assertArrayEquals(CanonicalCodec.writePlan(whole.get(key)),
                 CanonicalCodec.writePlan(actual), key.toString()));
+    }
+
+    @Test void realRemoteSeamRevisionSurvivesPersistenceAndReopening(@TempDir java.nio.file.Path root)
+            throws Exception {
+        var window = new PlanWindow(List.of(segment(0), segment(1)));
+        var initial = compiler(samples(), false).compileWindow(window, HASH, DIM);
+        var store = ChunkEvidenceStore.production(root);
+        for (var plan : initial.values()) store.persistPlan(plan);
+        var revised = new HashMap<ChunkKey, ChunkWritePlan>();
+        var report = compiler(overlappingHeights(), false).compileRemote(window, HASH, DIM, 1,
+                plan -> revised.put(plan.owner(), plan), () -> {});
+        assertEquals(0, report.failed());
+        var seam = new ChunkKey(DIM, 0, 0);
+        assertNotEquals(initial.get(seam).hash(), revised.get(seam).hash(),
+                "补采后的真实地基必须改变接缝计划，不能用等价重放掩盖修订失败");
+        for (var entry : revised.entrySet()) {
+            var previous = initial.get(entry.getKey());
+            assertNotNull(previous);
+            store.revisePlan(entry.getValue(), previous.hash());
+        }
+        var reopened = ChunkEvidenceStore.production(root);
+        for (var entry : initial.entrySet()) {
+            var expected = revised.getOrDefault(entry.getKey(), entry.getValue());
+            assertArrayEquals(CanonicalCodec.writePlan(expected),
+                    CanonicalCodec.writePlan(reopened.readPlan(entry.getKey()).orElseThrow()));
+        }
+        var changed = reopened.readPlan(seam).orElseThrow();
+        assertTrue(changed.voxels().stream().anyMatch(v -> v.pos().x() == SEAM - 1));
+        assertTrue(changed.voxels().stream().anyMatch(v -> v.pos().x() == SEAM));
+        assertEquals(changed.metadata(), revised.get(seam).metadata());
+        assertThrows(java.io.IOException.class, () -> store.persistPlan(initial.get(seam)));
     }
 
     @Test void independentOwnerWindowsPreserveTheRealSeamAndIsolateFailedOwners() {

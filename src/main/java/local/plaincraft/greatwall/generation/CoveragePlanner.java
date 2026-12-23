@@ -132,7 +132,11 @@ public final class CoveragePlanner {
                 .flatMap(plan -> java.util.stream.Stream.concat(ImportedSamplingFootprint.attachments(plan).stream(),
                         supplemental.getOrDefault(plan.geometry().key().index(),List.of()).stream())).toList()
                 : List.<ImportedSamplingFootprint.Attachment>of();
-        return new OwnerLookup(orderedStations, List.copyOf(footprints), attachments);
+        var ribbon = imported() && exact && orderedStations.size() >= 2
+                ? new local.plaincraft.greatwall.component.ImportedRibbonFootprint(orderedStations,
+                        plans.plans().stream().flatMap(plan -> plan.sites().stream()).toList()) : null;
+        long activeEnd = plans.plans().stream().mapToLong(WallRecipeRules::activeEnd).max().orElse(0);
+        return new OwnerLookup(orderedStations, List.copyOf(footprints), attachments, ribbon, activeEnd);
     }
 
     private record SiteFootprint(long arc, long reach, Bounds bounds) { }
@@ -142,12 +146,33 @@ public final class CoveragePlanner {
         private final List<SiteFootprint> footprints;
 
         private final List<ImportedSamplingFootprint.Attachment> attachments;
+        private final local.plaincraft.greatwall.component.ImportedRibbonFootprint ribbon;
+        private final long activeEnd;
 
         private OwnerLookup(List<Station> stations, List<SiteFootprint> footprints,
-                List<ImportedSamplingFootprint.Attachment> attachments) {
+                List<ImportedSamplingFootprint.Attachment> attachments,
+                local.plaincraft.greatwall.component.ImportedRibbonFootprint ribbon, long activeEnd) {
             this.attachments = attachments;
             this.stations = stations;
             this.footprints = footprints;
+            this.ribbon = ribbon;
+            this.activeEnd = activeEnd;
+        }
+
+        /** 读取邻单元的地形不代表要在邻单元施工；楼体、收口及出口仍保留完整足迹。 */
+        public List<ChunkKey> writeOwners(CellKey cell) {
+            if (ribbon == null) return forCell(cell);
+            long from = Math.max(stations.getFirst().globalSQ8(), cell.arcCell() * 64L * 256);
+            long to = Math.min(activeEnd, (cell.arcCell() + 1) * 64L * 256);
+            var owners = new TreeSet<ChunkKey>(OWNER_ORDER);
+            if (from < to) addOwners(owners, cell.dimension(), ribbon.bounds(from, to));
+            long edgeFrom = cell.arcCell() * 64L * 256;
+            long edgeTo = (cell.arcCell() + 1) * 64L * 256;
+            for (var attachment : attachments)
+                if (attachment.arc() >= edgeFrom && (attachment.arc() < edgeTo
+                        || attachment.arc() == edgeTo && edgeTo == activeEnd))
+                    addOwners(owners, cell.dimension(), attachment.bounds());
+            return List.copyOf(owners);
         }
 
         public List<ChunkKey> forCell(CellKey cell) {

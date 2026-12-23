@@ -79,6 +79,80 @@ class ImportedTerminalSamplingTest {
         }
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {0, 1, 2, 3})
+    void aFiniteWallEndingInsideTheLastSegmentCompletesPreflight(int rotation) throws Exception {
+        var base = ImportedSiteScheduleTest.recipe(3);
+        var c = base.config();
+        var config = new GenerationConfig(local.plaincraft.greatwall.model.WallRecipeRules.LAND_FIRST_PLANNING,
+                3, c.segmentBlocks(), c.stationBlocks(), c.columnBudget(), c.carrierAmplitude(),
+                c.corridorHalfWidth(), c.segmentBytes(), c.terrainBytes(), c.compiledBytes(), c.parametersHash());
+        int[][] directions = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
+        var axis = new Axis(base.axis().origin(), directions[rotation][0] * (1 << 30),
+                directions[rotation][1] * (1 << 30));
+        var draft = new WorldRecipe(base.instance(), base.wallId(), base.seed(), base.dimension(), base.frozenSpawn(),
+                axis, base.bounds(), config, base.terrainHash(), base.paletteHash(), base.templatesHash(), base.recipeHash());
+        var hash = DeterministicHash.sha256(CanonicalCodec.recipe(draft));
+        var recipe = new WorldRecipe(draft.instance(), hash, draft.seed(), draft.dimension(), draft.frozenSpawn(),
+                draft.axis(), draft.bounds(), config, draft.terrainHash(), draft.paletteHash(), draft.templatesHash(), hash);
+        var settings = local.plaincraft.greatwall.config.GreatWallConfig.get();
+        long length = settings.wallLengthBlocks();
+        settings.setWallLengthBlocks(3000);
+        local.plaincraft.greatwall.config.GreatWallConfig.freezeParameters();
+        try (var io = Executors.newSingleThreadExecutor();
+             var scheduler = new PlannerScheduler(recipe, () -> new AnalyticTerrainOracle(
+                     (x, z) -> AnalyticTerrainOracle.dry(64), true),
+                     new SegmentCacheStore(directory.resolve("finite"), recipe), io);
+             var first = scheduler.requirePlan(0, Priority.PLAYER);
+             var last = scheduler.requirePlan(1, Priority.PLAYER)) {
+            scheduler.startupPump();
+            var plans = List.of(first.future().get(60, TimeUnit.SECONDS), last.future().get(60, TimeUnit.SECONDS));
+            var terminal = plans.getLast().geometry().terminal().orElseThrow();
+            assertEquals(TerminalKind.WORLD_LIMIT, terminal.kind());
+            assertTrue(terminal.localSQ8() < plans.getLast().geometry().localSQ8().getLast());
+            var terrain = scheduler.requireFineSamples(Priority.PLAYER).get(60, TimeUnit.SECONDS);
+            try (var prepared = StartupCapEvidence.prepare(plans, terrain, List.of(),
+                    ImportedProductionPlanTest.planner(recipe), scheduler, () -> {}).get(60, TimeUnit.SECONDS)) {
+                assertTrue(prepared.terrain().exact());
+                var end = local.plaincraft.greatwall.geometry.ArcLength.pointAt(
+                        plans.getLast().geometry(), terminal.localSQ8());
+                for (var column : prepared.terrain().columns()) {
+                    if (terrain.contains(column.x(), column.z())) continue;
+                    long dx = column.x() * 256L + 128 - end.xQ8();
+                    long dz = column.z() * 256L + 128 - end.zQ8();
+                    long pastEnd = local.plaincraft.greatwall.geometry.FixedMath.roundDiv(
+                            dx * recipe.axis().exQ30() + dz * recipe.axis().ezQ30(), 1L << 30);
+                    assertTrue(pastEnd <= 64L * 256,
+                            "只允许真实收口附件补列，不得采样终点后的废弃墙带: " + column);
+                }
+                var lastPlan = plans.getLast();
+                var window = new PlanWindow(List.of(lastPlan));
+                long endArc = local.plaincraft.greatwall.model.WallRecipeRules.activeEnd(lastPlan);
+                long lastCell = Math.floorDiv(endArc, 64L * 256);
+                var context = new PlanningCompileContext(prepared.terrain(), List.of());
+                var provider = new PlanningColumnProvider(prepared.terrain());
+                var projection = new local.plaincraft.greatwall.component.ImportedRibbonProjection(
+                        lastPlan.stations().stations(), lastPlan.sites());
+                int wallVoxels = 0;
+                for (long arc = lastCell - 1; arc <= lastCell; arc++) {
+                    var key = new CellKey(recipe.recipeHash(), recipe.dimension(), arc);
+                    var reads = prepared.coverage().prepareOwners(window).forCell(key);
+                    var work = new PlanningOwnerIndex.CellWork(key, reads, lastPlan, window, true);
+                    var actual = prepared.realization().resolve(context.input(work, provider.columnsFor(reads)));
+                    wallVoxels += actual.components().stream().mapToInt(component -> component.voxels().size()).sum();
+                    for (var component : actual.components())
+                        if (component.id().kind() == SiteKind.WALL)
+                            for (var voxel : component.voxels())
+                                assertTrue(projection.contract(voxel.pos().x(), voxel.pos().z()).globalSQ8() < endArc);
+                }
+                assertTrue(wallVoxels > 0, "正式实现仍须保留终点前的墙和收口");
+            }
+        } finally {
+            settings.setWallLengthBlocks(length);
+            local.plaincraft.greatwall.config.GreatWallConfig.freezeParameters();
+        }
+    }
+
     /** 构造模板配方并重算语义哈希，使夹具能够进入正式采样链。 */
     private static WorldRecipe recipe() {
         var old = PlanningFixtures.recipe(0, 1 << 30, 0, 7000);

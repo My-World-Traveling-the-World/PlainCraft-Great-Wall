@@ -71,13 +71,13 @@ class RemoteFineSampleStageTest {
     @Test void failedWriteFailsPreparationAndTheSameSegmentCanRetry() throws Exception {
         var recipe = recipe();
         var file = directory.resolve("blocked.bin");
-        var blocker = Files.createDirectory(directory.resolve("blocked.bin.tmp"));
+        var blocker = Files.createDirectory(file);
         try (var io = Executors.newSingleThreadExecutor(); var scheduler = new PlannerScheduler(recipe,
                 () -> new AnalyticTerrainOracle((x, z) -> AnalyticTerrainOracle.dry(64), true),
                 new SegmentCacheStore(directory.resolve("retry"), recipe), io)) {
             assertThrows(ExecutionException.class,
                     () -> scheduler.prepareRemoteSamples(plan(recipe, false), file).get(10, TimeUnit.SECONDS));
-            assertFalse(Files.exists(file));
+            assertTrue(Files.isDirectory(file));
             Files.delete(blocker);
             assertTrue(scheduler.prepareRemoteSamples(plan(recipe, false), file).get(10, TimeUnit.SECONDS).size() > 0);
             assertTrue(Files.isRegularFile(file));

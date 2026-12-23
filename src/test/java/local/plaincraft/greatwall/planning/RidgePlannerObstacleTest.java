@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.util.ArrayList;
 import java.util.List;
 import local.plaincraft.greatwall.geometry.FixedMath;
-import local.plaincraft.greatwall.generation.CorridorStructureScan.OwnedBox;
+import local.plaincraft.greatwall.planning.StructureObstacleIndex.OwnedBox;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;

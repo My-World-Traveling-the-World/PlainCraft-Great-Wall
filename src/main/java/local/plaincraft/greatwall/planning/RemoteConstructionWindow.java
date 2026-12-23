@@ -16,6 +16,7 @@ public final class RemoteConstructionWindow {
     private final LongFunction<PlanLease<SegmentPlan>> request;
     private final Function<SegmentPlan, CompletableFuture<FineHeightIndex>> sample;
     private final Runnable active;
+    private final java.util.concurrent.Executor executor;
     private final TreeMap<Long, SegmentPlan> originals = new TreeMap<>();
     private final List<PlanLease<SegmentPlan>> leases = new ArrayList<>();
     private FineHeightIndex terrain;
@@ -24,11 +25,13 @@ public final class RemoteConstructionWindow {
 
     private RemoteConstructionWindow(WorldRecipe recipe, SegmentPlan plan,
             LongFunction<PlanLease<SegmentPlan>> request,
-            Function<SegmentPlan, CompletableFuture<FineHeightIndex>> sample, Runnable active, long firstRequired) {
+            Function<SegmentPlan, CompletableFuture<FineHeightIndex>> sample, Runnable active, long firstRequired,
+            java.util.concurrent.Executor executor) {
         this.recipe = recipe;
         this.request = request;
         this.sample = sample;
         this.active = active;
+        this.executor = executor;
         current = plan.geometry().key().index();
         this.firstRequired = firstRequired;
         originals.put(current, plan);
@@ -38,16 +41,25 @@ public final class RemoteConstructionWindow {
     public static CompletableFuture<Prepared> prepare(WorldRecipe recipe, SegmentPlan plan,
             LongFunction<PlanLease<SegmentPlan>> request,
             Function<SegmentPlan, CompletableFuture<FineHeightIndex>> sample, Runnable active, long firstRequired) {
+        return prepare(recipe, plan, request, sample, active, firstRequired,
+                java.util.concurrent.ForkJoinPool.commonPool());
+    }
+
+    /** 生产续接登记到会话执行器，关闭时连同邻段求解一起排空。 */
+    public static CompletableFuture<Prepared> prepare(WorldRecipe recipe, SegmentPlan plan,
+            LongFunction<PlanLease<SegmentPlan>> request,
+            Function<SegmentPlan, CompletableFuture<FineHeightIndex>> sample, Runnable active, long firstRequired,
+            java.util.concurrent.Executor executor) {
         if (firstRequired < 0 || firstRequired > plan.geometry().key().index())
             return CompletableFuture.failedFuture(new IllegalArgumentException("远段重试起点越界"));
-        var work = new RemoteConstructionWindow(recipe, plan, request, sample, active, firstRequired);
+        var work = new RemoteConstructionWindow(recipe, plan, request, sample, active, firstRequired, executor);
         CompletableFuture<Prepared> result;
         try {
             active.run();
             result = sample.apply(plan).thenComposeAsync(index -> {
                 work.terrain = index;
                 return work.current == 0 ? work.solve() : work.prepend(work.current - 1);
-            });
+            }, executor);
         } catch (Throwable failure) {
             result = CompletableFuture.failedFuture(failure);
         }
@@ -63,7 +75,7 @@ public final class RemoteConstructionWindow {
             originals.put(index, sampled);
             terrain = terrain.withSupplemental(List.copyOf(columns.columns()));
             return solve();
-        }));
+        }, executor));
     }
 
     private CompletableFuture<Prepared> solve() {
@@ -93,7 +105,7 @@ public final class RemoteConstructionWindow {
                 plans.add(context);
                 plans.addAll(solved);
                 return new Prepared(List.copyOf(plans), terrain.withSupplemental(List.copyOf(columns.columns())), firstUpdated);
-            }));
+            }, executor));
         }
         return CompletableFuture.completedFuture(new Prepared(solved, terrain, updated));
     }

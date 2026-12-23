@@ -88,14 +88,6 @@ public final class GreatWallConfigScreen {
                 .setMin(-20).setMax(20)
                 .setSaveConsumer(conf::setRidgeAccumulatedSlopeWeight)
                 .build());
-        ridge.addEntry(eb
-                .startIntField(Component.translatable("config.plaincraft_great_wall.obstacle_margin_blocks"),
-                        conf.obstacleMarginBlocks())
-                .setDefaultValue(def.obstacleMarginBlocks())
-                .setTooltip(Component.translatable("config.plaincraft_great_wall.obstacle_margin_blocks.tooltip"))
-                .setMin(0).setMax(32)
-                .setSaveConsumer(conf::setObstacleMarginBlocks)
-                .build());
         // 性能调度只控制驱动间隔与每轮操作数，不改变采样结果，
         // 因此不进配方语义哈希 —— 改这些不会让已有世界 RECIPE_MISMATCH。
         perf.addEntry(eb

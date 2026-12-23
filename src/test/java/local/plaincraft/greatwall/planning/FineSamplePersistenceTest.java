@@ -49,9 +49,10 @@ class FineSamplePersistenceTest {
         var persistence=new FineSamplePersistence(cache,Runnable::run,entries->{writes.incrementAndGet();return cache.tryStore(entries);});
         assertTrue(persistence.accept(List.of(column(1,64))));
         assertTrue(persistence.accept(List.of(column(2,65))));
-        var blocker=Files.createDirectory(directory.resolve("retry.bin.tmp"));
+        // 正式目标被不可替换目录占用，重现真实提交失败，不依赖临时文件命名。
+        Files.delete(file);
+        var blocker=Files.createDirectory(file);
         assertFalse(persistence.finish().join());
-        assertEquals(1,FineSampleCache.load(file,"world").size());
         Files.delete(blocker);persistence.close();
         var reloaded=FineSampleCache.load(file,"world");
         assertEquals(3,reloaded.size());

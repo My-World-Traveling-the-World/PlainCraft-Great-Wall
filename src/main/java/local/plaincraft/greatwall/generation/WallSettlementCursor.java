@@ -16,6 +16,8 @@ final class WallSettlementCursor<S> {
         default boolean prepare(BooleanSupplier shouldYield) { prepare(); return true; }
         default boolean reuseCompleted(BooleanSupplier shouldYield) { reuseCompleted(); return true; }
         PublishedPlanPainter.World<S> world();
+        /** 每批落块临时领取自有写入授权，暂停或异常后必须归还。 */
+        default boolean paint(BooleanSupplier batch) { return batch.getAsBoolean(); }
         void publish();
         default void release() {}
         /** 跨刻续建时验证世界、已加载区块租约和计划摘要。 */
@@ -61,7 +63,7 @@ final class WallSettlementCursor<S> {
                     stage = Stage.PAINT;
                 }
                 case PAINT -> {
-                    if (painter.advance(maxVoxels, shouldYield)) {
+                    if (boundary.paint(() -> painter.advance(maxVoxels, shouldYield))) {
                         result = painter.result();
                         stage = Stage.METADATA;
                     }

@@ -5,7 +5,7 @@ import local.plaincraft.greatwall.geometry.FixedMath;
 
 /**
  * 每八格复查中线和两翼，有水才向外找岸。把两侧岸线各向前后展开成可达的坡道，
- * 再沿主轴附近和两条岸线逐截面择路。每个截面至多九个候选，无需扫满千格宽的走廊。
+ * 再沿主轴附近和两条岸线逐截面择路。每个截面至多十一个候选，无需扫满千格宽的走廊。
  */
 final class LandCorridor {
     private static final int STEP = 8;
@@ -26,10 +26,10 @@ final class LandCorridor {
     private static final int ROW_SIZE = EDGE * 2 + 1;
 
     private final GreatWallConfig.Semantic parameters;
-    private final int start, end;
+    private final int start, end, turn;
     private final int[] left = new int[LAST + 1], right = new int[LAST + 1];
     private final int[] offsets = new int[LAST + 1], ground = new int[LAST + 1];
-    private final int[] candidates = new int[NEAR.length + 2];
+    private final int[] candidates = new int[NEAR.length + 4];
     private Path[] previous = new Path[candidates.length], current = new Path[candidates.length];
     // 相邻候选相隔四格，侧列大量重合。按截面合并请求，避免重复算坐标、查缓存和记账。
     private final int[] columns = new int[candidates.length * CROSS.length];
@@ -44,6 +44,9 @@ final class LandCorridor {
         this.parameters = parameters;
         this.start = start;
         this.end = end;
+        // 两端可分别绕到相反岸线。按实际横差分摊转向，保留两端各十六格的直线接口。
+        // 六格是近岸择路的通常步幅，不能反过来否定已由相邻两段共同认证的远岸接缝。
+        this.turn = Math.max(TURN, Math.ceilDiv(Math.abs(end - start), LAST - 4));
     }
 
     int along() { return station * STEP; }
@@ -118,16 +121,16 @@ final class LandCorridor {
         prepareCandidates();
     }
 
-    /** 每前进八格最多横移六格，保证转向斜率保持在墙体方向限制内。 */
-    private static void spread(int[] shore) {
-        for (int i = 1; i <= LAST; i++) shore[i] = Math.max(shore[i], shore[i - 1] - TURN);
-        for (int i = LAST - 1; i >= 0; i--) shore[i] = Math.max(shore[i], shore[i + 1] - TURN);
+    /** 岸线前后展开与候选可达判定使用同一逐站横移额度。 */
+    private void spread(int[] shore) {
+        for (int i = 1; i <= LAST; i++) shore[i] = Math.max(shore[i], shore[i - 1] - turn);
+        for (int i = LAST - 1; i >= 0; i--) shore[i] = Math.max(shore[i], shore[i + 1] - turn);
     }
 
     private void prepareCandidates() {
         // 两端各保留十六格直段，锁定端楼朝向和相邻段切线。
-        int from = Math.max(0, station - 2) * TURN;
-        int to = Math.max(0, LAST - 2 - station) * TURN;
+        int from = Math.max(0, station - 2) * turn;
+        int to = Math.max(0, LAST - 2 - station) * turn;
         int low = Math.max(start - from, end - to);
         int high = Math.min(start + from, end + to);
         // 干岸可超出旧的横移范围，但每站仍需能接回共享接缝。接缝本身已按两侧地形选址。
@@ -138,7 +141,7 @@ final class LandCorridor {
         if (maximumCertifiedShore > 512 && guide != null) {
             int target = preferredDryOffset(guide.offset);
             if (target != 0) {
-                int delta = Math.clamp(target - guide.offset, -TURN, TURN);
+                int delta = Math.clamp(target - guide.offset, -turn, turn);
                 add(Math.clamp(guide.offset + delta, low, high));
             }
         }
@@ -151,7 +154,6 @@ final class LandCorridor {
 
     private void add(int offset) {
         for (int i = 0; i < count; i++) if (candidates[i] == offset) return;
-        if (count == candidates.length) return;
         candidates[count++] = offset;
         for (int across : CROSS) {
             int index = slot(offset + across);
@@ -169,7 +171,7 @@ final class LandCorridor {
         for (int i = 1; i < CROSS.length; i++) if (water[slot(offset + CROSS[i])]) wetWings++;
         Path best = null;
         for (var prior : previous) {
-            if (prior == null || Math.abs(prior.offset - offset) > TURN) continue;
+            if (prior == null || Math.abs(prior.offset - offset) > turn) continue;
             int run = water[center] ? prior.run + 1 : 0;
             int bankTarget = maximumCertifiedShore > 512 ? preferredDryOffset(prior.offset) : 0;
             long bankPull = bankTarget == 0 ? 0 : -Math.abs((long) offset - bankTarget) * BANK_PULL_WEIGHT;

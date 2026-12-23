@@ -38,10 +38,11 @@ class StrictWallStartupGateTest {
     }
 
     @Test
-    void secondRootSearchCanSettleItsOwnFailureAndDoesNotReusePublishedPlans() {
+    void aNewWorldRootSearchCanSettleItsOwnFailureAndDoesNotReusePublishedPlans() {
         PrewarmProgress.begin(2, 1);
         PrewarmProgress.markPublished();
         PrewarmProgress.finish(true);
+        PrewarmProgress.clear();
         PrewarmProgress.beginRootSearch(1);
         assertFalse(PrewarmProgress.isFinished());
         assertFalse(PrewarmProgress.isPublished());

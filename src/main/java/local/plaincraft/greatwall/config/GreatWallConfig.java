@@ -59,7 +59,7 @@ public final class GreatWallConfig {
     private int ridgeAsymmetryWeight = -3;
     /** 累计坡度（连续爬坡）惩罚（负值）。 */
     private int ridgeAccumulatedSlopeWeight = -6;
-    /** 结构避让余量（格），中心线接近结构足迹此距离内视为障碍。 */
+    /** 历史结构避让夹具的余量；普通建筑覆盖后不再作为现行配置读写。 */
     private int obstacleMarginBlocks = 8;
 
     // 运行参数只控制调度和占用。
@@ -136,10 +136,10 @@ public final class GreatWallConfig {
 
         /** 现行配方只冻结会改变成品的旋钮，旧抽稀等不再使新世界的计划失效。 */
         public String landFirstDigest() {
-            // 第三版纳入连续陆地复查，避免沿用旧选线算法的分段缓存。
-            var fields = java.nio.ByteBuffer.allocate(Long.BYTES + 7 * Integer.BYTES);
-            fields.putInt(3).putLong(wallLengthBlocks).putInt(ridgeSlopeWeight).putInt(ridgeTurnWeight)
-                    .putInt(ridgeDepartureWeight).putInt(ridgeAccumulatedSlopeWeight).putInt(obstacleMarginBlocks)
+            // 第四版清退普通建筑避让余量，冻结身份只包含现行选线实际使用的参数。
+            var fields = java.nio.ByteBuffer.allocate(Long.BYTES + 6 * Integer.BYTES);
+            fields.putInt(4).putLong(wallLengthBlocks).putInt(ridgeSlopeWeight).putInt(ridgeTurnWeight)
+                    .putInt(ridgeDepartureWeight).putInt(ridgeAccumulatedSlopeWeight)
                     .putInt(oceanBreakLengthBlocks);
             return local.plaincraft.greatwall.geometry.DeterministicHash.sha256(fields.array());
         }
@@ -376,7 +376,6 @@ public final class GreatWallConfig {
             readInt(json, "knifeRidgePenalty", v -> config.knifeRidgePenalty = v);
             readInt(json, "ridgeAsymmetryWeight", v -> config.ridgeAsymmetryWeight = v);
             readInt(json, "ridgeAccumulatedSlopeWeight", v -> config.ridgeAccumulatedSlopeWeight = v);
-            readInt(json, "obstacleMarginBlocks", v -> config.obstacleMarginBlocks = v);
             readInt(json, "fineSampleDriverIntervalMs", v -> config.fineSampleDriverIntervalMs = v);
             readInt(json, "laneBatchOperations", v -> config.laneBatchOperations = v);
             readInt(json, "fineStep", v -> config.fineStep = v);
@@ -424,7 +423,6 @@ public final class GreatWallConfig {
         json.addProperty("knifeRidgePenalty", config.knifeRidgePenalty);
         json.addProperty("ridgeAsymmetryWeight", config.ridgeAsymmetryWeight);
         json.addProperty("ridgeAccumulatedSlopeWeight", config.ridgeAccumulatedSlopeWeight);
-        json.addProperty("obstacleMarginBlocks", config.obstacleMarginBlocks);
         json.addProperty("fineSampleDriverIntervalMs", config.fineSampleDriverIntervalMs);
         json.addProperty("laneBatchOperations", config.laneBatchOperations);
         json.addProperty("fineStep", config.fineStep);

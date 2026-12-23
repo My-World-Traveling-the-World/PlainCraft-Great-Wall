@@ -39,6 +39,12 @@ public final class PrewarmProgress {
     private static volatile CountDownLatch settled = new CountDownLatch(1);
     /** 道路单独等待整窗发布及保护恢复完成。 */
     private static volatile CountDownLatch worldgenReady = new CountDownLatch(1);
+    /** 只在创建新会话时递增，后台回调持有旧编号时不得改写当前世界。 */
+    private static long epoch;
+    public static synchronized long epoch() { return epoch; }
+    public static synchronized void ifCurrent(long expected, Runnable action) {
+        if (epoch == expected) action.run();
+    }
     /** 同一轮预热仅接纳第一次结案。 */
     private static final java.util.concurrent.atomic.AtomicBoolean FINISHED =
             new java.util.concurrent.atomic.AtomicBoolean();
@@ -111,6 +117,7 @@ public final class PrewarmProgress {
 
     /** 切换主阶段，同时结算上一阶段的耗时。 */
     public static synchronized void setStage(Stage stage) {
+        if (FINISHED.get()) return;
         Stage next = stage == null ? Stage.ROOT_SEARCH : stage;
         Stage previous = STAGE.getAndSet(next);
         // 同一阶段反复上报时保留原计时起点。
@@ -126,7 +133,8 @@ public final class PrewarmProgress {
     }
 
     /** 并行工序显式指定所属阶段。总量为零时，界面暂不计算完成比例。 */
-    public static void setSubProgress(Stage stage, int done, int total) {
+    public static synchronized void setSubProgress(Stage stage, int done, int total) {
+        if (FINISHED.get()) return;
         if (stage == Stage.STRUCTURE_SCAN) {
             // 多个扫描线程会乱序送达，固定分母内只推进已完成数。
             SUB_BY_STAGE.compute(stage, (key, before) -> before != null && before[1] == total && before[0] > done
@@ -146,7 +154,8 @@ public final class PrewarmProgress {
     }
 
     /** 选址或直接分段都能开始一轮。保留提前到达的等待者，只替换上一轮已放行的闩锁。 */
-    private static void beginPhase() {
+    private static boolean beginPhase() {
+        if (FINISHED.get()) return false;
         endedAtNanos = 0L;
         FINISHED.set(false);
         FAILED.set(false);
@@ -158,11 +167,12 @@ public final class PrewarmProgress {
         REQUESTED.set(true);
         EVER_STARTED.set(true);
         STATE.clear();
+        return true;
     }
 
     /** 进入分段预热，登记目标段数与工作通道数。 */
     public static synchronized void begin(int totalSegments, int lanes) {
-        beginPhase();
+        if (!beginPhase()) return;
         TOTAL_SEGMENTS.set(Math.max(0, totalSegments));
         COMPLETED_SEGMENTS.set(0);
         LANES.set(Math.max(1, lanes));
@@ -178,7 +188,7 @@ public final class PrewarmProgress {
 
     /** 选址时段数尚未确定，先启用加载界面并记录本次启动的计时起点。 */
     public static synchronized void beginRootSearch(int lanes) {
-        beginPhase();
+        if (!beginPhase()) return;
         PEAK_OVERALL_PERCENT.set(0);
         fineSlicesDone = fineSliceLimit = 0;
         SESSION_START_NANOS.set(0L);
@@ -219,7 +229,8 @@ public final class PrewarmProgress {
     }
 
     /** 上报累计完成的分段数。 */
-    public static void setCompleted(int completedSegments) {
+    public static synchronized void setCompleted(int completedSegments) {
+        if (FINISHED.get()) return;
         // 分段在不同工作线程结案，较早的回调可能晚到；已完成计数不能从 8 退回 7。
         COMPLETED_SEGMENTS.accumulateAndGet(Math.clamp(completedSegments, 0, TOTAL_SEGMENTS.get()), Math::max);
     }
@@ -320,6 +331,7 @@ public final class PrewarmProgress {
 
     /** 切换世界时清空进度、计时和发布状态，唤醒仍在等待上一会话的调用方。 */
     public static synchronized void clear() {
+        epoch++;
         FINISHED.set(false);
         ACTIVE.set(false);
         SESSION_START_NANOS.set(0L);
@@ -362,7 +374,7 @@ public final class PrewarmProgress {
     public static int subDoneFor(Stage stage) { int[] pair = SUB_BY_STAGE.get(stage); return pair == null ? 0 : pair[0]; }
     public static int subTotalFor(Stage stage) { int[] pair = SUB_BY_STAGE.get(stage); return pair == null ? 0 : pair[1]; }
 
-    public static void markPublished() { PUBLISHED.set(true); }
+    public static synchronized void markPublished() { if (!FINISHED.get()) PUBLISHED.set(true); }
     public static boolean isPublished() { return PUBLISHED.get(); }
 
     public static boolean isActive() { return ACTIVE.get(); }

@@ -74,6 +74,35 @@ final class BackfillHints {
         return readFailed;
     }
 
+    /** 权威计划清单已经完整盘点后，坏提示留证归档，所有计划重新核对实际完成章。 */
+    boolean rebuildAfterInventory(Collection<ChunkKey> owners) {
+        synchronized (lifecycleLock) {
+            synchronized (this) {
+                if (!readFailed) return true;
+                if (root == null || closing || owners.isEmpty()) return false;
+                Path file = root.resolve(FILE);
+                try {
+                    if (Files.exists(file)) {
+                        Path evidence = root.resolve("backfilled-corrupt-" + java.util.UUID.randomUUID() + ".txt");
+                        Files.move(file, evidence, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                        GreatWallMod.LOGGER.warn("[GreatWall:施工] 已保留损坏提示 evidence={} authoritativeOwners={}",
+                                evidence, owners.size());
+                    }
+                    // 清单只能证明计划存在，不能把任何区块直接标成完工。
+                    AtomicFiles.replacePointer(root, FILE, new byte[0]);
+                    recorded.clear();
+                    pending.clear();
+                    rewrite = false;
+                    readFailed = false;
+                    return true;
+                } catch (IOException | RuntimeException failure) {
+                    GreatWallMod.LOGGER.warn("[GreatWall:施工] 完工提示重建失败 root={} reason={}", root, failure.toString());
+                    return false;
+                }
+            }
+        }
+    }
+
     synchronized void seed(String dimension, Set<ChunkKey> destination) {
         for (String token : recorded) {
             int split = token.indexOf('_');

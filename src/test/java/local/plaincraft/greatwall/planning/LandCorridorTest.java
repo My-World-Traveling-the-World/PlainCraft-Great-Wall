@@ -22,6 +22,38 @@ class LandCorridorTest {
     private static final ColumnSample WATER = AnalyticTerrainOracle.water(63, 30);
 
     @ParameterizedTest
+    @CsvSource({"-832,832", "832,-832", "-1512,1512", "1512,-1512"})
+    void oppositeCertifiedSeamsRemainReachable(int start, int end) {
+        var corridor = new LandCorridor(local.plaincraft.greatwall.config.GreatWallConfig.parameters(), start, end);
+        boolean done = false;
+        int samples = 0;
+        while (!done) {
+            assertTrue(++samples < 30_000, "接缝路径须在有限的逐列采样内结案");
+            done = corridor.accept(70, false, false);
+        }
+        assertEquals(start * 256L, corridor.offsetQ8(0));
+        assertEquals(end * 256L, corridor.offsetQ8(2048));
+        for (int i = 1; i <= 2048; i++) {
+            assertTrue(Math.abs(corridor.offsetQ8(i) - corridor.offsetQ8(i - 1)) <= 2 * 256,
+                    "扩大可达包络仍须逐格连续接边");
+        }
+    }
+
+    @Test void oneDistantWetColumnDoesNotFavorAThousandBlockDetourForASmallHeightGain() {
+        var seam = new LandSeam();
+        int samples = 0;
+        boolean done = false;
+        while (!done) {
+            int along = seam.along(), across = seam.across();
+            boolean wet = along == 400 && across == 0;
+            int ground = across == 0 ? 70 : Math.abs(across - 1512) <= 8 ? 72 : 85;
+            done = seam.accept(ground, false, wet);
+            assertTrue(++samples < 2000);
+        }
+        assertTrue(Math.abs(seam.result()) <= 32, "附近完整干岸应优于仅低十三格的千格远岸");
+    }
+
+    @ParameterizedTest
     @CsvSource({"2300,640", "2400,1000", "2500,1000", "2600,1280", "3400,640", "3400,1000", "3400,1280"})
     void wideLakeRoutesKeepTheirSharedBoundaryEvenWhenThePreferredBankChanges(int last, int halfWidth) {
         BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) ->

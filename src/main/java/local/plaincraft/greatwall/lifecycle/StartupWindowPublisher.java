@@ -28,15 +28,17 @@ final class StartupWindowPublisher {
     private final Runnable release;
     private final Compile compiler;
     private final Access access;
+    private final long progressEpoch;
     StartupWindowPublisher(WorldRecipe recipe,Runnable release,Compile compiler,Access access) {
         this.recipe=recipe;this.release=release;this.compiler=compiler;this.access=access;
+        this.progressEpoch = PrewarmProgress.epoch();
     }
     // 发布失败与编译失败分开计数；否则少量空计划发布成功也会让受损范围对道路宣告就绪。
     void publish(List<SegmentPlan> plans) {
         if (plans.isEmpty()) {
             GreatWallMod.LOGGER.warn("[GreatWall:S1C] PLANNING_COMPILE_EMPTY 未取得可用分段计划，本次不施工");
             release.run();
-            local.plaincraft.greatwall.lifecycle.PrewarmProgress.finish(false);
+            progress(() -> PrewarmProgress.finish(false));
             return;
         }
         var window = new PlanWindow(plans);
@@ -48,9 +50,9 @@ final class StartupWindowPublisher {
         java.util.function.Consumer<ChunkWritePlan> install = access::install;
         java.util.function.Consumer<ChunkWritePlan> footprint = plan -> access.footprint(plan,corridor);
         long started = System.nanoTime();
-        PrewarmProgress.setSubProgress(0, 0);
+        progress(() -> PrewarmProgress.setSubProgress(0, 0));
         var report = compiler.compile(window,
-                (done, total) -> PrewarmProgress.setSubProgress(PrewarmProgress.Stage.COMPILE, done, total),
+                (done, total) -> progress(() -> PrewarmProgress.setSubProgress(PrewarmProgress.Stage.COMPILE, done, total)),
                 plan -> {
                     access.active(); // 关闭或失败后的迟到批次不能再写施工数据。
                     publication.accept(plan, install, footprint);
@@ -69,7 +71,7 @@ final class StartupWindowPublisher {
             GreatWallMod.LOGGER.error("[GreatWall:S1C] PLANNING_COMPILE_EMPTY owners={} failed={}；没有成功发布的区块，保持未发布状态",
                     report.owners(), failed);
             release.run();
-            PrewarmProgress.finish(false);
+            progress(() -> PrewarmProgress.finish(false));
             return;
         }
         access.enqueue(publication.queuedHashes());
@@ -78,13 +80,17 @@ final class StartupWindowPublisher {
             GreatWallMod.LOGGER.error("[GreatWall:S1C] PLANNING_COMPILE_FAILED 长城保护范围未完整发布 published={} failed={} owners={}",
                     published, failed, report.owners(), publication.firstFailure());
             release.run();
-            PrewarmProgress.finish(false);
+            progress(() -> PrewarmProgress.finish(false));
             return;
         }
         release.run();
-        PrewarmProgress.setSubProgress(report.owners(), report.owners());
-        PrewarmProgress.setStage(PrewarmProgress.Stage.DONE);
-        PrewarmProgress.signalReady();
-        PrewarmProgress.markPublished();
+        progress(() -> {
+            PrewarmProgress.setSubProgress(report.owners(), report.owners());
+            PrewarmProgress.setStage(PrewarmProgress.Stage.DONE);
+            PrewarmProgress.signalReady();
+            PrewarmProgress.markPublished();
+        });
     }
+
+    private void progress(Runnable update) { PrewarmProgress.ifCurrent(progressEpoch, update); }
 }

@@ -1,5 +1,6 @@
 package local.plaincraft.greatwall.generation;
 
+import local.plaincraft.greatwall.planning.StructureObstacleIndex.OwnedBox;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -44,10 +45,6 @@ public final class CorridorStructureScan {
 
     /** 保留起点区块：定位偏移可以跨区块，不能用定位点还原生成种子和坐标。 */
     public record Candidate(ChunkPos startChunk, Holder<StructureSet> structureSet) {
-    }
-
-    /** 单个结构部件的边界及其所属起点。 */
-    public record OwnedBox(String structureId, long startChunkKey, BoundingBox box) {
     }
 
     /** 以区块坐标为包含端点的矩形边界，筛选对地表选线有影响的起点。 */

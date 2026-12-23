@@ -42,13 +42,19 @@ final class PlanningOwnerIndex {
                     cancellation.check();
                     var key = new CellKey(recipeHash, dimension, cell);
                     var captureOwners = lookup.forCell(key);
-                    if (captureOwners.isEmpty()) continue;
+                    var writeOwners = lookup.writeOwners(key);
+                    if (writeOwners.isEmpty()) continue;
+                    if (!captureOwners.containsAll(writeOwners)) {
+                        var complete = new java.util.LinkedHashSet<>(captureOwners);
+                        complete.addAll(writeOwners);
+                        captureOwners = List.copyOf(complete);
+                    }
                     long start = cell * cellSize;
                     boolean inside = stations.size() >= 2 && start >= stations.getFirst().globalSQ8()
                             && start < stations.getLast().globalSQ8();
                     // 取证范围必须随单元完整保留；构件的地基和出口会读到写入区块的外面。
                     var work = new CellWork(key, captureOwners, plan, segmentWindow, inside);
-                    for (var owner : captureOwners) {
+                    for (var owner : writeOwners) {
                         cancellation.check();
                         byOwner.computeIfAbsent(owner, ignored -> new LinkedHashMap<>())
                                 .merge(new SourceCell(key,coverage.imported()?plan.geometry().key().index():0),

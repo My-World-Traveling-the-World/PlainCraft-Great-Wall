@@ -14,7 +14,7 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
 
-/** 单次开局的异步原版结构证明，不借用实时 RandomState 或 FEATURES 结果。 */
+/** 旧建筑避让策略的离线参照。现役生产按自然地形覆盖普通建筑，不加载这套租约。 */
 public final class NativeRootStructureScreen implements RootStructureScreen {
     /** 每窗口并行核对八个候选，限制每候选最多两批 81 区块租约的在途总量。 */
     private static final int STRUCTURE_BATCH = 8;

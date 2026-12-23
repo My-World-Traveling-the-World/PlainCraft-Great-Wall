@@ -12,7 +12,7 @@
 
 为了防止同一条长城在存档重开前后路线或结构尺度突然变化，模组在世界启动授权时执行严格的参数冻结机制（`GreatWallConfig.freezeParameters()` + `WorldManifest`）：
 
-- **新建世界时**：`WorldManifest` 将影响正式成品的参数摘要（`Semantic.landFirstDigest()`，当前内部版本号 `3`）写入存档 `greatwall/manifest/creation.json` 及 `world.json`。
+- **新建世界时**：`WorldManifest` 将影响正式成品的参数摘要（`Semantic.landFirstDigest()`，当前内部版本号 `4`）写入存档 `greatwall/manifest/creation.json` 及 `world.json`。
 - **重开已有世界时**：模组重新计算当前配置的 `landFirstDigest()` 并与存档中冻结的摘要核对：
   - 若摘要不一致，会抛出 `FailureCode.RECIPE_MISMATCH`（`generation parameters changed; create a new world`）并拒绝继续加载，保护现有存档不被半截新参数破坏。
   - 若在游戏运行中通过配置界面修改并保存参数，**当前运行中的世界仍沿用启动时的冻结快照**，日志会提示下次打开该世界将与新配置不匹配（需改回原参数或新建世界）。
@@ -35,7 +35,7 @@
 
 ### 2. 地形走线（`ridge`）
 
-当前正式版采用陆地优先（`LAND_FIRST_PLANNING`）选线算法，以下 6 项均参与 `landFirstDigest()` 校验：
+当前正式版采用陆地优先（`LAND_FIRST_PLANNING`）选线算法，以下 5 项均参与 `landFirstDigest()` 校验：
 
 | JSON 字段 | 界面名称 | 默认值 | 界面范围（运行钳制） | 是否冻结进配方 | 说明 |
 | --- | --- | ---: | --- | :---: | --- |
@@ -44,7 +44,6 @@
 | `ridgeTurnWeight` | 转向权重 | `-2` | `-20–20` | ✅ 是 | 横向偏移转向权重，负值惩罚急转弯。 |
 | `ridgeDepartureWeight` | 偏离中轴权重 | `-1` | `-20–20` | ✅ 是 | 偏离锚点中轴距离权重，负值惩罚偏离。 |
 | `ridgeAccumulatedSlopeWeight` | 累计坡度惩罚 | `-6` | `-20–20` | ✅ 是 | 连续爬坡累计惩罚，负值避免路线一路持续爬高。 |
-| `obstacleMarginBlocks` | 结构避让余量（格） | `8` | `0–32` | ✅ 是 | 中心线接近既有结构足迹此距离内视为障碍，越大避让越远。 |
 
 `oceanBreakLengthBlocks` 按沿线连续过海长度判断，不限制填基水深。选线先比较陆地走法，无法避开的可信河湖仍可跨越并下填河床。粗采只提供方向排序，后续截面和逐列水文继续复核窄水带、真实河床及共享接缝，不能把一次粗采当作逐格施工取证。
 
@@ -57,7 +56,7 @@
 | `fineSampleDriverIntervalMs` | 细采样驱动器间隔（毫秒） | `1` | `1–50` | `>= 1` | 专用精采样驱动轮询间隔。默认 `1 ms` 保证高采样吞吐；仅当需要给其它并发任务让出 CPU 时调大。 |
 | `laneBatchOperations` | 每条 lane 每轮操作数 | `256` | `1–256` | `1–4096`（界面限 `256`） | 单条采样通道每轮允许执行的批量操作数。 |
 
-会话级噪声单元缓存由 `NoiseSurfaceSampler` 管理，容量及性能诊断参数见[性能设计](../architecture/performance.md)。已移除生产侧未消费的 `chunkCacheLimit`，原 JSON 中的该字段会在下次保存时清退。
+会话级噪声单元缓存由 `NoiseSurfaceSampler` 管理，容量及性能诊断参数见[性能设计](../architecture/performance.md)。已移除生产侧未消费的 `chunkCacheLimit`，原 JSON 中的该字段会在下次保存时清退。普通建筑改为长城优先覆盖后，`obstacleMarginBlocks` 同样退出菜单、JSON 读写和现行配方摘要。历史算法的内存字段仅供对照夹具使用。
 
 ## 历史保留字段（仅存在于 `greatwall.json`）
 
@@ -97,7 +96,6 @@
   "knifeRidgePenalty": -6,
   "ridgeAsymmetryWeight": -3,
   "ridgeAccumulatedSlopeWeight": -6,
-  "obstacleMarginBlocks": 8,
   "fineSampleDriverIntervalMs": 1,
   "laneBatchOperations": 256,
   "fineStep": 4,

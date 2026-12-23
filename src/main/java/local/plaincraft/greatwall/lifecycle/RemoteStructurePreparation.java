@@ -7,7 +7,7 @@ import java.util.Map;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.LongFunction;
-import local.plaincraft.greatwall.generation.CorridorStructureScan.OwnedBox;
+import local.plaincraft.greatwall.planning.StructureObstacleIndex.OwnedBox;
 import local.plaincraft.greatwall.geometry.DeterministicHash;
 
 /** 远段及邻段共用实扫任务，失败允许重试；连续完成的段只保留一个水位。 */

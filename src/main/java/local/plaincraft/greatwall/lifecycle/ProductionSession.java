@@ -26,7 +26,7 @@ import local.plaincraft.greatwall.diagnostics.StageTrace;
 import local.plaincraft.greatwall.gameplay.GarrisonController;
 import local.plaincraft.greatwall.gameplay.SiteRuntimeIndex;
 import local.plaincraft.greatwall.generation.*;
-import local.plaincraft.greatwall.generation.CorridorStructureScan.OwnedBox;
+import local.plaincraft.greatwall.planning.StructureObstacleIndex.OwnedBox;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.persistence.ChunkEvidenceStore;
@@ -54,6 +54,7 @@ final class ProductionSession implements AutoCloseable {
             RealizationPlanner realization, ChunkPlanCompiler compiler) {}
 
     private final UUID runtime = UUID.randomUUID();
+    private final long progressEpoch = PrewarmProgress.epoch();
     private final MinecraftServer server;
     private final WorldServices services;
     private final Path root;
@@ -81,13 +82,10 @@ final class ProductionSession implements AutoCloseable {
     // 日志先于玩法开始恢复。即使恢复还没回调，关闭也必须等它释放写锁。
     private HistoryJournal history;
     private volatile GameplayServices gameplay;
-    private volatile CorridorStructureScanner structureScanner;
     // 批量规划和发布共用同一个扫描门，避免晚到的预热通知绕过避让。
     private final StartupStructureGate structureGate = new StartupStructureGate();
     private final CompletableFuture<Void> startupStructuresReady = new CompletableFuture<>();
     private RemoteStructurePreparation remoteStructures;
-    // 仅服务器线程合并实扫结果；重叠走廊不会重复登记结构盒。
-    private final Map<String, OwnedBox> scannedStructures = new TreeMap<>();
     private final CompileWindowMemory compileMemory = new CompileWindowMemory();
     // 部分区块发布失败后，下一次仍须重编上次抬高的前段，不能因高度已冻结而缩回本段。
     private final Map<Long, Long> remoteRetryStarts = new ConcurrentHashMap<>();
@@ -242,14 +240,12 @@ final class ProductionSession implements AutoCloseable {
                 S2TemplateSet.create(recipe.seed(), palette, recipe.config().templateVersion()));
     }
 
-    /** 结构扫描器按配方和走廊缓存完整结果，主线程只安装已完成的障碍索引。 */
+    /** 普通建筑允许覆盖；在同一准备门内安装覆盖规则，再启动分段和精采。 */
     private void startStructureScanAndPrewarm(ServerLevel level, WorldRecipe recipe, PlannerScheduler planner) {
-        // 常规选线走廊向两侧各留 64 格结构余量。宽湖绕岸可走到该范围外。
-        int corridorHalfWidth = recipe.config().corridorHalfWidth() + 64;
         var range = planner.startupRange();
         if (range.segments() == 0) {
             GreatWallMod.LOGGER.warn("[GreatWall:预热] 冻结边界内没有可完整规划的长城段");
-            PrewarmProgress.finish(false);
+            finishProgress(false);
             startupStructuresReady.completeExceptionally(new IllegalStateException("冻结边界内没有可规划段"));
             return;
         }
@@ -258,47 +254,18 @@ final class ProductionSession implements AutoCloseable {
             GreatWallMod.LOGGER.info("[GreatWall:预热] 本次开局规划 {} 段（请求 {}，总段数 {}），结构扫描 {} 格",
                     range.segments(), range.requestedSegments(), range.configuredSegments(), lengthBlocks);
         }
-        structureScanner = new CorridorStructureScanner(range);
         PrewarmProgress.setStage(PrewarmProgress.Stage.STRUCTURE_SCAN);
         PrewarmProgress.setSubProgress(0, 0);
-        String scanKey = recipe.recipeHash() + "-l" + lengthBlocks;
-        var prefixesReset = planner.resetRemoteStructurePrefixes();
-        scanStructureCorridor(level, recipe, 0, lengthBlocks, corridorHalfWidth, scanKey, false)
-                .thenCombine(prefixesReset, (boxes, ignored) -> boxes)
-                .whenCompleteAsync((boxes, error) -> completeStructureScan(planner, boxes, error), server);
+        GreatWallMod.LOGGER.info("[GreatWall:预热] WALL_ORDINARY_STRUCTURES_REPLACED 根选址及走廊允许覆盖普通建筑，无需加载结构候选");
+        planner.resetRemoteStructurePrefixes().whenCompleteAsync(
+                (ignored, error) -> completeStructureScan(planner, List.of(), error), server);
     }
 
-    /** 实扫覆盖当前段及两侧邻段；接缝的前后探测也必须落在已知结构范围内。 */
+    /** 远段沿用同一覆盖规则，缓存身份仍须在规划前核验。 */
     private CompletableFuture<Void> scanRemoteStructures(ServerLevel level, WorldRecipe recipe,
             PlannerScheduler planner, long segment) {
-        long start = Math.max(0L, (segment - 1) * GreatWallConfig.SEGMENT_BLOCKS - 192L);
-        long end = (segment + 2) * GreatWallConfig.SEGMENT_BLOCKS + 192L;
-        String scope = recipe.recipeHash() + "-remote-structures-v1-" + segment;
-        return scanStructureCorridor(level, recipe, start, end,
-                recipe.config().corridorHalfWidth() + 64, scope, true).thenComposeAsync(boxes -> {
-                    active();
-                    updateStructureIndex(planner, boxes);
-                    // 扫描、安装、缓存核对全部完成后，规划器才可读草稿或推进邻段。
-                    return planner.verifyStructureEvidence(segment, RemoteStructurePreparation.evidence(boxes));
-                }, server);
-    }
-
-    private CompletableFuture<List<OwnedBox>> scanStructureCorridor(ServerLevel level, WorldRecipe recipe,
-            long start, long end, int halfWidth, String scope, boolean background) {
-        int originX = recipe.axis().origin().x()
-                + (int) (recipe.axis().exQ30() * start / (1L << 30));
-        int originZ = recipe.axis().origin().z()
-                + (int) (recipe.axis().ezQ30() * start / (1L << 30));
-        int endX = recipe.axis().origin().x() + (int) (recipe.axis().exQ30() * end / (1L << 30));
-        int endZ = recipe.axis().origin().z() + (int) (recipe.axis().ezQ30() * end / (1L << 30));
-        int minX = Math.floorDiv(Math.min(originX, endX) - halfWidth, 16);
-        int maxX = Math.floorDiv(Math.max(originX, endX) + halfWidth, 16);
-        int minZ = Math.floorDiv(Math.min(originZ, endZ) - halfWidth, 16);
-        int maxZ = Math.floorDiv(Math.max(originZ, endZ) + halfWidth, 16);
-        var corridor = new CorridorStructureScan.Corridor(originX, originZ, endX, endZ, halfWidth);
-        return background
-                ? structureScanner.scanBackground(level, minX, minZ, maxX, maxZ, corridor, scope)
-                : structureScanner.scan(level, minX, minZ, maxX, maxZ, corridor, scope);
+        active();
+        return planner.verifyStructureEvidence(segment, RemoteStructurePreparation.evidence(List.of()));
     }
 
     private void completeStructureScan(PlannerScheduler planner, List<OwnedBox> structures, Throwable error) {
@@ -307,7 +274,7 @@ final class ProductionSession implements AutoCloseable {
                 boxes -> installStructureIndex(planner, boxes), failure -> {
                     GreatWallMod.LOGGER.error("[GreatWall:corridor] 结构扫描或索引安装失败；本次会话不发布新长城计划", failure);
                     startupStructuresReady.completeExceptionally(failure);
-                    PrewarmProgress.finish(false);
+                    finishProgress(false);
                 });
         if (installed) {
             startupStructuresReady.complete(null);
@@ -325,10 +292,8 @@ final class ProductionSession implements AutoCloseable {
     }
 
     private void updateStructureIndex(PlannerScheduler planner, List<OwnedBox> boxes) {
-        for (var owned : boxes) scannedStructures.putIfAbsent(RemoteStructurePreparation.boxKey(owned), owned);
-        var combined = List.copyOf(scannedStructures.values());
-        planner.setObstacles(StructureObstacleIndex.of(combined, bootstrap.parameters().obstacleMarginBlocks()));
-        // 规划仍可绕开已知村庄和建筑。路线确定后由长城优先占地，施工不再把建筑盒传入否决器。
+        planner.setObstacles(StructureObstacleIndex.empty(bootstrap.parameters().obstacleMarginBlocks()));
+        // 墙体、城楼和烽火台统一覆盖普通建筑，禁止再由选线或楼址抑制提前否决。
     }
 
     /** 注册本会话唯一的精采任务；扫描命中缓存也要注册，具体切片等各自路径和占地就绪。 */
@@ -399,7 +364,7 @@ final class ProductionSession implements AutoCloseable {
         } catch (Throwable cannotQueue) {
             GreatWallMod.LOGGER.error("[GreatWall:S1C] PLANNING_COMPILE_NOT_QUEUED after the fine sample; "
                     + "releasing the startup stage", cannotQueue);
-            PrewarmProgress.finish(false);
+            finishProgress(false);
         }
     }
 
@@ -440,7 +405,7 @@ final class ProductionSession implements AutoCloseable {
         } catch (Throwable failure) {
             GreatWallMod.LOGGER.error("[GreatWall:S1C] PREWARM_START_FAILED reason={} cause={}; "
                     + "the startup stage continues without waiting for it", reason, failure.toString(), failure);
-            PrewarmProgress.finish(false);
+            finishProgress(false);
         }
     }
 
@@ -513,6 +478,7 @@ final class ProductionSession implements AutoCloseable {
         }
         var current = gameplayIfReady();
         if (current == null) return;
+        current.refreshState();
         current.garrison().tick();
         if (server.getTickCount() % 20 == 0) current.beacons().retryPending();
     }
@@ -564,7 +530,7 @@ final class ProductionSession implements AutoCloseable {
             GreatWallMod.LOGGER.warn("[GreatWall:S1C] PLANNING_COMPILE_RELEASE_FAILED reason={}",
                     releaseFailure.toString());
         }
-        PrewarmProgress.finish(false);
+        finishProgress(false);
     }
 
     private void compilePlanningPlans(Installed snapshot) {
@@ -607,7 +573,8 @@ final class ProductionSession implements AutoCloseable {
                 active();
                 PrewarmProgress.setCompileStep(PrewarmProgress.CompileStep.CAP_EVIDENCE);
                 StartupCapEvidence.prepare(raised, terrain, List.of(), snapshot.realization(), snapshot.planner(),
-                        this::active, (done, total) -> PrewarmProgress.setSubProgress(PrewarmProgress.Stage.COMPILE, done, total))
+                        this::active, (done, total) -> PrewarmProgress.setSubProgress(PrewarmProgress.Stage.COMPILE, done, total),
+                        startupWork)
                         .whenComplete((prepared, prepareError) -> {
                             if (prepareError != null) {
                                 failCompile(snapshot, "cap-evidence", prepareError);
@@ -630,6 +597,8 @@ final class ProductionSession implements AutoCloseable {
                                     } catch (Throwable failure) {
                                         failCompile(snapshot, "publish", failure);
                                     }
+                                }, startupWork).whenComplete((ignored, error) -> {
+                                    if (error != null) prepared.close();
                                 });
                             } catch (Throwable failure) {
                                 prepared.close();
@@ -652,16 +621,22 @@ final class ProductionSession implements AutoCloseable {
 
     /** 启动窗与后台远段共用同一持久化、保护发布和实际补建入口。 */
     private StartupWindowPublisher.Access publicationAccess(ServerLevel level) {
+        return publicationAccess(level, false);
+    }
+
+    private StartupWindowPublisher.Access publicationAccess(ServerLevel level, boolean revision) {
         return new StartupWindowPublisher.Access() {
             @Override public void active() { ProductionSession.this.active(); }
 
             @Override public void install(ChunkWritePlan plan) {
                 synchronized (publicationLock) {
                     active();
-                    DurablePlanInstall.accept(plan, persisted -> {
+                    java.util.function.Consumer<ChunkWritePlan> cache = persisted -> {
                         active();
                         WallWorldgenPlanCache.put(level, persisted);
-                    });
+                    };
+                    if (revision) DurablePlanInstall.revise(plan, cache);
+                    else DurablePlanInstall.accept(plan, cache);
                 }
             }
 
@@ -696,14 +671,18 @@ final class ProductionSession implements AutoCloseable {
     /** 后台精采交给正式定高、冻结和区块编译，租约直到完整发布结案才归还。 */
     private CompletableFuture<Void> prepareRemoteConstruction(Installed snapshot, SegmentPlan plan) {
         long segment = plan.geometry().key().index();
-        return RemoteConstructionWindow.prepare(snapshot.recipe(), plan,
+        String identity = snapshot.recipe().recipeHash() + '|' + snapshot.recipe().terrainHash()
+                + '|' + snapshot.recipe().dimension();
+        return startupWork.submit(() -> FineSampleCache.load(
+                root.resolve("samples/remote/caps-" + segment + ".bin"), identity)).thenCompose(cache ->
+                RemoteConstructionWindow.prepare(snapshot.recipe(), plan,
                 index -> snapshot.planner().requirePlan(index, Priority.BACKGROUND),
                 candidate -> snapshot.planner().prepareRemoteSamples(candidate,
                         root.resolve("samples/remote/segment-" + candidate.geometry().key().index() + ".bin")),
-                this::active, remoteRetryStarts.getOrDefault(segment, segment)).thenCompose(window -> {
+                this::active, remoteRetryStarts.getOrDefault(segment, segment), startupWork).thenCompose(window -> {
                     remoteRetryStarts.merge(segment, window.firstUpdated(), Math::min);
                     return StartupCapEvidence.prepare(window.plans(), window.terrain(),
-                        List.of(), snapshot.realization(), snapshot.planner(), this::active)
+                        List.of(), snapshot.realization(), snapshot.planner(), this::active, (done,total)->{}, startupWork, cache)
                 .thenCompose(prepared -> snapshot.planner().freezeStartupPlans(window.plans())
                         .thenRunAsync(() -> {
                             active();
@@ -711,9 +690,9 @@ final class ProductionSession implements AutoCloseable {
                             RemoteWindowPublisher.publish(snapshot.recipe(), window.plans(),
                                     (plans, progress, sink) -> compiler.compileRemote(plans,
                                             snapshot.recipe().recipeHash(), snapshot.recipe().dimension(),
-                                            window.firstUpdated(), sink, this::active), publicationAccess(snapshot.level()));
-                        }).whenComplete((ignored, error) -> prepared.close()));
-                }).thenRun(() -> remoteRetryStarts.remove(segment));
+                                            window.firstUpdated(), sink, this::active), publicationAccess(snapshot.level(), true));
+                        }, startupWork).whenComplete((ignored, error) -> prepared.close()));
+                })).thenRun(() -> remoteRetryStarts.remove(segment));
     }
 
     void validateReload() {
@@ -806,6 +785,10 @@ final class ProductionSession implements AutoCloseable {
     boolean rejected() { return state.containsKey("closed") || state.containsKey("failed"); }
     CompletableFuture<Void> drain() { return drained.copy(); }
 
+    private void finishProgress(boolean success) {
+        PrewarmProgress.ifCurrent(progressEpoch, () -> PrewarmProgress.finish(success));
+    }
+
     /** 启动日志只列出执行、写入和异常计数。 */
     private static String summarizeForLog(Map<String, Long> counts) {
         var wanted = List.of("STAGE_ENTER", "STAGE_EXIT", "WRITE_LOCK_ACQUIRED",
@@ -854,9 +837,7 @@ final class ProductionSession implements AutoCloseable {
         startupStructuresReady.completeExceptionally(new WallFailure(FailureCode.CLOSED, "长城结构准备会话已关闭"));
         if (remoteStructures != null) remoteStructures.close();
         installed.completeExceptionally(new WallFailure(FailureCode.CLOSED, "production session closed"));
-        PrewarmProgress.finish(false);
-        var scanner = structureScanner;
-        if (scanner != null) scanner.close();
+        finishProgress(false);
         var journalClosed = closeGameplay();
         var biome = biomeRuntime;
         var biomeClosed = biome == null ? CompletableFuture.completedFuture(null) : biome.closeAsync();

@@ -303,7 +303,7 @@ class StreamingEvidenceBudgetTest {
         assertTrue(store.readPlan(OWNER).isEmpty());
     }
 
-    private static ChunkWritePlan plan(int count) {
+    static ChunkWritePlan plan(int count) {
         var voxel = new VoxelIntent(POS, IntentKind.SOLID, Part.SKIN,
                 new BlockSpec("minecraft:stone", Map.of("z", "last", "a", "first")), SITE, 400, true, false);
         var entity = new BlockEntityIntent(POS, "minecraft:chest", SITE, 4,
@@ -357,7 +357,7 @@ class StreamingEvidenceBudgetTest {
         string(out, value.realizedState().name());
     }
 
-    private static byte[] referencePlan(ChunkWritePlan value) throws IOException {
+    static byte[] referencePlan(ChunkWritePlan value) throws IOException {
         var bytes = new ByteArrayOutputStream(); var out = new DataOutputStream(bytes);
         out.writeInt(1); string(out, value.owner().dimension()); out.writeInt(value.owner().x()); out.writeInt(value.owner().z());
         string(out, value.recipeHash()); string(out, value.inputHash());

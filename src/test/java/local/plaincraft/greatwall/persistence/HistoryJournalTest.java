@@ -355,6 +355,35 @@ class HistoryJournalTest {
         assertEquals(2, again.journal().state().beaconCount());
     }
 
+    @Test void obsoleteFileCleanupFailureDoesNotDegradeADurableCheckpoint() throws Exception {
+        var reject = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var attempted = new java.util.concurrent.atomic.AtomicInteger();
+        var running = create(temp, authorize(temp), new HistoryJournal.IoHooks() {
+            public void delete(Path file) throws IOException {
+                attempted.incrementAndGet();
+                if (reject.get()) throw new IOException("模拟旧代文件占用");
+                Files.delete(file);
+            }
+        });
+        await(running.journal().open());
+        await(running.journal().append(credit(1)));
+        await(running.journal().checkpoint());
+        await(running.journal().append(credit(2)));
+        var committed = await(running.journal().checkpoint());
+        assertTrue(attempted.get() > 0);
+        assertEquals(Health.READY, running.journal().state().health());
+        assertEquals(2, committed.beaconCount());
+        reject.set(false);
+        int before = attempted.get();
+        await(running.journal().checkpoint());
+        assertTrue(attempted.get() > before, "没有新事件时也重试旧文件清理");
+        await(running.journal().append(credit(3)));
+        awaitClose(running);
+        var reopened = open(temp);
+        assertEquals(3, reopened.journal().state().beaconCount());
+        assertEquals(Health.READY, reopened.journal().state().health());
+    }
+
     @Test void pagedHistoryKeepsHeadAndResidentMemoryBounded() throws Exception {
         var running = open(temp);
         for (int i = 1; i <= 8193; i++) await(running.journal().append(credit(i)));

@@ -19,6 +19,33 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class BackfillCompletionsTest {
+    @Test void corruptHintsRebuildOnlyAfterTheAuthoritativeInventoryAndDoNotProveCompletion(@TempDir Path root)
+            throws Exception {
+        byte[] corrupt = {(byte) 0xc3, (byte) 0x28};
+        var file = root.resolve("backfilled.txt");
+        Files.write(file, corrupt);
+        var hints = new BackfillHints();
+        hints.open(root);
+        assertTrue(hints.readFailed());
+        assertFalse(hints.rebuildAfterInventory(List.of()));
+        assertArrayEquals(corrupt, Files.readAllBytes(file));
+        assertTrue(hints.rebuildAfterInventory(List.of(key(3), key(4))));
+        assertFalse(hints.readFailed());
+        assertFalse(hints.contains(key(3)));
+        assertEquals(0, Files.size(file));
+        try (var files = Files.list(root)) {
+            var archived = files.filter(p -> p.getFileName().toString().startsWith("backfilled-corrupt-")).toList();
+            assertEquals(1, archived.size());
+            assertArrayEquals(corrupt, Files.readAllBytes(archived.getFirst()));
+        }
+        hints.record(key(3));
+        hints.close();
+        hints.open(root);
+        assertTrue(hints.contains(key(3)));
+        assertFalse(hints.contains(key(4)));
+        hints.close();
+    }
+
     @Test
     void positionAloneDoesNotProveTheCurrentPlanCompleted() {
         var key = new ChunkKey("minecraft:overworld", 1, 2);

@@ -211,7 +211,9 @@ public final class RealizationPlanner {
             }
         }
         to=Math.min(to,stations.getLast().globalSQ8());
-        if(inspection!=null||decisions!=null||breakInspection!=null)requireRibbonColumns(input,stations,from,to);
+        // 段内终点后的站仅供端帽插值。要求它们的整幅墙带会把废弃路线重新补采并拒绝整窗。
+        long evidenceEnd=Math.min(to,terminal(input.plans()).map(end->end.range().fromQ8()).orElse(Long.MAX_VALUE));
+        if(inspection!=null||decisions!=null||breakInspection!=null)requireRibbonColumns(input,stations,from,evidenceEnd);
         var bounds=recipe!=null?recipe.bounds():new DimensionBounds(
                 input.tiles().keySet().stream().mapToInt(TerrainTile.Key::minY).min().orElseThrow(),
                 input.tiles().keySet().stream().mapToInt(k->k.maxY()+1).max().orElseThrow(),29_999_000);

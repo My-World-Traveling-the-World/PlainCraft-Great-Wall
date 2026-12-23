@@ -40,7 +40,7 @@ class ProductionEvidenceTest {
         assertThrows(java.io.IOException.class,()->store.persistPlan(changed));
     }
 
-    @Test void newRecordEncodesOnceAndKeepsTheOriginalBytes() throws Exception {
+    @Test void newRecordEncodesOnceAndKeepsTheCompletePayload() throws Exception {
         // 跨过两个缓冲区，保证回填头部不会覆盖正文或漏刷尾部。
         byte[] payload = new byte[19_871];
         new Random(47).nextBytes(payload);
@@ -48,8 +48,6 @@ class ProductionEvidenceTest {
         var crc = new java.util.zip.CRC32C();
         crc.update(payload);
         int magic = 0x50475031;
-        var expected = java.nio.ByteBuffer.allocate(52 + payload.length)
-                .putInt(magic).putInt(1).putInt(payload.length).putLong(crc.getValue()).put(digest).put(payload);
         var path = directory.resolve("build-proof.bin");
         int[] writes = {0};
         local.plaincraft.greatwall.diagnostics.CodecIO.Writer write = out -> {
@@ -58,10 +56,20 @@ class ProductionEvidenceTest {
         };
         ChunkEvidenceStore.persistRecord(path, magic, write, HexFormat.of().formatHex(digest));
         assertEquals(1, writes[0], "新凭证不再提前编码一遍计算摘要");
-        assertArrayEquals(expected.array(), Files.readAllBytes(path));
+        byte[] written = Files.readAllBytes(path);
+        try (var in = new java.io.DataInputStream(Files.newInputStream(path))) {
+            assertEquals(magic, in.readInt());
+            assertEquals(2, in.readInt());
+            assertEquals(payload.length, in.readInt());
+            assertEquals(crc.getValue(), in.readLong());
+            assertArrayEquals(digest, in.readNBytes(32));
+            try (var inflated = new java.util.zip.InflaterInputStream(in)) {
+                assertArrayEquals(payload, inflated.readAllBytes());
+            }
+        }
         ChunkEvidenceStore.persistRecord(path, magic, write, HexFormat.of().formatHex(digest));
         assertEquals(2, writes[0], "已写好的凭证仍按同样内容核验");
-        assertArrayEquals(expected.array(), Files.readAllBytes(path));
+        assertArrayEquals(written, Files.readAllBytes(path));
     }
 
     @Test void invalidHashOrPartialWriteCannotPublishARecord() throws Exception {

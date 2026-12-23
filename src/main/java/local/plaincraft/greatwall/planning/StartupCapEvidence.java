@@ -27,13 +27,18 @@ public final class StartupCapEvidence {
     private final RealizationWindow realization;
     private final Runnable active;
     private final java.util.function.BiConsumer<Integer, Integer> progress;
+    private final java.util.concurrent.Executor executor;
+    private final local.plaincraft.greatwall.terrain.FineSampleCache supplementalCache;
+    private final List<local.plaincraft.greatwall.terrain.FineSampleCache.Entry> supplements = new ArrayList<>();
     private final long started=System.nanoTime();
     private int passes,inspected,added;
 
     private StartupCapEvidence(List<SegmentPlan> plans,List<Bounds> structures,PlannerScheduler scheduler,
-            RealizationWindow realization,Runnable active,java.util.function.BiConsumer<Integer,Integer> progress) {
+            RealizationWindow realization,Runnable active,java.util.function.BiConsumer<Integer,Integer> progress,
+            java.util.concurrent.Executor executor,local.plaincraft.greatwall.terrain.FineSampleCache supplementalCache) {
         this.plans=List.copyOf(plans);this.structures=List.copyOf(structures);this.scheduler=scheduler;
-        this.realization=realization;this.active=active;this.progress=progress;
+        this.realization=realization;this.active=active;this.progress=progress;this.executor=executor;
+        this.supplementalCache=supplementalCache;
     }
 
     public static CompletableFuture<Prepared> prepare(List<SegmentPlan> plans,FineHeightIndex terrain,List<Bounds> structures,
@@ -45,15 +50,33 @@ public final class StartupCapEvidence {
     public static CompletableFuture<Prepared> prepare(List<SegmentPlan> plans,FineHeightIndex terrain,List<Bounds> structures,
             RealizationPlanner realization,PlannerScheduler scheduler,Runnable active,
             java.util.function.BiConsumer<Integer,Integer> progress) {
-        var work=new StartupCapEvidence(plans,structures,scheduler,realization.openWindow(),active,progress);
+        return prepare(plans,terrain,structures,realization,scheduler,active,progress,
+                java.util.concurrent.ForkJoinPool.commonPool());
+    }
+
+    /** 生产会话提供可排空的执行器，补采后的续接不会遗留在公共线程池。 */
+    public static CompletableFuture<Prepared> prepare(List<SegmentPlan> plans,FineHeightIndex terrain,List<Bounds> structures,
+            RealizationPlanner realization,PlannerScheduler scheduler,Runnable active,
+            java.util.function.BiConsumer<Integer,Integer> progress,java.util.concurrent.Executor executor) {
+        return prepare(plans,terrain,structures,realization,scheduler,active,progress,executor,null);
+    }
+
+    /** 远段附件有独立缓存，不能把其补列写进已经封口的启动缓存。 */
+    public static CompletableFuture<Prepared> prepare(List<SegmentPlan> plans,FineHeightIndex terrain,List<Bounds> structures,
+            RealizationPlanner realization,PlannerScheduler scheduler,Runnable active,
+            java.util.function.BiConsumer<Integer,Integer> progress,java.util.concurrent.Executor executor,
+            local.plaincraft.greatwall.terrain.FineSampleCache supplementalCache) {
+        var work=new StartupCapEvidence(plans,structures,scheduler,realization.openWindow(),active,progress,executor,supplementalCache);
         // 预检由独立线程执行，保留规划推进器供后续补采使用。
-        var result=work.pass(terrain,Map.of());
+        CompletableFuture<Prepared> result;
+        try { result=work.pass(terrain,Map.of()); }
+        catch (RuntimeException | Error failure) { work.realization.close(); throw failure; }
         result.whenComplete((value,error)->{if(error!=null)work.realization.close();});
         return result;
     }
 
     private CompletableFuture<Prepared> pass(FineHeightIndex terrain,Map<Long,List<ImportedSamplingFootprint.Attachment>> extra) {
-        return CompletableFuture.supplyAsync(()->inspect(terrain,extra)).thenComposeAsync(next->{
+        return CompletableFuture.supplyAsync(()->inspect(terrain,extra),executor).thenComposeAsync(next->{
             active.run();
             var targets=SupplementalColumns.missing(next.boxes(),terrain);
             if(targets.isEmpty()) {
@@ -62,15 +85,26 @@ public final class StartupCapEvidence {
                 GreatWallMod.LOGGER.info("[GreatWall:收口补采] 预检完成 passes={} plans={} addedColumns={} elapsedMs={}",
                         passes,inspected,added,(System.nanoTime()-started)/1_000_000);
                 // 缓存失败只影响下次复用，不得丢弃本次已齐全的施工证据。
-                return scheduler.finishFineSampleCache().thenApply(saved->new Prepared(terrain,next.coverage(),realization,passes,inspected,added));
+                return finishCache().thenApply(saved->new Prepared(terrain,next.coverage(),realization,passes,inspected,added));
             }
             GreatWallMod.LOGGER.info("[GreatWall:收口补采] 仅补缺失地形列 pass={} missing={} retained={}",passes,targets.size(),terrain.size());
-            return scheduler.requireSupplementalColumns(targets,Priority.PLAYER_PREFETCH).thenComposeAsync(columns->{
+            return scheduler.requireSupplementalColumns(targets,Priority.PLAYER_PREFETCH,supplementalCache).thenComposeAsync(columns->{
                 active.run();added+=columns.size();
+                if(supplementalCache!=null)for(var column:columns)supplements.add(
+                        new local.plaincraft.greatwall.terrain.FineSampleCache.Entry(column.x(),column.z(),column.sample()));
                 // 新附件可能把邻列带入保护判定；补采后再次检查，直到没有新的缺列，而非冻结首次缺口。
                 return pass(terrain.withSupplemental(columns),next.extra());
-            });
-        });
+            },executor);
+        },executor);
+    }
+
+    private CompletableFuture<Boolean> finishCache() {
+        if(supplementalCache==null)return scheduler.finishFineSampleCache();
+        if(supplementalCache.misses()==0)return CompletableFuture.completedFuture(true);
+        return CompletableFuture.supplyAsync(()->{
+            active.run();
+            return supplementalCache.tryStore(supplements);
+        },executor);
     }
 
     private record Inspection(Map<Long,List<ImportedSamplingFootprint.Attachment>> extra,CoveragePlanner coverage,List<Bounds> boxes) {}
@@ -135,7 +169,8 @@ public final class StartupCapEvidence {
             if(stations.size()<2)continue;
             var footprint=new ImportedRibbonFootprint(stations,plan.sites());
             var attachments=new LinkedHashSet<>(previous.getOrDefault(plan.geometry().key().index(),List.of()));
-            long first=stations.getFirst().globalSQ8(),last=stations.getLast().globalSQ8();
+            long first=stations.getFirst().globalSQ8(),last=Math.min(stations.getLast().globalSQ8(),
+                    local.plaincraft.greatwall.model.WallRecipeRules.activeEnd(plan));
             for(long from=Math.floorDiv(first,64L*256)*64L*256;from<last;from+=64L*256) {
                 active.run();
                 int before=attachments.size();

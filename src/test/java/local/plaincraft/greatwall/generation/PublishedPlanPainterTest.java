@@ -195,6 +195,23 @@ class PublishedPlanPainterTest {
         assertEquals(96,compared,"所有故障组合都必须真正执行，不能空集合空转");
     }
 
+    @Test void replacingABuildingUsesTheFrozenElevationEvenWhenItsRoofIsHigher() {
+        var plan = plan();
+        var world = new Fake();
+        // 自然地表已在规划阶段冻结。落块时另有一座高楼，不能以其实时最高块再抬墙。
+        for (int x = 0; x < 2; x++) for (int y = 1; y <= 50; y++)
+            world.blocks.put(new Point3i(x, y, 0), "minecraft:oak_planks");
+        var before = new HashMap<>(world.blocks);
+        var result = PublishedPlanPainter.paint(plan, world);
+        assertTrue(result.complete());
+        assertEquals(2, result.written());
+        for (var voxel : plan.voxels()) assertEquals(voxel.state().id(), world.blocks.get(voxel.pos()));
+        assertEquals("minecraft:oak_planks", world.blocks.get(new Point3i(0, 50, 0)));
+        for (var entry : before.entrySet())
+            if (plan.voxels().stream().noneMatch(v -> v.pos().equals(entry.getKey())))
+                assertEquals(entry.getValue(), world.blocks.get(entry.getKey()), "覆盖仅落实冻结写集，不搬高整面墙");
+    }
+
     private static VoxelIntent voxel(int x,IntentKind kind) {
         return new VoxelIntent(new Point3i(x,1,0),kind,Part.CORE,
                 new BlockSpec("minecraft:stone",Map.of()),ID,400,true,true);

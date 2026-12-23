@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 
 /** 配置读写、副本应用和配方摘要使用同一组实际参数，避免菜单修改在重启后丢失。 */
 class GreatWallConfigTest {
-    @Test void structureMarginFileAndPlanningMatchUiBounds() {
+    @Test void historicalStructureMarginKeepsItsReferenceBounds() {
         var c=new GreatWallConfig();
         c.setObstacleMarginBlocks(Integer.MAX_VALUE);
         assertEquals(32,c.semantic().obstacleMarginBlocks());
@@ -123,6 +123,7 @@ class GreatWallConfigTest {
         // 旧配置留下的字段不得让现行世界的施工计划失效，但历史夹具仍保留原口径。
         config.setRidgeWetWeight(original.ridgeWetWeight() + 1);
         config.setFineSampleGridStep(4);
+        config.setObstacleMarginBlocks(32);
         assertEquals(original.landFirstDigest(), config.semantic().landFirstDigest());
         assertNotEquals(original.digest(), config.semantic().digest());
         config.setWallLengthBlocks(original.wallLengthBlocks() == 8000 ? 9000 : 8000);
@@ -228,17 +229,19 @@ class GreatWallConfigTest {
         }
     }
 
-    @Test void retiredPerLaneCacheLimitIsIgnoredAndRemovedOnSave() throws IOException {
+    @Test void retiredCacheAndBuildingAvoidanceFieldsAreIgnoredAndRemovedOnSave() throws IOException {
         Path path = GreatWallConfig.file();
         byte[] original = Files.isRegularFile(path) ? Files.readAllBytes(path) : null;
         try {
             Files.createDirectories(path.getParent());
-            Files.writeString(path, "{\"chunkCacheLimit\":8,\"laneBatchOperations\":64}");
+            Files.writeString(path, "{\"chunkCacheLimit\":8,\"obstacleMarginBlocks\":32,\"laneBatchOperations\":64}");
             GreatWallConfig.reload();
             assertEquals(64, GreatWallConfig.get().laneBatchOperations());
+            assertEquals(new GreatWallConfig().obstacleMarginBlocks(), GreatWallConfig.get().obstacleMarginBlocks());
             GreatWallConfig.save();
             assertFalse(Files.readString(path).contains("chunkCacheLimit"),
                     "现行会话缓存未消费的旧字段应从保存文件中清退");
+            assertFalse(Files.readString(path).contains("obstacleMarginBlocks"));
         } finally {
             if (original == null) Files.deleteIfExists(path);
             else Files.write(path, original);

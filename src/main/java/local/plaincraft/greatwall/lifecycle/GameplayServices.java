@@ -50,6 +50,12 @@ record GameplayServices(HistoryJournal history, BeaconLedger beacons, SiteRuntim
                 backfill, negotiated, debug, exporter, state);
     }
 
+    /** 日志线程只发布不可变快照，SavedData 的变更在服务端刻回写。 */
+    void refreshState() {
+        var committed = history.state();
+        if (!committed.equals(worldState.snapshot())) worldState.apply(committed);
+    }
+
     @Override public void close() {
         // 日志的最终刷盘由生产会话等待。先停止可能继续写入或修改世界的服务。
         for (var service : List.<AutoCloseable>of(garrison, beacons, sites, negotiated, backfill, debug)) {

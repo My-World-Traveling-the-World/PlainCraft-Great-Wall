@@ -9,7 +9,7 @@ public final class WallRecipeRules {
     public static final int AUTHORED = 2;
     public static final int INTACT = 3;
     private static final int FIRST_LAND_FIRST_PLANNING = 2;
-    public static final int LAND_FIRST_PLANNING = 10;
+    public static final int LAND_FIRST_PLANNING = 11;
 
     private WallRecipeRules() {}
 
@@ -24,6 +24,13 @@ public final class WallRecipeRules {
 
     public static boolean weathers(int version) {
         return version < INTACT;
+    }
+
+    /** 站表保留末端插值余量，墙体检查只使用冻结终点之前的有效弧长。 */
+    public static long activeEnd(WallTypes.SegmentPlan plan) {
+        long base = plan.prefix().lengthBeforeQ8();
+        long end = base + plan.geometry().localSQ8().getLast();
+        return plan.geometry().terminal().map(terminal -> Math.min(end, base + terminal.localSQ8())).orElse(end);
     }
 
     /** 把出生点附近的安全选址当作有限墙中点；沿用非负段号与原施工凭证格式。 */

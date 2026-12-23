@@ -1,7 +1,7 @@
 package local.plaincraft.greatwall.terrain;
 
-import java.util.HashMap;
-import java.util.LinkedHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -9,10 +9,10 @@ import java.util.function.Supplier;
 
 /** 缓存由会话持有，结果只读共享，烘焙在调用通道执行，可变 NoiseChunk 留在所属线程。 */
 final class SessionCellCache<V> implements AutoCloseable {
-    record Lookup<V>(V value,boolean built) {}
+    record Lookup<V>(V value,boolean built,long waitNanos) {}
     private final int capacity;
-    private final LinkedHashMap<Long,V> values=new LinkedHashMap<>();
-    private final HashMap<Long,CompletableFuture<V>> flights=new HashMap<>();
+    private final Long2ObjectLinkedOpenHashMap<V> values=new Long2ObjectLinkedOpenHashMap<>();
+    private final Long2ObjectOpenHashMap<CompletableFuture<V>> flights=new Long2ObjectOpenHashMap<>();
     private boolean closed;
 
     SessionCellCache(int capacity) {
@@ -26,13 +26,14 @@ final class SessionCellCache<V> implements AutoCloseable {
         synchronized(this) {
             ensureOpen();
             V value=values.get(key);
-            if(value!=null)return new Lookup<>(value,false);
+            if(value!=null)return new Lookup<>(value,false,0);
             flight=flights.get(key);
             owner=flight==null;
             if(owner) { flight=new CompletableFuture<>();flights.put(key,flight); }
         }
         if(!owner) {
-            try { return new Lookup<>(flight.join(),false); }
+            long waiting = System.nanoTime();
+            try { return new Lookup<>(flight.join(),false,System.nanoTime()-waiting); }
             catch(CompletionException failure) { throw rethrow(failure.getCause()); }
         }
         try {
@@ -41,12 +42,12 @@ final class SessionCellCache<V> implements AutoCloseable {
                 ensureOpen();
                 if(flights.get(key)!=flight)throw new IllegalStateException("采样认领已失效");
                 // 已完成结果按先进先出顺序淘汰，在途任务单独登记，以合并并发烘焙请求。
-                while(values.size()>=capacity)values.remove(values.keySet().iterator().next());
+                while(values.size()>=capacity)values.removeFirst();
                 values.put(key,value);
                 flights.remove(key);
             }
             flight.complete(value);
-            return new Lookup<>(value,true);
+            return new Lookup<>(value,true,0);
         } catch(Throwable failure) {
             synchronized(this) { flights.remove(key,flight); }
             flight.completeExceptionally(failure);

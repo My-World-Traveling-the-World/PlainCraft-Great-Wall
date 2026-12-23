@@ -39,7 +39,7 @@
 ### 3. `RECIPE_MISMATCH: generation parameters changed; create a new world`
 
 - **原因**：重开存档时，以下任一会影响世界生成结果的输入与创建世界时不一致：
-  - `config/greatwall.json` 中的冻结参数（`wallLengthBlocks`、`oceanBreakLengthBlocks`、走线权重、`obstacleMarginBlocks`）；
+  - `config/greatwall.json` 中的冻结参数（`wallLengthBlocks`、`oceanBreakLengthBlocks`、走线权重）；
   - 启用或禁用了 `great_wall_biome` 内置数据包，或更换了影响地形/结构/树界的世界生成模组与数据包。
 - **解决**：恢复创建该存档时的配置与数据包组合，或用新配置创建新世界。
 
@@ -58,7 +58,7 @@
 
 2026 年 12 月 23 日客户端曾在水文失败后持续等待。旧宽湖选线允许实际段尾偏离共享接缝，下一段仍从声明边界起步。W33 已将段尾固定回同一边界，并修正同分岸线的完整高差比较。新的水文异常日志包含两端点、弧长及遍历列数，不能仅凭界面仍显示分段规划便认为后台还在计算。
 
-批次失败现在直接结案，结束世界加载等待，并保留道路未就绪状态。`PRODUCTION_STARTUP_COMPILE ran=false` 不再循环刷屏。新建世界使用规划算法 `10`，已冻结旧配方的测试存档不作为本轮新生成验证输入。
+批次失败现在直接结案，结束世界加载等待，并保留道路未就绪状态。`PRODUCTION_STARTUP_COMPILE ran=false` 不再循环刷屏。新建世界使用规划算法 `11`，已冻结旧配方的测试存档不作为本轮新生成验证输入。
 
 ---
 

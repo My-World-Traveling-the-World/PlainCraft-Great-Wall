@@ -1,10 +1,10 @@
 package local.plaincraft.greatwall.planning;
 
-import java.util.ArrayList;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMaps;
+import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.OptionalInt;
 import local.plaincraft.greatwall.model.WallTypes.ColumnSample;
@@ -36,15 +36,15 @@ public final class FineHeightIndex {
     private final boolean exact;
     /** 返回是否采用实物足迹逐列采样模式，供编译与覆盖诊断选择对应路径。 */
     public boolean exact() { return exact; }
-    private final Map<Long, WallFinePlanner.FineColumn> byXZ;
+    private final Long2ObjectMap<WallFinePlanner.FineColumn> byXZ;
     /** 保留输入采样次序和重复列，供依赖截面分组的调用方使用。 */
     private final List<WallFinePlanner.FineColumn> routeColumns;
 
-    private FineHeightIndex(Map<Long, WallFinePlanner.FineColumn> byXZ,
+    private FineHeightIndex(Long2ObjectMap<WallFinePlanner.FineColumn> byXZ,
                             List<WallFinePlanner.FineColumn> routeColumns, boolean exact) {
         this.exact = exact;
-        this.byXZ = byXZ;
-        this.routeColumns = List.copyOf(routeColumns);
+        this.byXZ = Long2ObjectMaps.unmodifiable(byXZ);
+        this.routeColumns = routeColumns;
     }
 
     public static FineHeightIndex of(List<WallFinePlanner.FineColumn> columns) {
@@ -53,13 +53,12 @@ public final class FineHeightIndex {
 
     static FineHeightIndex of(List<WallFinePlanner.FineColumn> columns, boolean exact) {
         Objects.requireNonNull(columns, "columns");
-        var map = new HashMap<Long, WallFinePlanner.FineColumn>(columns.size() * 2);
+        var map = new Long2ObjectLinkedOpenHashMap<WallFinePlanner.FineColumn>(columns.size());
         for (var column : columns) {
             map.merge(key(column.x(), column.z()), column, FineHeightIndex::prefer);
         }
-        // 保留 HashMap 的散列表布局，避免 Map.copyOf 对打包坐标键重新构表的集中探测开销。
-        // 底层表在此处独立构建，包装后以只读视图发布。
-        return new FineHeightIndex(java.util.Collections.unmodifiableMap(map), columns, exact);
+        // 原生 long 容器独立混合完整坐标，避免 Long.hashCode 的 x^z 沿斜线集中碰撞。
+        return new FineHeightIndex(map, List.copyOf(columns), exact);
     }
 
     /** 返回同坐标两列中排序靠前者，比较相等时保留原列。 */
@@ -107,9 +106,10 @@ public final class FineHeightIndex {
     /** 追加补充列并沿用同坐标冲突规则，保留原输入在补充列之前的次序。 */
     FineHeightIndex withSupplemental(List<WallFinePlanner.FineColumn> extra) {
         if(extra.isEmpty())return this;
-        var columns=new ArrayList<WallFinePlanner.FineColumn>(routeColumns.size()+extra.size());
-        columns.addAll(routeColumns);columns.addAll(extra);
-        return of(columns,exact);
+        var map=new Long2ObjectLinkedOpenHashMap<>(byXZ);
+        var added=List.copyOf(extra);
+        for(var column:added)map.merge(key(column.x(),column.z()),column,FineHeightIndex::prefer);
+        return new FineHeightIndex(map,new JoinedColumns(routeColumns,added),exact);
     }
 
     /** 返回按坐标合并后的只读采样集合。 */
@@ -124,5 +124,19 @@ public final class FineHeightIndex {
 
     private static long key(int x, int z) {
         return ((long) x << 32) ^ (z & 0xffffffffL);
+    }
+
+    /** 不复制旧输入的追加视图；两侧均已冻结，重复列和原始截面次序完整保留。 */
+    private static final class JoinedColumns extends java.util.AbstractList<WallFinePlanner.FineColumn>
+            implements java.util.RandomAccess {
+        private final List<WallFinePlanner.FineColumn> before, after;
+        JoinedColumns(List<WallFinePlanner.FineColumn> before,List<WallFinePlanner.FineColumn> after) {
+            this.before=before;this.after=after;
+        }
+        @Override public int size(){return before.size()+after.size();}
+        @Override public WallFinePlanner.FineColumn get(int index){
+            java.util.Objects.checkIndex(index,size());
+            return index<before.size()?before.get(index):after.get(index-before.size());
+        }
     }
 }

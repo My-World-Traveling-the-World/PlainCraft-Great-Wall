@@ -68,11 +68,12 @@ class PrewarmWorldgenGateTest {
     }
 
     @Test
-    void aSecondPrewarmClosesTheGateAgain() {
+    void aNewWorldPrewarmClosesTheGateAgain() {
         PrewarmProgress.begin(4, 16);
         PrewarmProgress.finish(true);
         assertTrue(PrewarmProgress.awaitWorldgenReady(0, TimeUnit.NANOSECONDS));
 
+        PrewarmProgress.clear();
         PrewarmProgress.begin(4, 16);
         assertFalse(PrewarmProgress.awaitWorldgenReady(0, TimeUnit.NANOSECONDS),
                 "新一轮预热必须等待本轮计划发布");

@@ -20,6 +20,48 @@ import org.junit.jupiter.api.io.TempDir;
 /** 验证地形身份不匹配或缓存文件不完整时拒绝复用。 */
 class FineSampleCacheTest {
 
+    @Test void validLookingHeightDamageAndTrailingBytesInvalidateTheWholeCache(@TempDir Path dir) throws IOException {
+        Path file = dir.resolve("checksummed.bin");
+        FineSampleCache.load(file, "identity").store(List.of(new FineSampleCache.Entry(4, 4, reference(64))));
+        byte[] valid = Files.readAllBytes(file);
+        byte[] damaged = valid.clone();
+        damaged[damaged.length - Long.BYTES - 15] ^= 1;
+        for (byte[] invalid : List.of(damaged, java.util.Arrays.copyOf(valid, valid.length + 1))) {
+            Files.write(file, invalid);
+            assertEquals(0, FineSampleCache.load(file, "identity").size());
+        }
+        Files.write(file, valid);
+        assertEquals(reference(64), FineSampleCache.load(file, "identity").get(4, 4));
+    }
+
+    @Test void coarseColumnsCannotReplaceReferenceEvidenceAndMinimumPackedKeySurvives(@TempDir Path dir) {
+        Path file = dir.resolve("quality.bin");
+        var cache = FineSampleCache.load(file, "identity");
+        cache.store(List.of(new FineSampleCache.Entry(Integer.MIN_VALUE, 0, reference(64)),
+                new FineSampleCache.Entry(1, 0, new ColumnSample(200, OptionalInt.empty(), OptionalInt.empty(),
+                        "minecraft:plains", Quality.COARSE, false))));
+        var loaded = FineSampleCache.load(file, "identity");
+        assertEquals(1, loaded.size());
+        assertEquals(reference(64), loaded.get(Integer.MIN_VALUE, 0));
+        assertNull(loaded.get(1, 0));
+    }
+
+    @Test void simultaneousWritersPublishCompleteRecordsAndLeaveNoTemporaryFiles(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("parallel.bin");
+        try (var workers = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var jobs = workers.invokeAll(List.<java.util.concurrent.Callable<Boolean>>of(
+                    () -> FineSampleCache.load(file, "identity").tryStore(List.of(new FineSampleCache.Entry(4, 4, reference(64)))),
+                    () -> FineSampleCache.load(file, "identity").tryStore(List.of(new FineSampleCache.Entry(4, 4, reference(80))))));
+            for (var job : jobs) assertTrue(job.get());
+        }
+        var loaded = FineSampleCache.load(file, "identity");
+        assertEquals(1, loaded.size());
+        assertTrue(List.of(reference(64), reference(80)).contains(loaded.get(4, 4)));
+        try (var files = Files.list(dir)) {
+            assertEquals(List.of(file), files.toList());
+        }
+    }
+
     private static ColumnSample reference(int groundTopY) {
         return new ColumnSample(groundTopY, OptionalInt.of(groundTopY + 1), OptionalInt.empty(),
                 "minecraft:plains", Quality.REFERENCE, false);

@@ -11,4 +11,8 @@ final class DurablePlanInstall {
         WallBodyBackfill.persist(plan);
         cache.accept(plan);
     }
+    static void revise(ChunkWritePlan plan, Consumer<ChunkWritePlan> cache) {
+        WallBodyBackfill.persistRevision(plan);
+        cache.accept(plan);
+    }
 }

@@ -13,6 +13,7 @@ final class BulkPrewarmStage {
     private final ConcurrentHashMap<String, Long> state;
     private final int laneCount;
     private final int maxGeometryInflight;
+    private final long progressEpoch = local.plaincraft.greatwall.lifecycle.PrewarmProgress.epoch();
 
     BulkPrewarmStage(PlannerScheduler scheduler, PlannerPump pump, ConcurrentHashMap<String, Long> state,
             int laneCount, int maxGeometryInflight) {
@@ -48,7 +49,7 @@ final class BulkPrewarmStage {
         } catch (java.util.concurrent.RejectedExecutionException stopped) {
             GreatWallMod.LOGGER.error("[GreatWall:S1C] PREWARM_NOT_QUEUED reason=pump-closed; the wall does "
                     + "not prewarm in this session and the startup stage is released");
-            local.plaincraft.greatwall.lifecycle.PrewarmProgress.finish(false);
+            progress(() -> local.plaincraft.greatwall.lifecycle.PrewarmProgress.finish(false));
             return false;
         }
     }
@@ -58,11 +59,13 @@ final class BulkPrewarmStage {
         if (scheduler.closed()) {
             // 生命周期通知可能迟到；关闭后给加载方明确失败。
             GreatWallMod.LOGGER.warn("[GreatWall:S1C] PREWARM_SKIPPED reason=planner-closed");
-            local.plaincraft.greatwall.lifecycle.PrewarmProgress.finish(false);
+            progress(() -> local.plaincraft.greatwall.lifecycle.PrewarmProgress.finish(false));
             return;
         }
         if (state.putIfAbsent("after-road-bulk", 1L) != null) return;
         pumpSubmit(() -> {
+            if (scheduler.closed() || local.plaincraft.greatwall.lifecycle.PrewarmProgress.epoch() != progressEpoch
+                    || local.plaincraft.greatwall.lifecycle.PrewarmProgress.isFinished()) return;
             // 只允许持有启动门的提交任务在异常时结束启动等待。
             pump.enterPrewarmBody();
             long target = scheduler.prewarmTargetSegments();
@@ -70,9 +73,11 @@ final class BulkPrewarmStage {
             state.put("prewarm-target-segments", target);
             state.put("prewarm-start-nanos", started);
             // 发布预计段数供加载进度使用；道路仍等足迹编译发布。
-            local.plaincraft.greatwall.lifecycle.PrewarmProgress.begin(
-                    (int) Math.min(Integer.MAX_VALUE, target), laneCount);
-            local.plaincraft.greatwall.lifecycle.PrewarmProgress.enterPlanning();
+            progress(() -> {
+                local.plaincraft.greatwall.lifecycle.PrewarmProgress.begin(
+                        (int) Math.min(Integer.MAX_VALUE, target), laneCount);
+                local.plaincraft.greatwall.lifecycle.PrewarmProgress.enterPlanning();
+            });
             var completedSegments = new java.util.concurrent.atomic.AtomicInteger();
             var prewarm = new ArrayList<PlanLease<SegmentPlan>>();
             for (long i = 0; i < target && scheduler.safeSegment(i); i++) {
@@ -84,8 +89,8 @@ final class BulkPrewarmStage {
                     long elapsedMs = Math.round((System.nanoTime() - segmentStarted) / 1_000_000.0D);
                     if (error == null) {
                         // 仅累计成功结案，异常在另一分支报告。
-                        local.plaincraft.greatwall.lifecycle.PrewarmProgress.setCompleted(
-                                completedSegments.incrementAndGet());
+                        progress(() -> local.plaincraft.greatwall.lifecycle.PrewarmProgress.setCompleted(
+                                completedSegments.incrementAndGet()));
                         // 同时记录站点、建筑、终点与弧长以核对采样覆盖。
                         var segmentPlan = plan;
                         long terminalSQ8 = segmentPlan == null ? -1L
@@ -118,6 +123,11 @@ final class BulkPrewarmStage {
                         long totalMs = Math.round((System.nanoTime() - started) / 1_000_000.0D);
                         // 批次结束立即撤驱动，避免继续消耗预算。
                         stopPrewarmTimer();
+                        if (scheduler.closed()) {
+                            scheduledPlans = java.util.List.of();
+                            prewarm.forEach(PlanLease::close);
+                            return;
+                        }
                         if (error == null) {
                             // 成功计划交给编译使用，失败归还本批所有租约。
                             prewarmLeases.addAll(prewarm);
@@ -129,8 +139,10 @@ final class BulkPrewarmStage {
                         state.put("prewarm-total-millis", totalMs);
                         // 失败须在正常游戏刻开始前结案。只唤醒采样闩锁会让启动线程不断等成功编译。
                         // 成功批次仍只结束分段等待，保护发布后才能放行道路。
-                        if (error == null) local.plaincraft.greatwall.lifecycle.PrewarmProgress.signalReady();
-                        else local.plaincraft.greatwall.lifecycle.PrewarmProgress.finish(false);
+                        progress(() -> {
+                            if (error == null) local.plaincraft.greatwall.lifecycle.PrewarmProgress.signalReady();
+                            else local.plaincraft.greatwall.lifecycle.PrewarmProgress.finish(false);
+                        });
                         // 通过会话回调投递编译，启动等待期间也可推进。
                         if (error == null) {
                             var hook = bulkReadyHook;
@@ -159,6 +171,10 @@ final class BulkPrewarmStage {
                         if (error != null) scheduler.cancelDemandTimer();
                     }, pump);
         });
+    }
+
+    private void progress(Runnable action) {
+        local.plaincraft.greatwall.lifecycle.PrewarmProgress.ifCurrent(progressEpoch, action);
     }
 
     /** 阶段结束和调度器关闭都要停止定时推进。 */

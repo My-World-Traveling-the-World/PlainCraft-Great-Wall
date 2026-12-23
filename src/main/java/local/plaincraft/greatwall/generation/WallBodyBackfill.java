@@ -37,6 +37,11 @@ public final class WallBodyBackfill {
         java.util.Optional<ChunkWritePlan> read(ChunkKey owner) throws java.io.IOException;
 
         void write(ChunkWritePlan plan) throws java.io.IOException;
+
+        /** 只有显式远段重编译可以提交修订，存储必须比较旧摘要后原子替换。 */
+        default void revise(ChunkWritePlan plan, String previousHash) throws java.io.IOException {
+            throw new java.io.IOException("计划存储不支持修订");
+        }
     }
 
     private static volatile PlanStore planStore;
@@ -55,6 +60,9 @@ public final class WallBodyBackfill {
             }
             @Override public void write(ChunkWritePlan plan) throws java.io.IOException {
                 evidence.persistPlan(plan);
+            }
+            @Override public void revise(ChunkWritePlan plan, String previousHash) throws java.io.IOException {
+                evidence.revisePlan(plan, previousHash);
             }
         });
         installedRoot = greatWallRoot;
@@ -80,6 +88,7 @@ public final class WallBodyBackfill {
             }
             state.inventoryReady = true;
             state.inventoryFailed = false;
+            if (HINTS.readFailed()) HINTS.rebuildAfterInventory(state.knownOwners);
         } catch (java.io.IOException | java.nio.file.DirectoryIteratorException unreadable) {
             state.inventoryReady = false;
             state.inventoryFailed = true;
@@ -208,16 +217,35 @@ public final class WallBodyBackfill {
 
     /** 先取得持久确认再发布；临时 IO 只重试三次，避免无限卡住整个编译窗口。 */
     public static void persist(ChunkWritePlan plan) {
+        persist(plan, false);
+    }
+
+    /** 远段串行定高后允许替换同配方旧计划，其余持久化入口继续拒绝覆盖。 */
+    public static void persistRevision(ChunkWritePlan plan) {
+        persist(plan, true);
+    }
+
+    private static void persist(ChunkWritePlan plan, boolean revision) {
         java.util.Objects.requireNonNull(plan, "施工计划不能为空");
         PlanStore store = planStore;
         if (store == null) throw new IllegalStateException("长城计划存储未安装，禁止发布未落盘计划");
+        final String previousHash;
+        try {
+            var previous = revision ? store.read(plan.owner()) : java.util.Optional.<ChunkWritePlan>empty();
+            if (previous.isPresent() && !previous.get().recipeHash().equals(plan.recipeHash()))
+                throw new java.io.IOException("禁止跨配方修订长城计划");
+            previousHash = previous.map(ChunkWritePlan::hash).orElse(null);
+        } catch (java.io.IOException failure) {
+            throw new java.io.UncheckedIOException("长城计划修订基线读取失败", failure);
+        }
         for (int attempt = 1; attempt <= 3; attempt++) {
             // 取消不是磁盘故障；保留中断位，让会话清理仍能识别关闭请求。
             if (Thread.currentThread().isInterrupted()) {
                 throw new java.util.concurrent.CancellationException("长城计划持久化已取消");
             }
             try {
-                store.write(plan);
+                if (previousHash == null) store.write(plan);
+                else store.revise(plan, previousHash);
                 PERSISTED.incrementAndGet();
                 return;
             } catch (java.io.IOException failure) {
@@ -499,6 +527,7 @@ public final class WallBodyBackfill {
         State state = level == null ? null : STATES.get(level);
         if (state == null) return new WallRoadRecovery.Report(0, 0, 0, 0, 0, 0, HINTS.readFailed());
         java.util.Set<ChunkKey> keys = new java.util.LinkedHashSet<>(state.pending);
+        keys.addAll(state.knownOwners);
         keys.addAll(state.completed.keys());
         keys.addAll(state.doneHint);
         // 已完工区块也需恢复保护；否则旧档漏墙列却能通过只看待办的检查。
@@ -560,8 +589,8 @@ public final class WallBodyBackfill {
             }
             public void prepare() {
                 WallPlanSupport.publishPlannedColumns(plan, null, prepared);
-                // 强制修复先撤销旧完成章，后续实体失败不得留下旧成功证据。
-                if (existingMarker != null && existingMarker.complete()) WallPlanSupport.writeMarkers(chunk,plan,false,prepared);
+                // 先安装本版归属和未完成章，自有重画不会误记为玩家拆墙。
+                WallPlanSupport.writeMarkers(chunk,plan,false,prepared);
             }
             public boolean prepare(BooleanSupplier shouldYield) {
                 if (!prepareData()) return false;
@@ -570,6 +599,11 @@ public final class WallBodyBackfill {
             }
             public PublishedPlanPainter.World<BlockState> world() {
                 return createSettlementWorld(level,chunk,key,plan,prepared);
+            }
+            public boolean paint(BooleanSupplier batch) {
+                try (var authorization = OwnershipMutations.beginOwnedWrite(key, plan.metadata().gateRevision())) {
+                    return batch.getAsBoolean();
+                }
             }
             public void publish() {
                 local.plaincraft.greatwall.lifecycle.WorldServices.onWallChunkReady(level, chunk, plan, prepared);
@@ -595,7 +629,7 @@ public final class WallBodyBackfill {
             }
             public BlockState read(Point3i p) { return chunk.getBlockState(new BlockPos(p.x(),p.y(),p.z())); }
             public boolean write(Point3i p,BlockState target) {
-                // 规划已经负责结构避让；首次施工按计划覆盖漏检建筑，沿用服务端高度/光照与客户端更新。
+                // 高程已按自然地表冻结，普通建筑按计划覆盖，不能临时把墙抬到屋顶上。
                 // 实物已冻结墙连接和楼梯形状；避免补建按临时邻居改形，发光方块仍触发原版光照更新。
                 int flags=updateFlags(authored,target.getLightEmission());
                 return level.setBlock(new BlockPos(p.x(),p.y(),p.z()),target,flags);

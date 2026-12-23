@@ -27,7 +27,12 @@ public final class OwnershipMutations {
         });
     }
 
-    public static AutoCloseable beginOwnedWrite(ChunkKey owner,long revision) {
+    /** 授权只覆盖一批同步落块，离开作用域立即撤销，不能跨刻保留在线程上。 */
+    public interface WriteScope extends AutoCloseable {
+        @Override void close();
+    }
+
+    public static WriteScope beginOwnedWrite(ChunkKey owner,long revision) {
         Objects.requireNonNull(owner);
         if(revision<0)throw new IllegalArgumentException("negative write revision");
         if(!SERVER_THREADS.containsKey(Thread.currentThread()))throw new IllegalStateException("owned write requires server owner");
@@ -35,7 +40,7 @@ public final class OwnershipMutations {
         if(stack==null){stack=new ArrayDeque<>();WRITES.set(stack);}
         var token=new Authorization(owner,revision);stack.push(token);
         var thread=Thread.currentThread();var scope=stack;
-        return new AutoCloseable() {
+        return new WriteScope() {
             private boolean closed;
             @Override public void close() {
                 if(closed)return;

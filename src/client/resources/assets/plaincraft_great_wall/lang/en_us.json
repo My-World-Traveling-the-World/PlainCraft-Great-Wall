@@ -26,8 +26,6 @@
   "config.plaincraft_great_wall.ridge_departure_weight.tooltip": "Weight of departure from the anchor centre line. Negative penalises drift.",
   "config.plaincraft_great_wall.ridge_accumulated_slope_weight": "Accumulated Slope Penalty",
   "config.plaincraft_great_wall.ridge_accumulated_slope_weight.tooltip": "Penalty for continuous climbing. Negative avoids a wall that climbs steadily uphill.",
-  "config.plaincraft_great_wall.obstacle_margin_blocks": "Obstacle Margin (blocks)",
-  "config.plaincraft_great_wall.obstacle_margin_blocks.tooltip": "The centre line treats a structure footprint within this distance as an obstacle. Larger detours further.",
   "config.plaincraft_great_wall.category.performance": "Performance",
   "config.plaincraft_great_wall.fine_sample_driver_interval_ms": "Fine Sample Driver Interval (ms)",
   "config.plaincraft_great_wall.fine_sample_driver_interval_ms.tooltip": "Default 1, i.e. 1000 drives per second. The fine sample used to have no dedicated driver at all and ran on server ticks (about 20/s), which left one measured session unable to finish a single slice in 27 minutes. Raising this lowers sampling throughput proportionally; use it only to yield CPU to other mods.",

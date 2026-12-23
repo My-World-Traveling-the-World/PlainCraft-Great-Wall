@@ -5,10 +5,8 @@
 ```mermaid
 flowchart TD
     A["1. 宏观粗采样 (MacroLandSurvey / RootCorridorSurvey)"] --> B["2. 端点与主轴选线 (RootSearch)"]
-    B --> C["3. 走廊结构扫描 (CorridorStructureScanner)"]
     B --> D["4. 分段规划与水文选址 (LandCorridor / SiteScheduler)"]
-    C --> E["5. 占地精采 (WallFinePlanner + OracleLane)"]
-    D --> E
+    D --> E["5. 占地精采 (WallFinePlanner + OracleLane)"]
     E --> F["6. 全窗缓坡包络 (WindowHeightEnvelope)"]
     F --> G["7. 端面/收口预检与局部补采 (StartupCapEvidence / SupplementalColumnStage)"]
     G --> H["8. 分块编译与写盘 (PlanningChunkCompiler / ChunkPlanCompiler)"]
@@ -27,12 +25,12 @@ flowchart TD
 2. **粗采样与主轴评分**：
    - 在 `49 × 49` 粗采样网格上利用原始生物群系与 `MacroRiverWater` 评估各方向候选轴；
    - 优先比较沿线水面占比，再比较坡度、转向、累计坡度与偏离中轴权重；
-   - 同时检查出生点保护区、黄金树圣域（`2600` 格避让）及**澄海楼实际旋转后占地与既有结构的间距**；
+   - 同时检查出生点保护区、黄金树圣域（`2600` 格避让）及**澄海楼实际旋转后占地的自然地形支撑**；
    - 结果按 `root-axis-endpoint-v6` 缓存键记录。
 
-### 阶段 3–4：走廊结构扫描与分段规划（`STRUCTURE_SCAN` & `PREWARM`）
+### 阶段 3–4：普通建筑覆盖规则与分段规划（`PREWARM`）
 
-1. **结构扫描**：沿选定走廊扫描原版及模组结构包盒，统计结构集并汇总 `StructureObstacleIndex`。
+1. **普通建筑规则**：根选址不加载普通结构候选，安装空的 `StructureObstacleIndex` 后开放规划。原生建筑允许被覆盖，已有屋顶不参与自然地形定高。
 2. **分段规划（每段 `2048` 格）**：
    - `LandCorridor` 沿真实水面与两翼寻找干地岸线，`LandSeam` 协调相邻段界；
    - `HydrologyClassifier` 区分普通河湖（连续实墙 + 河床填筑）与达到 `oceanBreakLengthBlocks` 的连续海洋（触发收口）；
@@ -42,7 +40,7 @@ flowchart TD
 ### 阶段 5：墙线与楼体占地精采（`FINE_SAMPLE`）
 
 - `SamplingArea` 使用扫描线与区间覆盖树计算完整窗口的**唯一采样列矩形并集**（普通墙带 + 五类模板旋转足迹 + 收口附件），去重后给出准确总列数。
-- `WallFinePlanner` 将切片投递至 `OracleLane`（底层为 `CpuTerrainOracle` 与 `NoiseSurfaceSampler`），逐列采样真实地表高程（取第一层空气上方口径 `groundTopY`）与水面状态，并由 `FineSamplePersistence` 暂存实测结果。
+- `WallFinePlanner` 将切片投递至 `OracleLane`（底层为 `CpuTerrainOracle` 与 `NoiseSurfaceSampler`），逐列采样原始噪声自然地表（最高承重块上方第一格 `groundTopY`）与水面状态，并由 `FineSamplePersistence` 暂存实测结果。
 
 ### 阶段 6–7：全窗缓坡与收口补采（`COMPILE` 前半程）
 
@@ -50,12 +48,13 @@ flowchart TD
 2. **缓坡高程求解（`WindowHeightEnvelope`）**：双向线性传播高度包络，确保沿墙满足 **4 格最多升/降 1 格** 且跨段楼台高程一致平滑。
 3. **收口与门楼预检（`StartupCapEvidence`）**：
    - 提前校验自然地面出口（拒绝水中或超过 32 格能力的无效出口，避免先构造再废弃主体）；
-   - 若因结构保护盒冲突在实现期新增断点，由 `SupplementalColumnStage` 仅针对收口候选占地局部补采缺失列，稳定后合并写入 `FineSamplePersistence`。
+   - 若因自然地形或收口实现约束新增断点，由 `SupplementalColumnStage` 仅针对收口候选占地局部补采缺失列，稳定后合并写入 `FineSamplePersistence`。
 
 ### 阶段 8–9：并发分块编译、写盘与保护发布（`COMPILE` 后半程 & `DONE`）
 
 - `PlanningChunkCompiler` 与 `ChunkPlanCompiler` 将线段、模板体素（`ImportedGateBody` / `ImportedTowerBody` / `PairedWallProfile`）、群系调色板（`PaletteResolver`）、楼梯斜坡（`Ramp`）与战利品/刷怪槽位编译为按区块分组的 `ChunkWritePlan`。
-- 同一批次后续区块可并发编译，同时由写入线程按归属顺序将区块计划与证明（`ChunkWritePlan` / `build-proof.bin`）单遍计算 CRC32C 与 SHA-256 并原子写入 `ChunkEvidenceStore`。
+- 同一批次后续区块可并发编译，同时由写入线程按归属顺序将区块计划与证明（`ChunkWritePlan` / `build-proof.bin`）全字段流式压缩并计算 CRC32C 与 SHA-256 后原子写入 `ChunkEvidenceStore`。
+- 取证区块与潜在写入区块分别枚举，收口、楼体、地基、实体和流体任务仍完整保留。远段更新凭已读版本摘要修订权威计划，原子提交后才发布。
 - 全部区块落盘后，`StartupRoadProtection` 通过 `WallRoadRecovery` 核对并填充 `WallRoadGuard` 列掩码，登记 `StructurePlacementGuard`（+16 格保护），最后标记 `PrewarmProgress.finish(true)` 放行道路。
 
 ### 阶段 10：落块与补建

@@ -1,4 +1,4 @@
-/* 文件职责：在一批候选内合并同阶段区块取证，不把其它候选的区块混入本次判定。 */
+/* 旧避让策略的参照夹具：在一批候选内合并同阶段区块取证。 */
 package local.plaincraft.greatwall.generation;
 
 import java.util.ArrayList;

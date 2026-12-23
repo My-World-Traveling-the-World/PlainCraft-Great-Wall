@@ -3,7 +3,7 @@ package local.plaincraft.greatwall.planning;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.List;
-import local.plaincraft.greatwall.generation.CorridorStructureScan.OwnedBox;
+import local.plaincraft.greatwall.planning.StructureObstacleIndex.OwnedBox;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import org.junit.jupiter.api.Test;
 

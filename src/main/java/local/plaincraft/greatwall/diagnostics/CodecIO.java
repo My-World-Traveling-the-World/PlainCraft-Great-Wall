@@ -54,8 +54,11 @@ public final class CodecIO {
 
     public static String hash(int limit, Writer writer) {
         try (var memory = CodecMemory.open()) {
-            var summary = writeAndSummarizeInScope(null, limit, writer, memory);
-            return memory.keep(summary.sha256(), CodecMemory.stringBytes(64));
+            var sink = new Sink(limit, null, true, false);
+            writer.write(new DataOutputStream(sink));
+            sink.flush();
+            CodecMemory.charge(CodecMemory.stringBytes(64));
+            return memory.keep(HexFormat.of().formatHex(sink.digest.digest()), CodecMemory.stringBytes(64));
         } catch (IOException invalid) { throw new IllegalArgumentException("invalid canonical value", invalid); }
     }
 
@@ -128,13 +131,16 @@ public final class CodecIO {
         private int buffered;
         private int count;
         Sink(int limit, OutputStream target, boolean hash) {
+            this(limit,target,hash,hash);
+        }
+        Sink(int limit, OutputStream target, boolean hash, boolean checksum) {
             if (limit <= 0) throw new IllegalArgumentException("positive byte limit required");
             this.limit = limit; this.target = target;
             if(hash||target!=null){
                 CodecMemory.charge(CodecMemory.arrayBytes(8192));
                 this.buffer=new byte[8192];
             }else this.buffer=null;
-            this.digest = hash ? digest() : null; this.crc = hash ? new CRC32C() : null;
+            this.digest = hash ? digest() : null; this.crc = checksum ? new CRC32C() : null;
         }
         private void admit(int bytes) throws IOException {
             if (bytes < 0 || bytes > limit - count) throw new IOException("canonical payload exceeds " + limit);
@@ -163,7 +169,8 @@ public final class CodecIO {
             direct(buffer,0,buffered);buffered=0;
         }
         private void direct(byte[] bytes,int offset,int length)throws IOException{
-            if (digest != null) { digest.update(bytes, offset, length); crc.update(bytes, offset, length); }
+            if (digest != null) digest.update(bytes, offset, length);
+            if (crc != null) crc.update(bytes, offset, length);
             if (target != null) target.write(bytes, offset, length);
         }
     }

@@ -1,9 +1,11 @@
 package local.plaincraft.greatwall.planning;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -32,7 +34,7 @@ public final class PlanningColumnProvider {
     private record Offset(int dx, int dz) { }
 
     private final List<Offset> offsets;
-    private final Map<Long, List<WallFinePlanner.FineColumn>> byChunk = new HashMap<>();
+    private final Long2ObjectMap<List<WallFinePlanner.FineColumn>> byChunk = new Long2ObjectOpenHashMap<>();
 
     /** 编译只依赖区块取证接口，局部证据不需要持有整条路线的精采样索引。 */
     interface ColumnSource {
@@ -42,11 +44,12 @@ public final class PlanningColumnProvider {
     /** 已在整窗完成 XZ 裁决；局部只引用需要的桶，保留折返和隔窗的获胜样本。 */
     ColumnSource restrict(Collection<ChunkKey> captureOwners) {
         var allowed = Set.copyOf(captureOwners);
-        var local = new HashMap<Long, List<WallFinePlanner.FineColumn>>();
-        var visited = new HashSet<Long>();
+        var local = new Long2ObjectOpenHashMap<List<WallFinePlanner.FineColumn>>();
+        var visited = new LongOpenHashSet();
+        int margin = offsets.isEmpty() ? 0 : 1;
         for (var owner : allowed) {
             // 填洞仍要读相邻八个区块；取证范围不能按写入区块或段号裁剪。
-            for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -margin; dx <= margin; dx++) for (int dz = -margin; dz <= margin; dz++) {
                 long key = chunkKey(owner.x() + dx, owner.z() + dz);
                 if (!visited.add(key)) continue;
                 var bucket = byChunk.get(key);
@@ -94,15 +97,29 @@ public final class PlanningColumnProvider {
     }
 
     private static Map<Point3i, SurfaceProbe.ColumnView> columnsFor(Collection<ChunkKey> owners,
-            Map<Long, List<WallFinePlanner.FineColumn>> buckets, List<Offset> offsets) {
+            Long2ObjectMap<List<WallFinePlanner.FineColumn>> buckets, List<Offset> offsets) {
         Objects.requireNonNull(owners, "owners");
+        if (offsets.isEmpty()) {
+            // 精确桶在全窗已经去重，直接转换最终视图，省去中间整图及其装箱坐标。
+            var result = new HashMap<Point3i, SurfaceProbe.ColumnView>();
+            var visited = new LongOpenHashSet();
+            for (var owner : owners) {
+                long key = chunkKey(owner.x(), owner.z());
+                if (!visited.add(key)) continue;
+                var columns = buckets.get(key);
+                if (columns == null) continue;
+                for (var column : columns) result.put(new Point3i(column.x(), 0, column.z()),
+                        new PlanningColumnView(column.x(), column.z(), column.sample()));
+            }
+            return java.util.Collections.unmodifiableMap(result);
+        }
         // 索引已完成 XZ 冲突裁决，每个桶只收集一次。
-        var resolved = new HashMap<Long, WallFinePlanner.FineColumn>();
-        var visited = new HashSet<Long>();
+        var resolved = new Long2ObjectOpenHashMap<WallFinePlanner.FineColumn>();
+        var visited = new LongOpenHashSet();
         for (var owner : owners) collectOnce(resolved, visited, buckets, owner.x(), owner.z());
         // 区块边缘的空隙可借用相邻八个区块的源列，但只在请求区块内写入填充列。
         if (!offsets.isEmpty()) {
-            var sources = new HashMap<>(resolved);
+            var sources = new Long2ObjectOpenHashMap<>(resolved);
             for (int dx = -1; dx <= 1; dx++) {
                 for (int dz = -1; dz <= 1; dz++) {
                     if (dx == 0 && dz == 0) continue;
@@ -126,8 +143,8 @@ public final class PlanningColumnProvider {
         return index;
     }
 
-    private static void collectOnce(Map<Long, WallFinePlanner.FineColumn> into, HashSet<Long> visited,
-            Map<Long, List<WallFinePlanner.FineColumn>> buckets, int chunkX, int chunkZ) {
+    private static void collectOnce(Long2ObjectMap<WallFinePlanner.FineColumn> into, LongOpenHashSet visited,
+            Long2ObjectMap<List<WallFinePlanner.FineColumn>> buckets, int chunkX, int chunkZ) {
         long key = chunkKey(chunkX, chunkZ);
         // 相邻取证区块的填洞邻域重叠；每桶只读一次，不能让同一列反复插表。
         if (!visited.add(key)) return;
@@ -141,8 +158,8 @@ public final class PlanningColumnProvider {
      *
      * <p>已有列保持原值，候选按距离和稳定偏移顺序裁决。源表在填洞前建好，新增填充列不再充当来源。
      */
-    private static void fillLadderHoles(Map<Long, WallFinePlanner.FineColumn> resolved,
-            Map<Long, WallFinePlanner.FineColumn> sources, Collection<ChunkKey> owners, List<Offset> offsets) {
+    private static void fillLadderHoles(Long2ObjectMap<WallFinePlanner.FineColumn> resolved,
+            Long2ObjectMap<WallFinePlanner.FineColumn> sources, Collection<ChunkKey> owners, List<Offset> offsets) {
         for (var owner : owners) {
             int minX = owner.x() << 4, minZ = owner.z() << 4;
             for (int x = minX; x < minX + 16; x++) {
@@ -157,7 +174,7 @@ public final class PlanningColumnProvider {
         }
     }
 
-    private static WallFinePlanner.FineColumn nearestSource(Map<Long, WallFinePlanner.FineColumn> sources,
+    private static WallFinePlanner.FineColumn nearestSource(Long2ObjectMap<WallFinePlanner.FineColumn> sources,
             int x, int z, List<Offset> offsets) {
         for (var offset : offsets) {
             var column = sources.get(pack(x + offset.dx(), z + offset.dz()));

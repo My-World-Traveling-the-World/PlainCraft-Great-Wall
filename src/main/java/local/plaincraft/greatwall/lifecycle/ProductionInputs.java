@@ -48,7 +48,7 @@ public record ProductionInputs(WorldBootstrap.Frozen bootstrap, BlockCatalog blo
                     var evidence = cpu.foundationEvidence(cursor);
                     return evidence.size() == 3 && evidence.stream()
                             .allMatch(spec -> blocks.flags(BlockCatalog.token(BlockCatalog.resolveState(spec), false)).support());
-                },new local.plaincraft.greatwall.generation.NativeRootStructureScreen(level),
+                },RootStructureScreen.replacingOrdinaryBuildings(),
                 local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance.of(level), riverWater);
         return new ProductionInputs(root, blocks, trees);
     }

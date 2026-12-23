@@ -1,5 +1,6 @@
 package local.plaincraft.greatwall.generation;
 
+import local.plaincraft.greatwall.planning.StructureObstacleIndex.OwnedBox;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -27,7 +28,7 @@ final class StructureScanCache {
     private StructureScanCache() {
     }
 
-    static Optional<List<CorridorStructureScan.OwnedBox>> load(ServerLevel level, String key) {
+    static Optional<List<local.plaincraft.greatwall.planning.StructureObstacleIndex.OwnedBox>> load(ServerLevel level, String key) {
         Path file = file(level, key);
         if (!Files.isRegularFile(file)) return Optional.empty();
         try (DataInputStream in = new DataInputStream(
@@ -35,13 +36,13 @@ final class StructureScanCache {
             if (in.readInt() != MAGIC || in.readInt() != FORMAT_VERSION) return Optional.empty();
             int count = in.readInt();
             if (count < 0 || count > 1_000_000) return Optional.empty();
-            List<CorridorStructureScan.OwnedBox> boxes = new ArrayList<>(count);
+            List<local.plaincraft.greatwall.planning.StructureObstacleIndex.OwnedBox> boxes = new ArrayList<>(count);
             for (int i = 0; i < count; i++) {
                 String structureId = in.readUTF();
                 long startChunkKey = in.readLong();
                 int minX = in.readInt(), minY = in.readInt(), minZ = in.readInt();
                 int maxX = in.readInt(), maxY = in.readInt(), maxZ = in.readInt();
-                boxes.add(new CorridorStructureScan.OwnedBox(structureId, startChunkKey,
+                boxes.add(new local.plaincraft.greatwall.planning.StructureObstacleIndex.OwnedBox(structureId, startChunkKey,
                         new BoundingBox(minX, minY, minZ, maxX, maxY, maxZ)));
             }
             return Optional.of(List.copyOf(boxes));
@@ -50,7 +51,7 @@ final class StructureScanCache {
         }
     }
 
-    static void store(ServerLevel level, String key, List<CorridorStructureScan.OwnedBox> boxes) {
+    static void store(ServerLevel level, String key, List<local.plaincraft.greatwall.planning.StructureObstacleIndex.OwnedBox> boxes) {
         if (boxes == null) return;
         Path file = file(level, key);
         try {

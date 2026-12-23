@@ -40,10 +40,12 @@ public final class HistoryJournal implements DurableLog {
     private Head head;
     private FileChannel wal, lockChannel;
     private FileLock writerLock;
+    private long cleanupBefore = -1;
 
     interface IoHooks {
         default void force(FileChannel channel) throws IOException { channel.force(true); }
         default void beforeHead(Head next) throws IOException {}
+        default void delete(Path file) throws IOException { Files.delete(file); }
     }
     @FunctionalInterface private interface IoAction<T> { T run() throws IOException; }
     private record Task<T>(IoAction<T> action, CompletableFuture<T> result, long bytes,
@@ -345,7 +347,7 @@ public final class HistoryJournal implements DurableLog {
     public CompletionStage<Head> checkpoint() { return submit(this::checkpointOnOwner, 0, Health.DEGRADED); }
     private Head checkpointOnOwner() throws IOException {
         ready(); hooks.force(wal);
-        if (tailBySequence.isEmpty()) return head;
+        if (tailBySequence.isEmpty()) { retryCleanup(); return head; }
         BlobRef byKey = index.build(merge(index.iterator(head.roots().get("by_key"), true), tailByKey.values().iterator(), true), true);
         BlobRef bySequence = index.build(merge(index.iterator(head.roots().get("by_sequence"), false), tailBySequence.iterator(), false), false);
         long generation = Math.max(newest("checkpoint_", Long.MAX_VALUE), newest("wal_", Long.MAX_VALUE)) + 1;
@@ -364,9 +366,22 @@ public final class HistoryJournal implements DurableLog {
             FileChannel oldWal = wal; wal = nextWal; head = next; switched = true;
             tailByKey.clear(); tailBySequence.clear(); tailBytes = 0; index.clear();
             oldWal.close(); publish(Health.READY);
-            try { retireOlder(previousGeneration); } catch (IOException cleanupFailure) { mark(Health.DEGRADED); }
+            cleanupBefore = previousGeneration;
+            retryCleanup();
             return head;
         } finally { if (!switched) nextWal.close(); }
+    }
+    /** HEAD 已持久提交后，删旧文件失败只保留清理待办，下次检查点重试。 */
+    private void retryCleanup() {
+        if (cleanupBefore < 0) return;
+        try {
+            retireOlder(cleanupBefore);
+            cleanupBefore = -1;
+        } catch (IOException cleanupFailure) {
+            local.plaincraft.greatwall.GreatWallMod.LOGGER.warn(
+                    "[GreatWall:历史] 检查点已提交，旧日志清理延后 before={} reason={}",
+                    cleanupBefore, cleanupFailure.toString());
+        }
     }
     private static Iterator<Record> merge(Iterator<Record> old, Iterator<Record> tail, boolean byKey) {
         return new Iterator<>() {
@@ -396,7 +411,7 @@ public final class HistoryJournal implements DurableLog {
             for (Path file : files) {
                 String name = file.getFileName().toString(); long generation = generation(name, "checkpoint_");
                 if (generation < 0) generation = generation(name, "wal_");
-                if (generation >= 0 && generation < previousGeneration) Files.delete(HistoryCodec.path(root, "history/" + name));
+                if (generation >= 0 && generation < previousGeneration) hooks.delete(HistoryCodec.path(root, "history/" + name));
             }
         }
     }

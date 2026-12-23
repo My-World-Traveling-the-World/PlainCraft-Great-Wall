@@ -17,13 +17,13 @@ import java.util.function.Function;
 import java.util.function.IntConsumer;
 import local.plaincraft.greatwall.GreatWallMod;
 import local.plaincraft.greatwall.generation.CorridorStructureScan.Candidate;
-import local.plaincraft.greatwall.generation.CorridorStructureScan.OwnedBox;
+import local.plaincraft.greatwall.planning.StructureObstacleIndex.OwnedBox;
 import local.plaincraft.greatwall.planning.StartupWallRange;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
 
 /**
- * 使用独立工作池完成规划期走廊结构扫描。
+ * 旧走廊避让的参照扫描器，仅供历史策略与并发语义回归。
  *
  * <p>结构拼装需要读取世界注册表、生成器和结构管理器，因此不占用只运行纯噪声采样的
  * {@code OracleLane}。调用方异步取得完整包围盒，再安装避让索引；会话关闭时统一调用
@@ -78,32 +78,32 @@ public final class CorridorStructureScanner implements AutoCloseable {
      * @param maxChunkZ   走廊南侧区块边界
      * @return 扫描完整结果；世界无效或扫描关闭时异常结案，空列表仅表示成功但无结构
      */
-    public CompletableFuture<List<CorridorStructureScan.OwnedBox>> scan(
+    public CompletableFuture<List<local.plaincraft.greatwall.planning.StructureObstacleIndex.OwnedBox>> scan(
             ServerLevel level, int minChunkX, int minChunkZ, int maxChunkX, int maxChunkZ) {
         return scan(level, minChunkX, minChunkZ, maxChunkX, maxChunkZ, null);
     }
 
     /** 指定走廊时，先排除带外候选结构，减少实际拼装。 */
-    public CompletableFuture<List<CorridorStructureScan.OwnedBox>> scan(
+    public CompletableFuture<List<local.plaincraft.greatwall.planning.StructureObstacleIndex.OwnedBox>> scan(
             ServerLevel level, int minChunkX, int minChunkZ, int maxChunkX, int maxChunkZ,
             CorridorStructureScan.Corridor corridor) {
         return scan(level, minChunkX, minChunkZ, maxChunkX, maxChunkZ, corridor, "");
     }
 
-    public CompletableFuture<List<CorridorStructureScan.OwnedBox>> scan(
+    public CompletableFuture<List<local.plaincraft.greatwall.planning.StructureObstacleIndex.OwnedBox>> scan(
             ServerLevel level, int minChunkX, int minChunkZ, int maxChunkX, int maxChunkZ,
             CorridorStructureScan.Corridor corridor, String recipeScope) {
         return scan(level, minChunkX, minChunkZ, maxChunkX, maxChunkZ, corridor, recipeScope, true);
     }
 
     /** 远端实扫复用原版预测和模板拼装，不改写已经结束的开局进度。 */
-    public CompletableFuture<List<CorridorStructureScan.OwnedBox>> scanBackground(
+    public CompletableFuture<List<local.plaincraft.greatwall.planning.StructureObstacleIndex.OwnedBox>> scanBackground(
             ServerLevel level, int minChunkX, int minChunkZ, int maxChunkX, int maxChunkZ,
             CorridorStructureScan.Corridor corridor, String recipeScope) {
         return scan(level, minChunkX, minChunkZ, maxChunkX, maxChunkZ, corridor, recipeScope, false);
     }
 
-    private CompletableFuture<List<CorridorStructureScan.OwnedBox>> scan(
+    private CompletableFuture<List<local.plaincraft.greatwall.planning.StructureObstacleIndex.OwnedBox>> scan(
             ServerLevel level, int minChunkX, int minChunkZ, int maxChunkX, int maxChunkZ,
             CorridorStructureScan.Corridor corridor, String recipeScope, boolean reportProgress) {
         if (level == null || !net.minecraft.world.level.Level.OVERWORLD.equals(level.dimension())

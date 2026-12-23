@@ -35,4 +35,24 @@ public interface RootStructureScreen extends AutoCloseable {
     CompletableFuture<List<Vote>> inspect(List<Candidate> candidates);
     CompletableFuture<Void> drained();
     void close();
+
+    /** 长城优先覆盖普通建筑，根选址无需为它们加载结构区块或拒绝已经验明的地基。 */
+    static RootStructureScreen replacingOrdinaryBuildings() {
+        return new RootStructureScreen() {
+            private boolean closed;
+            @Override public synchronized CompletableFuture<List<Vote>> inspect(List<Candidate> candidates) {
+                if (closed) return CompletableFuture.failedFuture(
+                        new IllegalStateException("长城选址会话已关闭"));
+                return CompletableFuture.completedFuture(candidates.stream().map(candidate -> {
+                    var axes = candidate.endpointBounds() == null ? List.of(0, 1, 2, 3, 4)
+                            : List.of(candidate.endpointAxis());
+                    var reasons = java.util.stream.IntStream.range(0, 5)
+                            .mapToObj(axis -> axes.contains(axis) ? "CLEAR" : "NOT_INSPECTED").toList();
+                    return new Vote(candidate.radiusIndex(), candidate.angleIndex(), axes, reasons);
+                }).toList());
+            }
+            @Override public CompletableFuture<Void> drained() { return CompletableFuture.completedFuture(null); }
+            @Override public synchronized void close() { closed = true; }
+        };
+    }
 }

@@ -56,6 +56,7 @@ class PrewarmProgressTest {
         PrewarmProgress.begin(2, 4);
         PrewarmProgress.markPublished();
         PrewarmProgress.finish(true);
+        PrewarmProgress.clear();
         PrewarmProgress.begin(2, 4);
         assertFalse(PrewarmProgress.isPublished());
         try (var waiter = new PrewarmWaiter(() -> PrewarmProgress.awaitCompletion(30, TimeUnit.SECONDS))) {
@@ -63,6 +64,28 @@ class PrewarmProgressTest {
             PrewarmProgress.finish(true);
             waiter.assertResult(true);
         }
+    }
+
+    @Test void lateStartsCannotEraseTheFailureOfTheSameSession() {
+        PrewarmProgress.beginRootSearch(4);
+        PrewarmProgress.finish(false);
+        PrewarmProgress.begin(4, 4);
+        PrewarmProgress.beginRootSearch(4);
+        assertTrue(PrewarmProgress.isFinished());
+        assertTrue(PrewarmProgress.isFailed());
+        assertFalse(PrewarmProgress.isActive());
+        assertFalse(PrewarmProgress.awaitWorldgenReadyStrict(0, TimeUnit.NANOSECONDS));
+    }
+
+    @Test void anOldDrainCannotClearTheReplacementSession() {
+        long old = PrewarmProgress.epoch();
+        var drain = new java.util.concurrent.CompletableFuture<Void>();
+        drain.thenRun(() -> PrewarmProgress.ifCurrent(old, PrewarmProgress::clear));
+        PrewarmProgress.clear();
+        PrewarmProgress.begin(3, 2);
+        drain.complete(null);
+        assertTrue(PrewarmProgress.isActive());
+        assertEquals(3, PrewarmProgress.snapshot().total());
     }
 
     @Test

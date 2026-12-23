@@ -82,14 +82,17 @@ if ($rootDone) {
     Add-Row 'root-search' 'WAIT' '--:--:--' 'no ROOT_SEARCH_DONE yet'
 }
 
-# 记录结构扫描候选、命中、空起点及潜在群系筛选量。
+# 现行规则允许覆盖普通建筑；历史日志继续显示原扫描账本。
+$replacement = Last-Line 'WALL_ORDINARY_STRUCTURES_REPLACED'
 $scan = Last-Line 'structure scan'
-if ($scan) {
+if ($replacement) {
+    Add-Row 'structure-policy' 'ok' (Stamp $replacement) 'ordinary buildings replaced using frozen terrain'
+} elseif ($scan) {
     Add-Row 'structure-scan' 'ok' (Stamp $scan) ("candidates=" + (Field $scan 'candidates') +
         " starts=" + (Field $scan 'starts') + " empty=" + (Field $scan 'emptyCandidates') +
         " filterWouldSkip=" + (Field $scan 'filterWouldSkip') + " elapsedMs=" + (Field $scan 'elapsedMs'))
 } else {
-    Add-Row 'structure-scan' 'WAIT' '--:--:--' 'no scan line'
+    Add-Row 'structure-policy' 'WAIT' '--:--:--' 'no structure policy evidence'
 }
 
 # 精采样须实际执行并完成，重复调用单独报告。

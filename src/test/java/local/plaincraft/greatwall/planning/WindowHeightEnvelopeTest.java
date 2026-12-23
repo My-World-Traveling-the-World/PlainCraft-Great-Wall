@@ -114,7 +114,7 @@ class WindowHeightEnvelopeTest {
         var input = new SegmentPlan(original.geometry(), original.prefix(), original.stations(), List.of(site), H);
         // 结构只在抬升后与楼体相交，单靠初始平台高度将遗漏它。
         var b = site.bounds(); int x = b.minX() + 1, z = b.minZ() + 1;
-        var obstacle = new local.plaincraft.greatwall.generation.CorridorStructureScan.OwnedBox("test:roof",0L,
+        var obstacle = new local.plaincraft.greatwall.planning.StructureObstacleIndex.OwnedBox("test:roof",0L,
                 new net.minecraft.world.level.levelgen.structure.BoundingBox(x,150,z,x,150,z));
         var index = structure ? StructureObstacleIndex.of(List.of(obstacle), 0) : StructureObstacleIndex.empty(0);
         assertFalse(index.intersects(b, b.minY(), b.maxYExclusive()));

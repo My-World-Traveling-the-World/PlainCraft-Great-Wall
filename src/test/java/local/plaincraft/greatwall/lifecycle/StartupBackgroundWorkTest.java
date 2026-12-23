@@ -15,6 +15,15 @@ import org.junit.jupiter.api.Test;
 
 /** 验证启动准备让出属主线程，并在会话关闭后回收排队和在途任务。 */
 class StartupBackgroundWorkTest {
+    @Test void aThrowingDirectTaskSettlesExactlyOnceAndTheNextTaskStillDrains() {
+        var work = new StartupBackgroundWork(Runnable::run, () -> {});
+        assertThrows(IllegalStateException.class, () -> work.execute(() -> {
+            throw new IllegalStateException("同步任务失败");
+        }));
+        assertEquals("next", work.submit(() -> "next").join());
+        work.close();
+        assertTrue(work.drain().isDone(), "同步异常不能把待办减成负数");
+    }
     @Test void queuedPreparationLeavesTheOwnerFreeAndInstallsBeforeSampling() {
         var queue = new ArrayDeque<Runnable>();
         var events = new ArrayList<String>();
@@ -93,6 +102,18 @@ class StartupBackgroundWorkTest {
         assertTrue(work.submit(() -> "unused").isCompletedExceptionally());
         work.close();
         assertTrue(work.drain().isDone());
+    }
+
+    @Test void futureContinuationsAreCountedUntilTheirActualExecutionEnds() {
+        var queue = new ArrayDeque<Runnable>();
+        var work = new StartupBackgroundWork(queue::add, () -> {});
+        var result = CompletableFuture.supplyAsync(() -> "compiled", work);
+        work.close();
+        assertFalse(work.drain().isDone());
+        queue.remove().run();
+        assertEquals("compiled", result.join());
+        assertTrue(work.drain().isDone());
+        assertThrows(RejectedExecutionException.class, () -> work.execute(() -> {}));
     }
 
     @Test void anOldQueuedSessionCannotPublishIntoItsReplacement() {

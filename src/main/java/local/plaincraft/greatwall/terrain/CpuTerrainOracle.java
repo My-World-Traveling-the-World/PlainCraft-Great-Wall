@@ -53,6 +53,7 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
     public static final class SharedOracleFactory implements java.util.function.Supplier<NaturalTerrainOracle>,AutoCloseable {
         private final FrozenInput frozen;
         private final SessionCellCache<NoiseSurfaceSampler.Heights> cache=new SessionCellCache<>(NoiseSurfaceSampler.CACHE_CELLS);
+        private final SessionCellCache<ColumnSample> coarse=new SessionCellCache<>(NoiseSurfaceSampler.CACHE_CELLS);
         private boolean closed;
         private SharedOracleFactory(FrozenInput frozen) { this.frozen=frozen; }
         @Override public NaturalTerrainOracle get() {
@@ -60,11 +61,11 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
                 if(closed)throw new IllegalStateException("会话地形工厂已关闭");
             }
             // 原版采样器构造耗时较长，放在工厂锁外以允许各通道独立初始化。
-            return new CpuTerrainOracle(frozen,cache);
+            return new CpuTerrainOracle(frozen,cache,coarse);
         }
         @Override public synchronized void close() {
             if(closed)return;
-            closed=true;cache.close();
+            closed=true;cache.close();coarse.close();
         }
     }
 
@@ -79,6 +80,8 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
     private final RandomState randomState;
     /** 精采样的高度、水面与支撑证据统一由原版噪声单元扫描得到。 */
     private final NoiseSurfaceSampler surfaceSampler;
+    private final SessionCellCache<ColumnSample> coarseCache;
+    private final boolean ownsCoarseCache;
     private final NoiseGeneratorSettings settings;
     private final NoiseSettings noise;
     private final BiomeSource biomeSource;
@@ -102,19 +105,30 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
         costs.put("block-ms", 0L);
         costs.put("biome-ms", 0L);
         costs.put("surface-ms", surfaceNanosTotal.get() / 1_000_000L);
-        costs.put("surface-memo-hits", 0L);
+        costs.put("surface-memo-hits", surfaceSampler.cacheHits());
+        costs.put("surface-memo-misses", surfaceSampler.cacheMisses());
+        costs.put("surface-wait-ms", surfaceSampler.waitNanos() / 1_000_000L);
+        costs.put("coarse-ms", coarseNanos.get() / 1_000_000L);
+        costs.put("coarse-memo-hits", coarseHits.get());
+        costs.put("coarse-memo-misses", coarseMisses.get());
+        costs.put("coarse-wait-ms", coarseWaitNanos.get() / 1_000_000L);
         return Map.copyOf(costs);
     }
 
     /** 通道线程写入、规划驱动线程读取，使用原子计数保证日志可见性。 */
     private final java.util.concurrent.atomic.AtomicLong surfaceNanosTotal =
             new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.atomic.AtomicLong coarseNanos = new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.atomic.AtomicLong coarseHits = new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.atomic.AtomicLong coarseMisses = new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.atomic.AtomicLong coarseWaitNanos = new java.util.concurrent.atomic.AtomicLong();
 
     public CpuTerrainOracle(ServerLevel level, String fingerprint) { this(freeze(level, fingerprint)); }
 
-    public CpuTerrainOracle(FrozenInput frozen) { this(frozen,null); }
+    public CpuTerrainOracle(FrozenInput frozen) { this(frozen,null,null); }
 
-    private CpuTerrainOracle(FrozenInput frozen,SessionCellCache<NoiseSurfaceSampler.Heights> shared) {
+    private CpuTerrainOracle(FrozenInput frozen,SessionCellCache<NoiseSurfaceSampler.Heights> shared,
+            SessionCellCache<ColumnSample> coarse) {
         OracleLane.claimNativeInitialization();
         Objects.requireNonNull(frozen);
         settings = frozen.settings(); biomeSource = frozen.biomeSource();
@@ -126,6 +140,8 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
         randomStateNanos = System.nanoTime() - start;
         // 每个通道独占原版噪声扫描器，仅将完成后的单元结果放入会话缓存。
         surfaceSampler = new NoiseSurfaceSampler(randomState, noise, settings, frozen.fluidPicker(),shared);
+        ownsCoarseCache = coarse == null;
+        coarseCache = ownsCoarseCache ? new SessionCellCache<>(NoiseSurfaceSampler.CACHE_CELLS) : coarse;
     }
 
     /** 在世界加载回调结束后，由服务器线程冻结输入，再交给采样通道。 */
@@ -160,8 +176,9 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
         // 一次单元扫描同时得到地表、实心顶部和支撑层，advance 仅推进游标协议。
         int sea = settings.seaLevel();
         long surfaceStarted = System.nanoTime();
-        int surface = surfaceSampler.worldSurface(x, z);
-        int solid = surfaceSampler.solidTop(x, z);
+        var natural = surfaceSampler.column(x, z);
+        int surface = natural.surface();
+        int solid = natural.solid();
         surfaceNanosTotal.addAndGet(System.nanoTime() - surfaceStarted);
         // solid 为首个非空气、非流体方块的上一格，surface 还包含水面。
         // 两者的差决定实水状态，保证高于海平面的内陆湖也能被识别。
@@ -171,8 +188,10 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
         boolean sane = surface > bounds.minY() + 8 && surface < bounds.maxYExclusive()
                 && ground > bounds.minY();
         var water = base(submerged, surface, solid);
+        // 水体身份按真实水面读取，深河床处的洞穴群系不能把海洋改判成陆地。
+        int biomeY = sane ? (submerged ? surface - 1 : ground) : sea;
         String biome = biomeSource.getNoiseBiome(Math.floorDiv(x, 4),
-                Math.floorDiv(sane ? ground : sea, 4), Math.floorDiv(z, 4), randomState.sampler())
+                Math.floorDiv(biomeY, 4), Math.floorDiv(z, 4), randomState.sampler())
                 .unwrapKey().orElseThrow(() -> new WallFailure(FailureCode.INVALID_RESOURCE,
                         "unkeyed natural biome")).location().toString();
         Quality quality = sane ? Quality.REFERENCE : Quality.CENSORED;
@@ -180,9 +199,7 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
         active.groundTop = sane ? ground : bounds.minY() + 16;
         active.waterTop = water[0];
         active.bedTop = water[1];
-        long supportStarted = System.nanoTime();
-        BlockState[] support = surfaceSampler.supportColumn(x, z);
-        surfaceNanosTotal.addAndGet(System.nanoTime() - supportStarted);
+        BlockState[] support = natural.support();
         if (support != null) {
             active.firstSolid = support[0];
             // 临近维度底部时槽位可能尚未填满，按真实填入数判断支撑证据是否齐全。
@@ -201,25 +218,37 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
      * 返回的 COARSE 证据用于预测，缺少水体和支撑信息，正式高度仍需精采样认证。
      */
     private ColumnCursor beginCoarse(Cursor cursor) {
-        int cellHeight = noise.getCellHeight();
         int qx = Math.floorDiv(cursor.x, 4) * 4;
         int qz = Math.floorDiv(cursor.z, 4) * 4;
-        var density = randomState.router().initialDensityWithoutJaggedness();
-        int y = bounds.maxYExclusive() - 1;
-        while (y >= bounds.minY()
-                && density.compute(new DensityFunction.SinglePointContext(qx, y, qz)) <= 0.390625) {
-            y -= cellHeight;
-        }
-        cursor.groundTop = y < bounds.minY() ? bounds.minY() : y + 1;
+        long key = (long) qx << 32 | qz & 0xffffffffL;
+        long started = System.nanoTime();
+        var lookup = coarseCache.get(key, () -> coarseSample(qx, qz));
+        coarseNanos.addAndGet(System.nanoTime() - started);
+        coarseWaitNanos.addAndGet(lookup.waitNanos());
+        if (lookup.built()) coarseMisses.incrementAndGet(); else coarseHits.incrementAndGet();
+        cursor.result = lookup.value();
+        cursor.groundTop = cursor.result.groundTopY();
         cursor.waterTop = OptionalInt.empty();
         cursor.bedTop = OptionalInt.empty();
-        String biome = biomeSource.getNoiseBiome(Math.floorDiv(cursor.x, 4), Math.floorDiv(settings.seaLevel(), 4),
-                Math.floorDiv(cursor.z, 4), randomState.sampler()).unwrapKey()
+        return cursor;
+    }
+
+    private ColumnSample coarseSample(int qx, int qz) {
+        int ground = coarseHeight(randomState.router().initialDensityWithoutJaggedness(), bounds,
+                noise.getCellHeight(), qx, qz);
+        String biome = biomeSource.getNoiseBiome(Math.floorDiv(qx, 4), Math.floorDiv(settings.seaLevel(), 4),
+                Math.floorDiv(qz, 4), randomState.sampler()).unwrapKey()
                 .orElseThrow(() -> new WallFailure(FailureCode.INVALID_RESOURCE, "unkeyed natural biome"))
                 .location().toString();
-        cursor.result = new ColumnSample(cursor.groundTop, cursor.waterTop, cursor.bedTop,
-                biome, Quality.COARSE, false);
-        return cursor;
+        return new ColumnSample(ground, OptionalInt.empty(), OptionalInt.empty(), biome, Quality.COARSE, false);
+    }
+
+    /** 保留原自上而下的格点定义，密度非单调时也选最高命中层。 */
+    static int coarseHeight(DensityFunction density, DimensionBounds bounds, int step, int x, int z) {
+        int y = bounds.maxYExclusive() - 1;
+        while (y >= bounds.minY() && density.compute(new DensityFunction.SinglePointContext(x, y, z)) <= 0.390625)
+            y -= step;
+        return y < bounds.minY() ? bounds.minY() : y + 1;
     }
 
     /** begin 已取得采样结果，首次 advance 确认游标已由调用方推进，之后才能 finish。 */
@@ -286,6 +315,7 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
         active = null;
         // 独立采样器释放自身缓存，共享结果由会话工厂统一关闭。
         surfaceSampler.close();
+        if (ownsCoarseCache) coarseCache.close();
     }
 
     /** 水面和河床来自同次扫描，按实际水位记录任意海拔的湖泊。 */

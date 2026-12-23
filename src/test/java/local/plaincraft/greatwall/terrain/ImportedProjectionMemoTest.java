@@ -10,14 +10,17 @@ class ImportedProjectionMemoTest {
     private static final String H="a".repeat(64);
     private static final List<Station> STATIONS=List.of(new Station(0,new Point2q(0,0),64,0),
             new Station(1024,new Point2q(1024,0),64,0));
-    @Test void changedPlanIdentityRebuildsAndEvictsThePreviousWindow() {
+    @Test void changedPlanIdentityRebuildsAndAdjacentPlansReuseTheirOwnProjection() {
         var memo=new ImportedProjectionMemo();var a=window(64);var b=window(80);
         var first=memo.get(a,STATIONS,List.of());
         assertSame(first,memo.get(new PlanWindow(a.plans()),STATIONS,List.of()));
         var changed=List.of(new Station(0,new Point2q(0,0),80,0),new Station(1024,new Point2q(1024,0),80,0));
         var second=memo.get(b,changed,List.of());
         assertNotSame(first,second);assertEquals(80,second.contract(0,0).walkY());
-        assertEquals(2,memo.stats().builds());assertEquals(1,memo.stats().hits());assertEquals(1,memo.stats().entries());
+        assertSame(first,memo.get(a,STATIONS,List.of()));
+        assertSame(second,memo.get(b,changed,List.of()));
+        assertEquals(2,memo.stats().builds());assertEquals(3,memo.stats().hits());assertEquals(2,memo.stats().entries());
+        assertTrue(memo.stats().bytes() <= ImportedProjectionMemo.MAX_BYTES);
         memo.clear();assertEquals(0,memo.stats().bytes());assertEquals(0,memo.stats().entries());
     }
     @Test void oversizedWindowUsesExactProjectionWithoutRetainingIt() {

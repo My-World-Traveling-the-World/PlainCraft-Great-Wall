@@ -659,10 +659,11 @@ public final class WallTypes {
     // 公共构造校验供模型、几何、衰变及持久化层共用。
 
     public static void requireHash(String v) {
-        if (v == null || !v.matches("[0-9a-f]{64}")) {
+        if (v == null || !SHA256.matcher(v).matches()) {
             throw new IllegalArgumentException("64-char lowercase hex hash required: " + v);
         }
     }
+    private static final java.util.regex.Pattern SHA256 = java.util.regex.Pattern.compile("[0-9a-f]{64}");
 
     /** 每个体素写入前都要核对资源名，复用同一份已编译表达式。 */
     private static final java.util.regex.Pattern RESOURCE_KEY =
