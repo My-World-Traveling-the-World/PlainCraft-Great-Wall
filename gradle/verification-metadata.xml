@@ -2300,6 +2300,14 @@
             <sha256 value="f661674fdd2fb7246811e873bbf1f469cd612e4c4e19633ca04dde421f3afc0e" origin="Reviewed local Loom output of worldgen API at bfbc1cfc; original SHA-256 verified, 2026-12-17"/>
          </artifact>
       </component>
+      <component group="remapped.unspecified" name="roadweaver-api-fabric-devmod-37f46004" version="138a17110a">
+         <artifact name="roadweaver-api-fabric-devmod-37f46004-138a17110a.jar">
+            <sha256 value="0ed0bc3875f128ed92d8fbd4e04f78d0f118ac40d283f065a33c4cf23e29098c" origin="2026-12-23 公共 API 异常边界离线构建，审查本地 Loom 输出"/>
+         </artifact>
+         <artifact name="roadweaver-api-fabric-devmod-37f46004-138a17110a.pom">
+            <sha256 value="44b3a253ff8ca8b9ad8a0f56ed450e72784626b0e17151aa8c08921a7773b234" origin="2026-12-23 公共 API 异常边界离线构建，审查本地 Loom 输出"/>
+         </artifact>
+      </component>
       <component group="remapped.unspecified" name="modmenu-11.0.4-37f46004" version="a88e0d67c8">
          <artifact name="modmenu-11.0.4-37f46004-a88e0d67c8.pom">
             <sha256 value="c4c3999040028f824e00063892b1b7c3707f4d10b29e09f00777e43a53669dc1" origin="2026-12-19 核对本地派生坐标且无新增依赖"/>

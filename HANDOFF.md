@@ -1,5 +1,11 @@
 # 万里长城开发指南与交接
 
+## 2026-12-23 离线任务复核
+
+W21–W32 的离线代码和文档任务已收口。当前只保留真实远段落块、长城保护边界、玩法回执、半施工重开、冷暖预热和整刻写盘收益的 R7/W-R 运行验证。隔离服、Minecraft 和 GameTest runtime 保持暂停，河流 → 长城完成并发布保护 → 道路的串行顺序不变。正式包继续保留本地，不在本轮擅自替换客户端启用包。
+
+本轮严格依赖校验首次发现公共 API 重打包后生成的本地开发 POM 缺少校验指纹，已将对应 JAR/POM SHA-256 受控写入 `gradle/verification-metadata.xml`，随后全量重跑成功。JDK 21 全量 `1311/1311`，失败、错误、跳过均为 `0`，日志为 `build/verification-offline-closure-20261223.log`。正式包 `build/libs/plaincraft-great-wall-0.7.156-api-standardization.jar` 为 3,901,068 字节，SHA-256 `A709214583C51AA70D6C0F8852798CCD857C34D0FB11FB330D53D0B5A679A624`。
+
 ## 2026-12-23 W32 补建完工提示后台写盘
 
 `WallBodyBackfill` 把 `BackfillHints` 接到现有 I/O 执行器。完工提示每累计 64 条合并追加，同一文件最多运行一个写任务。施工回调只更新内存和提交后台任务。撤销未写项不会碰磁盘，撤销已写项使用完整快照原子替换。追加故障会保留当前集合并在后续请求或关闭阶段完整重写，避免部分写入造成重复坐标。启用 `-Dgreatwall.backfillTimings=on` 后，`WALL_BACKFILL_HINTS_IO` 日志记录操作类型、条目数、字节数、排队与写入耗时。

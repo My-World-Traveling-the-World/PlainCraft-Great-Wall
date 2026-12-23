@@ -1,5 +1,12 @@
 # 长城模组任务清单
 
+## 2026-12-23 离线任务收口
+
+- [x] W21–W32 的代码、缓存、远段准备、保护发布、补建写盘、中文注释、结构整理和离线回归已完成。当前正式包和接口包已构建并同步现有 `main`。
+- [x] 严格依赖校验已补录本轮 API 本地开发 POM/JAR 指纹后通过。JDK 21 全量 `1311/1311`，失败、错误、跳过均为 `0`，`remapJar`、`verifyReleaseArtifacts`、`interopJar` 均通过，日志为 `build/verification-offline-closure-20261223.log`。
+- [x] 本轮复核未发现新的可安全离线完成且不依赖真实世界时序的生产任务。装饰不会阻止道路，长城群系保护和普通建筑缺口的现有语义保持不变。
+- [ ] 仅保留 R7/W-R 真实远段、保护边界、玩法回执、半施工重开、冷暖预热和整刻写盘收益验证。隔离服、Minecraft 和 GameTest runtime 保持暂停。
+
 ## 2026-12-23 W32 补建完工提示后台写盘
 
 本批将 `backfilled.txt` 的批量追加及撤销重写移入 `WallBodyBackfill` 现有后台 I/O 执行器。隔离服、Minecraft 和 GameTest runtime 继续暂停。
