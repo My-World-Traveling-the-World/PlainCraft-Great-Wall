@@ -44,6 +44,7 @@
 - [故障排查](development/troubleshooting.md)：构建失败、依赖校验、启动卡顿与 `RECIPE_MISMATCH` 排查
 - [开发路线图](maintenance/roadmap.md)：W21–W26 与联动任务 L01–L03
 - [已知问题](maintenance/known-issues.md)：当前限制、未完成接线与元数据缺失汇总
+- [2026-12-23 预热审查复核](maintenance/2026-12-23-prewarm-audit-review.md)收录 27 项裁决、新增生产入口反例和性能实验更正，当前 W35–W44 进度见仓库任务清单。
 
 ---
 
