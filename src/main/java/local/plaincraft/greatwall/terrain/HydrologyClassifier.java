@@ -558,7 +558,8 @@ public final class HydrologyClassifier {
                 addCell(result, x, z + sz, a, dx, dz, fromS, toS);
                 x += sx; z += sz; addCell(result, x, z, a, dx, dz, fromS, toS);
             }
-            if (result.size() > 1024) throw new IllegalArgumentException("unexpectedly long supercover edge");
+            if (result.size() > 1024) throw new IllegalArgumentException("unexpectedly long supercover edge: from="
+                    + a + " to=" + b + " fromSQ8=" + fromS + " toSQ8=" + toS + " columns=" + result.size());
         }
         result.sort(Comparator.comparingLong(Cell::s).thenComparingInt(Cell::x).thenComparingInt(Cell::z));
         return List.copyOf(result);

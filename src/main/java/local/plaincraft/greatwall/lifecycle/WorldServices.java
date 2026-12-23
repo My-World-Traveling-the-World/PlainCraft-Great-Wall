@@ -595,6 +595,8 @@ public final class WorldServices {
         server.managedBlock(() -> {
             // 已终止的会话不会再发布计划，继续重试会阻塞世界加载。
             if (PrewarmProgress.isFinished() && PrewarmProgress.isFailed()) {
+                var failedOwner = SESSIONS.get(server);
+                if (failedOwner != null && failedOwner.production != null) failedOwner.production.abortStartup();
                 // 此返回值只解除世界加载等待，道路另按长城失败状态关闭初始规划。
                 GreatWallMod.LOGGER.warn("[GreatWall:S1C] PREWARM_TERMINAL_ABORT - 墙体启动阶段已终态失败"
                         + "，结束世界加载等待。初始道路仍受长城保护联动限制，失败详情见上方日志");
@@ -643,7 +645,7 @@ public final class WorldServices {
         if (services == null || services.production == null) return true;
         try {
             boolean ran = services.production.compileAtStartup();
-            GreatWallMod.LOGGER.info("[GreatWall:S1C] PRODUCTION_STARTUP_COMPILE ran={}", ran);
+            if (ran) GreatWallMod.LOGGER.info("[GreatWall:S1C] PRODUCTION_STARTUP_COMPILE ran=true");
             return ran;
         } catch (Throwable error) {
             GreatWallMod.LOGGER.error("[GreatWall:S1C] PRODUCTION_STARTUP_COMPILE_FAILED", error);

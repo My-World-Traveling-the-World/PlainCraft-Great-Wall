@@ -21,6 +21,54 @@ class LandCorridorTest {
     private static final ColumnSample PLAINS = AnalyticTerrainOracle.dry(64);
     private static final ColumnSample WATER = AnalyticTerrainOracle.water(63, 30);
 
+    @ParameterizedTest
+    @CsvSource({"2300,640", "2400,1000", "2500,1000", "2600,1280", "3400,640", "3400,1000", "3400,1280"})
+    void wideLakeRoutesKeepTheirSharedBoundaryEvenWhenThePreferredBankChanges(int last, int halfWidth) {
+        BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) ->
+                x >= 1400 && x < last && Math.abs(z) < halfWidth ? WATER : PLAINS;
+        var first = plan(0, terrain, 64, 40_000);
+        var second = plan(1, terrain, 1, 40_000);
+        assertEquals(first.end(), second.start());
+        for (var route : List.of(first, second)) {
+            assertEquals(route.start().point(), route.points().getFirst());
+            assertEquals(route.end().point(), route.points().getLast(), "实际端点必须与相邻段共用接缝");
+            for (int i = 1; i < route.points().size(); i++) {
+                var a = route.points().get(i - 1);
+                var b = route.points().get(i);
+                assertTrue(FixedMath.hypotQ8(b.xQ8() - a.xQ8(), b.zQ8() - a.zQ8()) <= 2 * 256,
+                        "接边不能靠瞬移或一站急折恢复");
+            }
+        }
+        assertEquals(first.points().getLast(), second.points().getFirst());
+        try (var oracle = new AnalyticTerrainOracle(terrain, true)) {
+            var classifier = new HydrologyClassifier(512);
+            assertDoesNotThrow(() -> classifier.begin(new RouteNeighborhood(first, Optional.empty(),
+                    Optional.of(second)), oracle, 96_000, true));
+        }
+    }
+
+    @Test
+    void anUnavoidableLakeKeepsSharedSeamsAndContinuousWaterEvidence() {
+        var lake = new ColumnSample(61, OptionalInt.of(63), OptionalInt.of(61),
+                "example:lake", Quality.REFERENCE, false);
+        BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) ->
+                x >= 1400 && x < 4400 ? lake : PLAINS;
+        var first = plan(0, terrain, 64, 30_000);
+        var second = plan(1, terrain, 1, 30_000);
+        assertEquals(first.end(), second.start());
+        assertEquals(first.points().getLast(), second.points().getFirst());
+        try (var oracle = new AnalyticTerrainOracle(terrain, true)) {
+            var classifier = new HydrologyClassifier(512);
+            var cursor = classifier.begin(new RouteNeighborhood(first, Optional.empty(), Optional.of(second)),
+                    oracle, 96_000, true);
+            while (!cursor.done()) classifier.advance(cursor, 256);
+            var water = classifier.finish(cursor);
+            assertFalse(water.isEmpty());
+            assertTrue(water.stream().allMatch(span -> span.classification() == WaterClass.NARROW),
+                    "无法绕开的可信湖水应连续填基，不能套用海洋收口或旧水门阈值");
+        }
+    }
+
     @Test void adjacentShoulderColumnsKeepTheirOwnTerrainEvidence() {
         var corridor = new LandCorridor(local.plaincraft.greatwall.config.GreatWallConfig.parameters(), 0, 0);
         var shoulders = new java.util.HashSet<Integer>();

@@ -5,13 +5,16 @@ import local.plaincraft.greatwall.generation.CoveragePlanner;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** 逐列验证深河墙体地基采用完整精采证据，并保持跨水连续。 */
 class ContinuousRiverWallTest {
     @BeforeAll static void bootstrap() { ImportedProductionPlanTest.bootstrap(); }
-    @Test void aDeepHundredBlockRiverHasAContinuousWalkwayAndSolidWallDownToItsBed() {
+    @ParameterizedTest
+    @ValueSource(ints = {20, 51, 61})
+    void aHundredBlockWaterCrossingHasAContinuousWalkwayAndSolidWallDownToItsBed(int bed) {
         var recipe = AdaptiveSiteSearchTest.recipe();
         String hash = PlanningFixtures.HASH;
         var stations = new ArrayList<Station>();
@@ -26,7 +29,7 @@ class ContinuousRiverWallTest {
         var plan = new SegmentPlan(geometry, PrefixSummaryIndex.origin(),
                 new StationTable(stations, List.of(), hash), List.of(), hash);
         var index = ImportedProductionBoundaryTest.exactIndex(plan, (x,z) -> x >= 80 && x < 180
-                ? AnalyticTerrainOracle.water(63, 20) : AnalyticTerrainOracle.dry(64));
+                ? AnalyticTerrainOracle.water(63, bed) : AnalyticTerrainOracle.dry(64));
         var coverage = new CoveragePlanner(3, true);
         var blocks = new HashMap<Point3i, VoxelIntent>();
         for (int arc = 1; arc <= 3; arc++) {
@@ -42,7 +45,7 @@ class ContinuousRiverWallTest {
             }
         }
         for (int x = 64; x < 256; x++) assertEquals(Part.FLOOR, blocks.get(new Point3i(x, 83, 0)).part());
-        for (int x = 80; x < 180; x++) for (int z = -4; z <= 4; z++) for (int y = 20; y < 63; y++) {
+        for (int x = 80; x < 180; x++) for (int z = -4; z <= 4; z++) for (int y = bed; y < 63; y++) {
             var voxel = blocks.get(new Point3i(x, y, z));
             assertNotNull(voxel, "水底到墙体不能留空: " + x + "," + y + "," + z);
             assertEquals(IntentKind.SOLID, voxel.kind());

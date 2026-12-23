@@ -118,8 +118,6 @@ final class BulkPrewarmStage {
                         long totalMs = Math.round((System.nanoTime() - started) / 1_000_000.0D);
                         // 批次结束立即撤驱动，避免继续消耗预算。
                         stopPrewarmTimer();
-                        // 只通知段计划完成；编译和足迹未发布，严格道路等待不放行。
-                        local.plaincraft.greatwall.lifecycle.PrewarmProgress.signalReady();
                         if (error == null) {
                             // 成功计划交给编译使用，失败归还本批所有租约。
                             prewarmLeases.addAll(prewarm);
@@ -129,6 +127,10 @@ final class BulkPrewarmStage {
                         }
                         state.put(error == null ? "bulk-ready" : "bulk-failed", 1L);
                         state.put("prewarm-total-millis", totalMs);
+                        // 失败须在正常游戏刻开始前结案。只唤醒采样闩锁会让启动线程不断等成功编译。
+                        // 成功批次仍只结束分段等待，保护发布后才能放行道路。
+                        if (error == null) local.plaincraft.greatwall.lifecycle.PrewarmProgress.signalReady();
+                        else local.plaincraft.greatwall.lifecycle.PrewarmProgress.finish(false);
                         // 通过会话回调投递编译，启动等待期间也可推进。
                         if (error == null) {
                             var hook = bulkReadyHook;

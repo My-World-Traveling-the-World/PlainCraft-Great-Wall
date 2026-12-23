@@ -44,7 +44,8 @@ final class LandSeam {
         if (candidate == 0 && probe == 0) centerGround = ground;
         if (wetAhead && probe % ACROSS.length == 0) heightCost += Math.abs((long) ground - centerGround);
         probe++;
-        if (cost < bestCost && probe < ACROSS.length * stationCount) return false;
+        // 同分候选也要完成全部取样，不能用首列累计高度与上一候选的整组高度比较。
+        if (cost <= bestCost && probe < ACROSS.length * stationCount) return false;
         if (cost < bestCost) {
             bestCost = cost;
             bestHeightCost = heightCost;

@@ -38,7 +38,6 @@ final class LandCorridor {
     private final boolean[] obstacles = new boolean[ROW_SIZE], water = new boolean[ROW_SIZE];
     private int station, probe, side, bank, count, columnCount;
     private int maximumCertifiedShore;
-    private boolean seamFlat;
     private boolean wetCenter, wetLeft, wetRight, routing;
 
     LandCorridor(GreatWallConfig.Semantic parameters, int start, int end) {
@@ -66,29 +65,14 @@ final class LandCorridor {
         probe = 0;
         for (int i = 0; i < count; i++) current[i] = bestArrival(candidates[i]);
         if (station == LAST) {
-            // 末截面优先选择可行的干岸路径，再在同等结果中贴近接缝。
-            // 宽水可能需要把接缝带到下一段，不能再假设候选零号就是唯一终点。
-            Path path = maximumCertifiedShore > 512 ? null : current[0];
-            if (maximumCertifiedShore > 512) {
-                for (int i = 0; i < count; i++) {
-                    if (current[i] != null && terminalBetter(current[i], path)) path = current[i];
-                }
-            }
-            if (path == null) return false;
+            // 首个候选始终是双方约定的接缝。岸线质量在可接入该端点的路线中比较，
+            // 单段自行换岸会让下一段从另一位置开始，水文扫描随后跨越一条虚假的长边。
+            Path path = current[0];
+            if (path == null) throw new IllegalStateException("land corridor cannot reach shared seam: start="
+                    + start + " end=" + end);
             for (int i = LAST; i >= 0; i--, path = path.previous) {
                 offsets[i] = path.offset;
                 ground[i] = path.ground;
-            }
-            int terminal = Math.clamp(end, -EDGE, EDGE);
-            if (maximumCertifiedShore > 512 && Math.abs(offsets[LAST] - terminal) <= TURN) {
-                offsets[LAST] = terminal;
-                ground[LAST] = heights[slot(terminal)];
-                if (Math.abs(offsets[LAST - 1] - terminal) <= TURN
-                        && Math.abs(offsets[LAST - 2] - terminal) <= TURN) {
-                    seamFlat = true;
-                    offsets[LAST - 1] = terminal;
-                    offsets[LAST - 2] = terminal;
-                }
             }
             return true;
         }
@@ -99,18 +83,6 @@ final class LandCorridor {
         station++;
         prepareCandidates();
         return false;
-    }
-
-    private boolean terminalBetter(Path candidate, Path current) {
-        if (current == null) return true;
-        if (candidate.conflicts != current.conflicts) return candidate.conflicts < current.conflicts;
-        if (candidate.wet != current.wet) return candidate.wet < current.wet;
-        if (candidate.longest != current.longest) return candidate.longest < current.longest;
-        if (candidate.wings != current.wings) return candidate.wings < current.wings;
-        int candidateDistance = Math.abs(candidate.offset - end);
-        int currentDistance = Math.abs(current.offset - end);
-        if (candidateDistance != currentDistance) return candidateDistance < currentDistance;
-        return candidate.score > current.score;
     }
 
     private void survey(boolean unsafe) {
@@ -158,17 +130,7 @@ final class LandCorridor {
         int to = Math.max(0, LAST - 2 - station) * TURN;
         int low = Math.max(start - from, end - to);
         int high = Math.min(start + from, end + to);
-        // 已经找到干岸但段尾剩余距离不足以回到中轴时，不能把可行岸线裁掉，
-        // 否则路线会在宽水边界被迫入水。允许已证实的横移带到下一段接缝，
-        // 下一段会以这个实际接缝继续规划；没有干岸证据时仍使用原端点边界。
-        int certifiedShore = Math.max(left[station], right[station]);
-        if (maximumCertifiedShore > 512 && certifiedShore > 0) {
-            certifiedShore = Math.max(certifiedShore, maximumCertifiedShore);
-        }
-        if (maximumCertifiedShore > 512 && certifiedShore > 0) {
-            low = Math.min(low, -certifiedShore);
-            high = Math.max(high, certifiedShore);
-        }
+        // 干岸可超出旧的横移范围，但每站仍需能接回共享接缝。接缝本身已按两侧地形选址。
         count = columnCount = 0;
         add(Math.clamp(end, low, high));
         for (int near : NEAR) add(Math.clamp(near, low, high));
@@ -263,7 +225,6 @@ final class LandCorridor {
     long offsetQ8(int u) {
         if (u <= 0) return offsets[0] * 256L;
         if (u >= LAST * STEP) return offsets[LAST] * 256L;
-        if (seamFlat && u >= LAST * STEP - 16) return offsets[LAST] * 256L;
         int i = u / STEP, t = u % STEP;
         long base = offsets[i] * 256L;
         if (t == 0) return base;
