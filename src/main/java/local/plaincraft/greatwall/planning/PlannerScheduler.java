@@ -48,6 +48,7 @@ public final class PlannerScheduler implements AutoCloseable {
     private final java.util.concurrent.atomic.AtomicReference<Throwable> firstFailure =
             new java.util.concurrent.atomic.AtomicReference<>();
     private final PlannerPump pump;
+    private final ContractStage contracts;
     private final FineSampleStage fineSamples;
     // 世界、维度、算法和精度随本调度器冻结，禁止跨会话共享坐标命中。
     private final ReferenceColumnMemo referenceColumns = new ReferenceColumnMemo(65_536);
@@ -147,6 +148,12 @@ public final class PlannerScheduler implements AutoCloseable {
         this.heights = new HeightContractPlanner(recipe); this.sites = new SiteScheduler(recipe);
         this.pump = new PlannerPump(factory("pgw-planner-" + recipe.instance()));
         pump.setRemoveOnCancelPolicy(true);
+        this.contracts = new ContractStage(pump, recipe.instance(), state, progress, (segment, failure) -> {
+            recordFailure(failure, "HEIGHT_CONTRACT", segment, 1);
+            state.merge("job-failures", 1L, Long::sum);
+            GreatWallMod.LOGGER.warn("[GreatWall:S1C] JOB_FAILED phase=HEIGHT_CONTRACT segment={} reason={}",
+                    segment, failure.toString());
+        }, this::closedFailure);
         this.lanes = bootstrapLanes != null ? List.copyOf(bootstrapLanes)
                 : lanes(recipe, oracleFactory, LanePolicy.resolve().startupLaneCount());
         this.laneState = this.lanes.stream().map(ignored -> new Lane()).toList();
@@ -679,7 +686,16 @@ public final class PlannerScheduler implements AutoCloseable {
                 if (failure != null) { result.completeExceptionally(failure); return; }
                 try {
                     var resolved = ContractColumnSamples.resolve(points, choice.columns(), sampled);
-                    enqueue(new ContractJob(inputs, choice.sites(), resolved, priority, result));
+                    // 列已冻结，求解不再初始化原生地形或领取采样预算。
+                    long segment = inputs.geometry.key().index();
+                    result.thenAcceptAsync(plan -> cacheIo.persist(pendingFinalPlans.getOrDefault(
+                            segment, finalStartupPlans.getOrDefault(segment, plan))), pump);
+                    var requested = requestedPriorities.getOrDefault(segment, priority);
+                    contracts.submit(segment, requested.compareTo(priority) < 0 ? requested : priority, result, () -> {
+                        var solved = heights.solveWithSites(inputs.geometry, inputs.prefix, choice.sites(), resolved);
+                        return hashedPlan(inputs.geometry, inputs.prefix, solved.stations(),
+                                sites.bindHeights(solved.sites(), solved.stations()));
+                    });
                 } catch (Throwable error) { result.completeExceptionally(error); }
             }, pump);
         } catch (Throwable failure) { result.completeExceptionally(failure); }
@@ -767,6 +783,7 @@ public final class PlannerScheduler implements AutoCloseable {
         pump.execute(() -> {
             requestedPriorities.merge(segment, priority, (old, next) -> old.compareTo(next) < 0 ? old : next);
             if (requestedPriorities.size() > 4096) requestedPriorities.remove(requestedPriorities.keySet().iterator().next());
+            contracts.promote(segment, priority);
             for (var job : activeJobs.values()) {
                 long index = segmentOf(job);
                 if (index < 0L) continue;
@@ -950,7 +967,6 @@ public final class PlannerScheduler implements AutoCloseable {
         return switch (job) {
             case PlannerScheduler.RouteJob route -> route.key.index();
             case PlannerScheduler.HydroJob hydro -> hydro.routes.center().key().index();
-            case PlannerScheduler.ContractJob contract -> contract.inputs.geometry.key().index();
             case PlannerScheduler.SiteSelectionJob selection -> selection.inputs.geometry.key().index();
             case PlannerScheduler.SupplementalJob supplemental -> supplemental.segment;
             case FineSampleJob fine -> fine.segment();
@@ -964,10 +980,11 @@ public final class PlannerScheduler implements AutoCloseable {
                 : new WallFailure(first.code(), "planner failed in " + first.phase() + " segment="
                         + first.segment() + ": " + first.exceptionType() + ": " + first.message(), firstFailure.get());
     }
-    /** 不允许推进线程或地形通道阻塞等待此调度器，所等工作正需要这些线程。 */
+    /** 不允许推进线程、地形通道或高度执行线程等待自身调度器。 */
     public void assertOutsidePlanningThread(String purpose) {
         String thread = Thread.currentThread().getName();
-        if (thread.startsWith(pumpThreadPrefix) || thread.startsWith(laneThreadPrefix)) {
+        if (thread.startsWith(pumpThreadPrefix) || thread.startsWith(laneThreadPrefix)
+                || thread.startsWith(ContractStage.THREAD_PREFIX)) {
             throw new IllegalStateException(purpose + " must not block on the planner from a planner-owned thread: " + thread);
         }
     }
@@ -1003,10 +1020,12 @@ public final class PlannerScheduler implements AutoCloseable {
             admissions.clearQueued();
             activeJobs.clear(); progress.clear();
             requestedPriorities.clear();
+            contracts.close();
             lanes.forEach(OracleLane::close);
-            List<CompletableFuture<?>> drainFutures = new ArrayList<>(lanes.size() + 1);
+            List<CompletableFuture<?>> drainFutures = new ArrayList<>(lanes.size() + 2);
             lanes.forEach(lane -> drainFutures.add(lane.drain()));
             drainFutures.add(cacheIo.drain());
+            drainFutures.add(contracts.drain());
             CompletableFuture.allOf(drainFutures.toArray(CompletableFuture[]::new))
                     .whenComplete((value, error) -> {
                         if (error == null) drained.complete(null); else drained.completeExceptionally(error);
@@ -1130,29 +1149,4 @@ public final class PlannerScheduler implements AutoCloseable {
         @Override void abandon(NaturalTerrainOracle oracle) { search.abandon(oracle); }
     }
 
-    private final class ContractJob extends PlannerJob<SegmentPlan> {
-        private final Pair inputs;
-        private final List<SiteRecord> provisional;
-        private final Map<Point2q, ColumnSample> columns;
-        private ContractJob(Pair inputs, List<SiteRecord> provisional, Map<Point2q, ColumnSample> columns,
-                Priority priority, CompletableFuture<SegmentPlan> result) {
-            super(PlannerScheduler.this.sequence++, priority, "HEIGHT_CONTRACT", result);
-            this.inputs = inputs; this.provisional = provisional; this.columns = columns;
-            // 最终冻结可能先于此完成回调排队，迟到写盘也必须使用已冻结版本。
-            result.thenAcceptAsync(plan -> cacheIo.persist(pendingFinalPlans.getOrDefault(
-                    plan.geometry().key().index(), finalStartupPlans.getOrDefault(
-                            plan.geometry().key().index(), plan))), pump);
-        }
-        @Override boolean advance(NaturalTerrainOracle oracle, int limit) {
-            operations++;
-            return true;
-        }
-        @Override SegmentPlan value() {
-            var solved = heights.solveWithSites(inputs.geometry, inputs.prefix, provisional, columns);
-            return hashedPlan(inputs.geometry, inputs.prefix, solved.stations(),
-                    sites.bindHeights(solved.sites(), solved.stations()));
-        }
-
-        @Override void abandon(NaturalTerrainOracle oracle) {}
-    }
 }

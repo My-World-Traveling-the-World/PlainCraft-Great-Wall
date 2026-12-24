@@ -21,6 +21,45 @@ import org.junit.jupiter.api.io.TempDir;
 class PlannerSchedulerTest {
     @TempDir Path directory;
 
+    @Test void frozenColumnsAllowAContractWithoutNativeInitializationOrSamplingCredits() throws Exception {
+        var recipe = PlanningFixtures.recipe(0);
+        var cache = new SegmentCacheStore(directory.resolve("cpu-contract/cache"), recipe);
+        var first = PlanningFixtures.geometry(recipe, 0, java.util.Optional.empty());
+        var neighbor = PlanningFixtures.geometry(recipe, 1, java.util.Optional.empty());
+        cache.writeGeometry(first);
+        cache.writeGeometry(neighbor);
+        var prefix = PrefixSummaryIndex.origin();
+        var next = PrefixSummaryIndex.reduce(prefix, first);
+        var sites = new SiteScheduler(recipe);
+        var selected = sites.schedule(new GeometryWindow(List.of(first, neighbor), List.of(prefix, next)),
+                0, first.localSQ8().getLast());
+        var heights = new HeightContractPlanner(recipe);
+        var columns = new java.util.HashMap<Point2q, ColumnSample>();
+        var opens = new AtomicInteger();
+        try (var io = Executors.newSingleThreadExecutor();
+             var scheduler = new PlannerScheduler(recipe, () -> {
+                 opens.incrementAndGet();
+                 return new AnalyticTerrainOracle((x, z) -> AnalyticTerrainOracle.dry(64), true);
+             }, cache, io)) {
+            for (var point : heights.samplePoints(first, prefix, selected)) {
+                columns.put(point, AnalyticTerrainOracle.dry(64));
+                scheduler.referenceColumns().putIfAbsent(local.plaincraft.greatwall.terrain.FineSampleCache.pack(
+                        local.plaincraft.greatwall.geometry.FixedMath.floorBlock(point.xQ8()),
+                        local.plaincraft.greatwall.geometry.FixedMath.floorBlock(point.zQ8())),
+                        AnalyticTerrainOracle.dry(64));
+            }
+            // 运行期预算已经耗尽，输入齐全的纯计算仍应完成。
+            scheduler.tick(new SliceBudget(1, System.nanoTime() - 1));
+            try (var lease = scheduler.requirePlan(0, Priority.PLAYER)) {
+                var plan = lease.future().get(3, TimeUnit.SECONDS);
+                var expected = heights.solveWithSites(first, prefix, selected, columns);
+                assertEquals(expected.stations(), plan.stations());
+                assertEquals(sites.bindHeights(expected.sites(), expected.stations()), plan.sites());
+                assertEquals(0, opens.get(), "高度求解不能初始化或等待原生采样通道");
+            }
+        }
+    }
+
     @Test void playerPromotionReachesAPlanStageEnqueuedAfterItsOriginalBackgroundRequest() throws Exception {
         var candidate = AdaptiveSiteSearchTest.recipe();
         String hash = local.plaincraft.greatwall.geometry.DeterministicHash.sha256(CanonicalCodec.recipe(candidate));
@@ -46,12 +85,17 @@ class PlannerSchedulerTest {
                 assertTrue(scheduler.progress().values().stream().anyMatch(p -> p.phase().equals("SITE_SELECTION")),
                         "必须等背景计划的后续楼址阶段真正入队");
                 assertFalse(firstColumn.isDone());
-                for (int i = 0; i < 100 && !firstColumn.isDone(); i++) {
-                    scheduler.tick(new SliceBudget(1, System.nanoTime() + TimeUnit.SECONDS.toNanos(1)));
-                    Thread.sleep(5);
-                }
-                assertTrue(firstColumn.get(5, TimeUnit.SECONDS) < 6000,
-                        "已提权计划的后续阶段须先于更早排队的远端背景路线");
+                // 楼址首步可以只跳过起点楼，不一定采列。只发一份预算，直接检查领取者。
+                scheduler.tick(new SliceBudget(1, System.nanoTime() + TimeUnit.SECONDS.toNanos(1)));
+                deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (scheduler.progress().values().stream().noneMatch(p ->
+                        p.phase().equals("SITE_SELECTION") && p.done() == 1)
+                        && System.nanoTime() < deadline) Thread.sleep(5);
+                assertTrue(scheduler.progress().values().stream().anyMatch(p ->
+                        p.phase().equals("SITE_SELECTION") && p.done() == 1),
+                        "唯一预算须由已提权计划的后续阶段领取");
+                assertTrue(scheduler.progress().values().stream().anyMatch(p ->
+                        p.phase().equals("ROUTE") && p.done() == 0), "背景路线继续排队");
             }
         }
     }
