@@ -8,12 +8,155 @@ import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.persistence.SegmentCacheStore;
 import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
 import local.plaincraft.greatwall.terrain.NaturalTerrainOracle;
+import local.plaincraft.greatwall.terrain.OracleLane;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SupplementalColumnStageTest {
     @TempDir Path directory;
+
+    @Test void firstFailedSliceEndsTheRequestWithoutWaitingForAnUnfinishedBrother() throws Exception {
+        var recipe = PlanningFixtures.recipe(0);
+        var held = new CountDownLatch(1);
+        var abandoned = new CountDownLatch(1);
+        var expected = new IllegalStateException("首个失败须立即交还");
+        try (var io = Executors.newSingleThreadExecutor();
+             var scheduler = new PlannerScheduler(recipe, () -> new NaturalTerrainOracle() {
+                 private final class Cursor implements ColumnCursor {
+                     final int x;
+                     Cursor(int x) { this.x = x; }
+                     public boolean done() { return false; }
+                 }
+                 public ColumnCursor begin(int x, int z, SampleKind kind) {
+                     if (x == 1) held.countDown();
+                     return new Cursor(x);
+                 }
+                 public WorkState advance(ColumnCursor cursor, int limit) {
+                     if (((Cursor) cursor).x == 2 && held.getCount() == 0) throw expected;
+                     return WorkState.MORE;
+                 }
+                 public ColumnSample finish(ColumnCursor cursor) { throw new AssertionError("未完成列"); }
+                 public void abandon(ColumnCursor cursor) {
+                     if (((Cursor) cursor).x == 1) abandoned.countDown();
+                 }
+                 public String fingerprint() { return recipe.terrainHash(); }
+                 public void close() {}
+             }, new SegmentCacheStore(directory.resolve("first-error"), recipe), io)) {
+            var future = scheduler.requireSupplementalColumns(List.of(new WallFinePlanner.Target(1, 0, 0),
+                    new WallFinePlanner.Target(2, 0, 0)), Priority.PLAYER);
+            assertTrue(held.await(5, TimeUnit.SECONDS));
+            var failure = assertThrows(ExecutionException.class, () -> future.get(2, TimeUnit.SECONDS));
+            assertSame(expected, failure.getCause());
+            assertTrue(abandoned.await(5, TimeUnit.SECONDS), "兄弟列须在原通道归还");
+            assertFalse(scheduler.closed());
+        }
+    }
+
+    @Test void runtimeSupplementCannotReplaceAnExpiredTickBudgetWithAStartupBudget() throws Exception {
+        var recipe = PlanningFixtures.recipe(0);
+        var entered = new CountDownLatch(1);
+        try (var io = Executors.newSingleThreadExecutor();
+             var scheduler = new PlannerScheduler(recipe, () -> new AnalyticTerrainOracle((x, z) -> {
+                 entered.countDown();
+                 return AnalyticTerrainOracle.dry(64);
+             }, true), new SegmentCacheStore(directory.resolve("tick-budget"), recipe), io)) {
+            scheduler.tick(new SliceBudget(1, System.nanoTime() - 1));
+            var future = scheduler.requireSupplementalColumns(List.of(new WallFinePlanner.Target(1, 0, 0)),
+                    Priority.PLAYER);
+            assertFalse(entered.await(150, TimeUnit.MILLISECONDS),
+                    "运行期补列驱动不能越过服务端已耗尽的预算");
+            for (int i = 0; i < 100 && !future.isDone(); i++) {
+                scheduler.tick(new SliceBudget(128, System.nanoTime() + TimeUnit.SECONDS.toNanos(1)));
+                Thread.sleep(5);
+            }
+            assertEquals(1, future.get(5, TimeUnit.SECONDS).size());
+        }
+    }
+
+    @Test void gameplaySupplementUsesTheReducedLaneCapacity() throws Exception {
+        var recipe = PlanningFixtures.recipe(0);
+        var opened = new AtomicInteger();
+        var two = new CountDownLatch(2);
+        var third = new CountDownLatch(3);
+        var lanes = new ArrayList<OracleLane>();
+        for (int i = 0; i < 6; i++) {
+            lanes.add(new OracleLane(recipe.instance(), i, recipe.terrainHash(), () -> new NaturalTerrainOracle() {
+                public ColumnCursor begin(int x, int z, SampleKind kind) {
+                    opened.incrementAndGet();
+                    two.countDown(); third.countDown();
+                    return () -> false;
+                }
+                public WorkState advance(ColumnCursor cursor, int limit) { return WorkState.MORE; }
+                public ColumnSample finish(ColumnCursor cursor) { throw new AssertionError("未完成列"); }
+                public void abandon(ColumnCursor cursor) {}
+                public String fingerprint() { return recipe.terrainHash(); }
+                public void close() {}
+            }));
+        }
+        try (var io = Executors.newSingleThreadExecutor();
+             var scheduler = new PlannerScheduler(recipe, lanes,
+                     new SegmentCacheStore(directory.resolve("runtime-capacity"), recipe), io)) {
+            scheduler.tick(new SliceBudget(4096, System.nanoTime() + TimeUnit.SECONDS.toNanos(1)));
+            var future = scheduler.requireSupplementalColumns(java.util.stream.IntStream.range(0, 6)
+                    .mapToObj(i -> new WallFinePlanner.Target(i, 0, 0)).toList(), Priority.PLAYER);
+            assertTrue(two.await(5, TimeUnit.SECONDS));
+            assertFalse(third.await(150, TimeUnit.MILLISECONDS), "游玩期只允许两个采样通道占用活动列");
+            assertEquals(2, opened.get());
+            future.cancel(false);
+        }
+    }
+
+    @Test void handoffResumesParkedStartupColumnsBeforeAdmittingFreshRuntimeColumns() throws Exception {
+        var recipe = PlanningFixtures.recipe(0);
+        var entered = new CountDownLatch(6);
+        var ready = new java.util.concurrent.atomic.AtomicBoolean();
+        var finished = new AtomicInteger();
+        var premature = new java.util.concurrent.atomic.AtomicBoolean();
+        var lanes = new ArrayList<OracleLane>();
+        for (int i = 0; i < 6; i++) {
+            lanes.add(new OracleLane(recipe.instance(), i, recipe.terrainHash(), () -> new NaturalTerrainOracle() {
+                private final class Cursor implements ColumnCursor {
+                    final int x;
+                    Cursor(int x) { this.x = x; }
+                    public boolean done() { return ready.get(); }
+                }
+                public ColumnCursor begin(int x, int z, SampleKind kind) {
+                    if (x < 6) entered.countDown();
+                    else if (finished.get() < 5) premature.set(true);
+                    return new Cursor(x);
+                }
+                public WorkState advance(ColumnCursor cursor, int limit) {
+                    return ready.get() ? WorkState.DONE : WorkState.MORE;
+                }
+                public ColumnSample finish(ColumnCursor cursor) {
+                    if (((Cursor) cursor).x < 6) finished.incrementAndGet();
+                    return AnalyticTerrainOracle.dry(64);
+                }
+                public void abandon(ColumnCursor cursor) {}
+                public String fingerprint() { return recipe.terrainHash(); }
+                public void close() {}
+            }));
+        }
+        try (var io = Executors.newSingleThreadExecutor();
+             var scheduler = new PlannerScheduler(recipe, lanes,
+                     new SegmentCacheStore(directory.resolve("handoff-columns"), recipe), io)) {
+            var startup = scheduler.requireSupplementalColumns(java.util.stream.IntStream.range(0, 6)
+                    .mapToObj(i -> new WallFinePlanner.Target(i, 0, 0)).toList(), Priority.PLAYER);
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            scheduler.tick(new SliceBudget(1, System.nanoTime() - 1));
+            var runtime = scheduler.requireSupplementalColumns(List.of(new WallFinePlanner.Target(100, 0, 0)),
+                    Priority.PLAYER);
+            ready.set(true);
+            for (int i = 0; i < 200 && (!startup.isDone() || !runtime.isDone()); i++) {
+                scheduler.tick(new SliceBudget(128, System.nanoTime() + TimeUnit.SECONDS.toNanos(1)));
+                Thread.sleep(5);
+            }
+            assertEquals(6, startup.get(5, TimeUnit.SECONDS).size());
+            assertEquals(1, runtime.get(5, TimeUnit.SECONDS).size());
+            assertFalse(premature.get(), "低编号通道不能不断接新任务，使高编号旧列失去推进机会");
+        }
+    }
 
     @Test void overlappingRectanglesOnlySubmitUniqueMissingColumns() {
         var existing=FineHeightIndex.of(List.of(new WallFinePlanner.FineColumn(1,1,0,AnalyticTerrainOracle.dry(64))),true);

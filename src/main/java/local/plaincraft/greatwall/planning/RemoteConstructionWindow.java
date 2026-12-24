@@ -18,7 +18,7 @@ public final class RemoteConstructionWindow {
     private final Runnable active;
     private final java.util.concurrent.Executor executor;
     private final TreeMap<Long, SegmentPlan> originals = new TreeMap<>();
-    private final List<PlanLease<SegmentPlan>> leases = new ArrayList<>();
+    private final PlanningRequest<Prepared> result = new PlanningRequest<>();
     private FineHeightIndex terrain;
     private final long current;
     private final long firstRequired;
@@ -53,24 +53,26 @@ public final class RemoteConstructionWindow {
         if (firstRequired < 0 || firstRequired > plan.geometry().key().index())
             return CompletableFuture.failedFuture(new IllegalArgumentException("远段重试起点越界"));
         var work = new RemoteConstructionWindow(recipe, plan, request, sample, active, firstRequired, executor);
-        CompletableFuture<Prepared> result;
         try {
             active.run();
-            result = sample.apply(plan).thenComposeAsync(index -> {
+            var prepared = work.result.track(sample.apply(plan)).thenComposeAsync(index -> {
+                work.result.active();
                 work.terrain = index;
                 return work.current == 0 ? work.solve() : work.prepend(work.current - 1);
             }, executor);
+            work.result.finishWith(prepared);
         } catch (Throwable failure) {
-            result = CompletableFuture.failedFuture(failure);
+            work.result.completeExceptionally(failure);
         }
-        return result.whenComplete((value, error) -> work.leases.forEach(PlanLease::close));
+        return work.result;
     }
 
     private CompletableFuture<Prepared> prepend(long index) {
+        result.active();
         active.run();
-        var lease = request.apply(index);
-        leases.add(lease);
-        return lease.future().thenCompose(sampled -> sample.apply(sampled).thenComposeAsync(columns -> {
+        var lease = result.own(request.apply(index));
+        return lease.future().thenCompose(sampled -> result.track(sample.apply(sampled)).thenComposeAsync(columns -> {
+            result.active();
             active.run();
             originals.put(index, sampled);
             terrain = terrain.withSupplemental(List.copyOf(columns.columns()));
@@ -79,6 +81,7 @@ public final class RemoteConstructionWindow {
     }
 
     private CompletableFuture<Prepared> solve() {
+        result.active();
         active.run();
         if (originals.firstKey() > firstRequired) return prepend(originals.firstKey() - 1);
         var solved = WindowHeightEnvelope.solve(recipe, List.copyOf(originals.values()), terrain,
@@ -97,9 +100,9 @@ public final class RemoteConstructionWindow {
         // 编译受影响窗口的首块时仍要带上其前一段的贡献，防止整块替换丢掉旧半截墙。
         if (updated == originals.firstKey() && updated > 0) {
             final long firstUpdated = updated;
-            var lease = request.apply(updated - 1);
-            leases.add(lease);
-            return lease.future().thenCompose(context -> sample.apply(context).thenApplyAsync(columns -> {
+            var lease = result.own(request.apply(updated - 1));
+            return lease.future().thenCompose(context -> result.track(sample.apply(context)).thenApplyAsync(columns -> {
+                result.active();
                 active.run();
                 var plans = new ArrayList<SegmentPlan>();
                 plans.add(context);

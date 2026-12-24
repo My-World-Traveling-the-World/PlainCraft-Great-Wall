@@ -19,6 +19,28 @@ class StartupCapEvidenceTest {
     @TempDir Path directory;
     @BeforeAll static void bootstrap(){ImportedProductionPlanTest.bootstrap();}
 
+    @Test void cancellingPreflightCancelsAndAbandonsItsActualSupplementalColumns() throws Exception {
+        var fixture = RealizedCapSamplingTest.fixture(8);
+        var entered = new CountDownLatch(1);
+        var abandoned = new CountDownLatch(1);
+        try (var io = Executors.newSingleThreadExecutor();
+             var scheduler = new PlannerScheduler(fixture.recipe(), () -> new NaturalTerrainOracle() {
+                 public ColumnCursor begin(int x, int z, SampleKind kind) { entered.countDown(); return () -> false; }
+                 public WorkState advance(ColumnCursor cursor, int limit) { return WorkState.MORE; }
+                 public ColumnSample finish(ColumnCursor cursor) { throw new AssertionError("未完成列"); }
+                 public void abandon(ColumnCursor cursor) { abandoned.countDown(); }
+                 public String fingerprint() { return fixture.recipe().terrainHash(); }
+                 public void close() {}
+             }, new SegmentCacheStore(directory.resolve("cancel"), fixture.recipe()), io)) {
+            var prepared = StartupCapEvidence.prepare(List.of(fixture.plan()), fixture.index(), fixture.protection(),
+                    ImportedProductionPlanTest.planner(fixture.recipe()), scheduler, () -> {});
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            assertTrue(prepared.cancel(false));
+            assertTrue(abandoned.await(5, TimeUnit.SECONDS));
+            assertFalse(scheduler.closed());
+        }
+    }
+
     @Test void actualProtectedGapCompletesItsCapsAndPublishesTheirNewChunks() throws Exception {
         // 让真实17格采样带跨区块，避免测试只覆盖坐标原点的对称情况。
         var f=RealizedCapSamplingTest.fixture(8);var reads=new HashSet<String>();

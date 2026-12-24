@@ -30,6 +30,7 @@ public final class StartupCapEvidence {
     private final java.util.concurrent.Executor executor;
     private final local.plaincraft.greatwall.terrain.FineSampleCache supplementalCache;
     private final List<local.plaincraft.greatwall.terrain.FineSampleCache.Entry> supplements = new ArrayList<>();
+    private final PlanningRequest<Prepared> request = new PlanningRequest<>();
     private final long started=System.nanoTime();
     private int passes,inspected,added;
 
@@ -71,13 +72,21 @@ public final class StartupCapEvidence {
         CompletableFuture<Prepared> result;
         try { result=work.pass(terrain,Map.of()); }
         catch (RuntimeException | Error failure) { work.realization.close(); throw failure; }
-        result.whenComplete((value,error)->{if(error!=null)work.realization.close();});
-        return result;
+        result.whenComplete((value,error)->{
+            if(error!=null) {
+                work.realization.close();
+                work.request.completeExceptionally(error);
+            } else if(!work.request.complete(value)) {
+                // 取消时让正在执行的预检先退出，避免在其他线程清空其窗口缓存。
+                work.realization.close();
+            }
+        });
+        return work.request;
     }
 
     private CompletableFuture<Prepared> pass(FineHeightIndex terrain,Map<Long,List<ImportedSamplingFootprint.Attachment>> extra) {
         return CompletableFuture.supplyAsync(()->inspect(terrain,extra),executor).thenComposeAsync(next->{
-            active.run();
+            checkActive();
             var targets=SupplementalColumns.missing(next.boxes(),terrain);
             if(targets.isEmpty()) {
                 // 已有列也可能首次进入这个单元的captureOwners；归属变化后仍须按最终输入复核一次。
@@ -88,8 +97,8 @@ public final class StartupCapEvidence {
                 return finishCache().thenApply(saved->new Prepared(terrain,next.coverage(),realization,passes,inspected,added));
             }
             GreatWallMod.LOGGER.info("[GreatWall:收口补采] 仅补缺失地形列 pass={} missing={} retained={}",passes,targets.size(),terrain.size());
-            return scheduler.requireSupplementalColumns(targets,Priority.PLAYER_PREFETCH,supplementalCache).thenComposeAsync(columns->{
-                active.run();added+=columns.size();
+            return request.track(scheduler.requireSupplementalColumns(targets,Priority.PLAYER_PREFETCH,supplementalCache)).thenComposeAsync(columns->{
+                checkActive();added+=columns.size();
                 if(supplementalCache!=null)for(var column:columns)supplements.add(
                         new local.plaincraft.greatwall.terrain.FineSampleCache.Entry(column.x(),column.z(),column.sample()));
                 // 新附件可能把邻列带入保护判定；补采后再次检查，直到没有新的缺列，而非冻结首次缺口。
@@ -102,7 +111,7 @@ public final class StartupCapEvidence {
         if(supplementalCache==null)return scheduler.finishFineSampleCache();
         if(supplementalCache.misses()==0)return CompletableFuture.completedFuture(true);
         return CompletableFuture.supplyAsync(()->{
-            active.run();
+            checkActive();
             return supplementalCache.tryStore(supplements);
         },executor);
     }
@@ -110,7 +119,7 @@ public final class StartupCapEvidence {
     private record Inspection(Map<Long,List<ImportedSamplingFootprint.Attachment>> extra,CoveragePlanner coverage,List<Bounds> boxes) {}
 
     private Inspection inspect(FineHeightIndex terrain,Map<Long,List<ImportedSamplingFootprint.Attachment>> previous) {
-        active.run();passes++;
+        checkActive();passes++;
         var coverage=new CoveragePlanner(realization.templateVersion(),terrain.exact(),previous);
         // 老横截面已包含完整附件带；新版精确窄带才需要动态扩列。
         if(!terrain.exact())return new Inspection(previous,coverage,List.of());
@@ -137,7 +146,7 @@ public final class StartupCapEvidence {
             var plan=plans.get(i);
             var cell=firstCell.get(plan);
             if(cell!=null) {
-                active.run();inspected++;
+                checkActive();inspected++;
                 // 整段只投影一次；只有检查返回后才对外计为完成。
                 breaks.addAll(realization.inspectPlanBreaks(context.input(cell,provider.columnsFor(captures.get(plan))),ranges.get(plan)));
             }
@@ -164,7 +173,7 @@ public final class StartupCapEvidence {
         var boxes=new ArrayList<Bounds>();
         int missingCells=0;
         for(var plan:plans) {
-            active.run();
+            checkActive();
             var stations=plan.stations().stations();
             if(stations.size()<2)continue;
             var footprint=new ImportedRibbonFootprint(stations,plan.sites());
@@ -172,7 +181,7 @@ public final class StartupCapEvidence {
             long first=stations.getFirst().globalSQ8(),last=Math.min(stations.getLast().globalSQ8(),
                     local.plaincraft.greatwall.model.WallRecipeRules.activeEnd(plan));
             for(long from=Math.floorDiv(first,64L*256)*64L*256;from<last;from+=64L*256) {
-                active.run();
+                checkActive();
                 int before=attachments.size();
                 footprint.forEach(Math.max(first,from),Math.min(last,from+64L*256),(x,z,contract)->{
                     if(terrain.contains(x,z))return;
@@ -191,5 +200,10 @@ public final class StartupCapEvidence {
                 missingCells,boxes.size(),first.minX(),first.minZ(),terrain.size());
         var frozen=Map.copyOf(extra);
         return new Inspection(frozen,new CoveragePlanner(realization.templateVersion(),true,frozen),List.copyOf(boxes));
+    }
+
+    private void checkActive() {
+        request.active();
+        active.run();
     }
 }

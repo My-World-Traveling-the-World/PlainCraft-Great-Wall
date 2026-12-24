@@ -35,9 +35,13 @@ final class SupplementalColumnStage {
                     // 取消可能早于驱动句柄发布，补查终态以免留下空转定时任务。
                     if(result.isDone())driver.cancel(false);
                     int size=(frozen.size()+lanes-1)/lanes;
-                    for(int from=0;from<frozen.size();from+=size) {
+                    for(int from=0;from<frozen.size()&&!result.isDone();from+=size) {
                         var slice=scheduler.enqueueSupplemental(frozen.subList(from,Math.min(frozen.size(),from+size)),cache,priority,segment);
                         slices.add(slice);
+                        // allOf 会等全部兄弟结束，首错必须另行传播，才能及时撤销仍在采样的列。
+                        slice.whenComplete((columns,error)->{
+                            if(error!=null)result.completeExceptionally(error);
+                        });
                         if(result.isDone())slice.cancel(false);
                     }
                     CompletableFuture.allOf(slices.toArray(CompletableFuture[]::new)).whenComplete((ignored,error)->{

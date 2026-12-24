@@ -2,6 +2,7 @@ package local.plaincraft.greatwall.planning;
 
 /** 相邻段按绝对坐标定缝。宽水两侧都可走时，再比较岸线相对中线的高程变化。 */
 final class LandSeam {
+    static final int MAX_OFFSET = 1512;
     private static final int[] ACROSS = {0, -8, 8};
     private static final int MAX_STATIONS = 7;
     private static final int LOOK_AHEAD_BLOCKS = 512;
@@ -9,7 +10,7 @@ final class LandSeam {
     private static final int OBSTACLE_COST = (MAX_STATIONS + 1) * CENTER_COST;
     // 大湖可认证较远的共享岸线，段内可达包络按两个实际端点计算。
     private static final int[] DISTANCES = {0, 16, 32, 48, 64, 96, 128, 160, 192, 256, 320, 384, 448, 496,
-            544, 592, 640, 696, 704, 768, 832, 896, 960, 1024, 1152, 1280, 1512};
+            544, 592, 640, 696, 704, 768, 832, 896, 960, 1024, 1152, 1280, MAX_OFFSET};
 
     private final int[] stations = {0, -8, 8, -16, 16, 0, 0};
     private int stationCount = stations.length - 2;

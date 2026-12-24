@@ -86,6 +86,22 @@ class RemoteSegmentPrefetchTest {
         assertEquals(3, released.get());
     }
 
+    @Test void closingPrefetchCancelsActualPreparationAndReturnsItsPlanLease() {
+        var prefetch = new RemoteSegmentPrefetch(2);
+        var state = new HashMap<String, Long>();
+        var released = new AtomicInteger();
+        var preparation = new CompletableFuture<Void>();
+        prefetch.advance(2, i -> true, index -> new PlanLease<>(UUID.randomUUID(),
+                CompletableFuture.completedFuture(plan(index)), released::incrementAndGet),
+                plan -> preparation, Runnable::run, state);
+        assertEquals(0, released.get());
+        prefetch.close();
+        assertTrue(preparation.isCancelled());
+        assertEquals(1, released.get());
+        assertFalse(state.containsKey("background-prepared"));
+        assertFalse(state.containsKey("background-planned"));
+    }
+
     private static SegmentPlan plan(long index) {
         var geometry = PlanningFixtures.geometry(PlanningFixtures.recipe(0), index, Optional.empty());
         var prefix = new PrefixSummary(index, index * 2048 * 256, Optional.empty(), PlanningFixtures.HASH);

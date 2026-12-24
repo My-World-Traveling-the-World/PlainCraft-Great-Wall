@@ -21,6 +21,41 @@ import org.junit.jupiter.api.io.TempDir;
 class PlannerSchedulerTest {
     @TempDir Path directory;
 
+    @Test void playerPromotionReachesAPlanStageEnqueuedAfterItsOriginalBackgroundRequest() throws Exception {
+        var candidate = AdaptiveSiteSearchTest.recipe();
+        String hash = local.plaincraft.greatwall.geometry.DeterministicHash.sha256(CanonicalCodec.recipe(candidate));
+        var recipe = new WorldRecipe(candidate.instance(), hash, candidate.seed(), candidate.dimension(),
+                candidate.frozenSpawn(), candidate.axis(), candidate.bounds(), candidate.config(),
+                candidate.terrainHash(), candidate.paletteHash(), candidate.templatesHash(), hash);
+        var cache = new SegmentCacheStore(directory.resolve("priority/cache"), recipe);
+        cache.writeGeometry(PlanningFixtures.geometry(recipe, 0, java.util.Optional.empty()));
+        cache.writeGeometry(PlanningFixtures.geometry(recipe, 1, java.util.Optional.empty()));
+        var firstColumn = new CompletableFuture<Integer>();
+        try (var io = Executors.newSingleThreadExecutor();
+             var scheduler = new PlannerScheduler(recipe, () -> new AnalyticTerrainOracle((x, z) -> {
+                 firstColumn.complete(x);
+                 return AnalyticTerrainOracle.dry(64);
+             }, true), cache, io)) {
+            scheduler.tick(new SliceBudget(1, System.nanoTime() - 1));
+            try (var backgroundRoute = scheduler.requireRoute(6, Priority.BACKGROUND);
+                 var backgroundPlan = scheduler.requirePlan(0, Priority.BACKGROUND);
+                 var playerPlan = scheduler.requirePlan(0, Priority.PLAYER)) {
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (scheduler.progress().values().stream().noneMatch(p -> p.phase().equals("SITE_SELECTION"))
+                        && System.nanoTime() < deadline) Thread.sleep(5);
+                assertTrue(scheduler.progress().values().stream().anyMatch(p -> p.phase().equals("SITE_SELECTION")),
+                        "必须等背景计划的后续楼址阶段真正入队");
+                assertFalse(firstColumn.isDone());
+                for (int i = 0; i < 100 && !firstColumn.isDone(); i++) {
+                    scheduler.tick(new SliceBudget(1, System.nanoTime() + TimeUnit.SECONDS.toNanos(1)));
+                    Thread.sleep(5);
+                }
+                assertTrue(firstColumn.get(5, TimeUnit.SECONDS) < 6000,
+                        "已提权计划的后续阶段须先于更早排队的远端背景路线");
+            }
+        }
+    }
+
     @Test void failedColumnIsReleasedAndOtherTasksContinueOnTheSameScheduler() throws Exception {
         var recipe = PlanningFixtures.recipe(0);
         var failuresLeft = new AtomicInteger(1);
@@ -275,8 +310,8 @@ class PlannerSchedulerTest {
             for (int i = 0; i < 100; i++) leases.add(scheduler.requireGeometry(0, Priority.PLAYER));
             var expected = leases.getFirst().future().get(30, TimeUnit.SECONDS);
             for (var lease : leases) { assertSame(expected, lease.future().get(5, TimeUnit.SECONDS)); lease.close(); }
-            assertEquals(LanePolicy.resolve().startupLaneCount(), created.get(),
-                    "one oracle per lane, reused by two routes and hydrology");
+            assertEquals(LanePolicy.resolve().gameplayLaneCount(), created.get(),
+                    "游玩期只初始化可用通道，两个路线和水文继续复用同一批采样器");
         }
     }
 

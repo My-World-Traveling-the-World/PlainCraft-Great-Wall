@@ -83,9 +83,12 @@ public final class PlannerScheduler implements AutoCloseable {
     /** 调用线程入队、推进线程出队；持锁仅操作队列，在锁外执行几何计算。 */
     private final Object geometryLock = new Object();
     private final Map<UUID, Job<?>> activeJobs = new HashMap<>();
+    /** 有界保存最近请求的提权，供尚未入队的站表、补采和远段后续阶段继承。 */
+    private final java.util.LinkedHashMap<Long, Priority> requestedPriorities = new java.util.LinkedHashMap<>();
     private int activeGeometry, credits;
     /** 限制并发初始化，防止多个原生噪声状态同时扩大工作集。 */
     private int initializing;
+    private final int gameplayLanes = LanePolicy.resolve().gameplayLaneCount();
     private long deadline, sequence;
     private ScheduledFuture<?> startupTimer;
     public PlannerScheduler(WorldRecipe recipe, Supplier<NaturalTerrainOracle> oracleFactory, SegmentCacheStore cache, Executor io) {
@@ -309,10 +312,16 @@ public final class PlannerScheduler implements AutoCloseable {
 
     /** 远段草稿单独取齐占地证据，每段独立读写缓存，避免追加到已封口的启动批次。 */
     public CompletableFuture<FineHeightIndex> prepareRemoteSamples(SegmentPlan plan, java.nio.file.Path file) {
+        return prepareRemoteSamples(plan, file, Priority.BACKGROUND);
+    }
+
+    public CompletableFuture<FineHeightIndex> prepareRemoteSamples(SegmentPlan plan, java.nio.file.Path file,
+            Priority priority) {
         if (closed()) return CompletableFuture.failedFuture(closedFailure());
         if (!plan.geometry().key().equals(key(plan.geometry().key().index())) || !landFirstPlanning())
             return CompletableFuture.failedFuture(new IllegalArgumentException("远段精采需要本世界的正式陆地优先计划"));
-        return RemoteFineSampleStage.prepare(this, pump, recipe, plan, file, io, laneState.size());
+        promote(plan.geometry().key().index(), priority);
+        return RemoteFineSampleStage.prepare(this, pump, recipe, plan, file, io, laneState.size(), priority);
     }
 
     public void setFineSampleCache(local.plaincraft.greatwall.terrain.FineSampleCache cache) {
@@ -331,6 +340,8 @@ public final class PlannerScheduler implements AutoCloseable {
     }
 
     void driveStartupSlice() {
+        // 交给游戏刻后，补采定时器只能检查关闭状态，不能重置已耗尽的刻预算。
+        if (state.containsKey("startup-handoff")) return;
         // 预热和精采样共享原推进预算，避免新增互相抢占的调度器。
         credits = 4096;
         deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(25);
@@ -421,7 +432,7 @@ public final class PlannerScheduler implements AutoCloseable {
         pump.execute(() -> {
             startupTimer = pump.scheduleWithFixedDelay(() -> {
                 state.merge("startup-pump-iterations", 1L, Long::sum);
-                credits = 4096; deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(25); dispatch();
+                driveStartupSlice();
             }, 0, 1, TimeUnit.MILLISECONDS);
             // 此处就绪只表示按需推进可用，不表示首批计划已完成。
             state.put("startup-ready", 1L);
@@ -475,10 +486,10 @@ public final class PlannerScheduler implements AutoCloseable {
         if (state.putIfAbsent("tick-enqueued", 1L) != null) return;
         pump.execute(() -> {
             state.remove("tick-enqueued");
+            state.put("startup-handoff", 1L);
             if (startupTimer != null) {
                 startupTimer.cancel(false);
                 startupTimer = null;
-                state.put("startup-handoff", 1L);
             }
             credits = Math.toIntExact(Math.min(65536, state.getOrDefault("tick-operations", 0L)));
             deadline = state.getOrDefault("tick-deadline", 0L);
@@ -726,14 +737,24 @@ public final class PlannerScheduler implements AutoCloseable {
 
     private void enqueue(Job<?> job) {
         if (closed()) { job.result.completeExceptionally(closedFailure()); return; }
+        if (job.result.isDone()) return;
+        var requested = requestedPriorities.getOrDefault(segmentOf(job), job.priority);
+        if (requested.compareTo(job.priority) < 0) job.priority = requested;
         pending.add(job); activeJobs.put(job.id, job);
         progress.put(job.id, new JobProgress(job.id, job.phase, 0, 1, true));
+        job.result.whenComplete((value, failure) -> {
+            if (!job.result.isCancelled() || closed()) return;
+            try { pump.execute(this::dispatch); }
+            catch (RejectedExecutionException stopped) { /* 关闭过程统一排空原通道。 */ }
+        });
         dispatch();
     }
 
     private void promote(long segment, Priority priority) {
         Objects.requireNonNull(priority);
         pump.execute(() -> {
+            requestedPriorities.merge(segment, priority, (old, next) -> old.compareTo(next) < 0 ? old : next);
+            if (requestedPriorities.size() > 4096) requestedPriorities.remove(requestedPriorities.keySet().iterator().next());
             for (var job : activeJobs.values()) {
                 long index = segmentOf(job);
                 if (index < 0L) continue;
@@ -748,9 +769,21 @@ public final class PlannerScheduler implements AutoCloseable {
 
     private void dispatch() {
         if (closed()) return;
-        for (int lane = 0; lane < laneState.size() && credits > 0 && System.nanoTime() < deadline; lane++) {
+        int capacity = state.containsKey("startup-handoff") ? Math.min(gameplayLanes, laneState.size()) : laneState.size();
+        int busy = (int) laneState.stream().filter(slot -> slot.busy).count();
+        int parked = (int) laneState.stream().filter(slot -> !slot.busy && slot.job != null).count();
+        state.put("active-lane-capacity", (long) capacity);
+        for (int lane = 0; lane < laneState.size(); lane++) {
             var slot = laneState.get(lane);
             if (slot.busy) continue;
+            boolean cancelled = slot.job != null && slot.job.result.isCancelled();
+            // 取消只归还原生列，不领取采样预算，预算过期时也不能把列永久留在通道中。
+            if (!cancelled && (busy >= capacity || credits <= 0 || System.nanoTime() >= deadline)) continue;
+            // 降档前已开始的游标仍在原通道归还；新任务只进入降档后的可用通道。
+            if (slot.job == null && lane >= capacity) continue;
+            // 先续完降档前停在高编号通道的游标，避免低编号通道不断领取新任务使其饥饿。
+            if (slot.job == null && parked > 0) continue;
+            if (slot.job == null && pending.isEmpty()) continue;
             var nativeLane = lanes.get(lane);
             if (!slot.ready) {
                 // 限制原生地形初始化并发，压住多个噪声状态叠加的工作集。
@@ -771,16 +804,29 @@ public final class PlannerScheduler implements AutoCloseable {
                 }
                 continue;
             }
-            if (slot.job == null) slot.job = pending.poll();
+            while (slot.job == null && !pending.isEmpty()) {
+                var next = pending.poll();
+                if (next.result.isDone()) {
+                    activeJobs.remove(next.id);
+                    progress.remove(next.id);
+                } else slot.job = next;
+            }
             if (slot.job == null) continue;
-            int operations = Math.min(GreatWallConfig.get().laneBatchOperations(), credits); credits -= operations;
+            if (parked > 0) parked--;
+            int operations = cancelled ? 0 : Math.min(GreatWallConfig.get().laneBatchOperations(), credits);
+            credits -= operations;
             var job = slot.job; slot.busy = true;
+            busy++;
             nativeLane.submit(oracle -> {
                 Throwable error = null; boolean done = false; Object value = null;
                 boolean reusable = true;
                 long started = System.nanoTime();
                 try {
                     if (closed()) throw closedFailure();
+                    if (job.result.isDone()) {
+                        job.abandon(oracle);
+                        return new Batch(true, null, null, true);
+                    }
                     // 每轮交付整批预算，避免每个原语都重复检查分派状态。
                     done = job.advance(oracle, operations);
                     if (done) value = job.value();
@@ -932,6 +978,7 @@ public final class PlannerScheduler implements AutoCloseable {
         fineSamples.persistOnClose();
         admissions.closeMemory();
         pump.execute(() -> {
+            remote.close();
             if (startupTimer != null) startupTimer.cancel(false);
             if (watchdogTimer != null) watchdogTimer.cancel(false);
             bulkPrewarm.stopPrewarmTimer();
@@ -943,6 +990,7 @@ public final class PlannerScheduler implements AutoCloseable {
             cacheIo.discardQueued();
             admissions.clearQueued();
             activeJobs.clear(); progress.clear();
+            requestedPriorities.clear();
             lanes.forEach(OracleLane::close);
             List<CompletableFuture<?>> drainFutures = new ArrayList<>(lanes.size() + 1);
             lanes.forEach(lane -> drainFutures.add(lane.drain()));

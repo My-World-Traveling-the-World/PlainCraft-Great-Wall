@@ -106,6 +106,29 @@ class RemoteFineSampleStageTest {
         }
     }
 
+    @Test void cancellingTheReturnedRemoteFutureAbandonsItsActualColumns() throws Exception {
+        var recipe = recipe();
+        var entered = new CountDownLatch(1);
+        var abandoned = new CountDownLatch(1);
+        var file = directory.resolve("cancel.bin");
+        try (var io = Executors.newSingleThreadExecutor(); var scheduler = new PlannerScheduler(recipe,
+                () -> new NaturalTerrainOracle() {
+                    public ColumnCursor begin(int x, int z, SampleKind kind) { entered.countDown(); return () -> false; }
+                    public WorkState advance(ColumnCursor cursor, int limit) { return WorkState.MORE; }
+                    public ColumnSample finish(ColumnCursor cursor) { throw new AssertionError("未完成列"); }
+                    public void abandon(ColumnCursor cursor) { abandoned.countDown(); }
+                    public String fingerprint() { return recipe.terrainHash(); }
+                    public void close() {}
+                }, new SegmentCacheStore(directory.resolve("cancel"), recipe), io)) {
+            var future = scheduler.prepareRemoteSamples(plan(recipe, false), file);
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            assertTrue(future.cancel(false));
+            assertTrue(abandoned.await(2, TimeUnit.SECONDS), "外层取消必须传到实际补采游标");
+            assertFalse(Files.exists(file));
+            assertFalse(scheduler.closed());
+        }
+    }
+
     private static WorldRecipe recipe() {
         var original = AdaptiveSiteSearchTest.recipe();
         String hash = DeterministicHash.sha256(CanonicalCodec.recipe(original));

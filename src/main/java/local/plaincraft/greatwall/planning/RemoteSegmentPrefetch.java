@@ -12,9 +12,10 @@ import local.plaincraft.greatwall.model.WallTypes.Axis;
 import local.plaincraft.greatwall.model.WallTypes.SegmentPlan;
 
 /** 无限墙逐段预取草稿和精采证据。游标由规划线程独占，不能作为施工或占地发布进度。 */
-public final class RemoteSegmentPrefetch {
+public final class RemoteSegmentPrefetch implements AutoCloseable {
     private long next;
     private boolean busy;
+    private PlanningRequest<SegmentPlan> inFlight;
 
     RemoteSegmentPrefetch(long first) {
         next = first;
@@ -31,12 +32,13 @@ public final class RemoteSegmentPrefetch {
     void advance(long target, LongPredicate fits, LongFunction<PlanLease<SegmentPlan>> request,
             Function<SegmentPlan, CompletableFuture<?>> prepare, Executor pump, Map<String, Long> state) {
         if (busy || next > target || state.containsKey("background-terminal") || !fits.test(next)) return;
-        var lease = request.apply(next);
+        var preparation = new PlanningRequest<SegmentPlan>();
+        var lease = preparation.own(request.apply(next));
         busy = true;
-        lease.future().thenComposeAsync(plan -> prepare.apply(plan).thenApply(ignored -> plan), pump)
-                .whenCompleteAsync((plan, error) -> {
+        inFlight = preparation;
+        preparation.whenCompleteAsync((plan, error) -> {
             busy = false;
-            lease.close();
+            if (inFlight == preparation) inFlight = null;
             if (error != null) {
                 // 草稿、采样或写盘失败都保留同一段，租约覆盖整个准备过程。
                 state.put("background-retry", next);
@@ -50,5 +52,14 @@ public final class RemoteSegmentPrefetch {
                 state.put("background-terminal", 1L);
             }
         }, pump);
+        preparation.finishWith(lease.future().thenComposeAsync(plan -> {
+            preparation.active();
+            return preparation.track(prepare.apply(plan)).thenApply(ignored -> plan);
+        }, pump));
+    }
+
+    /** 仅在原推进器关闭本轮准备，先取消实际补采，再归还共享计划视图。 */
+    @Override public void close() {
+        if (inFlight != null) inFlight.cancel(false);
     }
 }

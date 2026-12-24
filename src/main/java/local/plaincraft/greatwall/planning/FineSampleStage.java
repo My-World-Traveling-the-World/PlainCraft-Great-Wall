@@ -123,7 +123,13 @@ final class FineSampleStage {
     CompletableFuture<FineHeightIndex> requireFineSamplesOrdered(Priority priority) {
         if (scheduler.landFirstPlanning()) {
             // 与分段登记共用推进器，保证精采能看到先登记的启动批次。
-            return CompletableFuture.supplyAsync(() -> requireFineSamples(priority), pump).thenCompose(result -> result);
+            var request = new PlanningRequest<FineHeightIndex>();
+            var scheduled = request.track(CompletableFuture.supplyAsync(() -> {
+                request.active();
+                return request.track(requireFineSamples(priority));
+            }, pump));
+            request.finishWith(scheduled.thenCompose(result -> result));
+            return request;
         }
         return requireFineSamples(priority);
     }
@@ -135,7 +141,7 @@ final class FineSampleStage {
         if (evidenceToClose != null) {
             return CompletableFuture.failedFuture(new IllegalStateException("本次启动精采样已结案"));
         }
-        var aggregate = new CompletableFuture<FineHeightIndex>();
+        var aggregate = new PlanningRequest<FineHeightIndex>();
         var cache = fineSampleCache;
         var evidence = new FineSampleEvidence(persistence);
         activeSample = aggregate;
@@ -395,7 +401,7 @@ final class FineSampleStage {
                         // 保留原几何在途末端判据；缺少就绪证据就采全段，避免编译缺列。
                         if (!(sampled instanceof ImportedSamplePath)) points = terminalPointLimit(sampled, points);
                         int perSlice = Math.max(1, (points + slices - 1) / slices);
-                        for (int s = 0; s < slices; s++) {
+                        for (int s = 0; s < slices && !aggregate.isDone(); s++) {
                             int from = s * perSlice;
                             if (from >= points) break;
                             int to = Math.min(points, from + perSlice);
@@ -403,6 +409,10 @@ final class FineSampleStage {
                             var job = scheduler.enqueueFineSample(sampled, from, to, priority,
                                     new CompletableFuture<List<WallFinePlanner.FineColumn>>(), cache,
                                     wideAt, walks, claims, prefix.lengthBeforeQ8());
+                            aggregate.track(job.result());
+                            job.result().whenComplete((columns, failure) -> {
+                                if (failure != null) aggregate.completeExceptionally(failure);
+                            });
                             if (firstSlice.compareAndSet(false, true))
                                 local.plaincraft.greatwall.lifecycle.PrewarmProgress.fineSliceScheduled();
                             slicesPending.incrementAndGet();

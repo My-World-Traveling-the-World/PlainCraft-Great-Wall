@@ -23,6 +23,46 @@ class LandCorridorTest {
 
     @ParameterizedTest
     @ValueSource(ints = {-1, 1})
+    void oppositeFarBanksCoordinateBeforeSegmentsAreGenerated(int side) {
+        int originX = RECIPE.axis().origin().x(), originZ = RECIPE.axis().origin().z();
+        BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) -> {
+            int along = x - originX, across = side * (z - originZ);
+            if (along >= 1400 && along < 2700 && across > -1496) return WATER;
+            if (along >= 3400 && along < 4700 && across < 1496) return WATER;
+            return PLAINS;
+        };
+        var middle = plan(1, terrain, 64, 80_000);
+        var right = plan(2, terrain, 1, 80_000);
+        var left = plan(0, terrain, 4096, 80_000);
+        assertEquals(left.end(), middle.start());
+        assertEquals(middle.end(), right.start());
+        assertEquals(middle, plan(1, terrain, 1, 80_000), "乱序和分片大小不能改变共享接缝");
+        for (var route : List.of(left, middle, right)) {
+            assertEquals(route.start().point(), route.points().getFirst());
+            assertEquals(route.end().point(), route.points().getLast());
+            for (int i = 1; i < route.points().size(); i++) {
+                var a = route.points().get(i - 1);
+                var b = route.points().get(i);
+                long forward = b.xQ8() - a.xQ8(), lateral = b.zQ8() - a.zQ8();
+                assertTrue(forward > 0);
+                assertTrue(Math.abs(lateral) <= forward * Math.tan(Math.toRadians(40)),
+                        "极端岸线也必须遵守生产40度航向");
+            }
+        }
+        // 两条强制反向的岸线之间只有七百格纵向陆地，不能把不可避免的涉水抹成干岸。
+        assertTrue(middle.points().stream().anyMatch(point -> terrain.apply(
+                FixedMath.floorBlock(point.xQ8()), FixedMath.floorBlock(point.zQ8())).waterTopY().isPresent()));
+        try (var oracle = new AnalyticTerrainOracle(terrain, true)) {
+            var classifier = new HydrologyClassifier(512);
+            var cursor = classifier.begin(new RouteNeighborhood(middle, Optional.of(left),
+                    Optional.of(right)), oracle, 96_000, true);
+            while (!cursor.done()) classifier.advance(cursor, 256);
+            assertFalse(classifier.finish(cursor).isEmpty(), "涉水接边必须保留给正式水文与填基链");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {-1, 1})
     void oppositeBanksUseFractionalReachWithoutExceedingTheProductionHeading(int side) {
         int originX = RECIPE.axis().origin().x(), originZ = RECIPE.axis().origin().z();
         BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) -> {
@@ -52,7 +92,7 @@ class LandCorridorTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"-832,832", "832,-832", "-1512,1512", "1512,-1512"})
+    @CsvSource({"-832,832", "832,-832", "-1512,152", "1512,-152"})
     void oppositeCertifiedSeamsRemainReachable(int start, int end) {
         var corridor = new LandCorridor(local.plaincraft.greatwall.config.GreatWallConfig.parameters(), start, end);
         boolean done = false;
@@ -64,9 +104,15 @@ class LandCorridorTest {
         assertEquals(start * 256L, corridor.offsetQ8(0));
         assertEquals(end * 256L, corridor.offsetQ8(2048));
         for (int i = 1; i <= 2048; i++) {
-            assertTrue(Math.abs(corridor.offsetQ8(i) - corridor.offsetQ8(i - 1)) <= 2 * 256,
-                    "扩大可达包络仍须逐格连续接边");
+            assertTrue(Math.abs(corridor.offsetQ8(i) - corridor.offsetQ8(i - 1))
+                            <= 256 * Math.tan(Math.toRadians(40)),
+                    "接缝之间仍须遵守正式逐格航向");
         }
+    }
+
+    @Test void aStandaloneCorridorCannotCertifyAnImpossibleOppositeBankPair() {
+        assertThrows(IllegalArgumentException.class, () -> new LandCorridor(
+                local.plaincraft.greatwall.config.GreatWallConfig.parameters(), -1512, 1512));
     }
 
     @Test void oneDistantWetColumnDoesNotFavorAThousandBlockDetourForASmallHeightGain() {

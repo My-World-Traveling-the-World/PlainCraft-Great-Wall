@@ -16,15 +16,20 @@ final class RemoteFineSampleStage {
     private RemoteFineSampleStage() {}
 
     static CompletableFuture<FineHeightIndex> prepare(PlannerScheduler scheduler, PlannerPump pump,
-            WorldRecipe recipe, SegmentPlan plan, Path file, Executor io, int lanes) {
+            WorldRecipe recipe, SegmentPlan plan, Path file, Executor io, int lanes, Priority priority) {
+        var request = new PlanningRequest<FineHeightIndex>();
         String identity = recipe.recipeHash() + '|' + recipe.terrainHash() + '|' + recipe.dimension();
-        return CompletableFuture.supplyAsync(() -> {
+        var loaded = request.track(CompletableFuture.supplyAsync(() -> {
+            request.active();
             if (scheduler.closed()) throw scheduler.closedFailure();
             return FineSampleCache.load(file, identity);
-        }, io).thenCompose(cache -> CompletableFuture.supplyAsync(() -> {
+        }, io));
+        var prepared = loaded.thenCompose(cache -> request.track(CompletableFuture.supplyAsync(() -> {
+            request.active();
             if (scheduler.closed()) throw scheduler.closedFailure();
-            return sample(scheduler, pump, plan, cache, Priority.BACKGROUND, lanes);
-        }, pump).thenCompose(result -> result).thenApplyAsync(index -> {
+            return sample(scheduler, pump, plan, cache, priority, lanes, request);
+        }, pump)).thenCompose(result -> result).thenApplyAsync(index -> {
+            request.active();
             if (scheduler.closed()) throw scheduler.closedFailure();
             // 每段独立缓存，避免覆盖已封口的启动样本；全命中时也交回完整索引。
             if (cache.misses() > 0 && !cache.tryStore(index.columns().stream()
@@ -35,10 +40,12 @@ final class RemoteFineSampleStage {
                     plan.geometry().key().index(), index.size(), cache.hits(), cache.misses());
             return index;
         }, io));
+        request.finishWith(prepared);
+        return request;
     }
 
     private static CompletableFuture<FineHeightIndex> sample(PlannerScheduler scheduler, PlannerPump pump,
-            SegmentPlan plan, FineSampleCache cache, Priority priority, int lanes) {
+            SegmentPlan plan, FineSampleCache cache, Priority priority, int lanes, PlanningRequest<?> request) {
         var candidate = ImportedSamplePath.forSampling(plan, true);
         if (candidate.isEmpty()) return CompletableFuture.completedFuture(FineHeightIndex.of(List.of(), true));
         var path = (ImportedSamplePath) candidate.orElseThrow();
@@ -50,8 +57,8 @@ final class RemoteFineSampleStage {
             }
         }
         // 墙宽和附件用同一坐标集合去重，每一列都走 REFERENCE，结果可直接供正式编译器使用。
-        return SupplementalColumnStage.sample(scheduler, pump, List.copyOf(targets.values()), cache, priority, lanes,
-                plan.geometry().key().index())
+        return request.track(SupplementalColumnStage.sample(scheduler, pump, List.copyOf(targets.values()), cache,
+                priority, lanes, plan.geometry().key().index()))
                 .thenApply(columns -> FineHeightIndex.of(columns, true));
     }
 }

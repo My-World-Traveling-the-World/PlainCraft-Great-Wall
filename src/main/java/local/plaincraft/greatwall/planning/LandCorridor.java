@@ -41,10 +41,13 @@ final class LandCorridor {
 
     LandCorridor(GreatWallConfig.Semantic parameters, int start, int end) {
         this.parameters = parameters;
+        if (Math.abs((long) end - start) > SharedLandSeam.MAX_CHANGE) {
+            throw new IllegalArgumentException("shared seam exceeds the production heading envelope");
+        }
         this.startQ8 = start * 256;
         this.endQ8 = end * 256;
         // 两端可分别绕到相反岸线。按实际横差分摊转向，保留两端各十六格的直线接口。
-        // 六格是近岸择路的通常步幅，不能反过来否定已由相邻两段共同认证的远岸接缝。
+        // 六格是近岸择路的通常步幅，较远的接缝已由共享包络保证满足正式40度航向。
         // 按Q8分摊1664格横差约为每站6.605格，整格向上取7会误越过正式40度航向门。
         this.turnQ8 = Math.max(TURN * 256, Math.ceilDiv(Math.abs(endQ8 - startQ8), LAST - 4));
         columnIndexes.defaultReturnValue(-1);

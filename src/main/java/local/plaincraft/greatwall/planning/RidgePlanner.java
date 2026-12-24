@@ -16,7 +16,7 @@ import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.NaturalTerrainOracle;
 
-/** 每段独立沿冻结主轴定缝和选线，分片只控制让出执行权的时机。 */
+/** 沿冻结主轴与相邻岸线证据确定可达接缝，各段的采样分片只控制让出执行权的时机。 */
 public final class RidgePlanner {
     private static final List<Integer> DELTAS = List.of(-12, -8, -4, 0, 4, 8, 12);
     private static final List<Point2q> OFFSETS = List.of(new Point2q(0, 0), new Point2q(48, 0),
@@ -151,8 +151,20 @@ public final class RidgePlanner {
     }
 
     private void chooseSeam(Cursor c, Anchor anchor) {
-        if (c.seam == null) c.seam = new LandSeam();
-        long u = anchor.index() * 2048 + c.seam.along();
+        if (c.seam == null) c.seam = new SharedLandSeam(anchor.index(), c.seamEvidence, index -> {
+            try {
+                anchors.at(index);
+                return true;
+            } catch (WallFailure outside) {
+                if (outside.code() != FailureCode.OUT_OF_BOUNDS) throw outside;
+                return false;
+            }
+        });
+        if (c.seam.done()) {
+            finishSeam(c, anchor);
+            return;
+        }
+        long u = c.seam.boundary() * 2048 + c.seam.along();
         var point = AnchorField.onAxis(recipe.axis(), u * 256, c.seam.across() * 256L);
         boolean blocked = !inside(point);
         boolean wet = false;
@@ -164,7 +176,11 @@ public final class RidgePlanner {
             blocked = blocked(c, point, sample.groundTopY());
             wet = wet(sample);
         }
-        if (!c.seam.accept(ground, blocked, wet)) return;
+        c.seam.accept(ground, blocked, wet);
+        if (c.seam.done()) finishSeam(c, anchor);
+    }
+
+    private void finishSeam(Cursor c, Anchor anchor) {
         c.seamOffset = c.seam.result();
         var chosen = new Anchor(anchor.index(), shift(anchor.point(), c.seamOffset * 256L), c.seamOffset * 256L, 0);
         if (c.boundaryIndex == 0) c.first = chosen;
@@ -472,7 +488,7 @@ public final class RidgePlanner {
         private final SegmentKey key;
         private final NaturalTerrainOracle oracle;
         private final StructureObstacleIndex obstacles;
-        private LandSeam seam;
+        private SharedLandSeam seam;
         private LandCorridor corridor;
         private int startOffset, seamOffset;
         private boolean seamChosen;
@@ -493,6 +509,7 @@ public final class RidgePlanner {
         private final List<Long> controls = new ArrayList<>();
         private final List<Point2q> points = new ArrayList<>();
         private final Map<ColumnKey, ColumnSample> ownerCache = new HashMap<>();
+        private final Map<Long, Integer> seamEvidence = new HashMap<>();
         private final Map<Integer, Point2q> carrierCache = new HashMap<>();
         private final ColumnSample[] samples = new ColumnSample[9];
         private long[] tangents;

@@ -37,6 +37,7 @@ import local.plaincraft.greatwall.persistence.WorldManifest;
 import local.plaincraft.greatwall.planning.FineHeightIndex;
 import local.plaincraft.greatwall.planning.PlannerScheduler;
 import local.plaincraft.greatwall.planning.PlanningChunkCompiler;
+import local.plaincraft.greatwall.planning.PlanningRequest;
 import local.plaincraft.greatwall.planning.RemoteSegmentPrefetch;
 import local.plaincraft.greatwall.planning.RemoteConstructionWindow;
 import local.plaincraft.greatwall.planning.StartupCapEvidence;
@@ -674,29 +675,40 @@ final class ProductionSession implements AutoCloseable {
 
     /** 后台精采交给正式定高、冻结和区块编译，租约直到完整发布结案才归还。 */
     private CompletableFuture<Void> prepareRemoteConstruction(Installed snapshot, SegmentPlan plan) {
+        var request = new PlanningRequest<Void>();
         long segment = plan.geometry().key().index();
         String identity = snapshot.recipe().recipeHash() + '|' + snapshot.recipe().terrainHash()
                 + '|' + snapshot.recipe().dimension();
-        return startupWork.submit(() -> FineSampleCache.load(
-                root.resolve("samples/remote/caps-" + segment + ".bin"), identity)).thenCompose(cache ->
-                RemoteConstructionWindow.prepare(snapshot.recipe(), plan,
+        var loaded = request.track(startupWork.submit(() -> {
+            request.active();
+            return FineSampleCache.load(root.resolve("samples/remote/caps-" + segment + ".bin"), identity);
+        }));
+        var completed = loaded.thenCompose(cache ->
+                request.track(RemoteConstructionWindow.prepare(snapshot.recipe(), plan,
                 index -> snapshot.planner().requirePlan(index, Priority.BACKGROUND),
                 candidate -> snapshot.planner().prepareRemoteSamples(candidate,
                         root.resolve("samples/remote/segment-" + candidate.geometry().key().index() + ".bin")),
-                this::active, remoteRetryStarts.getOrDefault(segment, segment), startupWork).thenCompose(window -> {
+                () -> { request.active(); active(); }, remoteRetryStarts.getOrDefault(segment, segment), startupWork))
+                .thenCompose(window -> {
+                    request.active();
                     remoteRetryStarts.merge(segment, window.firstUpdated(), Math::min);
-                    return StartupCapEvidence.prepare(window.plans(), window.terrain(),
-                        List.of(), snapshot.realization(), snapshot.planner(), this::active, (done,total)->{}, startupWork, cache)
-                .thenCompose(prepared -> snapshot.planner().freezeStartupPlans(window.plans())
+                    return request.track(StartupCapEvidence.prepare(window.plans(), window.terrain(),
+                        List.of(), snapshot.realization(), snapshot.planner(),
+                        () -> { request.active(); active(); }, (done,total)->{}, startupWork, cache)
+                    ).thenCompose(prepared -> request.track(snapshot.planner().freezeStartupPlans(window.plans()))
                         .thenRunAsync(() -> {
+                            request.active();
                             active();
                             var compiler = prepared.compiler(snapshot.compiler(), List.of(), compileMemory);
                             RemoteWindowPublisher.publish(snapshot.recipe(), window.plans(),
                                     (plans, progress, sink) -> compiler.compileRemote(plans,
                                             snapshot.recipe().recipeHash(), snapshot.recipe().dimension(),
-                                            window.firstUpdated(), sink, this::active), publicationAccess(snapshot.level(), true));
+                                            window.firstUpdated(), sink, () -> { request.active(); active(); }),
+                                    publicationAccess(snapshot.level(), true));
                         }, startupWork).whenComplete((ignored, error) -> prepared.close()));
                 })).thenRun(() -> remoteRetryStarts.remove(segment));
+        request.finishWith(completed);
+        return request;
     }
 
     void validateReload() {

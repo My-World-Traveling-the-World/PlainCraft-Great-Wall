@@ -15,6 +15,22 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 正式全窗定高器与逐段精采输入的后台接缝回归。 */
 class RemoteConstructionWindowTest {
+    @Test void cancellingTheWindowCancelsTheActualSampleAndReturnsTheNeighbourLease() {
+        var recipe = AdaptiveSiteSearchTest.recipe();
+        var released = new AtomicInteger();
+        var pending = new CompletableFuture<FineHeightIndex>();
+        var result = RemoteConstructionWindow.prepare(recipe, plan(recipe, 1), index ->
+                new PlanLease<>(UUID.randomUUID(), CompletableFuture.completedFuture(plan(recipe, index)),
+                        released::incrementAndGet), p -> p.geometry().key().index() == 0
+                        ? pending : CompletableFuture.completedFuture(samples(p, -100, 64)),
+                () -> {}, 1, Runnable::run);
+        assertFalse(result.isDone());
+        assertEquals(0, released.get());
+        assertTrue(result.cancel(false));
+        assertTrue(pending.isCancelled());
+        assertEquals(1, released.get());
+    }
+
     @Test void remoteMountainRaisesThePreviousTailAndPreservesEarlierContext() throws Exception {
         var recipe = AdaptiveSiteSearchTest.recipe();
         var released = new AtomicInteger();
