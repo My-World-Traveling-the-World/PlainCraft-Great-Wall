@@ -9,8 +9,8 @@ public final class WallRecipeRules {
     public static final int AUTHORED = 2;
     public static final int INTACT = 3;
     private static final int FIRST_LAND_FIRST_PLANNING = 2;
-    // 共同可达接缝改变横向几何，配方身份同步换代，防止混用此前独立择岸的缓存。
-    public static final int LAND_FIRST_PLANNING = 12;
+    // 天然顶部从世界上沿认证，楼址坡度交全窗定高；配方换代，防止混用旧几何和精采缓存。
+    public static final int LAND_FIRST_PLANNING = 13;
 
     private WallRecipeRules() {}
 

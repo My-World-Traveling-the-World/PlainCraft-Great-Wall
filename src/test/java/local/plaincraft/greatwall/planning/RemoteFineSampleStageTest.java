@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -19,7 +20,9 @@ import local.plaincraft.greatwall.geometry.DeterministicHash;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.persistence.SegmentCacheStore;
 import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
+import local.plaincraft.greatwall.terrain.FineSampleCache;
 import local.plaincraft.greatwall.terrain.NaturalTerrainOracle;
+import local.plaincraft.greatwall.terrain.OracleLane;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -68,6 +71,67 @@ class RemoteFineSampleStageTest {
         }
     }
 
+    @Test void stationAndRemoteRequestsShareCompletedColumnsAndStillPersistAnAllMemoFootprint() throws Exception {
+        var recipe = recipe();
+        var plan = plan(recipe, false, 64);
+        var requests = new ConcurrentHashMap<Long, AtomicInteger>();
+        var backendCalls = new AtomicInteger();
+        var lanes = new ArrayList<OracleLane>();
+        for (int lane = 0; lane < 2; lane++) {
+            lanes.add(new OracleLane(recipe.instance(), lane, recipe.terrainHash(), () -> new NaturalTerrainOracle() {
+                private final AnalyticTerrainOracle delegate = new AnalyticTerrainOracle((x, z) -> {
+                    backendCalls.incrementAndGet();
+                    return AnalyticTerrainOracle.dry(64);
+                }, true);
+                public ColumnCursor begin(int x, int z, SampleKind kind) {
+                    assertEquals(SampleKind.REFERENCE, kind);
+                    requests.computeIfAbsent(FineSampleCache.pack(x, z), ignored -> new AtomicInteger())
+                            .incrementAndGet();
+                    return delegate.begin(x, z, kind);
+                }
+                public WorkState advance(ColumnCursor cursor, int limit) { return delegate.advance(cursor, limit); }
+                public ColumnSample finish(ColumnCursor cursor) { return delegate.finish(cursor); }
+                public String fingerprint() { return recipe.terrainHash(); }
+                public void close() { delegate.close(); }
+            }));
+        }
+        var firstFile = directory.resolve("remote-first.bin");
+        var memoFile = directory.resolve("remote-memo.bin");
+        try (var io = Executors.newSingleThreadExecutor();
+             var scheduler = new PlannerScheduler(recipe, lanes,
+                     new SegmentCacheStore(directory.resolve("shared"), recipe), io)) {
+            var points = new HeightContractPlanner(recipe).samplePoints(plan.geometry(), plan.prefix(), List.of());
+            var targets = ContractColumnSamples.missing(points, java.util.Map.of());
+            var stationColumns = scheduler.requireSupplementalColumns(targets, Priority.BACKGROUND)
+                    .get(10, TimeUnit.SECONDS);
+            assertEquals(15, stationColumns.size());
+            assertEquals(15, backendCalls.get());
+            var terrain = scheduler.prepareRemoteSamples(plan, firstFile).get(10, TimeUnit.SECONDS);
+            int totalRequests = requests.values().stream().mapToInt(AtomicInteger::get).sum();
+            assertEquals(1377, terrain.size());
+            assertEquals(1377, requests.size());
+            assertEquals(1377, totalRequests, "接口重查与真实后端计算分别核对");
+            assertEquals(1377, backendCalls.get());
+            assertTrue(requests.values().stream().allMatch(count -> count.get() == 1));
+            for (var column : stationColumns)
+                assertSame(column.sample(), terrain.at(column.x(), column.z()));
+            var memoTerrain = scheduler.prepareRemoteSamples(plan, memoFile).get(10, TimeUnit.SECONDS);
+            assertEquals(terrain.size(), memoTerrain.size());
+            assertEquals(1377, requests.values().stream().mapToInt(AtomicInteger::get).sum());
+            assertTrue(Files.isRegularFile(memoFile), "全由会话备忘录命中也必须产生本段完整持久缓存");
+            System.out.printf("COLUMN_REUSE stationTargets=%d uniqueColumns=%d interfaceRequests=%d backendCalls=%d%n",
+                    stationColumns.size(), terrain.size(), totalRequests, backendCalls.get());
+        } finally {
+            for (var lane : lanes) { lane.close(); lane.drain().get(5, TimeUnit.SECONDS); }
+        }
+        try (var io = Executors.newSingleThreadExecutor();
+             var scheduler = new PlannerScheduler(recipe,
+                     () -> new AnalyticTerrainOracle((x, z) -> fail("重开全备忘录落盘文件应直接命中"), true),
+                     new SegmentCacheStore(directory.resolve("memo-reopen"), recipe), io)) {
+            assertEquals(1377, scheduler.prepareRemoteSamples(plan, memoFile).get(10, TimeUnit.SECONDS).size());
+        }
+    }
+
     @Test void failedWriteFailsPreparationAndTheSameSegmentCanRetry() throws Exception {
         var recipe = recipe();
         var file = directory.resolve("blocked.bin");
@@ -103,6 +167,8 @@ class RemoteFineSampleStageTest {
             assertThrows(ExecutionException.class, () -> future.get(5, TimeUnit.SECONDS));
             scheduler.drain().get(5, TimeUnit.SECONDS);
             assertFalse(Files.exists(file));
+            scheduler.referenceColumns().putIfAbsent(1L, AnalyticTerrainOracle.dry(64));
+            assertTrue(scheduler.referenceColumns().isEmpty(), "调度器关闭须同时封口会话备忘录");
         }
     }
 
@@ -138,13 +204,17 @@ class RemoteFineSampleStageTest {
     }
 
     private static SegmentPlan plan(WorldRecipe recipe, boolean building) {
+        return plan(recipe, building, 12);
+    }
+
+    private static SegmentPlan plan(WorldRecipe recipe, boolean building, int length) {
         long base = 4096L * 256;
-        var points = List.of(new Point2q(base + 128, 128), new Point2q(base + 12L * 256 + 128, 128));
+        var points = List.of(new Point2q(base + 128, 128), new Point2q(base + length * 256L + 128, 128));
         var geometry = new SegmentGeometry(new SegmentKey(recipe.recipeHash(), recipe.dimension(), 2), points,
-                List.of(0L, 12L * 256), List.of(), Optional.empty(), new Boundary(2, points.getFirst(), 84, H),
+                List.of(0L, length * 256L), List.of(), Optional.empty(), new Boundary(2, points.getFirst(), 84, H),
                 new Boundary(3, points.getLast(), 84, H), 0, 0, H);
         var stations = new StationTable(List.of(new Station(base, points.getFirst(), 84, 0),
-                new Station(base + 12L * 256, points.getLast(), 84, 0)), List.of(), H);
+                new Station(base + length * 256L, points.getLast(), 84, 0)), List.of(), H);
         var sites = building ? List.of(new SiteScheduler(recipe).at(new SiteId(recipe.wallId(), SiteKind.ENEMY_TOWER, 1),
                 base + 6L * 256, geometry, 6L * 256)) : List.<SiteRecord>of();
         return new SegmentPlan(geometry, new PrefixSummary(2, base, Optional.empty(), H), stations, sites, H);

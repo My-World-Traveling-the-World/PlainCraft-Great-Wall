@@ -24,7 +24,7 @@ final class AdaptiveSiteSearch {
     private int siteIndex, attempt, probeIndex, low, high;
     private SiteRecord candidate;
     // 同一楼址的备选范围有限；没有平地时，按真实地形起伏和原偏移顺序择优。
-    private record Choice(SiteRecord site, int order, int relief, int leftY, int rightY) {}
+    private record Choice(SiteRecord site, int order, int relief) {}
     private final List<Choice> roughSlopes = new ArrayList<>();
     private final Map<Point2q, ColumnSample> confirmed = new HashMap<>();
     private Choice exact, best;
@@ -116,8 +116,7 @@ final class AdaptiveSiteSearch {
             low = Math.min(low, sample.groundTopY()); high = Math.max(high, sample.groundTopY());
         }
         if (++probeIndex < points.size()) return;
-        var option = new Choice(candidate, attempt, high - low,
-                probes.get(points.get(points.size() - 2)).groundTopY() + 20, sample.groundTopY() + 20);
+        var option = new Choice(candidate, attempt, high - low);
         candidate = null;
         if (option.relief() <= FLAT_RELIEF) startExact(option);
         else if (improves(option.relief(), option.order())) {
@@ -168,19 +167,13 @@ final class AdaptiveSiteSearch {
         exactX = box.minX();
         if (++exactZ < box.maxZExclusive()) return;
 
-        // 最高列即使在粗网之间也决定整楼平台；用它检查屋顶、接引坡度以及所在高度的结构。
+        // 最高列即使在粗网之间也决定整楼平台；此时只检查屋顶和所在高度的结构。
+        // 段缝和接引仍可被全窗上包络一起抬升，坡度由正式定高结果统一验收。
         var option = exact; exact = null;
         var site = option.site();
         int walk = exactHigh + 15, shift = walk - site.frame().walkY();
         if (box.minY() + shift < recipe.bounds().minY() || box.maxYExclusive() + shift > recipe.bounds().maxYExclusive()) {
             rejection = BreakReason.WORLD_LIMIT; return;
-        }
-        long platformReach = (ImportedSiteGeometry.extent(site.id()) + ImportedSiteGeometry.STRAIGHT) * 256L;
-        long s = site.globalSQ8();
-        if (Math.abs(walk - option.leftY()) > 30 || Math.abs(walk - option.rightY()) > 30
-                || Math.abs(walk - owner.geometry.start().walkY()) > (s - platformReach - owner.from) / 512
-                || Math.abs(walk - owner.geometry.end().walkY()) > (owner.fullEnd() - s - platformReach) / 512) {
-            rejection = BreakReason.SLOPE; return;
         }
         if (obstacles.intersects(box, box.minY() + shift, box.maxYExclusive() + shift)) {
             rejection = BreakReason.STRUCTURE_CONFLICT; return;
@@ -205,7 +198,7 @@ final class AdaptiveSiteSearch {
 
     private static List<Point2q> samplePoints(Bounds box, Owner owner, long s, long reach) {
         var result = new ArrayList<Point2q>();
-        // 实际正交包围盒按 12 格网格抽样，两侧端点也取样，不能沿中线猜宽楼的平台。
+        // 实际正交包围盒按 12 格网格抽样，两侧接引仍检查水体和缺证。
         for (int z = box.minZ(); ; z = Math.min(z + PROBE_STEP, box.maxZExclusive() - 1)) {
             for (int x = box.minX(); ; x = Math.min(x + PROBE_STEP, box.maxXExclusive() - 1)) {
                 result.add(new Point2q(x * 256L + 128, z * 256L + 128));

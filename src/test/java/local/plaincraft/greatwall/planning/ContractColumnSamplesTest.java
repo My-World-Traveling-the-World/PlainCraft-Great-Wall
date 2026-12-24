@@ -83,6 +83,52 @@ class ContractColumnSamplesTest {
         }
     }
 
+    @Test void repeatedSupplementalRequestsReuseTheOriginalWaterEvidenceWithinOneSession() throws Exception {
+        var recipe = PlanningFixtures.recipe(0);
+        var reads = new AtomicInteger();
+        var original = AnalyticTerrainOracle.water(73, 70);
+        var targets = List.of(new WallFinePlanner.Target(-3, 5, 0), new WallFinePlanner.Target(8, -9, 0));
+        try (var io = Executors.newSingleThreadExecutor();
+             var scheduler = new PlannerScheduler(recipe, () -> new AnalyticTerrainOracle((x,z) -> {
+                 reads.incrementAndGet();
+                 return original;
+             }, false), new SegmentCacheStore(directory.resolve("reuse"), recipe), io)) {
+            var first = scheduler.requireSupplementalColumns(targets, Priority.PLAYER).get(10, TimeUnit.SECONDS);
+            var second = scheduler.requireSupplementalColumns(targets, Priority.PLAYER).get(10, TimeUnit.SECONDS);
+            assertEquals(2, reads.get(), "同会话准确列再次请求应省掉接口重查");
+            for (int i = 0; i < targets.size(); i++) {
+                assertSame(original, first.get(i).sample());
+                assertSame(first.get(i).sample(), second.get(i).sample(), "完整原列必须保留水面和河床");
+            }
+        }
+        try (var io = Executors.newSingleThreadExecutor();
+             var scheduler = new PlannerScheduler(recipe, () -> new AnalyticTerrainOracle((x,z) -> {
+                 reads.incrementAndGet();
+                 return AnalyticTerrainOracle.dry(91);
+             }, false), new SegmentCacheStore(directory.resolve("another-world"), recipe), io)) {
+            var fresh = scheduler.requireSupplementalColumns(targets, Priority.PLAYER).get(10, TimeUnit.SECONDS);
+            assertEquals(4, reads.get(), "同配方的新世界会话仍必须独立取证");
+            assertEquals(91, fresh.getFirst().sample().groundTopY());
+        }
+    }
+
+    @Test void incompleteSupplementalColumnsAreSampledAgainOnTheNextRequest() throws Exception {
+        var recipe = PlanningFixtures.recipe(0);
+        var reads = new AtomicInteger();
+        var targets = List.of(new WallFinePlanner.Target(1, 0, 0), new WallFinePlanner.Target(2, 0, 0));
+        try (var io = Executors.newSingleThreadExecutor();
+             var scheduler = new PlannerScheduler(recipe, () -> new AnalyticTerrainOracle((x, z) -> {
+                 reads.incrementAndGet();
+                 return new ColumnSample(90, java.util.OptionalInt.empty(), java.util.OptionalInt.empty(),
+                         "minecraft:plains", x == 1 ? Quality.COARSE : Quality.REFERENCE, x == 2);
+             }, false), new SegmentCacheStore(directory.resolve("incomplete"), recipe), io)) {
+            scheduler.requireSupplementalColumns(targets, Priority.PLAYER).get(10, TimeUnit.SECONDS);
+            scheduler.requireSupplementalColumns(targets, Priority.PLAYER).get(10, TimeUnit.SECONDS);
+            assertEquals(4, reads.get(), "实际精度不足或触顶的原列都不能进入会话准确列备忘录");
+            assertTrue(scheduler.referenceColumns().isEmpty());
+        }
+    }
+
     private static ColumnSample terrain(int x, int z) {
         return AnalyticTerrainOracle.dry(64 + Math.floorMod(x / 20 + z / 20, 3));
     }

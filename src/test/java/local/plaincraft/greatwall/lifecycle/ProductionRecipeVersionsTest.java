@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class ProductionRecipeVersionsTest {
     @Test void newWorldUsesRealTemplatesAndLegacyDigestRemainsIdentical() throws Exception {
         // 独立钉住正式入口，否则新算法可能只在手工构造的夹具中运行。
-        assertEquals(12, ProductionRecipeVersions.newWorld().algorithmVersion());
+        assertEquals(13, ProductionRecipeVersions.newWorld().algorithmVersion());
         assertEquals(3, ProductionRecipeVersions.newWorld().templateVersion());
         assertEquals(1, WorldBootstrap.defaultConfig().templateVersion());
         assertEquals(WorldRecipeGuard.fingerprint(Map.of("templateVersion", new JsonPrimitive(1))),
@@ -45,6 +45,24 @@ class ProductionRecipeVersionsTest {
         assertThrows(IllegalArgumentException.class, () -> currentCache.readGeometry(geometry.key()));
         assertEquals(geometry, oldCache.readGeometry(geometry.key()).orElseThrow(),
                 "新配方不混用旧接缝，也不删除旧证据");
+    }
+
+    @Test void certifiedNaturalTopCannotReuseShortSweepGeometryOrFineColumns(@TempDir Path directory) throws Exception {
+        var oldRecipe = recipe(ProductionRecipeVersions.config(12, 3, PlanningFixtures.HASH));
+        var currentRecipe = recipe(ProductionRecipeVersions.config(13, 3, PlanningFixtures.HASH));
+        var oldCache = new SegmentCacheStore(directory.resolve("segments"), oldRecipe);
+        var geometry = PlanningFixtures.geometry(oldRecipe, 4, Optional.empty());
+        oldCache.writeGeometry(geometry);
+        var currentCache = new SegmentCacheStore(directory.resolve("segments"), currentRecipe);
+        assertTrue(currentCache.readGeometry(new SegmentKey(currentRecipe.recipeHash(), currentRecipe.dimension(), 4)).isEmpty());
+        var file = directory.resolve("fine.bin");
+        var sample = local.plaincraft.greatwall.terrain.AnalyticTerrainOracle.dry(70);
+        var oldIdentity = oldRecipe.recipeHash() + '|' + oldRecipe.terrainHash() + '|' + oldRecipe.dimension();
+        var currentIdentity = currentRecipe.recipeHash() + '|' + currentRecipe.terrainHash() + '|' + currentRecipe.dimension();
+        var fine = local.plaincraft.greatwall.terrain.FineSampleCache.load(file, oldIdentity);
+        assertTrue(fine.tryStore(java.util.List.of(new local.plaincraft.greatwall.terrain.FineSampleCache.Entry(3, 5, sample))));
+        assertNull(local.plaincraft.greatwall.terrain.FineSampleCache.load(file, currentIdentity).get(3, 5));
+        assertEquals(sample, local.plaincraft.greatwall.terrain.FineSampleCache.load(file, oldIdentity).get(3, 5));
     }
 
     private static WorldRecipe recipe(GenerationConfig config) {

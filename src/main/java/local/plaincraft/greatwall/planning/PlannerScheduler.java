@@ -49,6 +49,8 @@ public final class PlannerScheduler implements AutoCloseable {
             new java.util.concurrent.atomic.AtomicReference<>();
     private final PlannerPump pump;
     private final FineSampleStage fineSamples;
+    // 世界、维度、算法和精度随本调度器冻结，禁止跨会话共享坐标命中。
+    private final ReferenceColumnMemo referenceColumns = new ReferenceColumnMemo(65_536);
     private final BulkPrewarmStage bulkPrewarm;
     private final RemoteSegmentPrefetch remote;
     private final PrefixSummaryIndex prefixes;
@@ -369,6 +371,8 @@ public final class PlannerScheduler implements AutoCloseable {
 
     /** 收口足迹稳定后再合并提交，正常启动只写一次初采与补采的并集。 */
     CompletableFuture<Boolean> finishFineSampleCache(){return fineSamples.finishCache();}
+
+    ReferenceColumnMemo referenceColumns() { return referenceColumns; }
 
     CompletableFuture<List<WallFinePlanner.FineColumn>> enqueueSupplemental(List<WallFinePlanner.Target> targets,
             local.plaincraft.greatwall.terrain.FineSampleCache cache,Priority priority,long segment) {
@@ -1031,7 +1035,7 @@ public final class PlannerScheduler implements AutoCloseable {
                 local.plaincraft.greatwall.terrain.FineSampleCache cache,Priority priority,
                 CompletableFuture<List<WallFinePlanner.FineColumn>> result,long segment) {
             super(priority,"SUPPLEMENTAL_COLUMNS",result);
-            cursor=new SupplementalColumnCursor(targets,cache);completion=result;this.segment=segment;
+            cursor=new SupplementalColumnCursor(targets,cache,referenceColumns);completion=result;this.segment=segment;
         }
         @Override boolean advance(NaturalTerrainOracle oracle,int limit){
             if(completion.isDone()){cursor.abandon(oracle);return true;}

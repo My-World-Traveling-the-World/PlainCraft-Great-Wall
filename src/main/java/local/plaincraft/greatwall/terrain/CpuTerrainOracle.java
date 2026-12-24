@@ -116,6 +116,8 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
         costs.put("surface-memo-hits", surfaceSampler.cacheHits());
         costs.put("surface-memo-misses", surfaceSampler.cacheMisses());
         costs.put("surface-wait-ms", surfaceSampler.waitNanos() / 1_000_000L);
+        costs.put("surface-scanned-states", surfaceSampler.scannedStates());
+        costs.put("surface-scanned-cells", surfaceSampler.scannedCells());
         costs.put("coarse-ms", coarseNanos.get() / 1_000_000L);
         costs.put("coarse-memo-hits", coarseHits.get());
         costs.put("coarse-memo-misses", coarseMisses.get());

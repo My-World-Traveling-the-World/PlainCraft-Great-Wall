@@ -18,7 +18,7 @@ import net.minecraft.world.level.levelgen.blending.Blender;
 /**
  * 用原版 NoiseChunk 同步扫描一个噪声单元的地表、实心顶部和墙基支撑层。
  * 可变扫描器由单个通道独占，已完成的单元结果通过会话缓存跨通道复用。
- * 粗密度只决定扫描起点，正式证据始终来自实际方块状态。
+ * 扫描从维度上沿开始，正式证据始终来自实际方块状态。
  */
 final class NoiseSurfaceSampler {
     /** 四层状态同时支持正式墙基 h-1..h-3 与历史额外下读 h-2..h-4。 */
@@ -44,6 +44,8 @@ final class NoiseSurfaceSampler {
     long waitNanos() { return waitNanos.get(); }
     private long sweeps;
     private long corrections;
+    private final java.util.concurrent.atomic.AtomicLong scannedStates = new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.atomic.AtomicLong scannedCells = new java.util.concurrent.atomic.AtomicLong();
 
     NoiseSurfaceSampler(RandomState randomState, NoiseSettings noiseSettings,
             NoiseGeneratorSettings generatorSettings, Aquifer.FluidPicker fluidPicker) {
@@ -91,6 +93,8 @@ final class NoiseSurfaceSampler {
 
     long sweeps() { return sweeps; }
     long corrections() { return corrections; }
+    long scannedStates() { return scannedStates.get(); }
+    long scannedCells() { return scannedCells.get(); }
     void countedCorrection() { corrections++; }
 
     private Heights heightsFor(int x, int z) {
@@ -106,15 +110,9 @@ final class NoiseSurfaceSampler {
         return result.value();
     }
 
-    /** 首次扫描在粗估地表上方预留32格，起点落入实体时再从维度上沿重扫。 */
-    private static final int SHORT_MARGIN = 32;
-
     private Heights sweep(int cellX, int cellZ) {
-        // 粗估密度与最终密度可能不同，首行已经是实体便说明扫描可能错过真正的顶部。
-        // 此时从维度上沿重扫完整单元，以保留悬空屋顶等更高表面。
-
-        Heights fast = sweepCell(cellX, cellZ, SHORT_MARGIN);
-        if (fast.complete) return fast;
+        // 粗密度与最终密度之间没有经过认证的上界，起点为空气也可能越过更高天然地层。
+        // 从维度上沿认证后，收齐每列顶部和支撑即可早停；缓存仍按完整噪声单元复用。
         return sweepCell(cellX, cellZ, noiseSettings.height());
     }
 
@@ -130,7 +128,7 @@ final class NoiseSurfaceSampler {
         int cellHeight = noiseSettings.getCellHeight();
         int cellCountY = Mth.floorDiv(noiseSettings.height(), cellHeight);
         int cellNoiseMinY = Mth.floorDiv(minY, cellHeight);
-        // 首轮从粗估地表上方开始；无法认证时 sweep 会从维度上沿重扫完整单元。
+        // 正式入口从维度上沿扫描，诊断短扫仍使用同一状态采集内核。
         BlockState[][] support = new BlockState[columns][];
         int[] supportDepth = new int[columns];
         java.util.Arrays.fill(supportDepth, -1);
@@ -145,28 +143,29 @@ final class NoiseSurfaceSampler {
 
         int minBlockX = cellX * cellWidth;
         int minBlockZ = cellZ * cellWidth;
-        // 第一行已是实体说明起点可能在山体内部，结果返回后由 sweep 触发全高重扫。
+        // 首行实体保留未认证标记，诊断短扫可能漏顶，正式上沿命中仍交给世界上界判据。
         boolean startedInsideGround = false;
+        long states = 0, cells = 0;
         AccessibleNoiseChunk noiseChunk = new AccessibleNoiseChunk(1, randomState, minBlockX, minBlockZ,
                 noiseSettings, ZeroBeardifier.INSTANCE, generatorSettings, fluidPicker);
         noiseChunk.initializeForFirstCellX();
         try {
             noiseChunk.advanceCellX(0);
-            int repX = minBlockX + (cellWidth >> 1);
-            int repZ = minBlockZ + (cellWidth >> 1);
-            // 初始密度与最终密度可能不同，估值触底时改从维度上沿扫描。
-            // 其余估值至少抬到海平面，再加扫描余量，兼顾水体顶部与普通地形的成本。
-            int estimate = preliminarySurface(repX, repZ);
-            if (estimate < noiseSettings.minY() + cellHeight) {
-                estimate = noiseSettings.minY() + noiseSettings.height();
+            int startCellY = cellCountY - 1;
+            if (airSkipMargin < noiseSettings.height()) {
+                int repX = minBlockX + (cellWidth >> 1), repZ = minBlockZ + (cellWidth >> 1);
+                int estimate = preliminarySurface(repX, repZ);
+                if (estimate < noiseSettings.minY() + cellHeight)
+                    estimate = noiseSettings.minY() + noiseSettings.height();
+                estimate = Math.max(estimate, generatorSettings.seaLevel());
+                startCellY = Math.max(0, Math.min(cellCountY - 1,
+                        Mth.floorDiv(estimate + airSkipMargin, cellHeight) - cellNoiseMinY));
             }
-            estimate = Math.max(estimate, generatorSettings.seaLevel());
-            int startCellY = Mth.floorDiv(estimate + airSkipMargin, cellHeight) - cellNoiseMinY;
-            startCellY = Math.max(0, Math.min(cellCountY - 1, startCellY));
             final int firstBlockY = (cellNoiseMinY + startCellY) * cellHeight + (cellHeight - 1);
             outer:
             for (int cellY = startCellY; cellY >= 0; cellY--) {
                 noiseChunk.selectCellYZ(cellY, 0);
+                cells++;
                 for (int inCellY = cellHeight - 1; inCellY >= 0; inCellY--) {
                     int blockY = (cellNoiseMinY + cellY) * cellHeight + inCellY;
                     noiseChunk.updateForY(blockY, (double) inCellY / cellHeight);
@@ -178,6 +177,7 @@ final class NoiseSurfaceSampler {
                             if (mask == 0) continue;
                             noiseChunk.updateForZ(minBlockZ + inCellZ, (double) inCellZ / cellWidth);
                             BlockState state = noiseChunk.sampleInterpolatedState();
+                            states++;
                             if (state == null) state = defaultBlock;
                             byte next = mask;
                             // 同一方块最多填一个支撑槽，锚点写入后本轮不得重复追加。
@@ -189,7 +189,7 @@ final class NoiseSurfaceSampler {
                                 }
                                 if ((next & 0x02) != 0 && solidPredicate.test(state)) {
                                     solidTop[index] = blockY + 1;
-                                    // 起始行命中实体时保留重扫标记，避免把山体内部当作地表。
+                                    // 起始行命中实体时保留未认证标记，不能把山体内部当作地表。
                                     if (blockY == firstBlockY) startedInsideGround = true;
                                     next &= ~0x02;
                                     // 支撑层从同一实心顶部开始，水面只影响 worldSurface。
@@ -223,11 +223,13 @@ final class NoiseSurfaceSampler {
             noiseChunk.swapSlices();
         } finally {
             noiseChunk.stopInterpolation();
+            scannedStates.addAndGet(states);
+            scannedCells.addAndGet(cells);
         }
         return new Heights(worldSurface, solidTop, support,
                 unresolvedColumns == 0 && !startedInsideGround);
     }
-    /** 粗密度只预测扫描起点，最终高度由上方的原版状态扫描确定。 */
+    /** 保留旧短扫的诊断起点，正式入口直接从维度上沿采集状态。 */
     private int preliminarySurface(int blockX, int blockZ) {
         return preliminarySurface(randomState.router().initialDensityWithoutJaggedness(),
                 noiseSettings.minY(), noiseSettings.height(), blockX, blockZ);

@@ -64,14 +64,12 @@ final class FineSampleStage {
     /** 只记录本轮待落盘证据，正常结案不得通过 Future 长期持有整窗索引。 */
     private FineSampleEvidence evidenceToClose;
     private CompletableFuture<FineHeightIndex> activeSample;
-    // 最终切片与先行楼址共用会话内真实列；结案即摘掉引用，运行期不继续积攒。
-    private volatile ConcurrentHashMap<Long, ColumnSample> startupWalks = new ConcurrentHashMap<>();
-
     void rememberSiteColumns(java.util.Map<Point2q, ColumnSample> columns) {
-        var memo = startupWalks;
-        if (memo == null || columns.isEmpty()) return;
+        var memo = scheduler.referenceColumns();
+        if (columns.isEmpty() || scheduler.closed()) return;
         var fresh = new ArrayList<WallFinePlanner.FineColumn>();
         columns.forEach((p, sample) -> {
+            if (sample.quality() != Quality.REFERENCE || sample.upperCensored()) return;
             int x = local.plaincraft.greatwall.geometry.FixedMath.floorBlock(p.xQ8());
             int z = local.plaincraft.greatwall.geometry.FixedMath.floorBlock(p.zQ8());
             // 真正新走的列要进入同一次缓存提交；仅复用而不登记会让下次重开重新采。
@@ -196,7 +194,7 @@ final class FineSampleStage {
                 FINE_SAMPLE_CALLS.incrementAndGet(), (int) Math.min(Integer.MAX_VALUE, target),
                 slices);
         // 相邻截面共享不可变地形列，交叠坐标不用重复探测。
-        var walks = startupWalks;
+        var walks = scheduler.referenceColumns();
         // 跨切片声明列所有权，避免同时探测同一列。
         var claims = java.util.concurrent.ConcurrentHashMap.<Long>newKeySet();
         // 只保留仍在采样的段，避免先完成的几何一直占用缓存，等最慢的段才能归还。
@@ -300,7 +298,6 @@ final class FineSampleStage {
             // 提前结案或失败时扫尾，取消与迟到的备用路线申请可以并发。
             synchronized (this) {
                 activeSample = null;
-                startupWalks = null;
                 fineSampleAbandon = null;
                 stopFineSampleDriver();
             }
@@ -703,7 +700,7 @@ final class FineSampleStage {
             current = activeSample;
             evidence = evidenceToClose;
             evidenceToClose = null;
-            startupWalks = null;
+            scheduler.referenceColumns().close();
         }
         // 先结束等待者，再串行保存已走过的列。构建索引完成也不能抢回已取消的结果。
         if (current != null) current.completeExceptionally(scheduler.closedFailure());

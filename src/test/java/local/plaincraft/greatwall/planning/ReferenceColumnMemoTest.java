@@ -1,0 +1,42 @@
+package local.plaincraft.greatwall.planning;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.util.OptionalInt;
+import local.plaincraft.greatwall.model.WallTypes.ColumnSample;
+import local.plaincraft.greatwall.model.WallTypes.Quality;
+import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
+import org.junit.jupiter.api.Test;
+
+class ReferenceColumnMemoTest {
+    @Test void boundedCompletedColumnsKeepTheOriginalEvidenceAndExcludeIncompleteSamples() {
+        var memo = new ReferenceColumnMemo(2);
+        var original = AnalyticTerrainOracle.water(75, 70);
+        memo.putIfAbsent(1L, original);
+        memo.putIfAbsent(2L, AnalyticTerrainOracle.dry(80));
+        memo.putIfAbsent(3L, new ColumnSample(90, OptionalInt.empty(), OptionalInt.empty(),
+                "minecraft:plains", Quality.COARSE, false));
+        memo.putIfAbsent(4L, new ColumnSample(100, OptionalInt.empty(), OptionalInt.empty(),
+                "minecraft:plains", Quality.REFERENCE, true));
+        assertEquals(2, memo.size());
+        assertSame(original, memo.get(1L));
+        assertSame(original, memo.putIfAbsent(1L, AnalyticTerrainOracle.dry(81)));
+        memo.putIfAbsent(5L, AnalyticTerrainOracle.dry(82));
+        assertEquals(2, memo.size());
+        assertNull(memo.get(1L));
+        assertNotNull(memo.get(2L));
+        assertNotNull(memo.get(5L));
+        memo.clear();
+        assertTrue(memo.isEmpty());
+    }
+
+    @Test void closingReleasesEvidenceAndRejectsLateCompletedColumns() {
+        var memo = new ReferenceColumnMemo(2);
+        memo.putIfAbsent(1L, AnalyticTerrainOracle.dry(70));
+        memo.close();
+        assertTrue(memo.isEmpty());
+        memo.putIfAbsent(2L, AnalyticTerrainOracle.dry(80));
+        assertTrue(memo.isEmpty(), "关闭后到达的原生采样结果不能重新持有世界证据");
+        memo.close();
+    }
+}

@@ -9,23 +9,29 @@ import local.plaincraft.greatwall.terrain.NaturalTerrainOracle;
 final class SupplementalColumnCursor {
     private final List<WallFinePlanner.Target> targets;
     private final FineSampleCache cache;
+    private final Map<Long, ColumnSample> memo;
     private final List<WallFinePlanner.FineColumn> output=new ArrayList<>();
     private final List<WallFinePlanner.FineColumn> probed=new ArrayList<>();
     private int index;
     private NaturalTerrainOracle.ColumnCursor column;
-    SupplementalColumnCursor(List<WallFinePlanner.Target> targets,FineSampleCache cache) {
-        this.targets=targets;this.cache=cache;
+    SupplementalColumnCursor(List<WallFinePlanner.Target> targets,FineSampleCache cache,Map<Long,ColumnSample> memo) {
+        this.targets=targets;this.cache=cache;this.memo=memo;
     }
     boolean advance(NaturalTerrainOracle oracle,int limit) {
         for(int used=0;used<limit&&index<targets.size();used++) {
             var target=targets.get(index);
             if(column==null) {
-                var cached=cache.get(target.x(),target.z());
-                if(cached!=null){output.add(target.resolve(cached));index++;}
+                var cached=memo.get(FineSampleCache.pack(target.x(),target.z()));
+                if(cached==null)cached=cache.get(target.x(),target.z());
+                if(cached!=null){
+                    memo.putIfAbsent(FineSampleCache.pack(target.x(),target.z()),cached);
+                    output.add(target.resolve(cached));index++;
+                }
                 else column=oracle.begin(target.x(),target.z(),SampleKind.REFERENCE);
             } else if(!column.done())oracle.advance(column,1);
             else {
                 var resolved=target.resolve(oracle.finish(column));
+                memo.putIfAbsent(FineSampleCache.pack(target.x(),target.z()),resolved.sample());
                 output.add(resolved);probed.add(resolved);column=null;index++;
             }
         }

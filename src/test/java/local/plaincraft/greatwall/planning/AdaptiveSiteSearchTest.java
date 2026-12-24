@@ -101,6 +101,70 @@ class AdaptiveSiteSearchTest {
         assertTrue(wet.stations().stations().size() > 200);
     }
 
+    @Test void removingTheEarlySlopeCheckStillRejectsWaterAtTheOriginalApproachProbe() {
+        var recipe = recipe();
+        var segment = straight(recipe);
+        var id = new SiteId(recipe.wallId(), SiteKind.ENEMY_TOWER, 1);
+        int wetX = 300 - ImportedSiteGeometry.reach(id);
+        var search = new AdaptiveSiteSearch(recipe, new SiteScheduler(recipe), StructureObstacleIndex.empty(0),
+                new GeometryWindow(List.of(segment), List.of(PrefixSummaryIndex.origin())), 0, 1000L * 256);
+        try (var oracle = new AnalyticTerrainOracle((x, z) -> x == wetX && z == -50
+                ? AnalyticTerrainOracle.water(63, 58) : AnalyticTerrainOracle.dry(64), true)) {
+            for (int i = 0; i < 300000 && !search.done(); i++) search.advance(oracle);
+        }
+        assertTrue(search.done());
+        var tower = search.result().stream().filter(site -> site.id().equals(id)).findFirst().orElseThrow();
+        assertEquals(SiteState.PLANNED, tower.state());
+        assertEquals(332L * 256, tower.globalSQ8(), "延期坡度裁决仍须保留原两侧接引的真实水体拒绝");
+    }
+
+    @Test void aHighPlateauKeepsItsNominalTowerUntilTheWholeWindowRaisesItsApproaches() {
+        ImportedProductionPlanTest.bootstrap();
+        var recipe = recipe();
+        var segment = straight(recipe);
+        var prefix = PrefixSummaryIndex.origin();
+        var id = new SiteId(recipe.wallId(), SiteKind.ENEMY_TOWER, 1);
+        var search = new AdaptiveSiteSearch(recipe, new SiteScheduler(recipe), StructureObstacleIndex.empty(0),
+                new GeometryWindow(List.of(segment), List.of(prefix)), 0, 1000L * 256);
+        try (var oracle = new AnalyticTerrainOracle((x,z) -> AnalyticTerrainOracle.dry(200), true)) {
+            for (int i = 0; i < 300000 && !search.done(); i++) search.advance(oracle);
+        }
+        assertTrue(search.done());
+        var tower = search.result().stream().filter(site -> site.id().equals(id)).findFirst().orElseThrow();
+        assertEquals(SiteState.PLANNED, tower.state());
+        assertEquals(300L * 256, tower.globalSQ8(), "旧段缝高度仍可被全窗抬升，不能提前挪走名义楼址");
+        var columns = new HashMap<Point2q, ColumnSample>();
+        search.reuseVerified(List.of(tower), columns);
+        var height = new HeightContractPlanner(recipe);
+        for (var point : height.samplePoints(segment, prefix, List.of(tower)))
+            columns.putIfAbsent(point, AnalyticTerrainOracle.dry(200));
+        var provisional = height.solveWithSites(segment, prefix, List.of(tower), columns);
+        var plan = new SegmentPlan(segment, prefix, provisional.stations(), provisional.sites(), H);
+        var terrain = ImportedProductionBoundaryTest.exactIndex(plan, (x,z) -> AnalyticTerrainOracle.dry(200));
+        var solved = WindowHeightEnvelope.solve(recipe, List.of(plan), terrain).getFirst();
+        assertEquals(SiteState.PLANNED, solved.sites().getFirst().state());
+        assertTrue(solved.stations().breaks().isEmpty(), "全窗缓坡应实际消除旧硬高度的坡度缺口");
+        assertTrue(solved.stations().stations().getFirst().walkY() >= 220);
+        for (int i = 1; i < solved.stations().stations().size(); i++) {
+            var before = solved.stations().stations().get(i - 1);
+            var after = solved.stations().stations().get(i);
+            assertTrue(Math.abs(after.walkY() - before.walkY()) <=
+                    (after.globalSQ8() - before.globalSQ8()) / 1024);
+        }
+        var raised = solved.sites().getFirst();
+        var cell = new CellKey(recipe.recipeHash(), recipe.dimension(), raised.globalSQ8() / (64 * 256));
+        var owners = new local.plaincraft.greatwall.generation.CoveragePlanner(2, true)
+                .realizationOwners(cell, new PlanWindow(List.of(solved)));
+        var fixture = new ImportedProductionPlanTest.Fixture(recipe, solved, raised,
+                new PlanningColumnProvider(terrain).columnsFor(owners));
+        var body = ImportedProductionPlanTest.planner(recipe)
+                .resolve(ImportedProductionPlanTest.input(fixture, cell.arcCell(), List.of())).components().stream()
+                .filter(component -> component.id().equals(id)).findFirst().orElseThrow();
+        assertFalse(body.voxels().isEmpty(), "名义楼址须经实际模板追加后仍有完整楼体");
+        assertTrue(body.voxels().stream().anyMatch(voxel -> voxel.part() == Part.FOUNDATION && voxel.pos().y() == 200),
+                "正式楼基应实际填到高台天然地面");
+    }
+
     private static SegmentGeometry straight(WorldRecipe recipe) {
         var a = new Point2q(128, -50L * 256 + 128);
         var b = new Point2q(1000L * 256 + 128, a.zQ8());

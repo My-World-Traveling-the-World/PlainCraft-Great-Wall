@@ -32,7 +32,7 @@ final class RemoteFineSampleStage {
             request.active();
             if (scheduler.closed()) throw scheduler.closedFailure();
             // 每段独立缓存，避免覆盖已封口的启动样本；全命中时也交回完整索引。
-            if (cache.misses() > 0 && !cache.tryStore(index.columns().stream()
+            if ((cache.misses() > 0 || cache.hits() < index.size()) && !cache.tryStore(index.columns().stream()
                     .map(column -> new FineSampleCache.Entry(column.x(), column.z(), column.sample())).toList()))
                 throw new IllegalStateException("远段精采缓存写入失败 segment=" + plan.geometry().key().index());
             if (scheduler.closed()) throw scheduler.closedFailure();

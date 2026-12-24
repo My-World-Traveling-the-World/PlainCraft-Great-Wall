@@ -272,7 +272,8 @@ public final class WallFinePlanner {
         for (var target : c.pending) {
             long columnKey = key(target.x(), target.z());
             if (c.sampled.contains(columnKey)) continue;
-            if (c.footprint == null && shared && c.walks.containsKey(columnKey)) continue;
+            // 本轮已经认领的列仍须输出，会话完成值只证明地形，不代表已进入本轮汇总索引。
+            if (c.claims == null && c.footprint == null && shared && c.walks.containsKey(columnKey)) continue;
             return false;
         }
         return true;

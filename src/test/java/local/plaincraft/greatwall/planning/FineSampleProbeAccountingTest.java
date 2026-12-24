@@ -42,6 +42,26 @@ class FineSampleProbeAccountingTest {
         assertTrue(WallFinePlanner.probed(cursor).isEmpty(),"无持久化时不分配待写样本列表");
     }
 
+    @Test void completedSessionColumnsStillEnterALegacySlicesOwnOutputIndex() {
+        var route = route();
+        var cold = sample(route, FineSampleCache.none(), new AtomicInteger());
+        var expected = WallFinePlanner.finish(cold);
+        var memo = new ReferenceColumnMemo(expected.size());
+        for (var column : expected)
+            memo.putIfAbsent(FineSampleCache.pack(column.x(), column.z()), AnalyticTerrainOracle.dry(64));
+        try (var oracle = new AnalyticTerrainOracle((x, z) -> fail("已完成原列应直接复用"), true)) {
+            var cursor = WallFinePlanner.begin(route, oracle, 0, route.points().size(), FineSampleCache.none(),
+                    null, memo, new java.util.HashSet<>());
+            while (WallFinePlanner.advance(cursor, 4096) != WorkState.DONE) {}
+            var output = WallFinePlanner.finish(cursor);
+            assertEquals(expected.size(), output.size(), "命中的原列仍属于当前切片输出");
+            assertEquals(expected.stream().map(c -> FineSampleCache.pack(c.x(), c.z())).collect(java.util.stream.Collectors.toSet()),
+                    output.stream().map(c -> FineSampleCache.pack(c.x(), c.z())).collect(java.util.stream.Collectors.toSet()),
+                    "会话完成值只证明地形，当前切片仍须向自己的汇总索引交付全部认领列");
+            assertEquals(0, WallFinePlanner.probedColumns(cursor));
+        }
+    }
+
     private static WallFinePlanner.Cursor sample(ImportedSamplePath route,FineSampleCache cache,AtomicInteger reads) {
         try(var oracle=new AnalyticTerrainOracle((x,z)->{reads.incrementAndGet();return AnalyticTerrainOracle.dry(64);},true)) {
             var cursor=WallFinePlanner.begin(route,oracle,0,route.points().size(),cache);
