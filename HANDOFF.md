@@ -18,7 +18,7 @@ RealizationWindow 已 fork 独立实现器，跨窗口共用材料缓存的外�
 
 JDK 21 离线严格校验执行 `test compileClientJava compileServerSmokeJava compileGametestJava interopJar remapJar verifyReleaseArtifacts --rerun-tasks --max-workers=2 --console=plain`，4 分 32 秒完成。247 份 XML 共 `1400/1400` 项，较 W50 新增 7 项，失败、错误及跳过均为 `0`，全部 18 个任务执行。完整日志为 `build/verification-w51-w52-20261224.log`。最后一处注释整理后按相同任务增量复核，6 秒通过，测试为 UP-TO-DATE，日志为 `build/verification-w51-w52-final-20261224.log`。GameTest 仅源码编译，既有两处模拟玩家弃用警告仍在。
 
-正式包 `build/libs/plaincraft-great-wall-0.7.156-api-standardization.jar` 为 `3930211` 字节，SHA-256 `9D47DE6F600904CE3E697696C4CC0927FBDC8FDD6D4F7E990FDCC3982400E476`。接口包 `build/interop/plaincraft-great-wall-interop.jar` 为 `2613` 字节，SHA-256 `B432AFDBA6B0E2DA8BEA204E2B9C42A2FDD92C1027B8B9887543312CB874EFB1`。发布校验通过，本批尚未部署或运行客户端，客户端仍采用下方 W50 部署包。
+正式包 `build/libs/plaincraft-great-wall-0.7.156-api-standardization.jar` 为 `3930211` 字节，SHA-256 `9D47DE6F600904CE3E697696C4CC0927FBDC8FDD6D4F7E990FDCC3982400E476`。接口包 `build/interop/plaincraft-great-wall-interop.jar` 为 `2613` 字节，SHA-256 `B432AFDBA6B0E2DA8BEA204E2B9C42A2FDD92C1027B8B9887543312CB874EFB1`。发布校验通过，启动检查工具另跑 `17/17` 通过。北京时间 `16:05:45` 已只替换当前启用的道路、长城和河流包，其余 `521` 份文件摘要一致。旧三包追加至既有单份备份，完整记录见[三模组首批交付](../roadweaver-next/docs/maintenance/2026-12-24-independent-audits-first-fixes.md)，本批未运行客户端。
 
 河流完成 → 长城全部计划落盘并完整发布保护 → 道路继续严格串行。失败保持明确失败门，保护未发布时不放行道路。隔离服与 GameTest 运行保持暂停。
 
