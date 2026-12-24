@@ -70,7 +70,8 @@ public final class WindowHeightEnvelope {
         for (int i = heights.length - 2; i >= 0; i--) heights[i] = Math.toIntExact(Math.max(heights[i], heights[i + 1] - limits[i + 1]));
         var solved = new TreeMap<Long, Integer>();
         for (int i = 0; i < list.size(); i++) {
-            if (heights[i] >= recipe.bounds().maxYExclusive() - 3)
+            // 马道最高实体是 W+2，W=maxYExclusive-3 仍完整落在世界内。
+            if (heights[i] > recipe.bounds().maxYExclusive() - 3)
                 throw new WallFailure(FailureCode.OUT_OF_BOUNDS, "缓坡抬升超过世界高度上限");
             solved.put(list.get(i).station().globalSQ8(), heights[i]);
         }

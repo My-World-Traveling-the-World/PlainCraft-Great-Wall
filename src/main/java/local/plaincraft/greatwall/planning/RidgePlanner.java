@@ -174,7 +174,7 @@ public final class RidgePlanner {
     }
 
     private void landStep(Cursor c) {
-        if (c.column == null) c.sampleCenter = position(c, c.corridor.along() * 256, c.corridor.across() * 256L);
+        if (c.column == null) c.sampleCenter = position(c, c.corridor.along() * 256, c.corridor.acrossQ8());
         var point = c.sampleCenter;
         if (!inside(point)) {
             if (c.corridor.accept(0, true, true)) c.phase = 3;

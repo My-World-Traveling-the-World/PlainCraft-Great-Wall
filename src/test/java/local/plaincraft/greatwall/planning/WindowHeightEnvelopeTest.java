@@ -11,6 +11,32 @@ import static org.junit.jupiter.api.Assertions.*;
 /** 高点距段缝 128 格，验证全窗定高抬升接缝并保留四格缓坡。 */
 class WindowHeightEnvelopeTest {
     private static final String H = PlanningFixtures.HASH;
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"297,true", "298,false"})
+    void theLastBuildableWalkwayReservesExactlyThreeTopLayers(int ground, boolean buildable) {
+        var base = AdaptiveSiteSearchTest.recipe();
+        var recipe = new WorldRecipe(base.instance(), base.wallId(), base.seed(), base.dimension(),
+                base.frozenSpawn(), base.axis(), new DimensionBounds(-64, 320, 29_000_000),
+                base.config(), base.terrainHash(), base.paletteHash(), base.templatesHash(), base.recipeHash());
+        var original = plan(recipe, 0);
+        var station = new Station(0, new Point2q(128, 128), ground + 20, 0);
+        var input = new SegmentPlan(original.geometry(), original.prefix(),
+                new StationTable(List.of(station), List.of(), H), List.of(), H);
+        var columns = new ArrayList<WallFinePlanner.FineColumn>();
+        for (int z = -8; z <= 8; z++) for (int x = -8; x <= 8; x++)
+            columns.add(new WallFinePlanner.FineColumn(x, z, 0, AnalyticTerrainOracle.dry(ground)));
+        var terrain = FineHeightIndex.of(columns, true);
+        if (buildable) {
+            var solved = WindowHeightEnvelope.solve(recipe, List.of(input), terrain).getFirst();
+            assertEquals(317, solved.stations().stations().getFirst().walkY());
+        } else {
+            var problem = assertThrows(local.plaincraft.greatwall.model.WallFailure.class,
+                    () -> WindowHeightEnvelope.solve(recipe, List.of(input), terrain));
+            assertEquals(FailureCode.OUT_OF_BOUNDS, problem.code());
+        }
+    }
+
     @Test void backgroundSolvePreservesTheFrozenWindowAndRunsOffTheOwner() throws Exception {
         var recipe = AdaptiveSiteSearchTest.recipe();
         var input = List.of(plan(recipe, 0));

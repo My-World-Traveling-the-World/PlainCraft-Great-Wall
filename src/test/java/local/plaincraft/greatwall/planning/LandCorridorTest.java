@@ -22,6 +22,36 @@ class LandCorridorTest {
     private static final ColumnSample WATER = AnalyticTerrainOracle.water(63, 30);
 
     @ParameterizedTest
+    @ValueSource(ints = {-1, 1})
+    void oppositeBanksUseFractionalReachWithoutExceedingTheProductionHeading(int side) {
+        int originX = RECIPE.axis().origin().x(), originZ = RECIPE.axis().origin().z();
+        BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) -> {
+            int along = x - originX, across = side * (z - originZ);
+            if (along >= 1400 && along < 2700 && across > -816) return WATER;
+            if (along >= 3400 && along < 4700 && across < 816) return WATER;
+            return PLAINS;
+        };
+        // 先算中段，再反向补两邻段，接缝选择不能依赖请求顺序。
+        var middle = plan(1, terrain, 64, 50_000);
+        var right = plan(2, terrain, 1, 50_000);
+        var left = plan(0, terrain, 64, 50_000);
+        assertEquals(left.end(), middle.start());
+        assertEquals(middle.end(), right.start());
+        assertEquals(-side * 832L * 256, middle.start().point().zQ8() - originZ * 256L);
+        assertEquals(side * 832L * 256, middle.end().point().zQ8() - originZ * 256L);
+        for (var route : List.of(left, middle, right)) {
+            for (int i = 1; i < route.points().size(); i++) {
+                var a = route.points().get(i - 1);
+                var b = route.points().get(i);
+                long forward = b.xQ8() - a.xQ8(), lateral = b.zQ8() - a.zQ8();
+                assertTrue(forward > 0);
+                assertTrue(Math.abs(lateral) <= forward * Math.tan(Math.toRadians(40)),
+                        "真实发线的逐格航向须满足原有40度包络");
+            }
+        }
+    }
+
+    @ParameterizedTest
     @CsvSource({"-832,832", "832,-832", "-1512,1512", "1512,-1512"})
     void oppositeCertifiedSeamsRemainReachable(int start, int end) {
         var corridor = new LandCorridor(local.plaincraft.greatwall.config.GreatWallConfig.parameters(), start, end);

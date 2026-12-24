@@ -35,6 +35,10 @@ final class BulkPrewarmStage {
 
     /** 成功后通知会话把编译安排到服务端队列，启动等待可同步泵送。 */
     private volatile Runnable bulkReadyHook;
+    /** 先发布真实异常，再发布失败计数，供会话沿用业务失败分类。 */
+    private volatile Throwable failure;
+
+    Throwable failure() { return failure; }
 
     /** 后注册的回调替换本会话早先的回调。 */
     void onBulkReady(Runnable hook) {
@@ -134,6 +138,10 @@ final class BulkPrewarmStage {
                         } else {
                             scheduledPlans = java.util.List.of();
                             prewarm.forEach(PlanLease::close);
+                            Throwable cause = error;
+                            while (cause instanceof CompletionException && cause.getCause() != null)
+                                cause = cause.getCause();
+                            failure = cause;
                         }
                         state.put(error == null ? "bulk-ready" : "bulk-failed", 1L);
                         state.put("prewarm-total-millis", totalMs);

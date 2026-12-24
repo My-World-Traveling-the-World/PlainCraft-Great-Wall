@@ -1,5 +1,6 @@
 package local.plaincraft.greatwall.planning;
 
+import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import local.plaincraft.greatwall.config.GreatWallConfig;
 import local.plaincraft.greatwall.geometry.FixedMath;
 
@@ -23,44 +24,46 @@ final class LandCorridor {
     private static final int[] CROSS = {0, -WING, WING, -4, 4};
     private static final int[] SURVEY = {0, -WING, WING};
     private static final int EDGE = 1600;
-    private static final int ROW_SIZE = EDGE * 2 + 1;
-
     private final GreatWallConfig.Semantic parameters;
-    private final int start, end, turn;
+    private final int startQ8, endQ8, turnQ8;
     private final int[] left = new int[LAST + 1], right = new int[LAST + 1];
-    private final int[] offsets = new int[LAST + 1], ground = new int[LAST + 1];
+    private final int[] offsetsQ8 = new int[LAST + 1], ground = new int[LAST + 1];
     private final int[] candidates = new int[NEAR.length + 4];
     private Path[] previous = new Path[candidates.length], current = new Path[candidates.length];
-    // 相邻候选相隔四格，侧列大量重合。按截面合并请求，避免重复算坐标、查缓存和记账。
+    // 缓存键保留真实Q8横坐标，同一采样点才合并，不能把相邻小数列借作同一份地形。
     private final int[] columns = new int[candidates.length * CROSS.length];
-    private final int[] requested = new int[ROW_SIZE];
-    private final int[] heights = new int[ROW_SIZE];
-    private final boolean[] obstacles = new boolean[ROW_SIZE], water = new boolean[ROW_SIZE];
+    private final Int2IntOpenHashMap columnIndexes = new Int2IntOpenHashMap();
+    private final int[] heights = new int[columns.length];
+    private final boolean[] obstacles = new boolean[columns.length], water = new boolean[columns.length];
     private int station, probe, side, bank, count, columnCount;
     private int maximumCertifiedShore;
     private boolean wetCenter, wetLeft, wetRight, routing;
 
     LandCorridor(GreatWallConfig.Semantic parameters, int start, int end) {
         this.parameters = parameters;
-        this.start = start;
-        this.end = end;
+        this.startQ8 = start * 256;
+        this.endQ8 = end * 256;
         // 两端可分别绕到相反岸线。按实际横差分摊转向，保留两端各十六格的直线接口。
         // 六格是近岸择路的通常步幅，不能反过来否定已由相邻两段共同认证的远岸接缝。
-        this.turn = Math.max(TURN, Math.ceilDiv(Math.abs(end - start), LAST - 4));
+        // 按Q8分摊1664格横差约为每站6.605格，整格向上取7会误越过正式40度航向门。
+        this.turnQ8 = Math.max(TURN * 256, Math.ceilDiv(Math.abs(endQ8 - startQ8), LAST - 4));
+        columnIndexes.defaultReturnValue(-1);
     }
 
     int along() { return station * STEP; }
     int across() {
-        if (routing) return columns[probe];
+        if (routing) return Math.floorDiv(columns[probe], 256);
         return side == 0 ? SURVEY[probe] : side * BANKS[bank];
     }
+
+    long acrossQ8() { return routing ? columns[probe] : across() * 256L; }
 
     boolean accept(int height, boolean obstacle, boolean wet) {
         if (!routing) {
             survey(obstacle || wet);
             return false;
         }
-        int index = slot(columns[probe]);
+        int index = columnIndexes.get(columns[probe]);
         heights[index] = height;
         obstacles[index] = obstacle;
         water[index] = wet;
@@ -72,9 +75,9 @@ final class LandCorridor {
             // 单段自行换岸会让下一段从另一位置开始，水文扫描随后跨越一条虚假的长边。
             Path path = current[0];
             if (path == null) throw new IllegalStateException("land corridor cannot reach shared seam: start="
-                    + start + " end=" + end);
+                    + startQ8 / 256 + " end=" + endQ8 / 256);
             for (int i = LAST; i >= 0; i--, path = path.previous) {
-                offsets[i] = path.offset;
+                offsetsQ8[i] = path.offsetQ8;
                 ground[i] = path.ground;
             }
             return true;
@@ -121,60 +124,59 @@ final class LandCorridor {
         prepareCandidates();
     }
 
-    /** 岸线前后展开与候选可达判定使用同一逐站横移额度。 */
+    /** 岸线提示向整格外侧展开，实际候选仍按Q8额度逐站取证和判定可达。 */
     private void spread(int[] shore) {
+        int turn = Math.ceilDiv(turnQ8, 256);
         for (int i = 1; i <= LAST; i++) shore[i] = Math.max(shore[i], shore[i - 1] - turn);
         for (int i = LAST - 1; i >= 0; i--) shore[i] = Math.max(shore[i], shore[i + 1] - turn);
     }
 
     private void prepareCandidates() {
         // 两端各保留十六格直段，锁定端楼朝向和相邻段切线。
-        int from = Math.max(0, station - 2) * turn;
-        int to = Math.max(0, LAST - 2 - station) * turn;
-        int low = Math.max(start - from, end - to);
-        int high = Math.min(start + from, end + to);
+        int from = Math.max(0, station - 2) * turnQ8;
+        int to = Math.max(0, LAST - 2 - station) * turnQ8;
+        int low = Math.max(startQ8 - from, endQ8 - to);
+        int high = Math.min(startQ8 + from, endQ8 + to);
         // 干岸可超出旧的横移范围，但每站仍需能接回共享接缝。接缝本身已按两侧地形选址。
         count = columnCount = 0;
-        add(Math.clamp(end, low, high));
-        for (int near : NEAR) add(Math.clamp(near, low, high));
+        columnIndexes.clear();
+        add(Math.clamp(endQ8, low, high));
+        for (int near : NEAR) add(Math.clamp(near * 256, low, high));
         Path guide = guidingPath();
         if (maximumCertifiedShore > 512 && guide != null) {
-            int target = preferredDryOffset(guide.offset);
+            int target = preferredDryOffset(guide.offsetQ8);
             if (target != 0) {
-                int delta = Math.clamp(target - guide.offset, -turn, turn);
-                add(Math.clamp(guide.offset + delta, low, high));
+                int delta = Math.clamp(target - guide.offsetQ8, -turnQ8, turnQ8);
+                add(Math.clamp(guide.offsetQ8 + delta, low, high));
             }
         }
-        add(Math.clamp(-left[station], low, high));
-        add(Math.clamp(right[station], low, high));
+        add(Math.clamp(-left[station] * 256, low, high));
+        add(Math.clamp(right[station] * 256, low, high));
     }
-
-    // 逐格区分横坐标；侧翼相隔四格，不能按六格转向额度压缩到同一个缓存槽。
-    private static int slot(int offset) { return offset + EDGE; }
 
     private void add(int offset) {
         for (int i = 0; i < count; i++) if (candidates[i] == offset) return;
         candidates[count++] = offset;
         for (int across : CROSS) {
-            int index = slot(offset + across);
-            if (requested[index] == station + 1) continue;
-            requested[index] = station + 1;
-            columns[columnCount++] = offset + across;
+            int column = offset + across * 256;
+            if (columnIndexes.containsKey(column)) continue;
+            columnIndexes.put(column, columnCount);
+            columns[columnCount++] = column;
         }
     }
 
     private Path bestArrival(int offset) {
-        int center = slot(offset);
+        int center = columnIndexes.get(offset);
         int ground = heights[center];
-        if (station == 0) return new Path(null, start, ground, 0, 0, 0, 0, 0, 0);
+        if (station == 0) return new Path(null, startQ8, ground, 0, 0, 0, 0, 0, 0);
         int wetWings = 0;
-        for (int i = 1; i < CROSS.length; i++) if (water[slot(offset + CROSS[i])]) wetWings++;
+        for (int i = 1; i < CROSS.length; i++) if (water[columnIndexes.get(offset + CROSS[i] * 256)]) wetWings++;
         Path best = null;
         for (var prior : previous) {
-            if (prior == null || Math.abs(prior.offset - offset) > turn) continue;
+            if (prior == null || Math.abs(prior.offsetQ8 - offset) > turnQ8) continue;
             int run = water[center] ? prior.run + 1 : 0;
-            int bankTarget = maximumCertifiedShore > 512 ? preferredDryOffset(prior.offset) : 0;
-            long bankPull = bankTarget == 0 ? 0 : -Math.abs((long) offset - bankTarget) * BANK_PULL_WEIGHT;
+            int bankTarget = maximumCertifiedShore > 512 ? preferredDryOffset(prior.offsetQ8) : 0;
+            long bankPull = bankTarget == 0 ? 0 : -Math.abs((long) offset - bankTarget) * BANK_PULL_WEIGHT / 256;
             var path = new Path(prior, offset, ground, prior.conflicts + (obstacles[center] ? 1 : 0),
                     prior.wet + (water[center] ? 1 : 0), run, Math.max(prior.longest, run),
                     prior.wings + wetWings, prior.score + terrainScore(prior, offset, ground) + bankPull);
@@ -184,8 +186,8 @@ final class LandCorridor {
     }
 
     private int preferredDryOffset(int priorOffset) {
-        int leftTarget = left[station] > 0 ? -left[station] : 0;
-        int rightTarget = right[station] > 0 ? right[station] : 0;
+        int leftTarget = left[station] > 0 ? -left[station] * 256 : 0;
+        int rightTarget = right[station] > 0 ? right[station] * 256 : 0;
         if (leftTarget == 0) return rightTarget;
         if (rightTarget == 0) return leftTarget;
         return Math.abs(priorOffset - leftTarget) <= Math.abs(priorOffset - rightTarget)
@@ -202,14 +204,15 @@ final class LandCorridor {
 
     private long terrainScore(Path prior, int offset, int ground) {
         long rise = (long) ground - prior.ground;
-        int turn = Math.abs(offset - 2 * prior.offset + (prior.previous == null ? prior.offset : prior.previous.offset));
+        int turn = Math.abs(offset - 2 * prior.offsetQ8
+                + (prior.previous == null ? prior.offsetQ8 : prior.previous.offsetQ8));
         return parameters.ridgeSlopeWeight() * Math.min(1024L, Math.abs(rise) * 256 / STEP)
                 + parameters.ridgeAccumulatedSlopeWeight() * Math.max(0, rise) * 256 / STEP
-                + parameters.ridgeTurnWeight() * (long) turn * 256 / STEP
-                + parameters.ridgeDepartureWeight() * (long) Math.abs(offset) / 2;
+                + parameters.ridgeTurnWeight() * (long) turn / STEP
+                + parameters.ridgeDepartureWeight() * (long) Math.abs(offset) / 512;
     }
 
-    private record Path(Path previous, int offset, int ground, int conflicts, int wet,
+    private record Path(Path previous, int offsetQ8, int ground, int conflicts, int wet,
                         int run, int longest, int wings, long score) {
         boolean betterThan(Path other) {
             if (conflicts != other.conflicts) return conflicts < other.conflicts;
@@ -225,22 +228,22 @@ final class LandCorridor {
 
     /** 同向缓弯保留切线，较大的控制点间距改用线性插值以限制横坡。 */
     long offsetQ8(int u) {
-        if (u <= 0) return offsets[0] * 256L;
-        if (u >= LAST * STEP) return offsets[LAST] * 256L;
+        if (u <= 0) return offsetsQ8[0];
+        if (u >= LAST * STEP) return offsetsQ8[LAST];
         int i = u / STEP, t = u % STEP;
-        long base = offsets[i] * 256L;
+        long base = offsetsQ8[i];
         if (t == 0) return base;
-        int delta = offsets[i + 1] - offsets[i];
+        int delta = offsetsQ8[i + 1] - offsetsQ8[i];
         if (delta == 0) return base;
         if (i == 0 || i >= LAST - 1) {
-            return base + FixedMath.roundDiv((long) delta * t * 256, STEP);
+            return base + FixedMath.roundDiv((long) delta * t, STEP);
         }
-        if (Math.abs(delta) > 4) return base + FixedMath.roundDiv((long) delta * t * 256, STEP);
-        int first = offsets[i] - offsets[i - 1] == delta ? delta : 0;
-        int last = offsets[i + 2] - offsets[i + 1] == delta ? delta : 0;
+        if (Math.abs(delta) > 4 * 256) return base + FixedMath.roundDiv((long) delta * t, STEP);
+        int first = offsetsQ8[i] - offsetsQ8[i - 1] == delta ? delta : 0;
+        int last = offsetsQ8[i + 2] - offsetsQ8[i + 1] == delta ? delta : 0;
         int rest = STEP - t;
         long cubic = (long) delta * t * t * (STEP + 2 * rest)
                 + (long) first * t * rest * rest - (long) last * rest * t * t;
-        return base + FixedMath.roundDiv(cubic * 256, STEP * STEP * STEP);
+        return base + FixedMath.roundDiv(cubic, STEP * STEP * STEP);
     }
 }

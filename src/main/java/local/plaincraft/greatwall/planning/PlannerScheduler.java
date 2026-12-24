@@ -45,6 +45,8 @@ public final class PlannerScheduler implements AutoCloseable {
     private final ConcurrentHashMap<UUID, JobProgress> progress = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Long> state = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, FailureEvidence> failures = new ConcurrentHashMap<>();
+    private final java.util.concurrent.atomic.AtomicReference<Throwable> firstFailure =
+            new java.util.concurrent.atomic.AtomicReference<>();
     private final PlannerPump pump;
     private final FineSampleStage fineSamples;
     private final BulkPrewarmStage bulkPrewarm;
@@ -321,6 +323,12 @@ public final class PlannerScheduler implements AutoCloseable {
     public void onBulkReady(Runnable hook) { bulkPrewarm.onBulkReady(hook); }
     public List<PlanLease<SegmentPlan>> prewarmLeases() { return bulkPrewarm.prewarmLeases(); }
     public void releasePrewarmLeases() { bulkPrewarm.releasePrewarmLeases(); }
+
+    /** 启动状态是计数，真实异常另行保留，避免会话把业务失败误升级为程序错误。 */
+    public Throwable startupFailure() {
+        var bulkFailure = bulkPrewarm.failure();
+        return bulkFailure == null ? firstFailure.get() : bulkFailure;
+    }
 
     void driveStartupSlice() {
         // 预热和精采样共享原推进预算，避免新增互相抢占的调度器。
@@ -866,6 +874,7 @@ public final class PlannerScheduler implements AutoCloseable {
 
     boolean closed() { return state.containsKey("closed"); }
     private void recordFailure(Throwable error, String phase, long segment, long operations) {
+        firstFailure.compareAndSet(null, error);
         Throwable root = error;
         FailureCode code = null;
         while (true) {
@@ -895,7 +904,7 @@ public final class PlannerScheduler implements AutoCloseable {
         var first = failures.get("first");
         return first == null ? new WallFailure(FailureCode.CLOSED, "planner session closed")
                 : new WallFailure(first.code(), "planner failed in " + first.phase() + " segment="
-                        + first.segment() + ": " + first.exceptionType() + ": " + first.message());
+                        + first.segment() + ": " + first.exceptionType() + ": " + first.message(), firstFailure.get());
     }
     /** 不允许推进线程或地形通道阻塞等待此调度器，所等工作正需要这些线程。 */
     public void assertOutsidePlanningThread(String purpose) {

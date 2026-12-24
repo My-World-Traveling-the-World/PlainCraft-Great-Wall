@@ -28,9 +28,10 @@ class BulkPrewarmFailureTest {
     void failedBatchSettlesTheStartupWithoutPublishingOrWaitingForTheFirstTick() throws Exception {
         var recipe = PlanningFixtures.recipe(0);
         var successHooks = new AtomicInteger();
+        var originalFailure = new IllegalArgumentException("水文预热反例");
         try (var io = Executors.newSingleThreadExecutor();
              var scheduler = new PlannerScheduler(recipe, () -> new AnalyticTerrainOracle((x, z) -> {
-                 throw new IllegalArgumentException("水文预热反例");
+                 throw originalFailure;
              }, true), new SegmentCacheStore(directory.resolve("cache"), recipe), io)) {
             scheduler.onBulkReady(successHooks::incrementAndGet);
             scheduler.startupPump();
@@ -48,6 +49,8 @@ class BulkPrewarmFailureTest {
             assertEquals(0, successHooks.get());
             assertTrue(scheduler.prewarmLeases().isEmpty());
             assertFalse(scheduler.closed(), "批次结案不应关闭仍可复用的采样调度器");
+            assertSame(originalFailure, scheduler.startupFailure(),
+                    "会话失败分类必须取得原始异常，不能只留下 bulk-failed 计数");
         }
     }
 }

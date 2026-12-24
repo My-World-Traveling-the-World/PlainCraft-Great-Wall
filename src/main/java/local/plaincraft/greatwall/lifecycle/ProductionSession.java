@@ -462,7 +462,9 @@ final class ProductionSession implements AutoCloseable {
         if (snapshot == null) return;
         var diagnostics = snapshot.planner().diagnostics();
         if (diagnostics.containsKey("startup-failed") || diagnostics.containsKey("bulk-failed")) {
-            fail(new IllegalStateException("production prewarm failed")); return;
+            var failure = snapshot.planner().startupFailure();
+            fail(failure == null ? new IllegalStateException("production prewarm failed without its cause") : failure);
+            return;
         }
         if (state.containsKey("server-started") && diagnostics.containsKey("bulk-ready")) {
             activate(snapshot);
@@ -763,6 +765,10 @@ final class ProductionSession implements AutoCloseable {
 
     /** 启动入口与异步授权共用失败分类，保留底层原因。 */
     static String survivableReason(Throwable error) {
+        // 业务包装不能遮住虚拟机或程序断言错误，必须继续交给原有致命异常通道。
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof Error) return null;
+        }
         for (Throwable cause = error; cause != null; cause = cause.getCause()) {
             // 选轴不能使用半份河网；只关闭当前长城，不因跨模组水文异常崩掉整局。
             if (cause instanceof MacroRiverWater.Unavailable) return "RIVER_SURVEY_UNAVAILABLE " + cause.getMessage();
@@ -773,6 +779,9 @@ final class ProductionSession implements AutoCloseable {
                 if (failure.code() == FailureCode.RECIPE_MISMATCH) {
                     return "RECIPE_REJECTED this world was generated with different semantics ("
                             + failure.getMessage() + ");";
+                }
+                if (failure.code() == FailureCode.BUDGET_EXHAUSTED) {
+                    return "BUDGET_EXHAUSTED " + failure.getMessage();
                 }
             }
         }
