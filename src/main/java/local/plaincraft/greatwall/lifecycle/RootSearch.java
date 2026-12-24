@@ -186,7 +186,10 @@ public final class RootSearch {
                 if (Thread.currentThread().isInterrupted()) throw new WallFailure(FailureCode.CLOSED, "root search interrupted");
                 // 在下一列开始前让出线程，已开始的单次采样仍按实际耗时记账。
                 if (System.nanoTime() >= deadline - BATCH_GUARD_NANOS) break;
-                if (macroSurvey != null && !macroSurvey.done()) { macroSurvey.advance(oracle); continue; }
+                if (macroSurvey != null && !macroSurvey.done()) {
+                    macroSurvey.advance(oracle, this::takeMacroPrefetched);
+                    continue;
+                }
                 switch (phase) {
                     case 0 -> { if (landFirst) rankRootDirections(); else coarseStep(oracle); }
                     case 1 -> { if (landFirst) checkEndpoint(oracle); else footprintStep(oracle); }
@@ -711,7 +714,18 @@ public final class RootSearch {
 
     private boolean alreadyRequested(ColumnKey key) {
         return claimed.contains(key) || prefetched.containsKey(key)
-                || columnMemo.containsKey(memoKey(key.x(), key.z(), key.requireFoundation()));
+                || key.kind() == SampleKind.REFERENCE
+                    && columnMemo.containsKey(memoKey(key.x(), key.z(), key.requireFoundation()));
+    }
+
+    private ColumnSample takeMacroPrefetched(ColumnKey key) {
+        var ready = prefetched.remove(key);
+        if (ready == null) {
+            inlineSamples++;
+            return null;
+        }
+        prefetchHits++;
+        return ready.sample();
     }
 
     private ColumnSample readUnmemoised(NaturalTerrainOracle oracle, int x, int z, boolean requireFoundation) {
@@ -739,8 +753,12 @@ public final class RootSearch {
 
     private record Prefetched(ColumnSample sample, boolean lastSupport) {}
 
-    /** 同一坐标的自然地面和带地基核验的请求分别计入缓存。 */
-    public record ColumnKey(int x, int z, boolean requireFoundation) {}
+    /** 粗采、精采与地基证据分别认领，防止同坐标不同精度互相覆盖。 */
+    public record ColumnKey(int x, int z, boolean requireFoundation, SampleKind kind) {
+        public ColumnKey(int x, int z, boolean requireFoundation) {
+            this(x, z, requireFoundation, SampleKind.REFERENCE);
+        }
+    }
 
     // 认领中的列也要排除在下一轮预取之外，采样结束或任务被拒时释放。
     private final java.util.concurrent.ConcurrentHashMap.KeySetView<ColumnKey, Boolean> claimed =
@@ -786,6 +804,11 @@ public final class RootSearch {
 
     /** 按环上粗筛顺序预取至多四个候选。走廊选线单独复用宏观网格。 */
     public List<ColumnKey> pendingCoarseReads() {
+        if (macroSurvey != null && !macroSurvey.done()) {
+            var pending = macroSurvey.pending();
+            pending.removeIf(this::alreadyRequested);
+            return pending;
+        }
         if (phase != 0 || landFirst) return List.of();
         var result = new ArrayList<ColumnKey>(81 * 4);
         for (int ahead = 0; ahead < 4; ahead++) {
@@ -810,7 +833,7 @@ public final class RootSearch {
             return;
         }
         try {
-            var cursor = oracle.begin(key.x(), key.z(), SampleKind.REFERENCE);
+            var cursor = oracle.begin(key.x(), key.z(), key.kind());
             while (!cursor.done()) oracle.advance(cursor, 64);
             // 结束采样会释放支撑证据，先完成地基核验。
             boolean support = !key.requireFoundation() || foundation.test(oracle, cursor);

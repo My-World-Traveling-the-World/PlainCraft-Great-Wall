@@ -9,6 +9,41 @@ import static org.junit.jupiter.api.Assertions.*;
 /** 用近处相同、远处一半是海的地形，证明宏观选线没有退化为只看入口。 */
 class MacroLandSurveyTest {
     private static final DimensionBounds BOUNDS = new DimensionBounds(-64, 320, 30_000_000);
+    @Test void outOfOrderPrefetchKeepsTheSameAxisScoresAndUsesOnlyCoarseEvidence() {
+        var serial = new MacroLandSurvey(new Point3i(-321, 64, 987), BOUNDS, 8192);
+        var parallel = new MacroLandSurvey(new Point3i(-321, 64, 987), BOUNDS, 8192);
+        java.util.function.BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) ->
+                new ColumnSample(64 + Math.floorMod(x - z, 40), OptionalInt.empty(), OptionalInt.empty(),
+                        x > 900 ? "minecraft:ocean" : "minecraft:plains", Quality.COARSE, false);
+        try (var oracle = new AnalyticTerrainOracle(terrain, true)) {
+            while (!serial.done()) serial.advance(oracle);
+        }
+        var ready = new java.util.HashMap<RootSearch.ColumnKey, ColumnSample>();
+        int batches = 0;
+        try (var unused = new AnalyticTerrainOracle((x, z) -> {
+            fail("本例每批预取全部完成，消费线程不应重算地形");
+            return AnalyticTerrainOracle.dry(0);
+        }, true)) {
+            while (!parallel.done()) {
+                var pending = parallel.pending();
+                assertTrue(pending.size() <= 256);
+                for (var key : pending.reversed()) {
+                    assertEquals(SampleKind.COARSE, key.kind());
+                    assertNotEquals(key, new RootSearch.ColumnKey(key.x(), key.z(), false));
+                    ready.put(key, terrain.apply(key.x(), key.z()));
+                }
+                if (!pending.isEmpty()) batches++;
+                for (int i = 0; i < 256 && !parallel.done(); i++) parallel.advance(unused, ready::remove);
+            }
+            assertEquals(0, unused.begun());
+        }
+        assertTrue(batches > 1);
+        assertEquals(serial.sampleCount(), parallel.sampleCount());
+        for (var axis : java.util.List.of(axis(0, 1 << 30), axis(1 << 30, 0), axis(-(1 << 30), 0))) {
+            assertEquals(serial.score(axis), parallel.score(axis));
+        }
+    }
+
     @Test void comparesBothHalvesUsingOriginalOceanBiomeEvenWhenCoarseDensityIsDry() {
         var survey = new MacroLandSurvey(new Point3i(0, 64, 0), BOUNDS, 8192);
         try (var oracle = new AnalyticTerrainOracle((x,z) -> new ColumnSample(64, OptionalInt.empty(),

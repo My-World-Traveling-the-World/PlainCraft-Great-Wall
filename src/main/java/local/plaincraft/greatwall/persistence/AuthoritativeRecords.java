@@ -23,7 +23,13 @@ final class AuthoritativeRecords {
 
     private AuthoritativeRecords() {}
 
-    static void persist(Path path, int magic, int limit, boolean compressed, CodecIO.Writer writer,
+    /** 并行记录各自的流式编码和写盘成本；复用已有凭证不计为新写入。 */
+    record WriteCost(long encodeNanos, long compressionNanos, long writeNanos, long forceNanos,
+                     long moveNanos, long rawBytes, long storedBytes) {
+        static final WriteCost REUSED = new WriteCost(0, 0, 0, 0, 0, 0, 0);
+    }
+
+    static WriteCost persist(Path path, int magic, int limit, boolean compressed, CodecIO.Writer writer,
             String expectedHash, String previousHash) throws IOException {
         synchronized (fileLock(path)) {
             try (var memory = CodecMemory.open()) {
@@ -32,37 +38,46 @@ final class AuthoritativeRecords {
                     if (previousHash == null) {
                         requireSame(existing, CodecIO.summarize(limit, writer));
                         requireHash(existing, expectedHash);
-                        return;
+                        return WriteCost.REUSED;
                     }
-                    if (existing.sha256().equals(expectedHash)) return;
+                    if (existing.sha256().equals(expectedHash)) return WriteCost.REUSED;
                     if (!existing.sha256().equals(previousHash))
                         throw new IOException("authoritative evidence revision changed");
                 } else if (previousHash != null) {
                     throw new IOException("authoritative evidence revision missing");
                 }
-                write(path, magic, limit, compressed, writer, expectedHash);
+                return write(path, magic, limit, compressed, writer, expectedHash);
             }
         }
     }
 
-    private static void write(Path path, int magic, int limit, boolean compressed, CodecIO.Writer writer,
+    private static WriteCost write(Path path, int magic, int limit, boolean compressed, CodecIO.Writer writer,
             String expectedHash) throws IOException {
         Files.createDirectories(path.getParent());
         Path temporary = Files.createTempFile(path.getParent(), "proof-", ".tmp");
         try (var scratch = CodecMemory.scratch(24576)) {
+            long encodeNanos, compressionNanos = 0, writeNanos, forceNanos, storedBytes;
+            CodecIO.Summary summary;
             try (var channel = FileChannel.open(temporary, StandardOpenOption.WRITE)) {
                 channel.position(HEADER_BYTES);
-                var output = new BufferedOutputStream(Channels.newOutputStream(channel), 8192);
-                CodecIO.Summary summary;
+                var payload = new TimedOutput(Channels.newOutputStream(channel));
+                var output = new BufferedOutputStream(payload, 8192);
                 if (compressed) {
                     var deflater = new Deflater(Deflater.BEST_SPEED);
                     try {
-                        var zipped = new DeflaterOutputStream(output, deflater, 8192);
+                        var zipped = new TimedOutput(new DeflaterOutputStream(output, deflater, 8192));
+                        long started = System.nanoTime();
                         summary = CodecIO.writeAndSummarize(zipped, limit, writer);
-                        zipped.finish();
+                        encodeNanos = Math.max(0, System.nanoTime() - started - zipped.nanos);
+                        started = System.nanoTime();
+                        ((DeflaterOutputStream) zipped.delegate).finish();
+                        compressionNanos = Math.max(0,
+                                zipped.nanos + System.nanoTime() - started - payload.nanos);
                     } finally { deflater.end(); }
                 } else {
+                    long started = System.nanoTime();
                     summary = CodecIO.writeAndSummarize(output, limit, writer);
+                    encodeNanos = Math.max(0, System.nanoTime() - started - payload.nanos);
                 }
                 requireHash(summary, expectedHash);
                 output.flush();
@@ -70,11 +85,41 @@ final class AuthoritativeRecords {
                 header.putInt(magic).putInt(compressed ? 2 : 1).putInt(summary.length()).putLong(summary.crc())
                         .put(HexFormat.of().parseHex(summary.sha256())).flip();
                 channel.position(0);
+                long started = System.nanoTime();
                 while (header.hasRemaining()) channel.write(header);
+                writeNanos = payload.nanos + System.nanoTime() - started;
+                storedBytes = channel.size();
+                started = System.nanoTime();
                 channel.force(true);
+                forceNanos = System.nanoTime() - started;
             }
+            long started = System.nanoTime();
             Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            return new WriteCost(encodeNanos, compressionNanos, writeNanos, forceNanos,
+                    System.nanoTime() - started, summary.length(), storedBytes);
         } finally { Files.deleteIfExists(temporary); }
+    }
+
+    /** 计时只包住实际下游调用，压缩器与物理输出嵌套的部分在汇总时扣除。 */
+    private static final class TimedOutput extends OutputStream {
+        private final OutputStream delegate;
+        private long nanos;
+        private TimedOutput(OutputStream delegate) { this.delegate = delegate; }
+        @Override public void write(int value) throws IOException {
+            long started = System.nanoTime();
+            try { delegate.write(value); }
+            finally { nanos += System.nanoTime() - started; }
+        }
+        @Override public void write(byte[] bytes, int offset, int length) throws IOException {
+            long started = System.nanoTime();
+            try { delegate.write(bytes, offset, length); }
+            finally { nanos += System.nanoTime() - started; }
+        }
+        @Override public void flush() throws IOException {
+            long started = System.nanoTime();
+            try { delegate.flush(); }
+            finally { nanos += System.nanoTime() - started; }
+        }
     }
 
     static Optional<byte[]> read(Path path, int magic, int limit, boolean compressed) throws IOException {

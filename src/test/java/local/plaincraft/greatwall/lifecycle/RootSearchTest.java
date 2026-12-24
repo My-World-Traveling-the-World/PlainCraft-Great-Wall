@@ -11,6 +11,40 @@ import org.junit.jupiter.api.Test;
 
 final class RootSearchTest {
     private static final DimensionBounds BOUNDS = new DimensionBounds(-64, 320, 30_000_000);
+    @Test void landFirstMacroReadsCanUseTheExistingPrefetchLanesWithoutChangingTheirPrecision() {
+        var domain = new SpawnDomain();
+        domain.authorize(new ChunkKey("minecraft:overworld", 0, 0), 1);
+        var root = new RootSearch(new Point3i(0, 64, 0), BOUNDS, domain.snapshot(), (o, c) -> true, false,
+                local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance.none(), true);
+        var pending = root.pendingCoarseReads();
+        assertFalse(pending.isEmpty());
+        assertTrue(pending.size() <= 256);
+        var first = pending.getFirst();
+        assertEquals(SampleKind.COARSE, first.kind());
+        try (var oracle = new local.plaincraft.greatwall.terrain.AnalyticTerrainOracle((x, z) ->
+                new ColumnSample(64, OptionalInt.empty(), OptionalInt.empty(), "minecraft:plains",
+                        Quality.COARSE, false), true)) {
+            assertTrue(root.claimPrefetch(first));
+            assertFalse(root.pendingCoarseReads().contains(first), "已认领的列不能重复派给另一通道");
+            root.prefetch(first, new NaturalTerrainOracle() {
+                @Override public ColumnCursor begin(int x, int z, SampleKind kind) {
+                    assertEquals(SampleKind.COARSE, kind, "正式预取入口必须沿用宏观调查精度");
+                    return oracle.begin(x, z, kind);
+                }
+                @Override public WorkState advance(ColumnCursor cursor, int limit) {
+                    return oracle.advance(cursor, limit);
+                }
+                @Override public ColumnSample finish(ColumnCursor cursor) { return oracle.finish(cursor); }
+                @Override public String fingerprint() { return oracle.fingerprint(); }
+                @Override public void close() {}
+            });
+            assertFalse(root.pendingCoarseReads().contains(first), "已完成的列应等待顺序消费");
+            root.advance(oracle, 256);
+            assertTrue(root.prefetchHitCount() >= 1);
+            assertEquals(SampleKind.REFERENCE, new RootSearch.ColumnKey(first.x(), first.z(), false).kind());
+        }
+    }
+
     @Test void landFirstProductionSearchRanksTheFullLengthBeforeShortlistingEntrances() {
         var domain = new SpawnDomain(); domain.authorize(new ChunkKey("minecraft:overworld", 0, 0), 1);
         var root = new RootSearch(new Point3i(0, 64, 0), BOUNDS, domain.snapshot(), (o,c) -> true, false,

@@ -5,6 +5,7 @@ import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.atomic.LongAdder;
 import java.util.zip.CRC32C;
 import java.util.zip.DeflaterOutputStream;
 import java.util.zip.InflaterInputStream;
@@ -27,6 +28,42 @@ public final class ChunkEvidenceStore {
     private static final int PLAN_MAGIC = 0x50475031;
     private final Path root;
     private final boolean partitioned;
+    private final PlanWriteCosts planWriteCosts = new PlanWriteCosts();
+
+    /** 会话内施工凭证累计工作量，多个磁盘通道的耗时之和独立于整窗墙钟。 */
+    public Map<String, Long> planWriteCosts() {
+        return planWriteCosts.snapshot();
+    }
+
+    private void recordPlanWrite(AuthoritativeRecords.WriteCost cost) {
+        planWriteCosts.add(cost);
+    }
+
+    /** 按明确字段累计，写入热路径只做加法，不分配临时统计数组。 */
+    private static final class PlanWriteCosts {
+        private final LongAdder written = new LongAdder(), encode = new LongAdder(), compression = new LongAdder();
+        private final LongAdder write = new LongAdder(), force = new LongAdder(), move = new LongAdder();
+        private final LongAdder rawBytes = new LongAdder(), storedBytes = new LongAdder();
+
+        void add(AuthoritativeRecords.WriteCost cost) {
+            if (cost == AuthoritativeRecords.WriteCost.REUSED) return;
+            written.increment();
+            encode.add(cost.encodeNanos());
+            compression.add(cost.compressionNanos());
+            write.add(cost.writeNanos());
+            force.add(cost.forceNanos());
+            move.add(cost.moveNanos());
+            rawBytes.add(cost.rawBytes());
+            storedBytes.add(cost.storedBytes());
+        }
+
+        Map<String, Long> snapshot() {
+            return Map.of("written", written.sum(), "encodeMs", encode.sum() / 1_000_000,
+                    "compressionMs", compression.sum() / 1_000_000, "writeMs", write.sum() / 1_000_000,
+                    "forceMs", force.sum() / 1_000_000, "atomicMoveMs", move.sum() / 1_000_000,
+                    "rawBytes", rawBytes.sum(), "storedBytes", storedBytes.sum());
+        }
+    }
 
     public ChunkEvidenceStore(Path root) { this(root, false); }
     private ChunkEvidenceStore(Path root, boolean partitioned) { this.root = root.toAbsolutePath().normalize(); this.partitioned = partitioned; }
@@ -205,8 +242,8 @@ public final class ChunkEvidenceStore {
     public void persistPlan(ChunkWritePlan plan) throws IOException {
         try (var memory = CodecMemory.open()) {
             CanonicalCodec.validateWritePlan(plan);
-            persistRecord(directory(plan.owner()).resolve("build-proof.bin"), PLAN_MAGIC,
-                    out -> CanonicalCodec.writePlanTo(out, plan), plan.hash());
+            recordPlanWrite(persistRecord(directory(plan.owner()).resolve("build-proof.bin"), PLAN_MAGIC,
+                    out -> CanonicalCodec.writePlanTo(out, plan), plan.hash()));
         }
     }
     /** 远段包络只允许在同一配方内显式替换已知版本，普通持久化仍拒绝不同内容覆盖。 */
@@ -217,9 +254,9 @@ public final class ChunkEvidenceStore {
             if (!previous.recipeHash().equals(plan.recipeHash())) throw new IOException("foreign plan revision");
             if (!previous.hash().equals(previousHash) && !previous.hash().equals(plan.hash()))
                 throw new IOException("plan revision changed");
-            AuthoritativeRecords.persist(directory(plan.owner()).resolve("build-proof.bin"), PLAN_MAGIC,
+            recordPlanWrite(AuthoritativeRecords.persist(directory(plan.owner()).resolve("build-proof.bin"), PLAN_MAGIC,
                     recordLimit(PLAN_MAGIC), true, out -> CanonicalCodec.writePlanTo(out, plan),
-                    plan.hash(), previousHash);
+                    plan.hash(), previousHash));
         }
     }
     public Optional<ChunkWritePlan> readPlan(ChunkKey key) throws IOException {
@@ -359,8 +396,9 @@ public final class ChunkEvidenceStore {
         return magic == PLAN_MAGIC ? CanonicalCodec.WRITE_PLAN_LIMIT : RECORD_LIMIT;
     }
 
-    static void persistRecord(Path path, int magic, CodecIO.Writer writer, String expectedHash) throws IOException {
-        AuthoritativeRecords.persist(path, magic, recordLimit(magic), magic == PLAN_MAGIC, writer, expectedHash, null);
+    static AuthoritativeRecords.WriteCost persistRecord(Path path, int magic, CodecIO.Writer writer,
+            String expectedHash) throws IOException {
+        return AuthoritativeRecords.persist(path, magic, recordLimit(magic), magic == PLAN_MAGIC, writer, expectedHash, null);
     }
 
     private Optional<byte[]> readRecord(Path path, int magic) throws IOException {

@@ -1,5 +1,8 @@
 package local.plaincraft.greatwall.lifecycle;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Function;
 import local.plaincraft.greatwall.geometry.FixedMath;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.NaturalTerrainOracle;
@@ -42,23 +45,52 @@ final class MacroLandSurvey {
     int sampleCount() { return sampleCount; }
     int radius() { return radius; }
     void advance(NaturalTerrainOracle oracle) {
+        advance(oracle, key -> null);
+    }
+    /** 空闲通道提前取证，评分线程仍按原网格顺序合并水文和群系。 */
+    void advance(NaturalTerrainOracle oracle, Function<RootSearch.ColumnKey, ColumnSample> prefetched) {
         if (done()) return;
-        int gx = index / (2 * cells + 1) - cells, gz = index % (2 * cells + 1) - cells;
-        int dx = gx * step, dz = gz * step;
-        long x = center.x() + (long) dx, z = center.z() + (long) dz;
-        if ((long) dx * dx + (long) dz * dz > (long) radius * radius
-                || Math.abs(x) > bounds.horizontalLimit() || Math.abs(z) > bounds.horizontalLimit()) { index++; return; }
+        var key = keyAt(index);
+        if (key == null) { index++; return; }
         if (column == null) {
+            var ready = prefetched.apply(key);
+            if (ready != null) {
+                accept(key, ready);
+                return;
+            }
             // 粗采结果已含冻结的原始群系，后续评分直接复用。
-            column = oracle.begin((int) x, (int) z, SampleKind.COARSE);
+            column = oracle.begin(key.x(), key.z(), SampleKind.COARSE);
         } else if (!column.done()) oracle.advance(column, 1);
         else {
-            var sample = oracle.finish(column);
-            samples[index] = new Cell(sample.upperCensored() || sample.waterTopY().isPresent()
-                    || waterBiome(sample.biomeKey()) || rivers.wet(center, (int)x, (int)z), sample.groundTopY());
-            sampleCount++;
-            column = null; index++;
+            accept(key, oracle.finish(column));
+            column = null;
         }
+    }
+
+    private void accept(RootSearch.ColumnKey key, ColumnSample sample) {
+        samples[index] = new Cell(sample.upperCensored() || sample.waterTopY().isPresent()
+                || waterBiome(sample.biomeKey()) || rivers.wet(center, key.x(), key.z()), sample.groundTopY());
+        sampleCount++;
+        index++;
+    }
+
+    /** 每批至多枚举 256 个待采列，正在串行处理的列不重复预取。 */
+    List<RootSearch.ColumnKey> pending() {
+        var result = new ArrayList<RootSearch.ColumnKey>();
+        for (int i = index + (column == null ? 0 : 1); i < gridCells() && result.size() < 256; i++) {
+            var key = keyAt(i);
+            if (key != null) result.add(key);
+        }
+        return result;
+    }
+
+    private RootSearch.ColumnKey keyAt(int index) {
+        int dx = (index / (2 * cells + 1) - cells) * step;
+        int dz = (index % (2 * cells + 1) - cells) * step;
+        long x = center.x() + (long) dx, z = center.z() + (long) dz;
+        if ((long) dx * dx + (long) dz * dz > (long) radius * radius
+                || Math.abs(x) > bounds.horizontalLimit() || Math.abs(z) > bounds.horizontalLimit()) return null;
+        return new RootSearch.ColumnKey((int) x, (int) z, false, SampleKind.COARSE);
     }
     /** 选线时河湖与海洋都计入水面。 */
     static boolean waterBiome(String key) {

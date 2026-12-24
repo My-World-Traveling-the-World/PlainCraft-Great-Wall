@@ -82,7 +82,11 @@ final class FiniteRootSiteTest {
                 local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance.none(),true,0);
         try(var oracle=new AnalyticTerrainOracle((x,z)->DRY,true)) {
             while(!r.needsStructureScreen()) {
-                assertTrue(r.pendingCoarseReads().isEmpty());
+                // 宏观调查可提前粗采；端楼仍使用自然地表，不能恢复旧地基证据读取。
+                var pending = r.pendingCoarseReads();
+                assertTrue(pending.size() <= 256);
+                assertTrue(pending.stream().allMatch(key ->
+                        key.kind() == SampleKind.COARSE && !key.requireFoundation()));
                 assertNotEquals(WorkState.DONE,r.advance(oracle,256));
             }
             var vote = r.pendingStructureCandidates().getFirst();

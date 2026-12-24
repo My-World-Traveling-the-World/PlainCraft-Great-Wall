@@ -37,6 +37,7 @@ public final class WallBodyBackfill {
         java.util.Optional<ChunkWritePlan> read(ChunkKey owner) throws java.io.IOException;
 
         void write(ChunkWritePlan plan) throws java.io.IOException;
+        default Map<String, Long> writeCosts() { return Map.of(); }
 
         /** 只有显式远段重编译可以提交修订，存储必须比较旧摘要后原子替换。 */
         default void revise(ChunkWritePlan plan, String previousHash) throws java.io.IOException {
@@ -64,9 +65,16 @@ public final class WallBodyBackfill {
             @Override public void revise(ChunkWritePlan plan, String previousHash) throws java.io.IOException {
                 evidence.revisePlan(plan, previousHash);
             }
+            @Override public Map<String, Long> writeCosts() { return evidence.planWriteCosts(); }
         });
         installedRoot = greatWallRoot;
         GreatWallMod.LOGGER.info("[GreatWall:S1C] WALL_BACKFILL_STORE_INSTALLED root={}", greatWallRoot);
+    }
+
+    /** 整窗发布只读取计数快照，诊断本身不触发重新编码或文件扫描。 */
+    public static Map<String, Long> planWriteCosts() {
+        var store = planStore;
+        return store == null ? Map.of() : store.writeCosts();
     }
 
     /** 盘点磁盘计划，恢复在当前会话加载事件之前就已生成的区块。 */

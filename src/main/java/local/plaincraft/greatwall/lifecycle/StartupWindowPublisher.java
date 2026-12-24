@@ -69,6 +69,8 @@ final class StartupWindowPublisher {
                 TimeUnit.NANOSECONDS.toMillis(publication.installNanos()),
                 TimeUnit.NANOSECONDS.toMillis(publication.footprintNanos()),
                 access.leases(), access.misses(), access.suppressed());
+        GreatWallMod.LOGGER.info("[GreatWall:预热] 施工凭证写入累计成本 scope=session_work costs={}",
+                local.plaincraft.greatwall.generation.WallBodyBackfill.planWriteCosts());
         if (published == 0) {
             GreatWallMod.LOGGER.error("[GreatWall:S1C] PLANNING_COMPILE_EMPTY owners={} failed={}；没有成功发布的区块，保持未发布状态",
                     report.owners(), failed);
