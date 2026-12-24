@@ -50,7 +50,8 @@ final class RemoteFineSampleStage {
             }
         }
         // 墙宽和附件用同一坐标集合去重，每一列都走 REFERENCE，结果可直接供正式编译器使用。
-        return SupplementalColumnStage.sample(scheduler, pump, List.copyOf(targets.values()), cache, priority, lanes)
+        return SupplementalColumnStage.sample(scheduler, pump, List.copyOf(targets.values()), cache, priority, lanes,
+                plan.geometry().key().index())
                 .thenApply(columns -> FineHeightIndex.of(columns, true));
     }
 }

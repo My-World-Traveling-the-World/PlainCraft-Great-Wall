@@ -74,4 +74,41 @@ class SupplementalColumnStageTest {
             scheduler.drain().get(5,TimeUnit.SECONDS);
         }
     }
+
+    @Test void cancelledColumnsAreAbandonedBeforeTheSameSchedulerAcceptsNewWork() throws Exception {
+        var recipe=PlanningFixtures.recipe(0);
+        var entered=new CountDownLatch(1);
+        var abandoned=new AtomicInteger();
+        try(var io=Executors.newSingleThreadExecutor();var scheduler=new PlannerScheduler(recipe,()->new NaturalTerrainOracle(){
+            private final class Cursor implements ColumnCursor {
+                final boolean held;
+                Cursor(boolean held){this.held=held;}
+                public boolean done(){return !held;}
+            }
+            private Cursor active;
+            public ColumnCursor begin(int x,int z,SampleKind kind){
+                assertNull(active,"取消任务的列须先在所属通道归还");
+                active=new Cursor(x<8);
+                if(active.held)entered.countDown();
+                return active;
+            }
+            public WorkState advance(ColumnCursor cursor,int limit){return cursor.done()?WorkState.DONE:WorkState.MORE;}
+            public ColumnSample finish(ColumnCursor cursor){
+                assertSame(active,cursor);active=null;return AnalyticTerrainOracle.dry(75);
+            }
+            public void abandon(ColumnCursor cursor){assertSame(active,cursor);active=null;abandoned.incrementAndGet();}
+            public String fingerprint(){return recipe.terrainHash();}
+            public void close(){}
+        },new SegmentCacheStore(directory.resolve("cancel"),recipe),io)) {
+            var held=scheduler.requireSupplementalColumns(List.of(new WallFinePlanner.Target(1,2,0),
+                    new WallFinePlanner.Target(3,4,0)),Priority.PLAYER);
+            assertTrue(entered.await(5,TimeUnit.SECONDS));
+            assertTrue(held.cancel(false));
+            var next=scheduler.requireSupplementalColumns(List.of(new WallFinePlanner.Target(9,9,0)),Priority.PLAYER)
+                    .get(5,TimeUnit.SECONDS);
+            assertEquals(75,next.getFirst().sample().groundTopY());
+            assertTrue(abandoned.get()>0);
+            assertFalse(scheduler.closed());
+        }
+    }
 }

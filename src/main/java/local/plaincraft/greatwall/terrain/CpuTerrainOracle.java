@@ -25,10 +25,17 @@ import net.minecraft.world.level.levelgen.synth.NormalNoise;
 
 /** 采样自然噪声地形。可变采样器由通道线程独占，发布高度以持久化的 T0 证据为准。 */
 public final class CpuTerrainOracle implements NaturalTerrainOracle {
-    /** 在注册表和世界加载回调完成后冻结的输入，供通道各自创建 RandomState。 */
+    /** 冻结世界的噪声输入与已初始化状态，通道只独占可变的噪声单元及游标。 */
     public record FrozenInput(NoiseGeneratorSettings settings, HolderGetter<NormalNoise.NoiseParameters> noises,
             Aquifer.FluidPicker fluidPicker, BiomeSource biomeSource, DimensionBounds bounds,
-            long seed, String fingerprint) {
+            long seed, String fingerprint, RandomState hostRandomState) {
+        /** 独立烟测可不绑定宿主状态，继续用给定种子创建本地噪声输入。 */
+        public FrozenInput(NoiseGeneratorSettings settings, HolderGetter<NormalNoise.NoiseParameters> noises,
+                Aquifer.FluidPicker fluidPicker, BiomeSource biomeSource, DimensionBounds bounds,
+                long seed, String fingerprint) {
+            this(settings, noises, fluidPicker, biomeSource, bounds, seed, fingerprint, null);
+        }
+
         public FrozenInput {
             Objects.requireNonNull(settings); Objects.requireNonNull(noises); Objects.requireNonNull(fluidPicker);
             Objects.requireNonNull(biomeSource); Objects.requireNonNull(bounds); Objects.requireNonNull(fingerprint);
@@ -49,7 +56,7 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
 
     }
 
-    /** 多个采样通道只共享完成后的单元结果，RandomState 与 NoiseChunk 各自独占。 */
+    /** 会话共享宿主已构造的噪声状态与完成后的单元结果，NoiseChunk 仍由通道独占。 */
     public static final class SharedOracleFactory implements java.util.function.Supplier<NaturalTerrainOracle>,AutoCloseable {
         private final FrozenInput frozen;
         private final SessionCellCache<NoiseSurfaceSampler.Heights> cache=new SessionCellCache<>(NoiseSurfaceSampler.CACHE_CELLS);
@@ -60,7 +67,7 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
             synchronized(this) {
                 if(closed)throw new IllegalStateException("会话地形工厂已关闭");
             }
-            // 原版采样器构造耗时较长，放在工厂锁外以允许各通道独立初始化。
+            // 构造通道本地的采样器，宿主噪声状态已在世界线程完成初始化并随输入发布。
             return new CpuTerrainOracle(frozen,cache,coarse);
         }
         @Override public synchronized void close() {
@@ -88,6 +95,7 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
     private final DimensionBounds bounds;
     private final String fingerprint;
     private final long randomStateNanos;
+    private final boolean hostRandomStateReused;
     private Cursor active;
     private boolean closed;
 
@@ -112,6 +120,7 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
         costs.put("coarse-memo-hits", coarseHits.get());
         costs.put("coarse-memo-misses", coarseMisses.get());
         costs.put("coarse-wait-ms", coarseWaitNanos.get() / 1_000_000L);
+        costs.put("host-random-state", hostRandomStateReused ? 1L : 0L);
         return Map.copyOf(costs);
     }
 
@@ -135,9 +144,15 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
         bounds = frozen.bounds(); fingerprint = frozen.fingerprint();
         noise = settings.noiseSettings().clampToHeightAccessor(
                 LevelHeightAccessor.create(bounds.minY(), bounds.maxYExclusive() - bounds.minY()));
-        long start = System.nanoTime();
-        randomState = RandomState.create(settings, frozen.noises(), frozen.seed());
-        randomStateNanos = System.nanoTime() - start;
+        hostRandomStateReused = frozen.hostRandomState() != null;
+        if (hostRandomStateReused) {
+            randomState = frozen.hostRandomState();
+            randomStateNanos = 0;
+        } else {
+            long start = System.nanoTime();
+            randomState = RandomState.create(settings, frozen.noises(), frozen.seed());
+            randomStateNanos = System.nanoTime() - start;
+        }
         // 每个通道独占原版噪声扫描器，仅将完成后的单元结果放入会话缓存。
         surfaceSampler = new NoiseSurfaceSampler(randomState, noise, settings, frozen.fluidPicker(),shared);
         ownsCoarseCache = coarse == null;
@@ -159,7 +174,7 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
                 level.registryAccess().registryOrThrow(Registries.NOISE).asLookup(),
                 ((NoiseGeneratorAccess) (Object) generator).greatwall$fluidPicker().get(), generator.getBiomeSource(),
                 new DimensionBounds(level.getMinBuildHeight(), level.getMaxBuildHeight(), horizontalLimit),
-                level.getSeed(), fingerprint);
+                level.getSeed(), fingerprint, level.getChunkSource().getGeneratorState().randomState());
     }
 
     @Override public ColumnCursor begin(int x, int z, SampleKind kind) {

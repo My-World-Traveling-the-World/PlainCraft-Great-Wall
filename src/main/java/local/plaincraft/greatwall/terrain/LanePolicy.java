@@ -5,7 +5,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 根据处理器数、堆容量和显式诊断覆盖值选择地形采样通道数。
- * 每个通道独占可变采样器与 RandomState；进入世界后缩小可用通道集合。
+ * 每个通道独占可变采样器，生产输入复用世界的噪声状态；进入世界后缩小可用通道集合。
  */
 public final class LanePolicy {
     /** 通道总数硬上限，用于约束原生采样器的初始化和内存开销。 */

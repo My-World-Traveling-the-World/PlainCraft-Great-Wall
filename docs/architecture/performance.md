@@ -11,7 +11,8 @@ W33 客户端现场根选址 `142171 ms`、普通结构扫描 `262342 ms`、四�
 ## 1. 并发地形采样（`OracleLane` + `CpuTerrainOracle`）
 
 - **去阻塞的驱动器**：早期仅靠服务端 tick 驱动采样（20 次/秒）吞吐过低；现行配置使用专用定时驱动（默认 `fineSampleDriverIntervalMs = 1 ms`），配合 `laneBatchOperations = 256` 批量推进切片任务。
-- `CpuTerrainOracle.SharedOracleFactory` 为每个采样通道提供独立游标，并让同一冻结会话共用细采 `SessionCellCache` 及独立的四格粗采缓存。缓存保存已完成的噪声单元高度与支撑结果，同一单元的并发请求共用一次计算，`NoiseChunk` 与 `RandomState` 继续由各通道独占。缓存默认保留 `65536` 个单元，可通过 `-Dgreatwall.samplerCacheCells=<单元数>` 调整，最小值为 `512`。
+- `CpuTerrainOracle.SharedOracleFactory` 为每个采样通道提供独立游标，并让同一冻结会话共用细采 `SessionCellCache` 及独立的四格粗采缓存。缓存保存已完成的噪声单元高度与支撑结果，同一单元的并发请求共用一次计算。生产输入直接取得本世界生成器已经初始化的 `RandomState`，减少通道初始化时重复播种及 C2ME 密度编译。`NoiseChunk`、插值器和列游标由各通道独占。没有宿主状态的独立烟测仍按给定种子构造。缓存默认保留 `65536` 个单元，可通过 `-Dgreatwall.samplerCacheCells=<单元数>` 调整，最小值为 `512`。
+- 楼址确定后，站表中落在同一方块的分数坐标只提交一次 `REFERENCE` 查询，已有完整楼址样本直接复用。独立缺列分到现有采样通道，等待时释放规划任务所占通道，结果仍按原站表求解。自适应楼址及路线评分按原来的依赖顺序消费。
 - **精准足迹与唯一列去重**：
   - `WallFinePlanner` 按实际墙体窄带（普通墙半径 8 格）和五类模板旋转后的精确投影占地投递采样，而非全线铺设超宽横截面；
   - `SamplingArea` 在投递前基于扫描线合并重叠矩形，避免楼体与收口附件重采样同一列；

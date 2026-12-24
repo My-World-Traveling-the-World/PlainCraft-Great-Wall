@@ -12,24 +12,34 @@ final class SupplementalColumnStage {
     private SupplementalColumnStage() {}
 
     static CompletableFuture<List<WallFinePlanner.FineColumn>> sample(PlannerScheduler scheduler,PlannerPump pump,
-            List<WallFinePlanner.Target> targets,FineSampleCache cache,Priority priority,int lanes) {
+            List<WallFinePlanner.Target> targets,FineSampleCache cache,Priority priority,int lanes,long segment) {
         if(targets.isEmpty())return CompletableFuture.completedFuture(List.of());
         var frozen=List.copyOf(targets);
         var result=new CompletableFuture<List<WallFinePlanner.FineColumn>>();
         var timer=new AtomicReference<ScheduledFuture<?>>();
-        result.whenComplete((v,e)->{var task=timer.get();if(task!=null)task.cancel(false);});
+        var slices=new ConcurrentLinkedQueue<CompletableFuture<List<WallFinePlanner.FineColumn>>>();
+        result.whenComplete((v,e)->{
+            var task=timer.get();if(task!=null)task.cancel(false);
+            if(e!=null)slices.forEach(slice->slice.cancel(false));
+        });
         try {
             pump.execute(()->{
+                if(result.isDone())return;
                 if(scheduler.closed()){result.completeExceptionally(scheduler.closedFailure());return;}
                 try {
-                    timer.set(pump.scheduleWithFixedDelay(()->{
+                    var driver=pump.scheduleWithFixedDelay(()->{
                         if(scheduler.closed())result.completeExceptionally(scheduler.closedFailure());
                         else scheduler.driveStartupSlice();
-                    },0,GreatWallConfig.get().fineSampleDriverIntervalMs(),TimeUnit.MILLISECONDS));
-                    var slices=new ArrayList<CompletableFuture<List<WallFinePlanner.FineColumn>>>();
+                    },0,GreatWallConfig.get().fineSampleDriverIntervalMs(),TimeUnit.MILLISECONDS);
+                    timer.set(driver);
+                    // 取消可能早于驱动句柄发布，补查终态以免留下空转定时任务。
+                    if(result.isDone())driver.cancel(false);
                     int size=(frozen.size()+lanes-1)/lanes;
-                    for(int from=0;from<frozen.size();from+=size)
-                        slices.add(scheduler.enqueueSupplemental(frozen.subList(from,Math.min(frozen.size(),from+size)),cache,priority));
+                    for(int from=0;from<frozen.size();from+=size) {
+                        var slice=scheduler.enqueueSupplemental(frozen.subList(from,Math.min(frozen.size(),from+size)),cache,priority,segment);
+                        slices.add(slice);
+                        if(result.isDone())slice.cancel(false);
+                    }
                     CompletableFuture.allOf(slices.toArray(CompletableFuture[]::new)).whenComplete((ignored,error)->{
                         if(error!=null){result.completeExceptionally(error);return;}
                         var columns=new ArrayList<WallFinePlanner.FineColumn>(frozen.size());

@@ -338,16 +338,23 @@ public final class PlannerScheduler implements AutoCloseable {
     CompletableFuture<List<WallFinePlanner.FineColumn>> requireSupplementalColumns(
             List<WallFinePlanner.Target> targets,Priority priority,
             local.plaincraft.greatwall.terrain.FineSampleCache cache) {
-        return SupplementalColumnStage.sample(this,pump,targets,cache==null?fineSamples.cache():cache,priority,laneState.size());
+        return requireSupplementalColumns(targets,priority,cache,-1L);
+    }
+
+    private CompletableFuture<List<WallFinePlanner.FineColumn>> requireSupplementalColumns(
+            List<WallFinePlanner.Target> targets,Priority priority,
+            local.plaincraft.greatwall.terrain.FineSampleCache cache,long segment) {
+        return SupplementalColumnStage.sample(this,pump,targets,
+                cache==null?fineSamples.cache():cache,priority,laneState.size(),segment);
     }
 
     /** 收口足迹稳定后再合并提交，正常启动只写一次初采与补采的并集。 */
     CompletableFuture<Boolean> finishFineSampleCache(){return fineSamples.finishCache();}
 
     CompletableFuture<List<WallFinePlanner.FineColumn>> enqueueSupplemental(List<WallFinePlanner.Target> targets,
-            local.plaincraft.greatwall.terrain.FineSampleCache cache,Priority priority) {
+            local.plaincraft.greatwall.terrain.FineSampleCache cache,Priority priority,long segment) {
         var result=new CompletableFuture<List<WallFinePlanner.FineColumn>>();
-        enqueue(new SupplementalJob(targets,cache,priority,result));
+        enqueue(new SupplementalJob(targets,cache,priority,result,segment));
         return result;
     }
 
@@ -611,14 +618,40 @@ public final class PlannerScheduler implements AutoCloseable {
                 long from = inputs.prefix.lengthBeforeQ8(), to = from + inputs.geometry.localSQ8().getLast();
                 if (landFirstPlanning()) {
                     // 楼址依赖冻结水文，在地形通道上分批抽查，不能卡住调度线程。
-                    enqueue(new ContractJob(inputs, new AdaptiveSiteSearch(recipe, sites, siteObstacles, w, from, to), priority, result));
+                    var selected = new CompletableFuture<SelectedSites>();
+                    result.whenComplete((value, failure) -> { if (!selected.isDone()) selected.cancel(false); });
+                    selected.whenCompleteAsync((choice, failure) -> {
+                        if (result.isDone()) return;
+                        if (failure != null) result.completeExceptionally(failure);
+                        else prepareHeightContract(inputs, choice, priority, result);
+                    }, pump);
+                    enqueue(new SiteSelectionJob(inputs,
+                            new AdaptiveSiteSearch(recipe, sites, siteObstacles, w, from, to), priority, selected));
                     return;
                 }
-                var provisional = sites.schedule(w, from, to);
-                var points = heights.samplePoints(inputs.geometry, inputs.prefix, provisional);
-                enqueue(new ContractJob(inputs, provisional, points, priority, result));
+                prepareHeightContract(inputs, new SelectedSites(sites.schedule(w, from, to), Map.of()), priority, result);
             } catch (Throwable failure) { result.completeExceptionally(failure); }
         }, pump);
+    }
+
+    /** 只有楼址与站表已确定的独立查询才拆片；等待批采时不占用原生通道。 */
+    private void prepareHeightContract(Pair inputs, SelectedSites choice, Priority priority,
+            CompletableFuture<SegmentPlan> result) {
+        if (result.isDone()) return;
+        try {
+            var points = heights.samplePoints(inputs.geometry, inputs.prefix, choice.sites());
+            var columns = requireSupplementalColumns(ContractColumnSamples.missing(points, choice.columns()),
+                    priority,null,inputs.geometry.key().index());
+            result.whenComplete((value, failure) -> { if (!columns.isDone()) columns.cancel(false); });
+            columns.whenCompleteAsync((sampled, failure) -> {
+                if (result.isDone()) return;
+                if (failure != null) { result.completeExceptionally(failure); return; }
+                try {
+                    var resolved = ContractColumnSamples.resolve(points, choice.columns(), sampled);
+                    enqueue(new ContractJob(inputs, choice.sites(), resolved, priority, result));
+                } catch (Throwable error) { result.completeExceptionally(error); }
+            }, pump);
+        } catch (Throwable failure) { result.completeExceptionally(failure); }
     }
 
     static java.util.List<local.plaincraft.greatwall.planning.OceanRouteScan.OceanRun> oceanRuns(
@@ -694,14 +727,7 @@ public final class PlannerScheduler implements AutoCloseable {
         Objects.requireNonNull(priority);
         pump.execute(() -> {
             for (var job : activeJobs.values()) {
-                long index = switch (job) {
-                    case RouteJob route -> route.key.index();
-                    case HydroJob hydro -> hydro.routes.center().key().index();
-                    case ContractJob contract -> contract.inputs.geometry.key().index();
-                    // 精采样也有段号，提权必须识别它，避免误伤原推进器。
-                    case FineSampleJob fine -> fine.path.key().index();
-                    default -> -1L;
-                };
+                long index = segmentOf(job);
                 if (index < 0L) continue;
                 if (index == segment && priority.compareTo(job.priority) < 0) {
                     boolean queued = pending.remove(job);
@@ -858,6 +884,8 @@ public final class PlannerScheduler implements AutoCloseable {
             case PlannerScheduler.RouteJob route -> route.key.index();
             case PlannerScheduler.HydroJob hydro -> hydro.routes.center().key().index();
             case PlannerScheduler.ContractJob contract -> contract.inputs.geometry.key().index();
+            case PlannerScheduler.SiteSelectionJob selection -> selection.inputs.geometry.key().index();
+            case PlannerScheduler.SupplementalJob supplemental -> supplemental.segment;
             case PlannerScheduler.FineSampleJob fine -> fine.path.key().index();
             // 未知任务只影响日志标签，不能影响推进器生存。
             default -> -1L;
@@ -940,14 +968,21 @@ public final class PlannerScheduler implements AutoCloseable {
 
     private final class SupplementalJob extends Job<List<WallFinePlanner.FineColumn>> {
         private final SupplementalColumnCursor cursor;
+        private final CompletableFuture<List<WallFinePlanner.FineColumn>> completion;
+        private final long segment;
         private SupplementalJob(List<WallFinePlanner.Target> targets,
                 local.plaincraft.greatwall.terrain.FineSampleCache cache,Priority priority,
-                CompletableFuture<List<WallFinePlanner.FineColumn>> result) {
-            super(priority,"SUPPLEMENTAL_COLUMNS",result);cursor=new SupplementalColumnCursor(targets,cache);
+                CompletableFuture<List<WallFinePlanner.FineColumn>> result,long segment) {
+            super(priority,"SUPPLEMENTAL_COLUMNS",result);
+            cursor=new SupplementalColumnCursor(targets,cache);completion=result;this.segment=segment;
         }
-        @Override boolean advance(NaturalTerrainOracle oracle,int limit){operations+=limit;return cursor.advance(oracle,limit);}
+        @Override boolean advance(NaturalTerrainOracle oracle,int limit){
+            if(completion.isDone()){cursor.abandon(oracle);return true;}
+            operations+=limit;return cursor.advance(oracle,limit);
+        }
         @Override void abandon(NaturalTerrainOracle oracle) { cursor.abandon(oracle); }
         @Override List<WallFinePlanner.FineColumn> value(){
+            if(completion.isDone())return List.of();
             fineSamples.acceptSupplemental(cursor.probed());
             return cursor.result();
         }
@@ -1066,50 +1101,49 @@ public final class PlannerScheduler implements AutoCloseable {
 
     }
 
+    private record SelectedSites(List<SiteRecord> sites, Map<Point2q, ColumnSample> columns) {}
+
+    /** 自适应楼址仍逐步决定下一次查询，完成后才释放通道并批采独立的站表列。 */
+    private final class SiteSelectionJob extends Job<SelectedSites> {
+        private final Pair inputs;
+        private final AdaptiveSiteSearch search;
+        private final Map<Point2q, ColumnSample> columns = new HashMap<>();
+        private SiteSelectionJob(Pair inputs, AdaptiveSiteSearch search, Priority priority,
+                CompletableFuture<SelectedSites> result) {
+            super(priority, "SITE_SELECTION", result);
+            this.inputs = inputs;
+            this.search = search;
+        }
+        @Override boolean advance(NaturalTerrainOracle oracle, int limit) {
+            for (int i = 0; i < limit && !search.done(); i++) { search.advance(oracle); operations++; }
+            return search.done();
+        }
+        @Override SelectedSites value() {
+            long from = inputs.prefix.lengthBeforeQ8();
+            var selected = sites.select(search.result(), from, from + inputs.geometry.localSQ8().getLast());
+            search.reuseVerified(selected, columns);
+            if (inputs.geometry.key().index() < startupRange.segments()) fineSamples.rememberSiteColumns(columns);
+            return new SelectedSites(selected, Map.copyOf(columns));
+        }
+        @Override void abandon(NaturalTerrainOracle oracle) { search.abandon(oracle); }
+    }
+
     private final class ContractJob extends Job<SegmentPlan> {
         private final Pair inputs;
-        private List<SiteRecord> provisional;
-        private List<Point2q> points;
-        private AdaptiveSiteSearch search;
-        private final Map<Point2q, ColumnSample> columns = new HashMap<>();
-        private int index;
-        private NaturalTerrainOracle.ColumnCursor column;
-        private ContractJob(Pair inputs, List<SiteRecord> provisional, List<Point2q> points, Priority priority, CompletableFuture<SegmentPlan> result) {
-            super(priority, "HEIGHT_CONTRACT", result); this.inputs = inputs; this.provisional = provisional; this.points = points;
+        private final List<SiteRecord> provisional;
+        private final Map<Point2q, ColumnSample> columns;
+        private ContractJob(Pair inputs, List<SiteRecord> provisional, Map<Point2q, ColumnSample> columns,
+                Priority priority, CompletableFuture<SegmentPlan> result) {
+            super(priority, "HEIGHT_CONTRACT", result);
+            this.inputs = inputs; this.provisional = provisional; this.columns = columns;
             // 最终冻结可能先于此完成回调排队，迟到写盘也必须使用已冻结版本。
             result.thenAcceptAsync(plan -> cacheIo.persist(pendingFinalPlans.getOrDefault(
                     plan.geometry().key().index(), finalStartupPlans.getOrDefault(
                             plan.geometry().key().index(), plan))), pump);
         }
-        private ContractJob(Pair inputs, AdaptiveSiteSearch search, Priority priority, CompletableFuture<SegmentPlan> result) {
-            this(inputs, null, null, priority, result);
-            this.search = search;
-        }
         @Override boolean advance(NaturalTerrainOracle oracle, int limit) {
-            if (search != null) {
-                for (int i = 0; i < limit && !search.done(); i++) { search.advance(oracle); operations++; }
-                if (!search.done()) return false;
-                long from = inputs.prefix.lengthBeforeQ8();
-                provisional = sites.select(search.result(), from, from + inputs.geometry.localSQ8().getLast());
-                search.reuseVerified(provisional, columns);
-                if (inputs.geometry.key().index() < startupRange.segments()) fineSamples.rememberSiteColumns(columns);
-                points = heights.samplePoints(inputs.geometry, inputs.prefix, provisional);
-                search = null;
-                return false;
-            }
-            for (int i = 0; i < limit && index < points.size(); i++) {
-                if (closed()) throw closedFailure();
-                var p = points.get(index); operations++;
-                // 站表可能是分数坐标；只要落入同一世界方块列，楼址已核实的样本就可原样复用。
-                if (column == null) {
-                    var known = columns.get(new Point2q(Math.floorDiv(p.xQ8(), 256) * 256 + 128, Math.floorDiv(p.zQ8(), 256) * 256 + 128));
-                    if (known != null && known.quality() == Quality.REFERENCE && !known.upperCensored()) { columns.put(p, known); index++; continue; }
-                    column = oracle.begin(FixedMath.floorBlock(p.xQ8()), FixedMath.floorBlock(p.zQ8()), SampleKind.REFERENCE);
-                }
-                else if (!column.done()) oracle.advance(column, 1);
-                else { columns.put(p, oracle.finish(column)); column = null; index++; }
-            }
-            return index == points.size();
+            operations++;
+            return true;
         }
         @Override SegmentPlan value() {
             var solved = heights.solveWithSites(inputs.geometry, inputs.prefix, provisional, columns);
@@ -1117,12 +1151,6 @@ public final class PlannerScheduler implements AutoCloseable {
                     sites.bindHeights(solved.sites(), solved.stations()));
         }
 
-        @Override void abandon(NaturalTerrainOracle oracle) {
-            if (search != null) search.abandon(oracle);
-            if (column != null) {
-                oracle.abandon(column);
-                column = null;
-            }
-        }
+        @Override void abandon(NaturalTerrainOracle oracle) {}
     }
 }
