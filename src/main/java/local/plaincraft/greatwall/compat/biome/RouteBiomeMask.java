@@ -144,9 +144,14 @@ public final class RouteBiomeMask {
         private final MaskKey key;
         private final CorridorIndex corridor;
         private final int writeRadius;
+        private final RouteBiomeTileCache sharedTiles;
         private final Map<Long, TileBits> tiles = new LinkedHashMap<>();
 
         private Builder(MaskKey key, CorridorIndex corridor, int writeRadius) {
+            this(key, corridor, writeRadius, null);
+        }
+
+        private Builder(MaskKey key, CorridorIndex corridor, int writeRadius, RouteBiomeTileCache sharedTiles) {
             if (writeRadius < 0) throw new IllegalArgumentException("negative write radius");
             this.key = Objects.requireNonNull(key);
             if (!key.dimension().equals(corridor.dimension())) {
@@ -154,6 +159,7 @@ public final class RouteBiomeMask {
             }
             this.corridor = corridor;
             this.writeRadius = writeRadius;
+            this.sharedTiles = sharedTiles;
         }
 
         /**
@@ -168,7 +174,10 @@ public final class RouteBiomeMask {
                 for (int tileZ = ownerTileZ - writeRadius; tileZ <= ownerTileZ + writeRadius; tileZ++) {
                     long tileKey = tileKey(tileX, tileZ);
                     if (tiles.containsKey(tileKey)) continue;
-                    tiles.put(tileKey, plane(tileX * TILE_BITS, tileZ * TILE_BITS));
+                    int originX = tileX * TILE_BITS;
+                    int originZ = tileZ * TILE_BITS;
+                    tiles.put(tileKey, sharedTiles == null ? plane(originX, originZ)
+                            : sharedTiles.get(corridor, tileKey, () -> plane(originX, originZ)));
                 }
             }
             if (tiles.size() > span * span) {
@@ -225,10 +234,16 @@ public final class RouteBiomeMask {
         return builder.build();
     }
 
-    /** 各区块只生成自己的位图；最近距离仍针对完整走廊计算。 */
+    /** 编译单个归属域的位图，最近距离按完整走廊计算。 */
     static RouteBiomeMask compilePrepared(MaskKey key, CorridorIndex corridor, int writeRadius,
             int chunkMinX, int chunkMinZ) {
-        var builder = new Builder(key, corridor, writeRadius);
+        return compilePrepared(key, corridor, writeRadius, chunkMinX, chunkMinZ, null);
+    }
+
+    /** 只共享同走廊的只读瓦片，每个归属区块仍单独持有掩码域与租约。 */
+    static RouteBiomeMask compilePrepared(MaskKey key, CorridorIndex corridor, int writeRadius,
+            int chunkMinX, int chunkMinZ, RouteBiomeTileCache sharedTiles) {
+        var builder = new Builder(key, corridor, writeRadius, sharedTiles);
         builder.compile(chunkMinX, chunkMinZ);
         return builder.build();
     }

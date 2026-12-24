@@ -32,6 +32,8 @@ class StartupPlanPublicationTest {
         assertEquals(1, publication.published());
         assertEquals(2, publication.failed());
         assertSame(failedCache, publication.firstFailure());
+        assertEquals(publication.publishNanos(), publication.installNanos() + publication.footprintNanos(),
+                "成功与失败回调均须被恰好计入一个发布分项");
     }
 
     private static ChunkWritePlan plan(int x, String hashChar) {

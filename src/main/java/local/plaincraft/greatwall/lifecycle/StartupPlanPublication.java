@@ -14,12 +14,16 @@ final class StartupPlanPublication {
     private int failed;
     private Throwable firstFailure;
     private long publishNanos;
+    private long installNanos;
+    private long footprintNanos;
 
     void accept(ChunkWritePlan plan, Consumer<ChunkWritePlan> install,
             Consumer<ChunkWritePlan> publishFootprint) {
         long start = System.nanoTime();
+        long installedAt = 0L;
         try {
             install.accept(plan);
+            installedAt = System.nanoTime();
             // 缓存接纳后仍须按原契约排队；若后续足迹失败，单独统计为发布失败。
             queuedHashes.put(plan.owner(), plan.hash());
             publishFootprint.accept(plan);
@@ -30,7 +34,11 @@ final class StartupPlanPublication {
             GreatWallMod.LOGGER.warn("[GreatWall:S1C] PLANNING_COMPILE_OWNER_FAILED owner={},{} reason={}",
                     plan.owner().x(), plan.owner().z(), failure.toString());
         } finally {
-            publishNanos += System.nanoTime() - start;
+            long endedAt = System.nanoTime();
+            publishNanos += endedAt - start;
+            // 安装失败的耗时仍归写盘/缓存侧，不能被归入从未执行的保护发布。
+            installNanos += (installedAt == 0L ? endedAt : installedAt) - start;
+            if (installedAt != 0L) footprintNanos += endedAt - installedAt;
         }
     }
 
@@ -38,5 +46,7 @@ final class StartupPlanPublication {
     int failed() { return failed; }
     Throwable firstFailure() { return firstFailure; }
     long publishNanos() { return publishNanos; }
+    long installNanos() { return installNanos; }
+    long footprintNanos() { return footprintNanos; }
     Map<ChunkKey, String> queuedHashes() { return java.util.Collections.unmodifiableMap(queuedHashes); }
 }

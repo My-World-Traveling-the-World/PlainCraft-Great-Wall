@@ -40,6 +40,7 @@ public final class GreatWallBiomeRuntime {
     private final Executor owner;
     private final ConcurrentHashMap<Long, RouteBiomeMask> masks = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Object> state = new ConcurrentHashMap<>();
+    private final RouteBiomeTileCache sharedTiles = new RouteBiomeTileCache(256);
 
     private volatile Holder<Biome> holder;
 
@@ -59,7 +60,14 @@ public final class GreatWallBiomeRuntime {
     public String dimension() { return dimension; }
     public String recipeHash() { return recipeHash; }
     public long registryEpoch() { return registryEpoch; }
-    public Map<String, Object> diagnostics() { return Map.copyOf(state); }
+    public Map<String, Object> diagnostics() {
+        var result = new java.util.HashMap<>(state);
+        var tiles = sharedTiles.stats();
+        result.put("mask-tiles-compiled", tiles.compiled());
+        result.put("mask-tiles-reused", tiles.reused());
+        result.put("mask-tiles-retained", tiles.retained());
+        return Map.copyOf(result);
+    }
 
     /** 本会话是否已绑定解析后的群系持有者。 */
     public boolean identityBound() { return holder != null; }
@@ -106,7 +114,7 @@ public final class GreatWallBiomeRuntime {
     public RouteBiomeMask refreshPrepared(ChunkKey owner, CorridorIndex corridor, int writeRadius) {
         requirePublishOwner(owner);
         var mask = RouteBiomeMask.compilePrepared(key(owner), corridor, writeRadius,
-                owner.x() * 16, owner.z() * 16);
+                owner.x() * 16, owner.z() * 16, sharedTiles);
         masks.put(ownerKey(owner), mask);
         state.merge("masks-published", 1L, (previous, one) -> ((Long) previous) + (Long) one);
         return mask;
@@ -122,7 +130,7 @@ public final class GreatWallBiomeRuntime {
 
     private RouteBiomeMask publishMask(ChunkKey owner, CorridorIndex corridor, int writeRadius) {
         var mask = RouteBiomeMask.compilePrepared(key(owner), corridor, writeRadius,
-                owner.x() * 16, owner.z() * 16);
+                owner.x() * 16, owner.z() * 16, sharedTiles);
         if (masks.putIfAbsent(ownerKey(owner), mask) != null) {
             throw new WallFailure(FailureCode.MISSING_FEATURES_PLAN,
                     "FEATURES owner already holds a biome mask " + owner);
@@ -159,6 +167,7 @@ public final class GreatWallBiomeRuntime {
         var done = new CompletableFuture<Void>();
         owner.execute(() -> {
             masks.clear();
+            sharedTiles.clear();
             holder = null;
             state.put("drained", true);
             done.complete(null);

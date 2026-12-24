@@ -63,9 +63,11 @@ final class StartupWindowPublisher {
         int published = publication.published();
         int failed = report.failed() + publication.failed();
         GreatWallMod.LOGGER.info("[GreatWall:S1C] PLANNING_COMPILE_TRIGGERED segments={} owners={} chunks={} published={} "
-                        + "failed={} compileFailed={} publishFailed={} compileMs={} publishMs={} vegetationLeases={} guardMisses={} suppressed={}；整窗编译发布已结案",
+                        + "failed={} compileFailed={} publishFailed={} compileMs={} publishMs={} planInstallMs={} protectionPublishMs={} vegetationLeases={} guardMisses={} suppressed={}；整窗编译发布已结案",
                 plans.size(), report.owners(), report.emitted(), published, failed, report.failed(), publication.failed(),
                 compileMillis, TimeUnit.NANOSECONDS.toMillis(publishNanos),
+                TimeUnit.NANOSECONDS.toMillis(publication.installNanos()),
+                TimeUnit.NANOSECONDS.toMillis(publication.footprintNanos()),
                 access.leases(), access.misses(), access.suppressed());
         if (published == 0) {
             GreatWallMod.LOGGER.error("[GreatWall:S1C] PLANNING_COMPILE_EMPTY owners={} failed={}；没有成功发布的区块，保持未发布状态",

@@ -102,6 +102,58 @@ final class GreatWallBiomeRuntimeTest {
         assertThrows(WallFailure.class, () -> runtime.refreshPrepared(owner, secondCorridor, 1));
     }
 
+    @Test void adjacentOwnersCompileOnlyNewTilesAndMatchIndependentMasks() {
+        var runtime = runtime(OVERWORLD);
+        var corridor = CorridorIndex.prepareStartupWindow(plans(), OVERWORLD);
+        for (int ownerX = 61; ownerX <= 62; ownerX++) {
+            var owner = new ChunkKey(OVERWORLD, ownerX, 0);
+            var shared = runtime.publishPrepared(owner, corridor, 1);
+            var independent = RouteBiomeMask.compilePrepared(shared.key(), corridor, 1, ownerX * 16, 0);
+            var domain = shared.domain();
+            for (int x = domain.minX(); x < domain.maxXExclusive(); x++) {
+                for (int z = domain.minZ(); z < domain.maxZExclusive(); z++) {
+                    assertEquals(independent.hardAt(x, z), shared.hardAt(x, z));
+                    assertEquals(independent.biomeAt(x, z), shared.biomeAt(x, z));
+                    assertEquals(independent.lowAt(x, z), shared.lowAt(x, z));
+                    assertEquals(independent.edgeAt(x, z), shared.edgeAt(x, z));
+                }
+            }
+        }
+        assertEquals(12L, runtime.diagnostics().get("mask-tiles-compiled"));
+        assertEquals(6L, runtime.diagnostics().get("mask-tiles-reused"));
+    }
+
+    @Test void movingPublicationKeepsBoundedTilesWithoutInvalidatingPublishedMasks() {
+        var runtime = runtime(OVERWORLD);
+        var corridor = CorridorIndex.prepareStartupWindow(plans(), OVERWORLD);
+        var firstOwner = new ChunkKey(OVERWORLD, 62, 0);
+        var first = runtime.publishPrepared(firstOwner, corridor, 1);
+        boolean before = first.hardAt(1000, 0);
+        for (int x = 63; x < 162; x++) runtime.publishPrepared(new ChunkKey(OVERWORLD, x, 0), corridor, 1);
+        assertEquals(306L, runtime.diagnostics().get("mask-tiles-compiled"));
+        assertEquals(594L, runtime.diagnostics().get("mask-tiles-reused"));
+        assertEquals(256, runtime.diagnostics().get("mask-tiles-retained"));
+        assertEquals(before, first.hardAt(1000, 0), "淘汰复用缓存不能修改已发布的只读位图");
+        assertSame(first, runtime.require(firstOwner));
+        runtime.closeAsync().join();
+        assertEquals(0, runtime.diagnostics().get("mask-tiles-retained"));
+    }
+
+    @Test void newCorridorVersionCannotReuseOldTileContents() {
+        var runtime = runtime(OVERWORLD);
+        var owner = new ChunkKey(OVERWORLD, 62, 0);
+        var firstCorridor = CorridorIndex.prepareStartupWindow(plans(), OVERWORLD);
+        var changed = new PlanWindow(List.of(planIn(OVERWORLD, 1300)));
+        var nextCorridor = CorridorIndex.prepareStartupWindow(changed, OVERWORLD);
+        var oldMask = runtime.refreshPrepared(owner, firstCorridor, 1);
+        var newMask = runtime.refreshPrepared(owner, nextCorridor, 1);
+        assertTrue(oldMask.hardAt(1000, 0));
+        assertFalse(newMask.hardAt(1000, 0));
+        assertEquals(18L, runtime.diagnostics().get("mask-tiles-compiled"));
+        assertEquals(0L, runtime.diagnostics().get("mask-tiles-reused"));
+        assertEquals(1, runtime.leases());
+    }
+
     @Test void corruptOwnerKeyStillFailsClosed() {
         var runtime = runtime(OVERWORLD);
         // 主世界区块尚未发布时应明确报告缺失。
@@ -140,10 +192,14 @@ final class GreatWallBiomeRuntimeTest {
 
     /** 构造声明指定维度的单段计划。 */
     private static SegmentPlan planIn(String dimension) {
+        return planIn(dimension, 1000);
+    }
+
+    private static SegmentPlan planIn(String dimension, int x) {
         var recipe = PlanningFixtures.recipe(0, dimension);
         var geometry = PlanningFixtures.geometry(recipe, 0, Optional.empty());
-        var stations = new StationTable(List.of(new Station(0, new Point2q(1000L * 256, 0), 84, 0),
-                new Station(4 * 256, new Point2q(1004L * 256, 0), 84, 0)), List.of(), PlanningFixtures.HASH);
+        var stations = new StationTable(List.of(new Station(0, new Point2q((long) x * 256, 0), 84, 0),
+                new Station(4 * 256, new Point2q((long) (x + 4) * 256, 0), 84, 0)), List.of(), PlanningFixtures.HASH);
         return new SegmentPlan(geometry,
                 new PrefixSummary(0, 0, Optional.empty(), PlanningFixtures.HASH), stations, List.of(),
                 PlanningFixtures.HASH);
