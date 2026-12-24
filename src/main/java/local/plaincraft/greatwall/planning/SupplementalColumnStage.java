@@ -4,10 +4,11 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
 import local.plaincraft.greatwall.config.GreatWallConfig;
+import local.plaincraft.greatwall.model.WallTypes.ColumnSample;
 import local.plaincraft.greatwall.model.WallTypes.Priority;
 import local.plaincraft.greatwall.terrain.FineSampleCache;
 
-/** 初轮精采已停表，补列单独持有推进信号；实际工作仍由原调度器和原OracleLane执行。 */
+/** 先复用会话准确列和已载入缓存，仅将去重后的缺列交给原生通道及其原有预算。 */
 final class SupplementalColumnStage {
     private SupplementalColumnStage() {}
 
@@ -27,6 +28,25 @@ final class SupplementalColumnStage {
                 if(result.isDone())return;
                 if(scheduler.closed()){result.completeExceptionally(scheduler.closedFailure());return;}
                 try {
+                    var samples = new HashMap<Long, ColumnSample>();
+                    var missing = new ArrayList<WallFinePlanner.Target>();
+                    var memo = scheduler.referenceColumns();
+                    for (var target : frozen) {
+                        long key = FineSampleCache.pack(target.x(), target.z());
+                        if (samples.containsKey(key)) continue;
+                        var sample = memo.get(key);
+                        // 缓存已在启动阶段载入，此处只查内存，不进行磁盘访问。
+                        if (sample == null) sample = cache.get(target.x(), target.z());
+                        // 空值登记本次唯一缺列，复用同一索引，避免再建一份坐标哈希表。
+                        samples.put(key, sample);
+                        if (sample == null) missing.add(target);
+                        else memo.putIfAbsent(key, sample);
+                    }
+                    scheduler.recordSupplementalColumns(frozen.size(), samples.size() - missing.size(), missing.size());
+                    if (missing.isEmpty()) {
+                        complete(scheduler, frozen, samples, result);
+                        return;
+                    }
                     var driver=pump.scheduleWithFixedDelay(()->{
                         if(scheduler.closed())result.completeExceptionally(scheduler.closedFailure());
                         else scheduler.driveStartupSlice();
@@ -34,9 +54,10 @@ final class SupplementalColumnStage {
                     timer.set(driver);
                     // 取消可能早于驱动句柄发布，补查终态以免留下空转定时任务。
                     if(result.isDone())driver.cancel(false);
-                    int size=(frozen.size()+lanes-1)/lanes;
-                    for(int from=0;from<frozen.size()&&!result.isDone();from+=size) {
-                        var slice=scheduler.enqueueSupplemental(frozen.subList(from,Math.min(frozen.size(),from+size)),cache,priority,segment);
+                    int size=(missing.size()+lanes-1)/lanes;
+                    for(int from=0;from<missing.size()&&!result.isDone();from+=size) {
+                        var slice=scheduler.enqueueSupplemental(missing.subList(
+                                from,Math.min(missing.size(),from+size)),cache,priority,segment);
                         slices.add(slice);
                         // allOf 会等全部兄弟结束，首错必须另行传播，才能及时撤销仍在采样的列。
                         slice.whenComplete((columns,error)->{
@@ -46,9 +67,9 @@ final class SupplementalColumnStage {
                     }
                     CompletableFuture.allOf(slices.toArray(CompletableFuture[]::new)).whenComplete((ignored,error)->{
                         if(error!=null){result.completeExceptionally(error);return;}
-                        var columns=new ArrayList<WallFinePlanner.FineColumn>(frozen.size());
-                        slices.forEach(slice->columns.addAll(slice.join()));
-                        result.complete(List.copyOf(columns));
+                        slices.forEach(slice -> slice.join().forEach(column -> samples.put(
+                                FineSampleCache.pack(column.x(), column.z()), column.sample())));
+                        complete(scheduler, frozen, samples, result);
                     });
                 } catch(Throwable failure){result.completeExceptionally(failure);}
                 // 关闭可能与入队并发，结果先于定时器赋值完成时仍须取消新装定时器。
@@ -56,5 +77,13 @@ final class SupplementalColumnStage {
             });
         } catch(RejectedExecutionException closed){result.completeExceptionally(closed);}
         return result;
+    }
+
+    /** 同列可属于不同截面，按原顺序恢复各自身份；关闭后的会话不再交付。 */
+    private static void complete(PlannerScheduler scheduler, List<WallFinePlanner.Target> targets,
+            Map<Long, ColumnSample> samples, CompletableFuture<List<WallFinePlanner.FineColumn>> result) {
+        if (scheduler.closed()) result.completeExceptionally(scheduler.closedFailure());
+        else result.complete(targets.stream().map(target -> target.resolve(
+                samples.get(FineSampleCache.pack(target.x(), target.z())))).toList());
     }
 }

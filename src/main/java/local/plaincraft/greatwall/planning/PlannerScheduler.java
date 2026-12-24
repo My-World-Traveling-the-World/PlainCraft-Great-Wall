@@ -79,12 +79,12 @@ public final class PlannerScheduler implements AutoCloseable {
     private final List<OracleLane> lanes;
     private final CompletableFuture<Void> drained = new CompletableFuture<>();
     private final List<Lane> laneState;
-    private final PriorityQueue<Job<?>> pending = new PriorityQueue<>(Comparator.<Job<?>, Priority>comparing(j -> j.priority)
+    private final PriorityQueue<PlannerJob<?>> pending = new PriorityQueue<>(Comparator.<PlannerJob<?>, Priority>comparing(j -> j.priority)
             .thenComparingLong(j -> j.sequence));
     private final ArrayDeque<Runnable> geometryQueue = new ArrayDeque<>();
     /** 调用线程入队、推进线程出队；持锁仅操作队列，在锁外执行几何计算。 */
     private final Object geometryLock = new Object();
-    private final Map<UUID, Job<?>> activeJobs = new HashMap<>();
+    private final Map<UUID, PlannerJob<?>> activeJobs = new HashMap<>();
     /** 有界保存最近请求的提权，供尚未入队的站表、补采和远段后续阶段继承。 */
     private final java.util.LinkedHashMap<Long, Priority> requestedPriorities = new java.util.LinkedHashMap<>();
     private int activeGeometry, credits;
@@ -374,6 +374,13 @@ public final class PlannerScheduler implements AutoCloseable {
     CompletableFuture<Boolean> finishFineSampleCache(){return fineSamples.finishCache();}
 
     ReferenceColumnMemo referenceColumns() { return referenceColumns; }
+
+    /** 请求数保留截面重复项，命中和缺列数均按本次请求的唯一坐标统计。 */
+    void recordSupplementalColumns(int requested, int cached, int missing) {
+        state.merge("supplemental-requested-targets", (long) requested, Long::sum);
+        state.merge("supplemental-cached-columns", (long) cached, Long::sum);
+        state.merge("supplemental-missing-columns", (long) missing, Long::sum);
+    }
 
     CompletableFuture<List<WallFinePlanner.FineColumn>> enqueueSupplemental(List<WallFinePlanner.Target> targets,
             local.plaincraft.greatwall.terrain.FineSampleCache cache,Priority priority,long segment) {
@@ -740,7 +747,7 @@ public final class PlannerScheduler implements AutoCloseable {
         return new SegmentPlan(g, p, t, sites, DeterministicHash.sha256(CanonicalCodec.plan(plan)));
     }
 
-    private void enqueue(Job<?> job) {
+    private void enqueue(PlannerJob<?> job) {
         if (closed()) { job.result.completeExceptionally(closedFailure()); return; }
         if (job.result.isDone()) return;
         var requested = requestedPriorities.getOrDefault(segmentOf(job), job.priority);
@@ -939,14 +946,14 @@ public final class PlannerScheduler implements AutoCloseable {
                 code == null ? FailureCode.INVALID_RESOURCE : code,
                 root.getClass().getName(), String.valueOf(root.getMessage()), text.toString()));
     }
-    private static long segmentOf(Job<?> job) {
+    private static long segmentOf(PlannerJob<?> job) {
         return switch (job) {
             case PlannerScheduler.RouteJob route -> route.key.index();
             case PlannerScheduler.HydroJob hydro -> hydro.routes.center().key().index();
             case PlannerScheduler.ContractJob contract -> contract.inputs.geometry.key().index();
             case PlannerScheduler.SiteSelectionJob selection -> selection.inputs.geometry.key().index();
             case PlannerScheduler.SupplementalJob supplemental -> supplemental.segment;
-            case PlannerScheduler.FineSampleJob fine -> fine.path.key().index();
+            case FineSampleJob fine -> fine.segment();
             // 未知任务只影响日志标签，不能影响推进器生存。
             default -> -1L;
         };
@@ -1010,32 +1017,16 @@ public final class PlannerScheduler implements AutoCloseable {
 
     private record Pair(SegmentGeometry geometry, PrefixSummary prefix) {}
     private record Batch(boolean finished, Throwable failure, Object value, boolean reusable) {}
-    private static final class Lane { private Job<?> job; private boolean busy, initializing, ready; }
+    private static final class Lane { private PlannerJob<?> job; private boolean busy, initializing, ready; }
 
-    private abstract class Job<T> {
-        private final UUID id = UUID.randomUUID();
-        private Priority priority;
-        private final long sequence = PlannerScheduler.this.sequence++;
-        private final String phase;
-        final CompletableFuture<T> result;
-        long operations;
-        private Job(Priority priority, String phase, CompletableFuture<T> result) {
-            this.priority = Objects.requireNonNull(priority); this.phase = phase; this.result = result;
-        }
-        abstract boolean advance(NaturalTerrainOracle oracle, int limit);
-        abstract T value();
-        abstract void abandon(NaturalTerrainOracle oracle);
-        @SuppressWarnings("unchecked") private void complete(Object value) { result.complete((T) value); }
-    }
-
-    private final class SupplementalJob extends Job<List<WallFinePlanner.FineColumn>> {
+    private final class SupplementalJob extends PlannerJob<List<WallFinePlanner.FineColumn>> {
         private final SupplementalColumnCursor cursor;
         private final CompletableFuture<List<WallFinePlanner.FineColumn>> completion;
         private final long segment;
         private SupplementalJob(List<WallFinePlanner.Target> targets,
                 local.plaincraft.greatwall.terrain.FineSampleCache cache,Priority priority,
                 CompletableFuture<List<WallFinePlanner.FineColumn>> result,long segment) {
-            super(priority,"SUPPLEMENTAL_COLUMNS",result);
+            super(PlannerScheduler.this.sequence++,priority,"SUPPLEMENTAL_COLUMNS",result);
             cursor=new SupplementalColumnCursor(targets,cache,referenceColumns);completion=result;this.segment=segment;
         }
         @Override boolean advance(NaturalTerrainOracle oracle,int limit){
@@ -1050,11 +1041,11 @@ public final class PlannerScheduler implements AutoCloseable {
         }
     }
 
-    private final class RouteJob extends Job<RouteShape> {
+    private final class RouteJob extends PlannerJob<RouteShape> {
         private final SegmentKey key;
         private RidgePlanner.Cursor cursor;
         private RouteJob(SegmentKey key, Priority priority, CompletableFuture<RouteShape> result) {
-            super(priority, "ROUTE", result); this.key = key;
+            super(PlannerScheduler.this.sequence++, priority, "ROUTE", result); this.key = key;
         }
         @Override boolean advance(NaturalTerrainOracle oracle, int limit) {
             if (cursor == null) cursor = ridge.begin(key, oracle);
@@ -1069,69 +1060,18 @@ public final class PlannerScheduler implements AutoCloseable {
             CompletableFuture<List<WallFinePlanner.FineColumn>> result,
             local.plaincraft.greatwall.terrain.FineSampleCache cache, java.util.function.IntPredicate wideAt,
             Map<Long, ColumnSample> walks, java.util.Set<Long> claims, long globalBaseQ8) {
-        var job = new FineSampleJob(path, fromPoint, toPoint, priority, result, cache, wideAt, walks, claims, globalBaseQ8);
+        var job = new FineSampleJob(sequence++, path, fromPoint, toPoint, priority, result, cache, wideAt, walks, claims, globalBaseQ8);
         enqueue(job);
         return job;
     }
 
-    final class FineSampleJob extends Job<List<WallFinePlanner.FineColumn>> {
-        private final RoutePath path;
-        /** 路线半开区间，切片边界不能重复计作完整区间。 */
-        private final int fromPoint, toPoint;
-        private final local.plaincraft.greatwall.terrain.FineSampleCache cache;
-        /** 建筑邻域需要全幅横截面，避免缺少地形证据。 */
-        private final long globalBaseQ8;
-        private final java.util.function.IntPredicate wideAt;
-        /** 同一会话复用已走过的地形列，降低切片交叠开销。 */
-        private final java.util.Map<Long, local.plaincraft.greatwall.model.WallTypes.ColumnSample> walks;
-        /** 已认领地形列跨切片去重，游标仍在所属原生通道上推进。 */
-        private final java.util.Set<Long> claims;
-        private WallFinePlanner.Cursor cursor;
-        private FineSampleJob(RoutePath path, int fromPoint, int toPoint, Priority priority,
-                              CompletableFuture<List<WallFinePlanner.FineColumn>> result,
-                              local.plaincraft.greatwall.terrain.FineSampleCache cache,
-                              java.util.function.IntPredicate wideAt,
-                              java.util.Map<Long, local.plaincraft.greatwall.model.WallTypes.ColumnSample> walks,
-                              java.util.Set<Long> claims, long globalBaseQ8) {
-            super(priority, "FINE_SAMPLE", result);
-            this.globalBaseQ8 = globalBaseQ8;
-            this.path = path;
-            this.fromPoint = Math.max(0, fromPoint);
-            this.toPoint = Math.min(path.points().size(), Math.max(this.fromPoint, toPoint));
-            this.cache = cache;
-            this.wideAt = wideAt;
-            this.walks = walks;
-            this.claims = claims;
-        }
-        @Override boolean advance(NaturalTerrainOracle oracle, int limit) {
-            if (cursor == null) {
-                cursor = WallFinePlanner.begin(path, oracle, fromPoint, toPoint, cache, wideAt, walks, claims,
-                        fromPoint > 0, globalBaseQ8);
-            }
-            operations += limit;
-            return WallFinePlanner.advance(cursor, limit) == WorkState.DONE;
-        }
-        @Override List<WallFinePlanner.FineColumn> value() { return WallFinePlanner.finish(cursor); }
-        @Override void abandon(NaturalTerrainOracle oracle) { WallFinePlanner.abandon(cursor); }
-        CompletableFuture<List<WallFinePlanner.FineColumn>> result() { return result; }
-        /** 仅将本切片实际探测的地形列加入缓存。 */
-        List<WallFinePlanner.FineColumn> probed() { return WallFinePlanner.probed(cursor); }
-        /** 记录去重前列数，量化截面重叠开销。 */
-        int emittedRaw() { return cursor == null ? 0 : WallFinePlanner.emittedRaw(cursor); }
-        /** 分开统计总截面和宽截面，以便解释取样量。 */
-        long sections() { return cursor == null ? 0 : WallFinePlanner.sections(cursor); }
-        long wideSections() { return cursor == null ? 0 : WallFinePlanner.wideSections(cursor); }
-        /** 仅累加真实探测，缓存或内存命中不算。 */
-        long probedColumns() { return cursor == null ? 0 : WallFinePlanner.probedColumns(cursor); }
-    }
-
-    private final class HydroJob extends Job<SegmentGeometry> {
+    private final class HydroJob extends PlannerJob<SegmentGeometry> {
         private final RouteNeighborhood routes;
         private HydrologyClassifier.Cursor cursor;
         /** 保留游标所属通道供结案识别海域。 */
         private NaturalTerrainOracle oracle;
         private HydroJob(RouteNeighborhood routes, Priority priority, CompletableFuture<SegmentGeometry> result) {
-            super(priority, "HYDROLOGY", result); this.routes = routes;
+            super(PlannerScheduler.this.sequence++, priority, "HYDROLOGY", result); this.routes = routes;
             result.thenAcceptAsync(cacheIo::persist, pump);
         }
         @Override boolean advance(NaturalTerrainOracle oracle, int limit) {
@@ -1166,13 +1106,13 @@ public final class PlannerScheduler implements AutoCloseable {
     private record SelectedSites(List<SiteRecord> sites, Map<Point2q, ColumnSample> columns) {}
 
     /** 自适应楼址仍逐步决定下一次查询，完成后才释放通道并批采独立的站表列。 */
-    private final class SiteSelectionJob extends Job<SelectedSites> {
+    private final class SiteSelectionJob extends PlannerJob<SelectedSites> {
         private final Pair inputs;
         private final AdaptiveSiteSearch search;
         private final Map<Point2q, ColumnSample> columns = new HashMap<>();
         private SiteSelectionJob(Pair inputs, AdaptiveSiteSearch search, Priority priority,
                 CompletableFuture<SelectedSites> result) {
-            super(priority, "SITE_SELECTION", result);
+            super(PlannerScheduler.this.sequence++, priority, "SITE_SELECTION", result);
             this.inputs = inputs;
             this.search = search;
         }
@@ -1190,13 +1130,13 @@ public final class PlannerScheduler implements AutoCloseable {
         @Override void abandon(NaturalTerrainOracle oracle) { search.abandon(oracle); }
     }
 
-    private final class ContractJob extends Job<SegmentPlan> {
+    private final class ContractJob extends PlannerJob<SegmentPlan> {
         private final Pair inputs;
         private final List<SiteRecord> provisional;
         private final Map<Point2q, ColumnSample> columns;
         private ContractJob(Pair inputs, List<SiteRecord> provisional, Map<Point2q, ColumnSample> columns,
                 Priority priority, CompletableFuture<SegmentPlan> result) {
-            super(priority, "HEIGHT_CONTRACT", result);
+            super(PlannerScheduler.this.sequence++, priority, "HEIGHT_CONTRACT", result);
             this.inputs = inputs; this.provisional = provisional; this.columns = columns;
             // 最终冻结可能先于此完成回调排队，迟到写盘也必须使用已冻结版本。
             result.thenAcceptAsync(plan -> cacheIo.persist(pendingFinalPlans.getOrDefault(

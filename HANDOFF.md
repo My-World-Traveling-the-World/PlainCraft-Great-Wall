@@ -1,5 +1,13 @@
 # 万里长城开发指南与交接
 
+## 2026-12-25 W60 与 W61 第七批交接
+
+本批从 `6881e3a9` 继续，完整验证与构件见[第七批记录](../roadweaver-next/docs/maintenance/2026-12-25-independent-audits-seventh-fixes.md)。`SupplementalColumnStage` 在同一推进线程先查会话准确列及已载入缓存，唯一缺列进入原队列与预算，结果再逐项还原各截面身份。一个请求内相同方块列只探测一次，取消、失败归还和关闭结案继续走原生命周期。
+
+`supplemental-requested-targets` 保留重复截面，`supplemental-cached-columns` 与 `supplemental-missing-columns` 按每个请求的唯一坐标统计。后者是初查缺列，等待期间可能命中并发结果，实际地形计算仍读通道及游标计数。
+
+`PlannerJob` 与 `FineSampleJob` 抽出任务状态及精采切片职责，序号仍由同一调度器分配，入队、提权、预算、原生通道及关闭由原调度器管理。调度器为 1014 有效行，纯 CPU `ContractJob` 仍待后续调度优化。W55/W56、W57–W61 其它余项及 R7/R10 保留，严格串行继续执行，隔离服保持暂停。
+
 ## 2026-12-24 W57 与 W58 第六批交接
 
 本批从 `d3055dff` 继续，完整证据和最终交付见[第六批记录](../roadweaver-next/docs/maintenance/2026-12-24-independent-audits-sixth-fixes.md)。W57 修复 METADATA 转入 PUBLISH 后强行追加工作的预算绕过，区块票与计划归属保留到实际发布，等待期间换稿仍按取消处理。单次发布、群系和实体工作粒度继续保留。

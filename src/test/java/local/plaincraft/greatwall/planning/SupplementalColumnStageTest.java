@@ -7,6 +7,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.persistence.SegmentCacheStore;
 import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
+import local.plaincraft.greatwall.terrain.FineSampleCache;
 import local.plaincraft.greatwall.terrain.NaturalTerrainOracle;
 import local.plaincraft.greatwall.terrain.OracleLane;
 import org.junit.jupiter.api.Test;
@@ -15,6 +16,90 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class SupplementalColumnStageTest {
     @TempDir Path directory;
+
+    @Test void loadedReferenceColumnsCompleteWithoutInitializingNativeTerrain() throws Exception {
+        var recipe = PlanningFixtures.recipe(0);
+        var file = directory.resolve("loaded-columns.bin");
+        FineSampleCache.load(file, recipe.recipeHash()).store(List.of(
+                new FineSampleCache.Entry(1, 2, AnalyticTerrainOracle.dry(64)),
+                new FineSampleCache.Entry(3, 4, AnalyticTerrainOracle.dry(75))));
+        var cache = FineSampleCache.load(file, recipe.recipeHash());
+        var opens = new AtomicInteger();
+        try (var io = Executors.newSingleThreadExecutor();
+             var scheduler = new PlannerScheduler(recipe, () -> {
+                 opens.incrementAndGet();
+                 return new AnalyticTerrainOracle((x, z) -> AnalyticTerrainOracle.dry(-20), true);
+             }, new SegmentCacheStore(directory.resolve("loaded"), recipe), io)) {
+            var columns = scheduler.requireSupplementalColumns(List.of(
+                    new WallFinePlanner.Target(1, 2, 0),
+                    new WallFinePlanner.Target(3, 4, 0)), Priority.PLAYER, cache).get(5, TimeUnit.SECONDS);
+            assertEquals(List.of(64, 75), columns.stream().map(c -> c.sample().groundTopY()).toList());
+            assertEquals(0, opens.get(), "已在内存中的准确证据无需启动原生地形");
+            assertEquals(2, scheduler.referenceColumns().size());
+        }
+    }
+
+    @Test void sessionReferenceHitsDoNotWaitForAnExpiredSamplingBudget() throws Exception {
+        var recipe = PlanningFixtures.recipe(0);
+        var opens = new AtomicInteger();
+        try (var io = Executors.newSingleThreadExecutor();
+             var scheduler = new PlannerScheduler(recipe, () -> {
+                 opens.incrementAndGet();
+                 return new AnalyticTerrainOracle((x, z) -> AnalyticTerrainOracle.dry(-20), true);
+             }, new SegmentCacheStore(directory.resolve("memo-budget"), recipe), io)) {
+            scheduler.referenceColumns().putIfAbsent(FineSampleCache.pack(1, 2), AnalyticTerrainOracle.dry(64));
+            scheduler.tick(new SliceBudget(1, System.nanoTime() - 1));
+            var columns = scheduler.requireSupplementalColumns(
+                    List.of(new WallFinePlanner.Target(1, 2, 0)), Priority.PLAYER).get(2, TimeUnit.SECONDS);
+            assertEquals(64, columns.getFirst().sample().groundTopY());
+            assertEquals(0, opens.get());
+        }
+    }
+
+    @Test void mixedHitsAndRepeatedCoordinatesPreserveEverySectionIdentity() throws Exception {
+        var recipe = PlanningFixtures.recipe(0);
+        var reads = new AtomicInteger();
+        var targets = List.of(
+                new WallFinePlanner.Target(1, 2, -4, 10, 5, 6),
+                new WallFinePlanner.Target(3, 4, 2, 20, 7, 8),
+                new WallFinePlanner.Target(1, 2, 4, 30, 9, 10),
+                new WallFinePlanner.Target(3, 4, -2, 40, 11, 12));
+        try (var io = Executors.newSingleThreadExecutor();
+             var scheduler = new PlannerScheduler(recipe, () -> new AnalyticTerrainOracle((x, z) -> {
+                 reads.incrementAndGet();
+                 return AnalyticTerrainOracle.dry(75);
+             }, true), new SegmentCacheStore(directory.resolve("mixed"), recipe), io)) {
+            scheduler.referenceColumns().putIfAbsent(FineSampleCache.pack(1, 2), AnalyticTerrainOracle.dry(64));
+            var columns = scheduler.requireSupplementalColumns(targets, Priority.PLAYER).get(5, TimeUnit.SECONDS);
+            assertEquals(targets.stream().map(target -> target.resolve(
+                    AnalyticTerrainOracle.dry(target.x() == 1 ? 64 : 75))).toList(), columns,
+                    "地形列按坐标复用，截面里程、横向位置和中心身份须逐项保留");
+            assertEquals(1, reads.get(), "同一请求的重复缺列只探测一次");
+            var counters = scheduler.diagnostics();
+            assertEquals(4L, counters.get("supplemental-requested-targets"));
+            assertEquals(1L, counters.get("supplemental-cached-columns"));
+            assertEquals(1L, counters.get("supplemental-missing-columns"));
+        }
+    }
+
+    @Test void aClosedSessionDoesNotServePreviouslyVerifiedColumns() throws Exception {
+        var recipe = PlanningFixtures.recipe(0);
+        var opens = new AtomicInteger();
+        try (var io = Executors.newSingleThreadExecutor();
+             var scheduler = new PlannerScheduler(recipe, () -> {
+                 opens.incrementAndGet();
+                 return new AnalyticTerrainOracle((x, z) -> AnalyticTerrainOracle.dry(64), true);
+             }, new SegmentCacheStore(directory.resolve("closed-hits"), recipe), io)) {
+            scheduler.referenceColumns().putIfAbsent(FineSampleCache.pack(1, 2), AnalyticTerrainOracle.dry(64));
+            scheduler.close();
+            var request = scheduler.requireSupplementalColumns(
+                    List.of(new WallFinePlanner.Target(1, 2, 0)), Priority.PLAYER);
+            assertThrows(ExecutionException.class, () -> request.get(2, TimeUnit.SECONDS));
+            scheduler.drain().get(5, TimeUnit.SECONDS);
+            assertEquals(0, opens.get());
+            assertTrue(scheduler.referenceColumns().isEmpty());
+        }
+    }
 
     @Test void firstFailedSliceEndsTheRequestWithoutWaitingForAnUnfinishedBrother() throws Exception {
         var recipe = PlanningFixtures.recipe(0);
