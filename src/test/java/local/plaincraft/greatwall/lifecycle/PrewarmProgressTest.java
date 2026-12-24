@@ -27,6 +27,57 @@ class PrewarmProgressTest {
         assertEquals(100, PrewarmProgress.subDoneFor(scan));
     }
 
+    @Test void overlappingWorkClocksHaveIndependentStartsEndsAndReset() {
+        var clock = new StageWorkClock();
+        var scan = PrewarmProgress.Stage.STRUCTURE_SCAN;
+        var fine = PrewarmProgress.Stage.FINE_SAMPLE;
+        clock.start(scan, 1_000_000L);
+        clock.start(fine, 5_000_000L);
+        clock.start(fine, 9_000_000L);
+        clock.finish(scan, 7_000_000L);
+        assertEquals(6L, clock.snapshot(20_000_000L).get(scan));
+        assertEquals(15L, clock.snapshot(20_000_000L).get(fine));
+        clock.finish(fine, 21_000_000L);
+        clock.finish(fine, 99_000_000L);
+        assertEquals(16L, clock.snapshot(200_000_000L).get(fine));
+        clock.clear();
+        assertTrue(clock.snapshot(300_000_000L).values().stream().allMatch(value -> value == 0L));
+    }
+
+    @Test void fineSamplingHasElapsedTimeWhileTheMainStageStillShowsScanning() throws Exception {
+        PrewarmProgress.begin(4, 16);
+        PrewarmProgress.setStage(PrewarmProgress.Stage.STRUCTURE_SCAN);
+        PrewarmProgress.fineSliceScheduled();
+        Thread.sleep(10);
+        PrewarmProgress.setSubProgress(PrewarmProgress.Stage.FINE_SAMPLE, 200, 400);
+        var snapshot = PrewarmProgress.snapshot();
+        assertEquals(PrewarmProgress.Stage.STRUCTURE_SCAN, snapshot.stage());
+        assertEquals(0L, snapshot.stageElapsedMillis(PrewarmProgress.Stage.FINE_SAMPLE));
+        assertTrue(snapshot.workElapsedMillis(PrewarmProgress.Stage.FINE_SAMPLE) > 0L);
+        PrewarmProgress.finish(false);
+        long elapsed = PrewarmProgress.snapshot().workElapsedMillis(PrewarmProgress.Stage.FINE_SAMPLE);
+        Thread.sleep(10);
+        assertEquals(elapsed, PrewarmProgress.snapshot().workElapsedMillis(PrewarmProgress.Stage.FINE_SAMPLE));
+    }
+
+    @Test void busyLanesAreSeparateFromTheLimitAndOldObserversCannotReplaceTheCurrentWorld() {
+        var busy = new java.util.concurrent.atomic.AtomicInteger(2);
+        long previous = PrewarmProgress.epoch();
+        PrewarmProgress.begin(4, 16);
+        PrewarmProgress.observeLanes(previous, busy::get);
+        assertEquals(16, PrewarmProgress.snapshot().lanes());
+        assertEquals(2, PrewarmProgress.snapshot().activeLanes());
+        busy.set(1);
+        assertEquals(1, PrewarmProgress.snapshot().activeLanes());
+        PrewarmProgress.clear();
+        PrewarmProgress.begin(4, 8);
+        PrewarmProgress.observeLanes(PrewarmProgress.epoch(), () -> 3);
+        PrewarmProgress.observeLanes(previous, () -> 99);
+        assertEquals(3, PrewarmProgress.snapshot().activeLanes());
+        PrewarmProgress.finish(true);
+        assertEquals(0, PrewarmProgress.snapshot().activeLanes());
+    }
+
     @Test
     void aWaiterAlreadyBlockedIsReleasedByTheFirstFinish() throws Exception {
         assertEarlyWaiterReleased(true);

@@ -82,7 +82,7 @@
     "plaincraft.great_wall.loading_progress.detail.backfill_unknown": "Waiting to build the wall",
   "plaincraft.great_wall.loading_progress.detail.compile_unknown": "Chunk plans published",
   "plaincraft.great_wall.loading_progress.detail.done": "Done",
-  "plaincraft.great_wall.loading_progress.detail_lanes": "%s lanes · overall %s%%",
+  "plaincraft.great_wall.loading_progress.detail_lanes": "%s active / %s lane limit · overall %s%%",
   "plaincraft.great_wall.loading_progress.failed": "Prewarm failed; see logs",
   "plaincraft.great_wall.loading_progress.root.macro": "Surveying original terrain and biomes",
   "plaincraft.great_wall.loading_progress.status_macro": "Surveying original terrain and biomes · %s/%s grid positions checked",

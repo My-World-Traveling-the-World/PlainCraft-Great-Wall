@@ -29,10 +29,29 @@ try {
 }
 
 $lines = $text -split "`r?`n"
+# 同一客户端可连续创建多个世界，只核对最近一次服务端启动之后的证据。
+$sessionStart = 0
+for ($i = 0; $i -lt $lines.Count; $i++) {
+    if ($lines[$i] -match 'Starting (integrated minecraft server|minecraft server version)') { $sessionStart = $i }
+}
+$lines = @($lines | Select-Object -Skip $sessionStart)
 if ($Since) {
-    $lines = $lines | Where-Object { $_ -match '^\[(\d\d:\d\d:\d\d)\]' -and $Matches[1] -ge $Since }
+    # 找到起点后保留完整后缀，跨午夜的 00 点日志仍属于同一次启动。
+    $sinceIndex = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match '^\[(\d\d:\d\d:\d\d)\]' -and $Matches[1] -ge $Since) { $sinceIndex = $i; break }
+    }
+    $lines = if ($sinceIndex -lt 0) { @() } else { @($lines | Select-Object -Skip $sinceIndex) }
 }
 
+function First-Index([string]$pattern) {
+    for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match $pattern) { return $i } }
+    return -1
+}
+function Last-Index([string]$pattern) {
+    for ($i = $lines.Count - 1; $i -ge 0; $i--) { if ($lines[$i] -match $pattern) { return $i } }
+    return -1
+}
 function First-Line([string]$pattern) {
     foreach ($line in $lines) { if ($line -match $pattern) { return $line.Trim() } }
     return $null
@@ -67,7 +86,12 @@ function Add-Row([string]$check, [string]$verdict, [string]$when, [string]$detai
 
 # 河流预热完成后，长城才能开始。
 $streams = Last-Line 'Streams startup prewarm complete'
-if ($streams) { Add-Row 'streams-prewarm' 'ok' (Stamp $streams) ('elapsedMs=' + (Field $streams 'elapsedMs')) }
+$streamsIndex = Last-Index 'Streams startup prewarm complete'
+$wallIndex = First-Index 'ROOT_SEARCH(?:_DONE)? |ROOT_CACHE_HIT|FINE_SAMPLE_CALL'
+if ($streams -and $wallIndex -ge 0 -and $streamsIndex -ge $wallIndex) {
+    Add-Row 'streams-prewarm' 'FAIL' (Stamp $streams) 'wall work precedes river completion'
+}
+elseif ($streams) { Add-Row 'streams-prewarm' 'ok' (Stamp $streams) ('elapsedMs=' + (Field $streams 'elapsedMs')) }
 else { Add-Row 'streams-prewarm' 'WAIT' '--:--:--' 'not finished (or Streams absent)' }
 
 # 根选址完成或复用缓存均须留下明确标记。
@@ -99,7 +123,7 @@ if ($replacement) {
 $call = Last-Line 'FINE_SAMPLE_CALL'
 if ($call) {
     $callCount = Field $call 'call'
-    $verdict = if ($callCount -eq '1') { 'ok' } else { 'FAIL' }
+    $verdict = if ((Count-Line 'FINE_SAMPLE_CALL') -eq 1) { 'ok' } else { 'FAIL' }
     Add-Row 'fine-sample-call' $verdict (Stamp $call) ("call=$callCount segments=" + (Field $call 'segments') +
         " slices=" + (Field $call 'slicesPerSegment'))
 } else {
@@ -150,16 +174,30 @@ if ($ownerFailed -gt 0) {
 
 # 长城成功发布后开启道路门，且应早于道路启动。
 $gate = Last-Line 'ROAD_GATE_OPENED'
-$road = First-Line 'RoadWeaver '
+$gateIndex = Last-Index 'ROAD_GATE_OPENED'
+$road = First-Line '\bROAD_INITIAL_GEN_START\b'
+$roadIndex = First-Index '\bROAD_INITIAL_GEN_START\b'
+$guard = Last-Line 'ROAD_GUARD_SEEDED_FROM_PLANS'
+$guardIndex = Last-Index 'ROAD_GUARD_SEEDED_FROM_PLANS'
+if (-not $guard) {
+    Add-Row 'road-protection' 'WAIT' '--:--:--' 'no complete protection receipt'
+} elseif ((Field $guard 'missed') -ne '0' -or (Field $guard 'readFailed') -ne '0' -or
+        (Field $guard 'inventoryFailed') -ne 'false') {
+    Add-Row 'road-protection' 'FAIL' (Stamp $guard) 'protection receipt contains missing or failed input'
+} else {
+    Add-Row 'road-protection' 'ok' (Stamp $guard) 'complete protection receipt'
+}
 if ($gate) {
     $success = Field $gate 'success'
     if ($success -eq $null) {
         Add-Row 'road-gate' 'info' (Stamp $gate) 'released (old build: no success field)'
     } elseif ($success -eq 'true') {
-        if ($road -and (Stamp $road) -lt (Stamp $gate)) {
-            Add-Row 'road-gate' 'FAIL' (Stamp $gate) "released at $($gate.Substring(1,8)) but RoadWeaver logged at $(Stamp $road) - ordering violated"
+        if ($roadIndex -ge 0 -and $roadIndex -le $gateIndex) {
+            Add-Row 'road-gate' 'FAIL' (Stamp $gate) 'formal road start precedes the wall gate'
+        } elseif ($guardIndex -ge $gateIndex -or (Last-Index 'PLANNING_COMPILE_DONE') -ge $gateIndex) {
+            Add-Row 'road-gate' 'FAIL' (Stamp $gate) 'compile/protection receipt follows the wall gate'
         } else {
-            Add-Row 'road-gate' 'ok' (Stamp $gate) 'success=true, before any RoadWeaver line'
+            Add-Row 'road-gate' 'ok' (Stamp $gate) 'success=true, ordered by lines in this server session'
         }
     } else {
         Add-Row 'road-gate' 'FAIL' (Stamp $gate) 'released with success=false (the wall gave up)'
@@ -174,9 +212,7 @@ if ($kept -gt 0) { Add-Row 'pump-failures' 'info' '' "$kept task failure(s), gat
 if ($released -gt 0) { Add-Row 'pump-failures' 'FAIL' (Stamp (Last-Line 'PUMP_TASK_FAILED the wall releases')) "$released fatal release(s)" }
 
 # 记录道路是否启动及其编译结果。
-$roadTiming = Last-Line 'RoadWeaver (planning|initial) .*(ms|timing)'
-if ($roadTiming) { Add-Row 'road-start' 'ok' (Stamp $roadTiming) ($roadTiming.Substring(0, [Math]::Min(110, $roadTiming.Length))) }
-elseif ($road) { Add-Row 'road-start' 'ok' (Stamp $road) ($road.Substring(0, [Math]::Min(110, $road.Length))) }
+if ($road) { Add-Row 'road-start' 'ok' (Stamp $road) ($road.Substring(0, [Math]::Min(110, $road.Length))) }
 else { Add-Row 'road-start' 'WAIT' '--:--:--' 'roads have not started' }
 
 # 汇总各检查点。

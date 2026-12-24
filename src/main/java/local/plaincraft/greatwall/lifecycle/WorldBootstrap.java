@@ -61,6 +61,7 @@ public final class WorldBootstrap implements AutoCloseable {
     private record RootBatch(Optional<RootSearch.Selection> selected, RootSearch.Progress progress,
             List<RootStructureScreen.Candidate> screen) {}
     private final MinecraftServer server;
+    private final long progressEpoch = PrewarmProgress.epoch();
     private final WorldManifest manifest;
     private final Executor io;
     private final long seed;
@@ -220,6 +221,8 @@ public final class WorldBootstrap implements AutoCloseable {
                         }
                         return List.copyOf(built);
                     });
+                    PrewarmProgress.observeLanes(progressEpoch,
+                            () -> (int) lanes.stream().filter(OracleLane::working).count());
                     active();
                     if (authorization.saved().isPresent()) {
                         var recipe = authorization.saved().get();

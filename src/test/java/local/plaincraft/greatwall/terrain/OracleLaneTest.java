@@ -61,6 +61,7 @@ class OracleLaneTest {
         try {
             var view = lane.start();
             assertTrue(entered.await(5, TimeUnit.SECONDS));
+            assertTrue(lane.working(), "原生初始化也计入忙通道");
             view.cancel(true);
             var cancelledJob = lane.submit(o -> ((OwnedOracle) o).identity()); cancelledJob.cancel(true);
             var retained = lane.submit(o -> ((OwnedOracle) o).identity());
@@ -70,6 +71,7 @@ class OracleLaneTest {
             assertEquals(1, created.get()); assertEquals(0, closed.get());
         } finally { release.countDown(); lane.close(); lane.drain().get(5, TimeUnit.SECONDS); }
         assertEquals(1, closed.get());
+        assertFalse(lane.working());
     }
 
     @Test void closeDuringUninterruptibleInitializationWaitsForActualProducer() throws Exception {

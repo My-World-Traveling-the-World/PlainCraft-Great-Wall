@@ -33,6 +33,10 @@ public final class OracleLane implements AutoCloseable {
     private final Object admission = new Object();
     private NaturalTerrainOracle oracle;
     private Throwable producerFailure;
+    private volatile boolean working;
+
+    /** 初始化和实际执行均算忙，排队或等待预算许可不算执行。 */
+    public boolean working() { return working; }
 
     public OracleLane(UUID session, int index, String fingerprint, Supplier<NaturalTerrainOracle> factory) {
         this.session = Objects.requireNonNull(session);
@@ -75,6 +79,7 @@ public final class OracleLane implements AutoCloseable {
                     executor.execute(() -> {
                         // 预热与精采共用 StageBudget 并发许可，执行后归还。
                         boolean slot = StageBudget.acquireSlot();
+                        working = true;
                         try {
                             if (state.containsKey("closed")) throw closedFailure();
                             if (producerFailure != null) throw new WallFailure(FailureCode.UNSUPPORTED_ADAPTER,
@@ -88,6 +93,7 @@ public final class OracleLane implements AutoCloseable {
                             state.merge("action-failures", 1L, Long::sum);
                             result.completeExceptionally(failure);
                         } finally {
+                            working = false;
                             if (slot) StageBudget.releaseSlot();
                             state.compute("queued", (key, count) -> count - 1);
                         }
@@ -149,6 +155,7 @@ public final class OracleLane implements AutoCloseable {
 
     private void initialize() {
         long started = System.nanoTime();
+        working = true;
         Throwable failure = null;
         INITIALIZING.set(this);
         try {
@@ -166,6 +173,7 @@ public final class OracleLane implements AutoCloseable {
             producerFailure = error;
             state.merge("initialization-failures", 1L, Long::sum);
         } finally {
+            working = false;
             state.put("initialization-nanos", System.nanoTime() - started);
             INITIALIZING.remove();
         }

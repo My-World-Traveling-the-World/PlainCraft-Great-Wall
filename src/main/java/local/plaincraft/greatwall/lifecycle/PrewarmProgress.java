@@ -88,6 +88,17 @@ public final class PrewarmProgress {
             new java.util.concurrent.atomic.AtomicLong();
     // 终态卡片可能继续显示，停留时长不能加到本次预热耗时里。
     private static volatile long endedAtNanos;
+    private static final StageWorkClock WORK_CLOCK = new StageWorkClock();
+    private static java.util.function.IntSupplier laneActivity;
+
+    /** 只绑定当前世界的真实通道，通道上限与正在执行的通道数分别展示。 */
+    public static synchronized void observeLanes(long expectedEpoch, java.util.function.IntSupplier activity) {
+        if (epoch == expectedEpoch && !FINISHED.get()) laneActivity = activity;
+    }
+
+    public static synchronized void finishWork(Stage stage) {
+        WORK_CLOCK.finish(stage, endedAtNanos == 0L ? System.nanoTime() : endedAtNanos);
+    }
     /** 并发更新按阶段存放完成量和总量，避免后到的回调覆盖其他工序。 */
     private static final java.util.concurrent.ConcurrentHashMap<Stage, int[]> SUB_BY_STAGE =
             new java.util.concurrent.ConcurrentHashMap<>();
@@ -100,6 +111,7 @@ public final class PrewarmProgress {
         long now = System.nanoTime();
         SESSION_START_NANOS.compareAndSet(0L, now);
         stageSinceNanos = now;
+        WORK_CLOCK.start(STAGE.get(), now);
     }
 
     /** 结算当前主阶段，重复关闭时不再累计。 */
@@ -123,6 +135,13 @@ public final class PrewarmProgress {
         // 同一阶段反复上报时保留原计时起点。
         if (previous == next) return;
         long now = System.nanoTime();
+        WORK_CLOCK.start(next, now);
+        // 规划与精采可能并行，切换主显示阶段不能提前结束它们的工序时钟。
+        if (previous != Stage.PREWARM && previous != Stage.FINE_SAMPLE) WORK_CLOCK.finish(previous, now);
+        if (next == Stage.COMPILE) {
+            WORK_CLOCK.finish(Stage.PREWARM, now);
+            WORK_CLOCK.finish(Stage.FINE_SAMPLE, now);
+        }
         long since = stageSinceNanos;
         long heldMs = since == 0L ? -1L : Math.max(0L, (now - since) / 1_000_000L);
         if (since != 0L) STAGE_NANOS.addAndGet(previous.ordinal(), Math.max(0L, now - since));
@@ -135,6 +154,7 @@ public final class PrewarmProgress {
     /** 并行工序显式指定所属阶段。总量为零时，界面暂不计算完成比例。 */
     public static synchronized void setSubProgress(Stage stage, int done, int total) {
         if (FINISHED.get()) return;
+        WORK_CLOCK.start(stage, System.nanoTime());
         if (stage == Stage.STRUCTURE_SCAN) {
             // 多个扫描线程会乱序送达，固定分母内只推进已完成数。
             SUB_BY_STAGE.compute(stage, (key, before) -> before != null && before[1] == total && before[0] > done
@@ -177,6 +197,7 @@ public final class PrewarmProgress {
         COMPLETED_SEGMENTS.set(0);
         LANES.set(Math.max(1, lanes));
         STARTED_AT_NANOS.set(System.nanoTime());
+        WORK_CLOCK.start(Stage.PREWARM, System.nanoTime());
         // 选址和结构筛查可能先于分段预热开始，沿用已有计时。
         if (stageSinceNanos == 0L) resetStageAccount();
         ACTIVE.set(totalSegments > 0);
@@ -192,6 +213,7 @@ public final class PrewarmProgress {
         PEAK_OVERALL_PERCENT.set(0);
         fineSlicesDone = fineSliceLimit = 0;
         SESSION_START_NANOS.set(0L);
+        WORK_CLOCK.clear();
         TOTAL_SEGMENTS.set(0);
         COMPLETED_SEGMENTS.set(0);
         LANES.set(Math.max(1, lanes));
@@ -233,6 +255,7 @@ public final class PrewarmProgress {
         if (FINISHED.get()) return;
         // 分段在不同工作线程结案，较早的回调可能晚到；已完成计数不能从 8 退回 7。
         COMPLETED_SEGMENTS.accumulateAndGet(Math.clamp(completedSegments, 0, TOTAL_SEGMENTS.get()), Math::max);
+        if (TOTAL_SEGMENTS.get() > 0 && COMPLETED_SEGMENTS.get() == TOTAL_SEGMENTS.get()) finishWork(Stage.PREWARM);
     }
 
     /** 结算加载进度与计时。预热成功时放行道路，失败时保留实际工作量。 */
@@ -244,6 +267,7 @@ public final class PrewarmProgress {
             return;
         }
         endedAtNanos = System.nanoTime();
+        for (Stage stage : Stage.values()) WORK_CLOCK.finish(stage, endedAtNanos);
         if (ACTIVE.get() || EVER_STARTED.get()) {
             var snap = snapshot();
             closeStageAccount();
@@ -264,7 +288,13 @@ public final class PrewarmProgress {
                     accountedMillis(Stage.ROOT_SEARCH), accountedMillis(Stage.STRUCTURE_SCAN),
                     accountedMillis(Stage.FINE_SAMPLE), accountedMillis(Stage.PREWARM),
                     accountedMillis(Stage.COMPILE), snap.completed(), snap.total(), snap.lanes());
+            GreatWallMod.LOGGER.info("[GreatWall:S1C] WALL_WORK_ACCOUNT scope=overlapping_elapsed "
+                            + "rootMs={} scanMs={} planningMs={} fineMs={} compileMs={}",
+                    snap.workElapsedMillis(Stage.ROOT_SEARCH), snap.workElapsedMillis(Stage.STRUCTURE_SCAN),
+                    snap.workElapsedMillis(Stage.PREWARM), snap.workElapsedMillis(Stage.FINE_SAMPLE),
+                    snap.workElapsedMillis(Stage.COMPILE));
         }
+        laneActivity = null;
         // 失败保留真实完成量，不能把错误包装成所有分段都已完成。
         if (success) COMPLETED_SEGMENTS.set(TOTAL_SEGMENTS.get());
         FAILED.set(!success);
@@ -354,6 +384,8 @@ public final class PrewarmProgress {
         STAGE.set(Stage.ROOT_SEARCH);
         COMPILE_STEP.set(CompileStep.ASSEMBLE_WINDOW);
         endedAtNanos = 0L;
+        WORK_CLOCK.clear();
+        laneActivity = null;
         SUB_BY_STAGE.clear();
         stageSinceNanos = 0L;
         for (int i = 0; i < STAGE_NANOS.length(); i++) STAGE_NANOS.set(i, 0L);
@@ -413,6 +445,7 @@ public final class PrewarmProgress {
     /** 首个带真实占地的切片入队后开始精采计时，等待路线时仍属于规划阶段。 */
     public static synchronized void fineSliceScheduled() {
         if (FINISHED.get() || !ACTIVE.get()) return;
+        WORK_CLOCK.start(Stage.FINE_SAMPLE, System.nanoTime());
         SUB_BY_STAGE.putIfAbsent(Stage.FINE_SAMPLE, new int[] {0, 0});
         if (STAGE.get() == Stage.PREWARM) setStage(Stage.FINE_SAMPLE);
     }
@@ -442,7 +475,8 @@ public final class PrewarmProgress {
                 ROOT_PHASE.get(), STRUCTURE_CANDIDATE.get(), STRUCTURE_TOTAL.get(),
                 stage, current == null ? 0 : current[0], current == null ? 0 : current[1],
                 counts, java.util.Map.copyOf(elapsedByStage), COMPILE_STEP.get(), PEAK_OVERALL_PERCENT.get(), FINISHED.get(),
-                fineSlicesDone, fineSliceLimit);
+                fineSlicesDone, fineSliceLimit, WORK_CLOCK.snapshot(now),
+                FINISHED.get() ? 0 : laneActivity == null ? -1 : Math.clamp(laneActivity.getAsInt(), 0, LANES.get()));
         // 峰值属于生成这份快照的会话。旧界面晚一帧读取旧快照时不能写回新世界。
         if (result.active() || result.failed()) PEAK_OVERALL_PERCENT.set(result.overallPercent());
         return result;
@@ -455,7 +489,7 @@ public final class PrewarmProgress {
                            Stage stage, int subDone, int subTotal,
                             java.util.Map<Stage, int[]> subByStage,
                             java.util.Map<Stage, Long> elapsedByStage, CompileStep compileStep, int previousPeak, boolean finished,
-                           int fineSlicesDone, int fineSliceLimit) {
+                           int fineSlicesDone, int fineSliceLimit, Map<Stage, Long> workElapsedByStage, int activeLanes) {
         /** 无阶段时钟的测试数据保持速率未知。 */
         public Snapshot(boolean active, int total, int completed, int lanes, long elapsedMillis,
                         boolean rootSearch, boolean failed, int rootCandidate, int rootTotal,
@@ -463,11 +497,16 @@ public final class PrewarmProgress {
                         Stage stage, int subDone, int subTotal, java.util.Map<Stage, int[]> subByStage) {
             this(active, total, completed, lanes, elapsedMillis, rootSearch, failed, rootCandidate, rootTotal,
                     rootPhase, structureCandidate, structureTotal, stage, subDone, subTotal, subByStage,
-                    java.util.Map.of(), CompileStep.ASSEMBLE_WINDOW, 0, false, 0, 0);
+                    java.util.Map.of(), CompileStep.ASSEMBLE_WINDOW, 0, false, 0, 0, Map.of(), -1);
         }
 
         public long stageElapsedMillis(Stage stage) {
             return elapsedByStage.getOrDefault(stage, 0L);
+        }
+
+        /** 并行工序的真实经过时间用于速率，不能与互斥的主阶段账本混算。 */
+        public long workElapsedMillis(Stage stage) {
+            return workElapsedByStage.getOrDefault(stage, 0L);
         }
 
         /** 同一套工作计数供长城与道路判断停滞，耗时和采样预估的波动不算施工进展。 */

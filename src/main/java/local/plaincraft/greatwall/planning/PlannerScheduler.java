@@ -429,6 +429,13 @@ public final class PlannerScheduler implements AutoCloseable {
         return total;
     }
 
+    /** 一次收集全部通道，阶段日志按同一份采样值计算差分。 */
+    Map<String, Long> laneDiagnostics() {
+        var totals = new HashMap<String, Long>();
+        for (var lane : lanes) lane.diagnostics().forEach((key, value) -> totals.merge(key, value, Long::sum));
+        return Map.copyOf(totals);
+    }
+
     public StartupWallRange startupRange() { return startupRange; }
 
     long prewarmTargetSegments() { return startupRange.segments(); }

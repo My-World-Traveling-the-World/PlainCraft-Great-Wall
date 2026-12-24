@@ -196,7 +196,7 @@ class StartupProgressUiTest {
         assertFalse(production.substring(gate, bulk).contains("Stage.PREWARM"));
         var renderer = Files.readString(Path.of("src/client/java/local/plaincraft/greatwall/client/GreatWallLoadingProgressRenderer.java"));
         assertTrue(renderer.contains("PrewarmUiModel.stages()"));
-        assertTrue(renderer.contains("snapshot.stageElapsedMillis(stage)"));
+        assertTrue(renderer.contains("snapshot.workElapsedMillis(stage)"));
         assertTrue(renderer.contains("LoadingCardLayout.fit("));
         assertTrue(renderer.contains("graphics.pose().scale(layout.scale(), layout.scale(), 1F)"));
         assertTrue(renderer.contains("if (!snapshot.active() && !snapshot.failed()) return;"));

@@ -3,6 +3,7 @@ package local.plaincraft.greatwall.client;
 import local.plaincraft.greatwall.lifecycle.PrewarmProgress;
 import local.plaincraft.greatwall.lifecycle.PrewarmUiModel;
 import local.plaincraft.greatwall.lifecycle.LoadingCardLayout;
+import local.plaincraft.greatwall.lifecycle.WallLoadingBand;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -21,22 +22,16 @@ public final class GreatWallLoadingProgressRenderer {
     private static final int TEXT_SECONDARY = 0xFFB7C0CC;
     private static final int TEXT_MUTED = 0xFF8D97A6;
     private static final int THEME = 0xFFE8B84C;          // 金色
-    private static final int THEME_DIM = 0xFF7A6430;      // 未点亮的线稿
     private static final int STEP_DONE = 0xFF7FD07F;      // 完成状态的绿色
     private static final int STEP_PENDING = 0xFF5A6472;   // 等待状态的灰色
     private static final int STEP_FAILED = 0xFFF18B8B;
     private static final String LANG = "plaincraft.great_wall.loading_progress.";
     // 卡片下面还可能有原版区块格子和其他模组的背景，画布用不透明底色。
     private static final int BAND_BG = 0xFF101622;
-    private static final int RIDGE_FAR = 0xFF141920;      // 远景山层
-    private static final int RIDGE_MID = 0xFF182029;      // 中景山层
-    private static final int RIDGE = 0xFF1C222E;          // 近景山脊
-    private static final int FLAG = 0xFFD98A3C;           // 敌楼旗帜
-    private static final int WALL_DARK = 0xFF8A6E28;      // 墙体侧面阴影
-    private static final int OPENING = 0xFF10141C;        // 敌楼门窗
     private static final int TORCH_LIT = 0xFFFFD77A;
     private static final int TORCH_HOT = 0xFFFFF3C0;
     private static final int TORCH_GLOW = 0x3CFFB450;     // 火焰光晕
+    private static WallLoadingBand band;
 
     private GreatWallLoadingProgressRenderer() {
     }
@@ -113,111 +108,21 @@ public final class GreatWallLoadingProgressRenderer {
                                  PrewarmProgress.Snapshot snapshot) {
         graphics.fill(x, y, x + width, y + height, BAND_BG);
         int litWidth = Math.round(width * snapshot.overallPercent() / 100.0F);
-        // 三层山景由远及近叠放，城墙沿近景山脊绘制。
-        drawMountainLayer(graphics, x, y, width, height, 42, 3.0, 7.0, RIDGE_FAR);
-        drawMountainLayer(graphics, x, y, width, height, 27, 4.0, 9.0, RIDGE_MID);
-        drawMountainLayer(graphics, x, y, width, height, 15, 3.0, 7.0, RIDGE);
-        // 先绘制完整暗色墙体，再按已完成宽度覆盖亮色墙体。
-
-        drawWall(graphics, x, y, width, height, 0, width, THEME_DIM, false);
-        drawWall(graphics, x, y, width, height, 0, litWidth, THEME, true);
-        drawTorch(graphics, x + Math.min(litWidth, width - 6), y, height, snapshot);
-    }
-
-    /** 绘制单层山景，{@code lift} 指定最低点距底边的高度。 */
-    private static void drawMountainLayer(GuiGraphics graphics, int x, int y, int width, int height,
-                                          int lift, double f1, double f2, int color) {
-        int bottom = y + height;
-        for (int i = 0; i < width; i++) {
-            double t = i / (double) Math.max(1, width);
-            int top = bottom - lift - (int) Math.round(
-                    14 * Math.abs(Math.sin(t * Math.PI * f1)) + 8 * Math.abs(Math.sin(t * Math.PI * f2)));
-            graphics.fill(x + i, top, x + i + 1, bottom, color);
-        }
-    }
-
-    /**
-     * 绘制横向区间内的墙体、垛口和敌楼，旗帜随点亮范围显示。
-     * 逐列限定绘制范围，实现进度裁切。
-     */
-    private static void drawWall(GuiGraphics graphics, int x, int y, int width, int height,
-                                 int from, int to, int color, boolean lit) {
-        if (to <= from) return;
-        int base0 = 15;
-        int bodyA = 3, bodyB = 5;
-        int crenel = 2;
-        int towerRise = 13, roofRise = 2;
-        int baseline = y + height - base0;
-        int shaded = lit ? WALL_DARK : THEME_DIM;
-        for (int i = Math.max(0, from); i < Math.min(width, to); i++) {
-            int ridge = baseline - ridgeHeight(i, width);
-            // 墙顶、墙身和底部阴影分层绘制。
-            graphics.fill(x + i, ridge, x + i + 1, ridge + bodyA, color);
-            graphics.fill(x + i, ridge + bodyA, x + i + 1, ridge + bodyB, shaded);
-            // 每三列在墙顶绘制一个垛口。
-            if ((i % 3) == 0) {
-                graphics.fill(x + i, ridge - crenel, x + i + 1, ridge, color);
-            }
-            // 在三分之一和三分之二位置绘制敌楼。
-            if (isTower(i, width)) {
-                int towerTop = ridge - towerRise;
-                graphics.fill(x + i, towerTop, x + i + 1, ridge, color);
-                if (isTowerRoof(i, width)) {
-                    graphics.fill(x + i, towerTop - roofRise, x + i + 1, towerTop, color);
-                }
-            }
-        }
-        // 门窗和旗帜仅在点亮阶段按楼绘制一次。
-        if (lit) {
-            int t1 = width / 3;
-            int t2 = (width * 2) / 3;
-            drawTowerDetail(graphics, x + t1, baseline - ridgeHeight(t1, width));
-            drawTowerDetail(graphics, x + t2, baseline - ridgeHeight(t2, width));
-        }
-    }
-
-    /** 绘制敌楼门窗与旗帜，{@code ridge} 为该处墙顶高度。 */
-    private static void drawTowerDetail(GuiGraphics graphics, int cx, int ridge) {
-        // 楼底拱门。
-        graphics.fill(cx - 1, ridge - 4, cx + 2, ridge, OPENING);
-        graphics.fill(cx, ridge - 5, cx + 1, ridge - 4, OPENING);
-        // 上部门窗。
-        graphics.fill(cx - 1, ridge - 9, cx, ridge - 7, OPENING);
-        graphics.fill(cx + 1, ridge - 9, cx + 2, ridge - 7, OPENING);
-        // 向右展开的旗帜。
-        int poleTop = ridge - 20;
-        graphics.fill(cx, poleTop, cx + 1, ridge - 13, FLAG);
-        graphics.fill(cx + 1, poleTop, cx + 5, poleTop + 2, FLAG);
-    }
-
-    private static int ridgeHeight(int i, int width) {
-        // 叠加两条正弦曲线形成起伏的墙线。
-        double t = i / (double) Math.max(1, width);
-        return 10 + (int) Math.round(8 * Math.sin(t * Math.PI * 2.0) + 5 * Math.sin(t * Math.PI * 5.0));
-    }
-
-    private static boolean isTower(int i, int width) {
-        int t1 = width / 3;
-        int t2 = (width * 2) / 3;
-        return (Math.abs(i - t1) <= 4) || (Math.abs(i - t2) <= 4);
-    }
-
-    private static boolean isTowerRoof(int i, int width) {
-        int t1 = width / 3;
-        int t2 = (width * 2) / 3;
-        return (Math.abs(i - t1) <= 6) || (Math.abs(i - t2) <= 6);
+        if (band == null || !band.matches(width, height)) band = new WallLoadingBand(width, height);
+        band.draw(litWidth, (left, top, right, bottom, color) ->
+                graphics.fill(x + left, y + top, x + right, y + bottom, color));
+        int column = Math.clamp(litWidth, 0, width - 6);
+        drawTorch(graphics, x + column, y + band.wallTop(column) - 5, snapshot);
     }
 
     /** 在已完成区间的墙顶前沿绘制施工火炬。 */
-    private static void drawTorch(GuiGraphics graphics, int cx, int y, int height,
+    private static void drawTorch(GuiGraphics graphics, int cx, int wallTop,
                                   PrewarmProgress.Snapshot snapshot) {
         // 按实际时间轻微改变火焰亮度。
-        long t = System.currentTimeMillis() / 90L;
+        long t = snapshot.elapsedMillis() / 90L;
         boolean hot = (t % 2L) == 0L;
         int flame = hot ? TORCH_HOT : TORCH_LIT;
         // 火炬底部位于施工前沿墙顶上方。
-        int baseline = y + height - 15;
-        int wallTop = baseline - ridgeHeight(Math.max(0, cx), 1) - 5;
         int fx = cx;
         int fy = wallTop + (int) (t % 2L);
         // 火焰后方叠加柔和光晕。
@@ -383,7 +288,7 @@ public final class GreatWallLoadingProgressRenderer {
             y += LINE;
         }
         Component lanes = Component.translatable("plaincraft.great_wall.loading_progress.detail_lanes",
-                snapshot.lanes(), snapshot.overallPercent());
+                snapshot.activeLanes() < 0 ? "?" : snapshot.activeLanes(), snapshot.lanes(), snapshot.overallPercent());
         drawFitted(graphics, font, lanes, x, y, width, TEXT_MUTED);
         return y + LINE;
     }
@@ -395,7 +300,7 @@ public final class GreatWallLoadingProgressRenderer {
         if (stage == PrewarmProgress.Stage.FINE_SAMPLE && done > total && total <= 1)
             return Component.translatable(key + "_indeterminate", done);
         if (total <= 0) return Component.translatable(key + "_unknown");
-        long elapsedMs = snapshot.stageElapsedMillis(stage);
+        long elapsedMs = snapshot.workElapsedMillis(stage);
         // 两个长阶段附带速率和剩余时间，其他阶段显示计数。
 
         boolean rateWorthy = stage == PrewarmProgress.Stage.FINE_SAMPLE

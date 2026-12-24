@@ -54,6 +54,8 @@ final class FineSampleStage {
     private volatile java.util.concurrent.atomic.AtomicLong fineSampleWideSections;
     private volatile java.util.concurrent.atomic.AtomicLong fineSampleProbed;
     private volatile long fineSampleStartNanos;
+    private java.util.Map<String, Long> fineSampleBaseline = java.util.Map.of();
+    private final long progressEpoch = local.plaincraft.greatwall.lifecycle.PrewarmProgress.epoch();
     private volatile long fineSampleLastLogNanos;
     /** 保存提前发布回调，让原停滞策略可以结束启动等待。 */
     private volatile Runnable fineSampleAbandon;
@@ -174,6 +176,7 @@ final class FineSampleStage {
         fineSampleWideSections = wideSections;
         fineSampleProbed = probedColumns;
         fineSampleStartNanos = System.nanoTime();
+        fineSampleBaseline = scheduler.laneDiagnostics();
         fineSampleLastLogNanos = 0L;
         // 上次强制结案不能让本次在样本不足时提前发布。
         var forcedFlag = new java.util.concurrent.atomic.AtomicBoolean();
@@ -227,14 +230,15 @@ final class FineSampleStage {
                 local.plaincraft.greatwall.lifecycle.PrewarmProgress.setSubProgress(
                         local.plaincraft.greatwall.lifecycle.PrewarmProgress.Stage.FINE_SAMPLE, Math.min(done, Math.max(1, expectedColumns.get())), expectedColumns.get());
                 // 拆开地形步进、构建和缓存成本，便于定位耗时。
-                long blockMs = scheduler.laneDiagnostic("block-ms");
-                long sliceMs = scheduler.laneDiagnostic("slice-ms");
-                long constructMs = scheduler.laneDiagnostic("construct-ms");
-                long cellMs = scheduler.laneDiagnostic("cell-ms");
-                long biomeMs = scheduler.laneDiagnostic("biome-ms");
-                long surfaceMs = scheduler.laneDiagnostic("surface-ms");
+                var costs = sampleDiagnostics();
+                long blockMs = costs.getOrDefault("block-ms", 0L);
+                long sliceMs = costs.getOrDefault("slice-ms", 0L);
+                long constructMs = costs.getOrDefault("construct-ms", 0L);
+                long cellMs = costs.getOrDefault("cell-ms", 0L);
+                long biomeMs = costs.getOrDefault("biome-ms", 0L);
+                long surfaceMs = costs.getOrDefault("surface-ms", 0L);
                 long walkMs = blockMs + sliceMs + constructMs + cellMs + biomeMs + surfaceMs;
-                GreatWallMod.LOGGER.info("[GreatWall:S1C] FINE_SAMPLE_DONE columns={} raw={} repeatedPct={} "
+                GreatWallMod.LOGGER.info("[GreatWall:S1C] FINE_SAMPLE_DONE metricScope=lane_delta_since_fine_start columns={} raw={} repeatedPct={} "
                                 + "expectedColumns={} chunkCacheHits={} chunkCacheMisses={} lanes={} "
                                 + "walkedBlocks={} blocksPerColumn={} leadRetries={} retryPct={} "
                                 + "blockMs={} sliceMs={} constructMs={} cellMs={} biomeMs={} surfaceMs={} "
@@ -244,16 +248,16 @@ final class FineSampleStage {
                         done, rawColumns.get(),
                         rawColumns.get() == 0 ? 0 : Math.round(100f * (rawColumns.get() - done) / rawColumns.get()),
                         expectedColumns.get(),
-                        scheduler.laneDiagnostic("chunk-cache-hits"), scheduler.laneDiagnostic("chunk-cache-misses"),
+                        costs.getOrDefault("chunk-cache-hits", 0L), costs.getOrDefault("chunk-cache-misses", 0L),
                         laneCount,
-                        scheduler.laneDiagnostic("walked-blocks"),
-                        done == 0 ? 0 : scheduler.laneDiagnostic("walked-blocks") / done,
-                        scheduler.laneDiagnostic("lead-retries"),
-                        done == 0 ? 0 : Math.round(100f * scheduler.laneDiagnostic("lead-retries") / done),
+                        costs.getOrDefault("walked-blocks", 0L),
+                        done == 0 ? 0 : costs.getOrDefault("walked-blocks", 0L) / done,
+                        costs.getOrDefault("lead-retries", 0L),
+                        done == 0 ? 0 : Math.round(100f * costs.getOrDefault("lead-retries", 0L) / done),
                         blockMs, sliceMs, constructMs, cellMs, biomeMs, surfaceMs,
                         percentOf(blockMs, walkMs), percentOf(sliceMs, walkMs), walkMs,
                         done == 0 ? 0 : walkMs / done,
-                        scheduler.laneDiagnostic("surface-memo-hits"),
+                        costs.getOrDefault("surface-memo-hits", 0L),
                         walkedSections.get(), wideSections.get(),
                         walkedSections.get() == 0 ? 0
                                 : Math.round(100f * wideSections.get() / walkedSections.get()),
@@ -284,6 +288,9 @@ final class FineSampleStage {
                 ? () -> aggregate.completeExceptionally(new IllegalStateException("长城精采样停止推进，施工证据不完整"))
                 : completion;
         aggregate.whenComplete((v, e) -> {
+            local.plaincraft.greatwall.lifecycle.PrewarmProgress.ifCurrent(progressEpoch, () ->
+                    local.plaincraft.greatwall.lifecycle.PrewarmProgress.finishWork(
+                            local.plaincraft.greatwall.lifecycle.PrewarmProgress.Stage.FINE_SAMPLE));
             // 提前结案或失败时扫尾，取消与迟到的备用路线申请可以并发。
             synchronized (this) {
                 activeSample = null;
@@ -549,7 +556,8 @@ final class FineSampleStage {
         String eta = expected > columns && rate > 0.0
                 ? String.format(java.util.Locale.ROOT, "%.0f", (expected - columns) / rate)
                 : "?";
-        GreatWallMod.LOGGER.info("[GreatWall:S1C] FINE_SAMPLE_PROGRESS columns={} expected={} rate={}/s "
+        var costs = sampleDiagnostics();
+        GreatWallMod.LOGGER.info("[GreatWall:S1C] FINE_SAMPLE_PROGRESS metricScope=lane_delta_since_fine_start columns={} expected={} rate={}/s "
                         + "eta={}s raw={} repeatedPct={} expectedSections={} lanes={} chunkCacheHits={} "
                         + "chunkCacheMisses={} walkedBlocks={} "
                         + "blocksPerColumn={} leadRetries={} retryPct={} blockMs={} sliceMs={} constructMs={} "
@@ -560,18 +568,26 @@ final class FineSampleStage {
                 rawColumns,
                 rawColumns == 0 ? 0 : Math.round(100f * (rawColumns - columns) / rawColumns),
                 sections == 0 ? 0 : expected / Math.max(1, rawColumns / sections),
-                laneCount, scheduler.laneDiagnostic("chunk-cache-hits"), scheduler.laneDiagnostic("chunk-cache-misses"),
-                scheduler.laneDiagnostic("walked-blocks"),
-                columns == 0 ? 0 : scheduler.laneDiagnostic("walked-blocks") / columns,
-                scheduler.laneDiagnostic("lead-retries"),
-                columns == 0 ? 0 : Math.round(100f * scheduler.laneDiagnostic("lead-retries") / columns),
-                scheduler.laneDiagnostic("block-ms"), scheduler.laneDiagnostic("slice-ms"), scheduler.laneDiagnostic("construct-ms"),
-                scheduler.laneDiagnostic("cell-ms"), scheduler.laneDiagnostic("biome-ms"), scheduler.laneDiagnostic("surface-ms"),
-                scheduler.laneDiagnostic("surface-memo-hits"),
+                laneCount, costs.getOrDefault("chunk-cache-hits", 0L), costs.getOrDefault("chunk-cache-misses", 0L),
+                costs.getOrDefault("walked-blocks", 0L),
+                columns == 0 ? 0 : costs.getOrDefault("walked-blocks", 0L) / columns,
+                costs.getOrDefault("lead-retries", 0L),
+                columns == 0 ? 0 : Math.round(100f * costs.getOrDefault("lead-retries", 0L) / columns),
+                costs.getOrDefault("block-ms", 0L), costs.getOrDefault("slice-ms", 0L), costs.getOrDefault("construct-ms", 0L),
+                costs.getOrDefault("cell-ms", 0L), costs.getOrDefault("biome-ms", 0L), costs.getOrDefault("surface-ms", 0L),
+                costs.getOrDefault("surface-memo-hits", 0L),
                 sections, wideSections,
                 sections == 0 ? 0 : Math.round(100f * wideSections / sections),
                 sections == 0 ? 0 : rawColumns / sections,
                 sections == 0 ? 0 : probes / sections);
+    }
+
+    /** 差分包含这段时间内的并发通道工作，不能称为精采独占 CPU 时间。 */
+    private java.util.Map<String, Long> sampleDiagnostics() {
+        var delta = new java.util.HashMap<String, Long>();
+        scheduler.laneDiagnostics().forEach((key, value) ->
+                delta.put(key, Math.max(0L, value - fineSampleBaseline.getOrDefault(key, 0L))));
+        return delta;
     }
 
     /** 无论完成还是关闭，都可以幂等撤下定时器。 */

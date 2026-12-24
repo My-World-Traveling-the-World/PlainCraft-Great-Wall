@@ -1,5 +1,17 @@
 # 万里长城开发指南与交接
 
+## 2026-12-24 W47/R23 与长城卡片绘制交付
+
+本批基于 `7c05fefd`，当前任务及全部构件摘要见[三模组交付记录](../roadweaver-next/docs/maintenance/2026-12-24-three-mod-startup-delivery.md)。W47 将并行工序的实际经过时间与互斥主阶段账本分别记录，界面速率使用工序时钟。`WALL_WORK_ACCOUNT scope=overlapping_elapsed` 允许重叠，不能相加作为整轮墙钟。真实忙通道由 OracleLane 当前执行状态提供，工序累计采样量使用本次精采起点差分。
+
+精采差分日志明确标记 `metricScope=lane_delta_since_fine_start`，可能含同一时间内并行的规划查询，不表示精采独占 CPU 时间。旧会话的通道绑定和精采结束回调按进度世代隔离。
+
+W49 长城部分将静态山景及墙体按画布尺寸缓存并合并矩形。260/500/840 格宽画布在满进度时，绘制调用分别从 `2042/3882/6488` 降至 `826/1004/1233`，54 组像素对照一致。火炬跟随卡片内墙顶，失败后动画时刻冻结。河流和道路静态绘制部分仍在清单中。
+
+JUnit `1362/1362`，238 份 XML，失败、错误及跳过均为 `0`。客户端、两类烟测和 GameTest 源码编译、接口包、正式包及发布校验全部通过。日志为 `build/verification-w47-w49-20261224.log`。启动工具 17 项回归通过，并用历史 `12232154` 完整日志回放得到全部检查点通过。两份日志分别为 `build/verification-startup-verifier-20261224.log`、`build/verification-startup-real-log-20261224.log`。
+
+W45/W46/W48 继续实施，实际完整开局和帧耗时仍待 R7。隔离服保持暂停，河流 → 长城全部计划落盘和保护发布 → 道路严格串行。
+
 ## 2026-12-24 三模组外审交叉核验
 
 完整外审已结合当前源码与离线探针核对，W45～W47 继续实施，新增 W48 的 RandomState 复用验证及 W49 的三卡片绘制优化。完整裁决、17 个跟踪编号和实施依赖见[交叉复核清单](../roadweaver-next/docs/maintenance/2026-12-24-three-mod-audit-crosscheck.md)。
