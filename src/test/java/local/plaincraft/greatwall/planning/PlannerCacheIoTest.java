@@ -6,13 +6,101 @@ import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicInteger;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.FailureCode;
+import local.plaincraft.greatwall.model.WallTypes.SegmentKey;
+import local.plaincraft.greatwall.persistence.SegmentCacheStore;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class PlannerCacheIoTest {
+    @TempDir java.nio.file.Path directory;
+
+    @Test void optionalReadRejectionSettlesAsAMissAndLaterReadsCanStillUseTheDisk() {
+        var pump = new ManualExecutor();
+        var disk = new ManualExecutor();
+        var attempts = new AtomicInteger();
+        var state = new ConcurrentHashMap<String, Long>();
+        var failures = new ArrayList<WallFailure>();
+        var recipe = PlanningFixtures.recipe(17);
+        var key = new SegmentKey(recipe.recipeHash(), recipe.dimension(), 0);
+        var store = new SegmentCacheStore(directory, recipe);
+        var io = new PlannerCacheIo(pump, task -> {
+            if (attempts.getAndIncrement() == 0) throw new RejectedExecutionException("首次磁盘排队已满");
+            disk.execute(task);
+        }, store, state, failures::add);
+
+        var refused = io.readPlan(key);
+        pump.runAll();
+        assertTrue(refused.isDone(), "可重建缓存读被拒后必须结案，不能永久等待");
+        assertTrue(refused.join().isEmpty());
+        assertTrue(failures.isEmpty(), "单次缓存读取拒绝不能终止整个规划器");
+        assertFalse(state.containsKey("cache-disabled"), "瞬时排队拒绝后仍允许下一次命中");
+        var next = io.readGeometry(key);
+        pump.runAll();
+        disk.runAll();
+        pump.runAll();
+        assertTrue(next.isDone());
+        assertTrue(next.join().isEmpty());
+        assertEquals(2, attempts.get());
+        assertEquals(0L, state.get("io-pending"));
+    }
+
+    @Test void closeSettlesReadsWaitingBehindAnInFlightWrite() {
+        var pump = new ManualExecutor();
+        var disk = new ManualExecutor();
+        var state = new ConcurrentHashMap<String, Long>();
+        var io = new PlannerCacheIo(pump, disk, null, state, unexpected -> fail(unexpected));
+        io.execute(() -> {});
+        var key = new SegmentKey(PlanningFixtures.HASH, "minecraft:overworld", 0);
+        var pending = io.readPlan(key);
+        pump.runAll();
+        assertFalse(pending.isDone());
+        state.put("closed", 1L);
+        io.discardQueued();
+        assertTrue(pending.isDone(), "关闭时必须结束尚未送往磁盘的可选读");
+        assertTrue(pending.join().isEmpty());
+        disk.runAll();
+        pump.runAll();
+        assertTrue(io.drain().isDone());
+        assertEquals(0L, state.get("io-pending"));
+    }
+
+    @Test void optionalReadRejectionDoesNotHideTheRequiredWriteQueuedBehindIt() {
+        var pump = new ManualExecutor();
+        var state = new ConcurrentHashMap<String, Long>();
+        var failures = new ArrayList<WallFailure>();
+        var io = new PlannerCacheIo(pump, task -> {
+            throw new RejectedExecutionException("磁盘队列拒绝");
+        }, null, state, failures::add);
+        var optional = io.readPlan(new SegmentKey(PlanningFixtures.HASH, "minecraft:overworld", 0));
+        var required = io.persistFinalPlans(List.of());
+        pump.runAll();
+        assertTrue(optional.isDone());
+        assertTrue(optional.join().isEmpty());
+        assertTrue(required.isCompletedExceptionally(), "最终计划落盘失败仍须阻止发布");
+        assertEquals(1, failures.size());
+        assertEquals(FailureCode.IO_FAILED, failures.getFirst().code());
+        assertEquals(0L, state.get("io-pending"));
+    }
+
+    @Test void closeBeforePumpAdmissionSettlesTheReadAndReturnsItsCapacity() {
+        var pump = new ManualExecutor();
+        var state = new ConcurrentHashMap<String, Long>();
+        var io = new PlannerCacheIo(pump, task -> fail("关闭后不能提交磁盘任务"),
+                null, state, unexpected -> fail(unexpected));
+        var optional = io.readGeometry(new SegmentKey(PlanningFixtures.HASH, "minecraft:overworld", 0));
+        state.put("closed", 1L);
+        pump.runAll();
+        assertTrue(optional.isDone());
+        assertTrue(optional.join().isEmpty());
+        assertTrue(io.drain().isDone());
+        assertEquals(0L, state.get("io-pending"));
+    }
+
     @Test void closingReturnsQueuedAndInFlightCapacityExactlyOnce() {
         var pump = new ManualExecutor();
         var disk = new ManualExecutor();

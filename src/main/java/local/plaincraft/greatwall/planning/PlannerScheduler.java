@@ -902,7 +902,7 @@ public final class PlannerScheduler implements AutoCloseable {
     public long configuredSegmentLimitForDiagnostics() { return startupRange.configuredSegments(); }
 
     private void failCacheIo(WallFailure failure) {
-        // 缓存执行器拒绝时也要终结已接收的规划请求，不能把它伪装成普通缓存未命中。
+        // 最终计划或结构证据等必需写入被拒时，结束等待中的请求并保留原始原因。
         recordFailure(failure, "CACHE_IO", -1, 0);
         routeFlights.forEach((key, future) -> future.completeExceptionally(failure));
         geometryFlights.forEach((key, future) -> future.completeExceptionally(failure));

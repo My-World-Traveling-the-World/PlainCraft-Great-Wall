@@ -16,7 +16,8 @@ final class PlannerCacheIo {
     private final SegmentCacheStore store;
     private final ConcurrentHashMap<String, Long> state;
     private final Consumer<WallFailure> fatal;
-    private final ArrayDeque<Runnable> queue = new ArrayDeque<>();
+    private record Pending(Runnable action, Consumer<WallFailure> rejected) {}
+    private final ArrayDeque<Pending> queue = new ArrayDeque<>();
     private boolean active;
     private final java.util.Set<CompletableFuture<Void>> requiredWrites = ConcurrentHashMap.newKeySet();
     /** 关闭后仍在磁盘线程中的任务必须结案，才能对外报告调度器已排空。 */
@@ -48,6 +49,9 @@ final class PlannerCacheIo {
                 try { result.complete(operation.read()); }
                 catch (IOException error) { state.put("cache-disabled", 1L); result.complete(Optional.empty()); }
                 catch (Throwable error) { result.completeExceptionally(error); }
+            }, failure -> {
+                noteRejection();
+                result.complete(Optional.empty());
             });
         } catch (RejectedExecutionException full) {
             noteRejection();
@@ -98,7 +102,7 @@ final class PlannerCacheIo {
             execute(() -> {
                 try { operation.write(); }
                 catch (IOException error) { state.put("cache-disabled", 1L); }
-            });
+            }, failure -> noteRejection());
         } catch (RejectedExecutionException full) {
             noteRejection();
         }
@@ -111,6 +115,18 @@ final class PlannerCacheIo {
     }
 
     void execute(Runnable task) {
+        execute(task, this::rejectRequired);
+    }
+
+    private void rejectRequired(WallFailure failure) {
+        requiredWrites.forEach(future -> future.completeExceptionally(failure));
+        if (failure.code() != FailureCode.CLOSED) {
+            state.put("cache-disabled", 1L);
+            fatal.accept(failure);
+        }
+    }
+
+    private void execute(Runnable task, Consumer<WallFailure> onRejected) {
         if (closed()) throw new RejectedExecutionException("planner closed");
         boolean[] admitted = {false};
         state.compute("io-pending", (key, old) -> {
@@ -123,8 +139,12 @@ final class PlannerCacheIo {
         inFlight.incrementAndGet();
         try {
             pump.execute(() -> {
-                if (closed()) { release(1); return; }
-                queue.addLast(task);
+                if (closed()) {
+                    try { onRejected.accept(new WallFailure(FailureCode.CLOSED, "缓存操作在关闭后取消")); }
+                    finally { release(1); }
+                    return;
+                }
+                queue.addLast(new Pending(task, onRejected));
                 pumpQueue();
             });
         } catch (RuntimeException rejected) {
@@ -136,10 +156,10 @@ final class PlannerCacheIo {
     private void pumpQueue() {
         if (active || queue.isEmpty() || closed()) return;
         active = true;
-        Runnable next = queue.removeFirst();
+        Pending next = queue.removeFirst();
         try {
             io.execute(() -> {
-                try { next.run(); }
+                try { next.action().run(); }
                 finally {
                     release(1);
                     try { pump.execute(() -> { active = false; pumpQueue(); }); }
@@ -149,18 +169,19 @@ final class PlannerCacheIo {
         } catch (RuntimeException rejected) {
             active = false;
             release(1);
-            state.put("cache-disabled", 1L);
-            var failure = new WallFailure(FailureCode.IO_FAILED, "IO executor rejected a required continuation", rejected);
-            requiredWrites.forEach(future -> future.completeExceptionally(failure));
-            fatal.accept(failure);
+            var failure = new WallFailure(FailureCode.IO_FAILED, "磁盘执行器拒绝缓存操作", rejected);
+            next.rejected().accept(failure);
+            // 可重建读写被拒后继续处理队列，必需写入则由失败处理器结束会话。
+            pumpQueue();
         }
     }
 
     void discardQueued() {
         // 仅归还未送往磁盘的额度；在跑的任务退出时会归还自己的额度。
-        release(queue.size());
-        queue.clear();
         var failure = new WallFailure(FailureCode.CLOSED, "计划写入在调度器关闭时取消");
+        int discarded = queue.size();
+        while (!queue.isEmpty()) queue.removeFirst().rejected().accept(failure);
+        release(discarded);
         requiredWrites.forEach(future -> future.completeExceptionally(failure));
         completeDrainIfSettled();
     }

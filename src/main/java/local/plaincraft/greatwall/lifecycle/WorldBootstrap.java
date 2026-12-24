@@ -263,70 +263,11 @@ public final class WorldBootstrap implements AutoCloseable {
 
     /** 空闲通道只预取地形列。候选顺序和主轴选择始终由首个通道决定，缺列时由它补采。 */
     private void schedulePrefetch(RootSearch search, OracleLane primary) {
-        List<OracleLane> lanes;
-        try {
-            lanes = laneSnapshot.get("lanes");
-        } catch (RuntimeException unavailable) {
-            return;
-        }
-        if (lanes == null || lanes.size() < 2) return;
-        List<RootSearch.ColumnKey> pending;
-        try {
-            // 粗采与地基复核都能提前枚举待采坐标。
-            pending = search.pendingCoarseReads();
-            if (pending.isEmpty()) pending = search.pendingFootprintReads();
-        } catch (RuntimeException notOwnerOrWrongPhase) {
-            return;
-        }
-        if (pending.isEmpty()) return;
-        // 每个空闲通道一次只分一片，候选被淘汰后少做无用采样。
-        int idleLanes = Math.max(1, lanes.size() - 1);
-        int perLane = Math.max(4, (pending.size() + idleLanes - 1) / idleLanes);
-        int cursor = 0;
-        for (var lane : lanes) {
-            if (lane == primary) continue;
-            if (cursor >= pending.size()) break;
-            int end = Math.min(pending.size(), cursor + perLane);
-            var slice = List.copyOf(pending.subList(cursor, end));
-            cursor = end;
-            // 下一轮会重新枚举待采坐标，先登记占用以免多条通道重复采样。
-            var mine = new java.util.ArrayList<RootSearch.ColumnKey>(slice.size());
-            for (var key : slice) {
-                if (search.claimPrefetch(key)) mine.add(key);
-            }
-            if (mine.isEmpty()) continue;
-            try {
-                var accepted = lane.submit(oracle -> {
-                    try {
-                        for (var key : mine) {
-                            if (state.containsKey("closed") || state.containsKey("failed")) break;
-                            search.prefetch(key, oracle);
-                        }
-                    } finally {
-                        // 提前结束时归还尚未处理的坐标。
-                        search.releasePrefetch(mine);
-                    }
-                    return null;
-                });
-                if (accepted != null) {
-                    accepted.whenComplete((ignored, failure) -> {
-                        if (failure == null) return;
-                        // 通道饱和时也可能通过异步结果报告拒绝。
-                        prefetchLaneRefusals.incrementAndGet();
-                        search.releasePrefetch(mine);
-                    });
-                }
-            } catch (RuntimeException laneRefused) {
-                prefetchLaneRefusals.incrementAndGet();
-                search.releasePrefetch(mine);
-            }
-        }
-        prefetchBatches.incrementAndGet();
-        prefetchLastSize = pending.size();
+        rootPrefetch.schedule(search, primary, laneSnapshot.get("lanes"));
     }
 
-    /** 仅计入确有预取候选的批次。 */
-    private final java.util.concurrent.atomic.AtomicLong prefetchBatches = new java.util.concurrent.atomic.AtomicLong();
+    private final RootPrefetch rootPrefetch = new RootPrefetch(
+            () -> state.containsKey("closed") || state.containsKey("failed"));
     /** 所有选址推进轮次，包含无需预取的轮次。 */
     private final java.util.concurrent.atomic.AtomicLong roundTrips = new java.util.concurrent.atomic.AtomicLong();
     private final java.util.concurrent.atomic.AtomicLong sumSchedulePrefetchNanos = new java.util.concurrent.atomic.AtomicLong();
@@ -341,8 +282,6 @@ public final class WorldBootstrap implements AutoCloseable {
     private final java.util.concurrent.atomic.AtomicLong sumPumpHopNanos = new java.util.concurrent.atomic.AtomicLong();
     /** 处理结果本身的耗时。 */
     private final java.util.concurrent.atomic.AtomicLong sumCallbackNanos = new java.util.concurrent.atomic.AtomicLong();
-    private final java.util.concurrent.atomic.AtomicLong prefetchLaneRefusals = new java.util.concurrent.atomic.AtomicLong();
-    private volatile int prefetchLastSize;
     private final java.util.concurrent.atomic.AtomicLong rootCacheHits = new java.util.concurrent.atomic.AtomicLong();
     // 阶段变化时立即打印，其余按候选进度限频。
     private final java.util.concurrent.atomic.AtomicLong lastLoggedCandidate = new java.util.concurrent.atomic.AtomicLong(-1L);
@@ -363,9 +302,7 @@ public final class WorldBootstrap implements AutoCloseable {
     }
 
     public Map<String, Long> prefetchDiagnostics() {
-        return Map.of("prefetch-batches", prefetchBatches.get(),
-                "prefetch-lane-refusals", prefetchLaneRefusals.get(),
-                "prefetch-last-size", (long) prefetchLastSize);
+        return rootPrefetch.diagnostics();
     }
 
     /** 依次核对候选与原版结构的冲突，当前批次全部受阻时再核对下一批。 */

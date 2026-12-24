@@ -616,16 +616,17 @@ class PlannerSchedulerTest {
         }
     }
 
-    @Test void rejectedIoExecutorCannotLeaveAnUnfinishedFuture() {
+    @Test void rejectedOptionalCacheReadsStillDeliverComputedGeometry() throws Exception {
         var recipe = PlanningFixtures.recipe(0);
-        try (var scheduler = new PlannerScheduler(recipe, () -> AnalyticTerrainOracle.ridge(false),
+        try (var scheduler = new PlannerScheduler(recipe, () -> AnalyticTerrainOracle.ridge(true),
                 new SegmentCacheStore(directory.resolve("cache"), recipe), task -> { throw new RejectedExecutionException("fixture"); })) {
-            var lease = scheduler.requireGeometry(0, Priority.PLAYER);
-            assertThrows(Exception.class, () -> lease.future().get(5, TimeUnit.SECONDS));
-            assertTrue(lease.future().isCompletedExceptionally());
-            assertEquals(FailureCode.IO_FAILED, scheduler.failures().get("first").code());
-            assertTrue(scheduler.failures().get("first").originalStack().contains("fixture"));
-            lease.close();
+            scheduler.startupPump();
+            try (var lease = scheduler.requireGeometry(0, Priority.PLAYER)) {
+                var geometry = lease.future().get(10, TimeUnit.SECONDS);
+                assertEquals(0, geometry.key().index());
+                assertTrue(scheduler.failures().isEmpty(), "可重建缓存读取失败后正式几何仍可完成");
+                assertTrue(scheduler.diagnostics().get("cache-backpressure") > 0);
+            }
         }
     }
 
