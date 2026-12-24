@@ -266,6 +266,46 @@ class PlannerCacheIoTest {
         assertEquals(0L, state.get("io-pending"));
     }
 
+    @Test void aRequiredAtomicWriteFailureSettlesAndCanBeRetriedAfterTheTargetIsReleased() throws Exception {
+        var pump = new ManualExecutor();
+        var disk = new ManualExecutor();
+        var state = new ConcurrentHashMap<String, Long>();
+        var failures = new ArrayList<WallFailure>();
+        var recipe = PlanningFixtures.recipe(27);
+        var store = new SegmentCacheStore(directory, recipe);
+        store.writeGeometry(PlanningFixtures.geometry(recipe, 0, java.util.Optional.empty()));
+        java.nio.file.Path marker;
+        try (var files = java.nio.file.Files.walk(directory)) {
+            marker = files.filter(path -> path.getFileName().toString().equals("segment_0.geometry"))
+                    .findFirst().orElseThrow().resolveSibling("segment_0.structures");
+        }
+        java.nio.file.Files.createDirectory(marker);
+        var occupant = marker.resolve("occupied");
+        java.nio.file.Files.writeString(occupant, "暂时占用");
+        var io = new PlannerCacheIo(pump, disk, store, state, failures::add);
+        var refused = io.verifyStructureEvidence(0, PlanningFixtures.HASH);
+        pump.runAll();
+        disk.runAll();
+        pump.runAll();
+        var error = assertThrows(java.util.concurrent.CompletionException.class, refused::join);
+        assertInstanceOf(java.io.IOException.class, error.getCause());
+        assertTrue(failures.isEmpty(), "实际写入失败由请求拥有者结案，不能当作执行器已关闭");
+        assertEquals(0L, state.get("io-pending"));
+        java.nio.file.Files.delete(occupant);
+        java.nio.file.Files.delete(marker);
+
+        var retried = io.verifyStructureEvidence(0, PlanningFixtures.HASH);
+        pump.runAll();
+        disk.runAll();
+        pump.runAll();
+        retried.join();
+        assertEquals(PlanningFixtures.HASH, java.nio.file.Files.readString(marker));
+        assertEquals(0L, state.get("io-pending"));
+        state.put("closed", 1L);
+        io.discardQueued();
+        assertTrue(io.drain().isDone());
+    }
+
     private static final class ManualExecutor implements Executor {
         final ArrayDeque<Runnable> tasks = new ArrayDeque<>();
         @Override public void execute(Runnable task) { tasks.addLast(task); }

@@ -121,4 +121,70 @@ class SegmentCacheTest {
         for (var value : values) assertEquals(value, cache.readGeometry(value.key()).orElseThrow());
         try (var files = Files.walk(directory)) { assertFalse(files.anyMatch(p -> p.toString().endsWith(".tmp"))); }
     }
+
+    @Test void aFailedPayloadRenamePreservesThePreviousPointerAndCanBeRetried() throws Exception {
+        var recipe = PlanningFixtures.recipe(23);
+        var root = directory.resolve("cache");
+        var cache = new SegmentCacheStore(root, recipe);
+        var original = PlanningFixtures.geometry(recipe, 0, Optional.empty());
+        var replacement = PlanningFixtures.geometry(recipe, 0,
+                Optional.of(new Terminal(0, 0, TerminalKind.WORLD_LIMIT)));
+        cache.writeGeometry(original);
+        Path pointer;
+        try (var files = Files.walk(root)) {
+            pointer = files.filter(path -> path.getFileName().toString().equals("segment_0.geometry"))
+                    .findFirst().orElseThrow();
+        }
+        byte[] previous = Files.readAllBytes(pointer);
+        // 用非空目录模拟目标被占用，使真正的原子重命名失败，无需挂钟或平台文件锁。
+        Path blockedPayload = pointer.resolveSibling("segment_0_" + replacement.hash() + ".bin");
+        Files.createDirectory(blockedPayload);
+        Path occupant = blockedPayload.resolve("occupied");
+        Files.writeString(occupant, "保留目标");
+        assertThrows(java.io.IOException.class, () -> cache.writeGeometry(replacement));
+        assertArrayEquals(previous, Files.readAllBytes(pointer));
+        assertEquals(original, new SegmentCacheStore(root, recipe).readGeometry(original.key()).orElseThrow());
+        assertNoTemporaryFiles(root);
+        assertEquals("保留目标", Files.readString(occupant));
+
+        Files.delete(occupant);
+        Files.delete(blockedPayload);
+        cache.writeGeometry(replacement);
+        assertEquals(replacement, new SegmentCacheStore(root, recipe).readGeometry(original.key()).orElseThrow());
+        assertNoTemporaryFiles(root);
+    }
+
+    @Test void aFailedPointerRenameLeavesNoTemporaryFileAndAReopenCanFinishTheWrite() throws Exception {
+        var recipe = PlanningFixtures.recipe(24);
+        var root = directory.resolve("cache");
+        var cache = new SegmentCacheStore(root, recipe);
+        var value = PlanningFixtures.geometry(recipe, 0, Optional.empty());
+        cache.writeGeometry(value);
+        Path pointer;
+        try (var files = Files.walk(root)) {
+            pointer = files.filter(path -> path.getFileName().toString().equals("segment_0.geometry"))
+                    .findFirst().orElseThrow();
+        }
+        Files.delete(pointer);
+        Files.createDirectory(pointer);
+        Path occupant = pointer.resolve("occupied");
+        Files.writeString(occupant, "保留目标");
+        assertThrows(java.io.IOException.class, () -> cache.writeGeometry(value));
+        assertNoTemporaryFiles(root);
+        assertEquals("保留目标", Files.readString(occupant));
+
+        Files.delete(occupant);
+        Files.delete(pointer);
+        var reopened = new SegmentCacheStore(root, recipe);
+        assertTrue(reopened.readGeometry(value.key()).isEmpty());
+        reopened.writeGeometry(value);
+        assertEquals(value, reopened.readGeometry(value.key()).orElseThrow());
+        assertNoTemporaryFiles(root);
+    }
+
+    private static void assertNoTemporaryFiles(Path root) throws Exception {
+        try (var files = Files.walk(root)) {
+            assertFalse(files.anyMatch(path -> path.getFileName().toString().endsWith(".tmp")));
+        }
+    }
 }

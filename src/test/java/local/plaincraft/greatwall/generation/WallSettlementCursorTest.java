@@ -63,6 +63,36 @@ class WallSettlementCursorTest {
         assertEquals(expected.blocks, actual.blocks);
     }
 
+    @Test void metadataExhaustingTheSliceDefersPublicationUntilTheNextTick() {
+        var actual = new Fake(0);
+        var cursor = new WallSettlementCursor<>(plan(), actual);
+        WallBackfillSlice.advance(cursor, () -> false);
+        assertEquals(WallSettlementCursor.Stage.METADATA, cursor.stage());
+        WallBackfillSlice.advance(cursor, () -> actual.events.contains("finish:true"));
+        assertEquals(WallSettlementCursor.Stage.PUBLISH, cursor.stage(),
+                "元数据用尽本刻预算后，群系涂写和更新通知必须留到下刻");
+        assertFalse(actual.events.contains("publish"));
+        assertFalse(actual.events.contains("release"), "暂停时仍持有原区块与计划租约");
+
+        WallBackfillSlice.advance(cursor, () -> false);
+        assertTrue(cursor.result().complete());
+        assertEquals(1, Collections.frequency(actual.events, "finish:true"));
+        assertEquals(1, Collections.frequency(actual.events, "publish"));
+        assertEquals(1, Collections.frequency(actual.events, "release"));
+    }
+
+    @Test void aPlanReplacedWhilePublicationIsPausedNeverPublishesItsOldFootprint() {
+        var actual = new Fake(0);
+        var cursor = new WallSettlementCursor<>(plan(), actual);
+        WallBackfillSlice.advance(cursor, () -> false);
+        WallBackfillSlice.advance(cursor, () -> actual.events.contains("finish:true"));
+        actual.current = false;
+        WallBackfillSlice.advance(cursor, () -> false);
+        assertEquals(WallSettlementCursor.Stage.CANCELLED, cursor.stage());
+        assertFalse(actual.events.contains("publish"));
+        assertEquals(1, Collections.frequency(actual.events, "release"));
+    }
+
     @Test void timeBudgetStopsMidBatchAndLeaseLossPreventsFinishingOldPlan() {
         var actual = new Fake(0);
         var cursor = new WallSettlementCursor<>(plan(600), actual);
