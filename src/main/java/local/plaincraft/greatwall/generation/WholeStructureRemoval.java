@@ -1,0 +1,329 @@
+package local.plaincraft.greatwall.generation;
+
+import com.mojang.serialization.Codec;
+import java.util.ArrayDeque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import local.plaincraft.greatwall.GreatWallMod;
+import local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance;
+import local.plaincraft.greatwall.compat.road.WallRoadGuard;
+import local.plaincraft.greatwall.lifecycle.WorldServices;
+import local.plaincraft.greatwall.model.StructureRemoval;
+import local.plaincraft.greatwall.persistence.StructureRemovalStore;
+import net.fabricmc.fabric.api.attachment.v1.AttachmentRegistry;
+import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.WorldGenLevel;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.levelgen.structure.StructureStart;
+
+/**
+ * 普通结构按整座身份取消。已经落块的构件分刻清理，未加载部分由存档记录和区块加载事件续办。
+ * 保护发布只置脏标记，生成线程只登记结构及取消回执，两处都不等待磁盘或天然列采样。
+ */
+public final class WholeStructureRemoval {
+    private static final ConcurrentHashMap<ServerLevel, State> STATES = new ConcurrentHashMap<>();
+    private static final AttachmentType<Set<String>> CLEARED = AttachmentRegistry.createPersistent(
+            ResourceLocation.fromNamespaceAndPath("plaincraft_great_wall", "cleared_structures"),
+            Codec.STRING.listOf().xmap(Set::copyOf, List::copyOf));
+    private static final long TICK_BUDGET_NANOS = 2_000_000L;
+
+    private WholeStructureRemoval() {}
+
+    public static void register() {
+        ServerWorldEvents.LOAD.register((server, level) -> {
+            var services = WorldServices.find(server);
+            if (Level.OVERWORLD.equals(level.dimension()) && services != null && services.productionFixture()) {
+                STATES.put(level, new State(level));
+            }
+        });
+        ServerChunkEvents.CHUNK_LOAD.register((level, chunk) -> {
+            var state = STATES.get(level);
+            if (state != null) state.loaded(chunk);
+        });
+        ServerChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> {
+            var state = STATES.get(level);
+            if (state != null) state.loaded.remove(chunk.getPos().toLong(), chunk);
+        });
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            var state = STATES.get(server.overworld());
+            if (state != null) state.tick();
+        });
+        ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+            var state = STATES.remove(server.overworld());
+            if (state != null) state.close();
+        });
+    }
+
+    /** 与正式选线共用同一个圣域快照，避免生成线程重新读取可选模组。 */
+    public static void configure(ServerLevel level, SanctuaryAvoidance sanctuary) {
+        var state = STATES.get(level);
+        if (state == null) return;
+        state.sanctuary = sanctuary;
+        state.configured = true;
+        state.dirty.set(true);
+    }
+
+    public static void protectionPublished(ServerLevel level) {
+        var state = STATES.get(level);
+        if (state != null) state.dirty.set(true);
+    }
+
+    /** 在任何构件落块前决定整座去留，四边跨区块的切片使用同一个结构身份。 */
+    public static boolean suppress(WorldGenLevel world, StructureStart start, ChunkPos owner) {
+        var state = STATES.get(world.getLevel());
+        if (state == null || !start.isValid()) return false;
+        var removal = state.describe(start);
+        state.observe(removal);
+        if (!state.blocked(removal)) return false;
+        ChunkAccess chunk = world.getChunk(owner.x, owner.z);
+        // FEATURES 尚未开始写这座结构，此块可直接确认已取消，避免以后清理原生地形。
+        if (!chunk.getPersistedStatus().isOrAfter(ChunkStatus.FEATURES)) markCleared(chunk, removal.id() + "@unplaced");
+        return true;
+    }
+
+    /** 部分原版构件在放置时校正高度，回传其最终构件范围。 */
+    public static void placed(ServerLevel level, StructureStart start) {
+        var state = STATES.get(level);
+        if (state != null && start.isValid()) state.observe(state.describe(start));
+    }
+
+    private static boolean cleared(ChunkAccess chunk, StructureRemoval removal) {
+        var done = chunk.getAttached(CLEARED);
+        return done != null && (done.contains(removal.id() + "@unplaced") || done.contains(removal.receipt()));
+    }
+
+    private static void markCleared(ChunkAccess chunk, String id) {
+        var old = chunk.getAttached(CLEARED);
+        if (old != null && old.contains(id)) return;
+        var done = new HashSet<String>();
+        if (old != null) done.addAll(old);
+        done.add(id);
+        chunk.setAttached(CLEARED, Set.copyOf(done));
+        chunk.setUnsaved(true);
+    }
+
+    private record Work(StructureRemoval removal, long chunk) {}
+
+    private static final class State implements AutoCloseable {
+        private final ServerLevel level;
+        private final StructureRemovalStore store;
+        private final ConcurrentHashMap<String, StructureRemoval> observed = new ConcurrentHashMap<>();
+        private final AtomicBoolean dirty = new AtomicBoolean();
+        private final Map<Long, LevelChunk> loaded = new HashMap<>();
+        private final ArrayDeque<Work> pending = new ArrayDeque<>();
+        private final Set<Work> queued = new HashSet<>();
+        private final ArrayDeque<StructureRemoval> scheduling = new ArrayDeque<>();
+        private final Map<Long, CompletableFuture<java.util.Optional<CompoundTag>>> reads = new HashMap<>();
+        private final ArrayDeque<ChunkPos> origins = new ArrayDeque<>();
+        private final Set<Long> requestedOrigins = new HashSet<>();
+        private final java.util.concurrent.ExecutorService terrain = java.util.concurrent.Executors.newSingleThreadExecutor(task -> {
+            var thread = new Thread(task, "pgw-structure-cleanup");
+            thread.setDaemon(true);
+            return thread;
+        });
+        private volatile SanctuaryAvoidance sanctuary = SanctuaryAvoidance.none();
+        private volatile boolean configured;
+        private Iterator<StructureRemoval> checking = java.util.Collections.emptyIterator();
+        private Iterator<LevelChunk> scanning = java.util.Collections.emptyIterator();
+        private Iterator<LevelChunk> schedulingChunks = java.util.Collections.emptyIterator();
+        private StructureRemoval schedulingRemoval;
+        private Work active;
+        private LevelChunk activeChunk;
+        private NaturalStructureCleanup cleanup;
+        private final Map<Work, Long> retryAt = new HashMap<>();
+
+        private State(ServerLevel level) {
+            this.level = level;
+            store = level.getDataStorage().computeIfAbsent(StructureRemovalStore.FACTORY, "greatwall_removed_structures");
+            for (var removal : store.snapshot()) observed.put(removal.id(), removal);
+        }
+
+        private StructureRemoval describe(StructureStart start) {
+            return StructureRemovalSource.describe(level.registryAccess(), start);
+        }
+
+        private void observe(StructureRemoval removal) {
+            observed.merge(removal.id(), removal, StructureRemoval::merge);
+        }
+
+        private boolean blocked(StructureRemoval removal) {
+            if (!configured || sanctuary.intersects(removal.bounds())) return false;
+            if (store.contains(removal.id())) return true;
+            var services = WorldServices.find(level.getServer());
+            return services != null && (WallRoadGuard.biomeExcludesStructure(removal.bounds())
+                    || services.structures().intersects(removal.bounds()));
+        }
+
+        private void loaded(LevelChunk chunk) {
+            loaded.put(chunk.getPos().toLong(), chunk);
+            inspect(chunk);
+            for (var removal : store.inChunk(chunk.getPos().x, chunk.getPos().z)) enqueue(removal, chunk);
+        }
+
+        private void inspect(LevelChunk chunk) {
+            for (var start : chunk.getAllStarts().values()) if (start.isValid()) observe(describe(start));
+            for (var references : chunk.getAllReferences().values()) {
+                for (long origin : references) {
+                    var pos = new ChunkPos(origin);
+                    var nativeChunk = level.getChunkSource().getChunkNow(pos.x, pos.z);
+                    if (nativeChunk != null) {
+                        for (var start : nativeChunk.getAllStarts().values()) if (start.isValid()) observe(describe(start));
+                    } else if (requestedOrigins.add(origin)) {
+                        origins.add(pos);
+                    }
+                }
+            }
+        }
+
+        /** 直接异步读起点 NBT，不能为了拆楼而强制生成或同步加载远处区块。 */
+        private void readOrigins(long deadline) {
+            var done = reads.entrySet().iterator();
+            while (done.hasNext() && System.nanoTime() < deadline) {
+                var entry = done.next();
+                if (!entry.getValue().isDone()) continue;
+                try {
+                    var tag = entry.getValue().join();
+                    if (tag.isPresent()) {
+                        var starts = tag.get().getCompound("structures").getCompound("starts");
+                        for (var key : starts.getAllKeys()) {
+                            var saved = starts.getCompound(key);
+                            if ("INVALID".equals(saved.getString("id"))) continue;
+                            var type = level.registryAccess().registryOrThrow(Registries.STRUCTURE)
+                                    .get(ResourceLocation.parse(saved.getString("id")));
+                            if (type == null) throw new IllegalArgumentException("结构类型不在当前注册表中 " + key);
+                            var removal = StructureRemovalSource.fromTag(saved, type::adjustBoundingBox);
+                            if (removal != null) observe(removal);
+                        }
+                    }
+                } catch (RuntimeException error) {
+                    // 失败可在下一次加载或发布时重试，不能伪装成无建筑，也不能挡住整条长城。
+                    requestedOrigins.remove(entry.getKey());
+                    GreatWallMod.LOGGER.warn("[GreatWall] WALL_STRUCTURE_ORIGIN_READ_FAILED origin={}",
+                            new ChunkPos(entry.getKey()), error);
+                }
+                done.remove();
+            }
+            while (reads.size() < 4 && !origins.isEmpty()) {
+                var pos = origins.removeFirst();
+                reads.put(pos.toLong(), level.getChunkSource().chunkMap.read(pos));
+            }
+        }
+
+        private void enqueue(StructureRemoval removal, LevelChunk chunk) {
+            if (sanctuary.intersects(removal.bounds())
+                    || !removal.intersectsChunk(chunk.getPos().x, chunk.getPos().z)
+                    || cleared(chunk, removal)) return;
+            var work = new Work(removal, chunk.getPos().toLong());
+            if (queued.add(work)) pending.add(work);
+        }
+
+        private void tick() {
+            if (!configured) return;
+            long deadline = System.nanoTime() + TICK_BUDGET_NANOS;
+            readOrigins(deadline);
+            if (!scanning.hasNext() && dirty.getAndSet(false)) {
+                scanning = List.copyOf(loaded.values()).iterator();
+            }
+            while (System.nanoTime() < deadline && scanning.hasNext()) inspect(scanning.next());
+            if (!checking.hasNext()) checking = observed.values().iterator();
+            while (System.nanoTime() < deadline && checking.hasNext()) {
+                var removal = checking.next();
+                observed.remove(removal.id(), removal);
+                if (!blocked(removal)) continue;
+                if (store.add(removal)) {
+                    removal = store.get(removal.id());
+                    GreatWallMod.LOGGER.info("[GreatWall] WALL_STRUCTURE_CANCELLED id={} bounds={} pieces={}",
+                            removal.id(), removal.bounds(), removal.pieces().size());
+                    scheduling.add(removal);
+                }
+            }
+            while (System.nanoTime() < deadline) {
+                if (!schedulingChunks.hasNext()) {
+                    schedulingRemoval = scheduling.poll();
+                    if (schedulingRemoval == null) break;
+                    schedulingChunks = List.copyOf(loaded.values()).iterator();
+                }
+                if (schedulingChunks.hasNext()) enqueue(schedulingRemoval, schedulingChunks.next());
+            }
+            try {
+                while (System.nanoTime() < deadline) {
+                    if (active == null) {
+                        int checks = pending.size();
+                        while (checks-- > 0 && System.nanoTime() < deadline) {
+                            var next = pending.removeFirst();
+                            if (level.getGameTime() < retryAt.getOrDefault(next, 0L)) pending.addLast(next);
+                            else {
+                                active = next;
+                                break;
+                            }
+                        }
+                        if (active == null) return;
+                    }
+                    var chunk = loaded.get(active.chunk());
+                    if (chunk == null || sanctuary.intersects(active.removal().bounds())
+                            || cleared(chunk, active.removal())) {
+                        finish();
+                        continue;
+                    }
+                    if (activeChunk != chunk) {
+                        if (cleanup != null) cleanup.close();
+                        cleanup = null;
+                        activeChunk = chunk;
+                    }
+                    if (cleanup == null) cleanup = new NaturalStructureCleanup(level, chunk, active.removal(), terrain);
+                    if (!cleanup.advance(level, chunk, active.removal(), () -> System.nanoTime() >= deadline)) return;
+                    markCleared(chunk, active.removal().receipt());
+                    GreatWallMod.LOGGER.info("[GreatWall] WALL_STRUCTURE_REMOVED id={} chunk={} changed={}",
+                            active.removal().id(), chunk.getPos(), cleanup.changed());
+                    finish();
+                }
+            } catch (RuntimeException error) {
+                GreatWallMod.LOGGER.error("[GreatWall] WALL_STRUCTURE_CLEANUP_RETRY work={}", active, error);
+                if (cleanup != null) cleanup.close();
+                cleanup = null;
+                activeChunk = null;
+                retryAt.put(active, level.getGameTime() + 100);
+                pending.addLast(active);
+                active = null;
+            }
+        }
+
+        private void finish() {
+            if (cleanup != null) cleanup.close();
+            cleanup = null;
+            activeChunk = null;
+            queued.remove(active);
+            retryAt.remove(active);
+            active = null;
+        }
+
+        @Override public void close() {
+            if (cleanup != null) cleanup.close();
+            terrain.shutdownNow();
+            for (var read : reads.values()) read.cancel(false);
+            loaded.clear();
+            pending.clear();
+            scheduling.clear();
+            observed.clear();
+        }
+    }
+}

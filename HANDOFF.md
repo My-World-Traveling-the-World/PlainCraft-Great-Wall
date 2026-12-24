@@ -1,5 +1,23 @@
 # 万里长城开发指南与交接
 
+## 2026-12-24 W50 普通建筑整座取消与清理
+
+本批基于 `5fd6d757`。用户确认普通建筑让位于长城，已经落地的部分也要整座清理。圣树圣域继续避让，墙高继续由天然地形证据确定。代码、完整离线验证、打包与启用包部署已完成。
+
+`StructureStartMixin` 按结构注册身份和起点坐标登记整座结构。保护发布后，`WholeStructureRemoval` 核对已加载结构及起点引用。未加载的起点直接异步读取 NBT 中全部构件盒，避免加载原生模板或强制生成区块。命中群系走廊或施工守卫后，整座取消记录进入世界 SavedData，已经生成的各块进入分刻清理。以后加载的其它部分按构件区块索引续办。
+
+`NaturalStructureCleanup` 在独立后台任务取得天然噪声列。`StructureCleanupCursor` 恢复实际构件列内的方块及水体，基础下探至天然实心地表，保留构件之间空地和长城所有权体素。容器实体先移除再写入地形，清理中断没有完成回执，重试仍核对实际方块。各结构的失败独立延后重试，区块完成凭据随区块保存。原版构件放置时的高度修订会合并到取消记录，几何摘要更新后重新核对涉及的部分。
+
+标准结构入口尚未放置的切片直接写取消凭据，保护后来扩展时也不会把该块的天然植被误当建筑清掉。圣域保护覆盖整座建筑盒，整盒碰到保护圆则保留，避免从圆外拆掉圣域里的建筑部分。本批不会为普通建筑重新启用规划避让。
+
+清理恢复的是构件占地的天然噪声地形，原有园艺、表层装饰及构件内部人工地形也会随建筑移除。绕过 `StructureStart` 直接造房的 Feature 缺少整座身份和范围，仍需对应模组提供范围或单独适配。R7 的真实结构、跨区块生成时序、保存重开与耗时验证继续待办，隔离服保持暂停。
+
+最终 JDK 21 离线严格校验执行 `test compileClientJava compileServerSmokeJava compileGametestJava interopJar remapJar verifyReleaseArtifacts --rerun-tasks --max-workers=2 --console=plain`，用时 4 分 2 秒。246 份 XML 共 `1393` 项，新增 `20` 项，失败、错误和跳过均为 `0`。日志为 `build/verification-whole-structure-final-20261224.log`。GameTest 为源码编译，真实场景继续列 R7。
+
+正式包 `build/libs/plaincraft-great-wall-0.7.156-api-standardization.jar` 为 `3929463` 字节，SHA-256 `C4EB0232F88881B5CF139BF741197ABB5B62F9CA362CCC64B7C0EBF19319FB9D`。接口包 `build/interop/plaincraft-great-wall-interop.jar` 为 `2613` 字节，SHA-256 `B432AFDBA6B0E2DA8BEA204E2B9C42A2FDD92C1027B8B9887543312CB874EFB1`。两包 ZIP 完整性和正式包新增类检查通过。
+
+北京时间 `13:36:00` 仅替换 `WAYFARING/mods` 中启用的长城包，其余 523 份文件逐份 SHA-256 核对一致。部署证据为 `build/deployment-w50-20261224.json`，本批替换前包保留一份于 `build/deploy-backup/wall-before-w50-20261224.jar`。河流、长城、道路的严格串行继续有效。
+
 ## 2026-12-24 独立站表批采与宿主噪声状态交接
 
 本批基于 `1b8714fa`，W45/W48 的既定离线范围完成，当前任务见 `TASKS.md` 页首，三仓实现、证据和启用包摘要统一见[六项交付](../roadweaver-next/docs/maintenance/2026-12-24-six-offline-prewarm-delivery.md)。

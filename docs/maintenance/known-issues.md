@@ -44,7 +44,8 @@ W33 客户端复测已通过分段规划，随后在转角缺列处编译失败�
    - `HistoryJournal` 在遭遇 `fsync` 等底层磁盘写入异常后会进入 `DEGRADED` 健康状态。当前仅支持日志仍可工作时的短暂提交失败重试，**没有实现 `DEGRADED` 状态的在线自动恢复协议**。
 2. **结构拦截仅限标准 `StructureStart` 入口**：
    - `StructureStartMixin` 在整座标准结构实际落块前复核其水平包围盒。`WallRoadGuard.biomeExcludesStructure` 使用已发布走廊及实际四格群系涂写边界抑制范围内结构；`services.structures().intersects` 另按已编译或恢复的真实占地列外扩 `16` 格复核。任一入口命中都会取消该结构的本次落块。
-   - 两项查询均按水平范围判断。不覆盖绕过 `StructureStart` 直接修改方块的非结构 `Feature`，也不会主动拆除规划前已存在的整座建筑。
+   - W50 已补齐规划前落地的标准结构整座清理，按全部构件恢复天然噪声地形，跨区块完成凭据和取消记录随存档续办。结构引用起点异步读盘，实际清理只处理已加载区块，真实模组结构和加载时序待 R7。
+   - 两项查询均按水平范围判断。绕过 `StructureStart` 直接修改方块的非结构 `Feature` 尚缺整座范围，需要对应模组提供接口或单独适配。
 3. **C2ME 调度探针**：
    - 启用 `-Dgreatwall.s0.probe=true` 后，已安装的 `c2me-rewrites-chunk-system` 须为 `0.4.0-alpha.0.27+1.21.1`。常规生成默认跳过探针，其他版本的实机兼容性待验证。
 

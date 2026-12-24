@@ -25,6 +25,15 @@ public record SanctuaryAvoidance(long centerX, long centerZ, long radiusBlocks) 
 
     public boolean active() { return radiusBlocks > 0L; }
 
+    /** 整座建筑碰到保护圆时保留完整，避免从圆外清掉伸入圣域的建筑部分。 */
+    public boolean intersects(local.plaincraft.greatwall.model.WallTypes.Bounds bounds) {
+        if (!active()) return false;
+        long x = Math.clamp(centerX, (long) bounds.minX(), bounds.maxXExclusive() - 1L);
+        long z = Math.clamp(centerZ, (long) bounds.minZ(), bounds.maxZExclusive() - 1L);
+        double dx = x - centerX, dz = z - centerZ;
+        return dx * dx + dz * dz <= (double) radiusBlocks * radiusBlocks;
+    }
+
     /**
      * 反射读取已持久化的圣域中心。模组未安装时返回 none()；已安装但读取失败时抛出 WallFailure，
      * 读取成功后返回真实圆心和保护半径。

@@ -18,6 +18,7 @@ public final class GreatWallMod implements ModInitializer {
         local.plaincraft.greatwall.generation.OwnershipMutations.register();
         // 注册可选的长城群系数据包，是否启用由新世界的数据包设置决定。
         local.plaincraft.greatwall.compat.biome.OptionalTreePacks.register();
+        local.plaincraft.greatwall.generation.WholeStructureRemoval.register();
         WorldServices.register();
         // 通过标准 API 接收河流预热完成通知。
 

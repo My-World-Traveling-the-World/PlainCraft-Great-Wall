@@ -19,6 +19,12 @@
 
 `StructureStartMixin` 在标准结构放置入口调用 `StructurePlacementGuard`。后生成建筑整座包围盒命中已发布长城群系带时停止落块，范围沿用四格涂写边界和 64 格扩边。已编译施工列的 16 格守卫覆盖早期发布阶段。独立 `Feature` 建筑与群系带边缘的真实覆盖继续由 R7 验证。
 
+W50 补齐已经落地建筑的整座清理。`WholeStructureRemoval` 按注册身份与起点坐标追踪完整结构，保护发布后核对已加载区块的结构和引用，未加载起点从磁盘异步读取构件盒。清理记录保存在世界的 `greatwall_removed_structures` SavedData，尚未加载的建筑部分以后加载时续办。
+
+清理按实际构件列恢复天然噪声地形和水体，并向下清掉构件基础。构件间的空地和已经施工的长城归属体素予以保留。天然列在后台准备，服务端以 2 毫秒软预算推进实际清理，不强制加载远处区块。取消、清理完成及重试分别记录 `WALL_STRUCTURE_CANCELLED`、`WALL_STRUCTURE_REMOVED` 和 `WALL_STRUCTURE_CLEANUP_RETRY`。构件占地原有的园艺与表层装饰也可能一并移除。
+
+圣树圣域与选线共用冻结快照，结构整盒碰到圣域保护圆时保留完整。天然墙高证据不读取屋顶或清理后的世界高度图。标准结构生成链以外直接写方块的建筑，需要对应模组提供整座范围才能执行同样的清理。
+
 ## 3. 可选群系身份：`great_wall_biome`
 
 模组内置了一个名为 `great_wall_biome` 的数据包（`src/main/resources/resourcepacks/great_wall_biome/`），由 `OptionalTreePacks` 以 `ResourcePackActivationType.NORMAL`（默认关闭）注册。

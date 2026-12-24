@@ -418,6 +418,7 @@ final class ProductionSession implements AutoCloseable {
         try {
             var frozen = ProductionInputs.freeze(level, bootstrap.configuration().join().templateVersion());
             frozenInputs = frozen;
+            WholeStructureRemoval.configure(level, frozen.bootstrap().sanctuaryAvoidance());
             if (server.getWorldData().overworldData().isInitialized() && !bootstrap.diagnostics().containsKey("spawn-chosen")) {
                 // 中断重开时原版不再回调初始出生点。已保存的配方使用自己的出生点。
                 var pos = level.getSharedSpawnPos();
@@ -646,6 +647,7 @@ final class ProductionSession implements AutoCloseable {
                     local.plaincraft.greatwall.compat.road.WallRoadGuard.publishBiomeCorridor(corridor);
                     active();
                     WallBodyBackfill.publishStartupFootprint(level, plan, structures);
+                    WholeStructureRemoval.protectionPublished(level);
                     active();
                     vegetation.publishPrepared(plan.owner(), corridor);
                     active();

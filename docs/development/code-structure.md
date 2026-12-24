@@ -8,6 +8,8 @@ W29 的 `StartupBackgroundWork` 负责启动纯数据任务的生命周期与排
 
 注释统一使用中文，类说明写实际职责，方法说明交代单位、线程、输入所有权和失败行为，行内说明用于解释约束来源。历史修复过程记录在任务清单和交接文档。新增字段、重试和缓存时同步核对实现与调用方，测试说明只描述实际断言覆盖的范围。
 
+W50 将整座建筑处理分成纯数据 `StructureRemoval`、世界取消记录 `StructureRemovalStore`、结构及 NBT 范围提取 `StructureRemovalSource`、后台天然列准备 `NaturalStructureCleanup`、可暂停落块 `StructureCleanupCursor` 和生命周期编排 `WholeStructureRemoval`。圣域圆域判断仍由 `compat.erdtree.SanctuaryAvoidance` 负责，数据模型只依赖 Java 与同包类型。
+
 测试按源集和功能包归类。`AdjacentComponentMatrixTests` 保留共享夹具与八个注册入口，1,027 有效行作为单一测试功能的规模例外。
 
 ## 包职责索引
