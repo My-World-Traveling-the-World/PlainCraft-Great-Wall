@@ -19,6 +19,75 @@ import static org.junit.jupiter.api.Assertions.*;
 class PlannerCacheIoTest {
     @TempDir java.nio.file.Path directory;
 
+    @Test void optionalWritesCannotUseTheAdmissionReservedForFinalPlansAndStructureEvidence() throws Exception {
+        var pump = new ManualExecutor();
+        var disk = new ManualExecutor();
+        var state = new ConcurrentHashMap<String, Long>();
+        var recipe = PlanningFixtures.recipe(19);
+        var store = new SegmentCacheStore(directory, recipe);
+        var failures = new ArrayList<WallFailure>();
+        var io = new PlannerCacheIo(pump, disk, store, state, failures::add);
+        for (int i = 0; i < 128; i++) {
+            io.persist(PlanningFixtures.geometry(recipe, i, java.util.Optional.empty()));
+        }
+        io.persist(PlanningFixtures.geometry(recipe, 128, java.util.Optional.empty()));
+        assertEquals(128L, state.get("io-pending"), "可选缓存仍须有界");
+        var finalPlans = io.persistFinalPlans(List.of());
+        var structures = io.verifyStructureEvidence(0, PlanningFixtures.HASH);
+        assertFalse(finalPlans.isDone(), "可选缓存满额时最终计划必须仍可排队");
+        assertFalse(structures.isDone(), "结构证据不能被可选缓存占满额度");
+        assertEquals(130L, state.get("io-pending"));
+        assertEquals(1L, state.get("cache-backpressure"));
+
+        while (!finalPlans.isDone() || !structures.isDone()) {
+            pump.runAll();
+            disk.runAll();
+        }
+        pump.runAll();
+        finalPlans.join();
+        structures.join();
+        assertTrue(failures.isEmpty());
+        assertTrue(store.readGeometry(new SegmentKey(recipe.recipeHash(), recipe.dimension(), 0)).isEmpty(),
+                "结构证据撤销须排在原始几何写入之后，保持磁盘 FIFO");
+        assertTrue(store.readGeometry(new SegmentKey(recipe.recipeHash(), recipe.dimension(), 127)).isPresent());
+        assertEquals(0L, state.get("io-pending"));
+    }
+
+    @Test void requiredAdmissionExhaustionHasTheSameFailureContractAsDiskRejection() {
+        var pump = new ManualExecutor();
+        var state = new ConcurrentHashMap<String, Long>();
+        var failures = new ArrayList<WallFailure>();
+        var io = new PlannerCacheIo(pump, task -> fail("推进前不能派发"), null, state, failures::add);
+        var admitted = new ArrayList<java.util.concurrent.CompletableFuture<Void>>();
+        for (int i = 0; i < 128; i++) admitted.add(io.persistFinalPlans(List.of()));
+        var refused = io.persistFinalPlans(List.of());
+        var error = assertThrows(java.util.concurrent.CompletionException.class, refused::join);
+        var failure = assertInstanceOf(WallFailure.class, error.getCause());
+        assertEquals(FailureCode.IO_FAILED, failure.code());
+        assertInstanceOf(RejectedExecutionException.class, failure.getCause());
+        assertEquals(List.of(failure), failures, "必需写入拒收必须进入统一失败通道");
+        assertTrue(admitted.stream().allMatch(java.util.concurrent.CompletableFuture::isCompletedExceptionally));
+        state.put("closed", 1L);
+        pump.runAll();
+        io.discardQueued();
+        assertTrue(io.drain().isDone());
+        assertEquals(0L, state.get("io-pending"));
+    }
+
+    @Test void requiredPumpRejectionPreservesItsCauseAndEndsTheRequest() {
+        var state = new ConcurrentHashMap<String, Long>();
+        var failures = new ArrayList<WallFailure>();
+        var rejection = new RejectedExecutionException("推进执行器已停止");
+        var io = new PlannerCacheIo(task -> { throw rejection; }, Runnable::run, null, state, failures::add);
+        var required = io.persistFinalPlans(List.of());
+        var error = assertThrows(java.util.concurrent.CompletionException.class, required::join);
+        var failure = assertInstanceOf(WallFailure.class, error.getCause());
+        assertEquals(FailureCode.IO_FAILED, failure.code());
+        assertSame(rejection, failure.getCause());
+        assertEquals(List.of(failure), failures);
+        assertEquals(0L, state.get("io-pending"));
+    }
+
     @Test void optionalReadRejectionSettlesAsAMissAndLaterReadsCanStillUseTheDisk() {
         var pump = new ManualExecutor();
         var disk = new ManualExecutor();

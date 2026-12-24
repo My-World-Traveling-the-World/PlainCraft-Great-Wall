@@ -4,15 +4,19 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import local.plaincraft.greatwall.model.PlanLease;
+import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.persistence.SegmentCacheStore;
 import org.junit.jupiter.api.Test;
@@ -20,6 +24,55 @@ import org.junit.jupiter.api.io.TempDir;
 
 class PrefixSummaryIndexTest {
     @TempDir Path directory;
+
+    @Test void rejectedCheckpointReadFallsBackToGeometryAndReleasesEveryLease() {
+        var recipe = PlanningFixtures.recipe(22);
+        var pump = new ManualExecutor();
+        var state = new ConcurrentHashMap<String, Long>();
+        var failures = new ArrayList<WallFailure>();
+        var store = new SegmentCacheStore(directory, recipe);
+        var io = new PlannerCacheIo(pump, task -> {
+            throw new RejectedExecutionException("前缀缓存磁盘拒绝");
+        }, store, state, failures::add);
+        var acquired = new AtomicInteger();
+        var released = new AtomicInteger();
+        try (var index = new PrefixSummaryIndex(i -> {
+            acquired.incrementAndGet();
+            return new PlanLease<>(UUID.randomUUID(), CompletableFuture.completedFuture(
+                    PlanningFixtures.geometry(recipe, i, Optional.empty())), released::incrementAndGet);
+        }, pump, io::readPrefix, io::persistPrefix);
+             var request = index.requireBefore(256)) {
+            pump.runAll();
+            assertTrue(request.future().isDone(), "可重建前缀读被拒后必须继续归约，不能留下未完成 future");
+            assertEquals(256, request.future().join().beforeSegment());
+            assertTrue(failures.isEmpty(), "前缀缓存拒绝不能结束规划器");
+            assertEquals(acquired.get(), released.get());
+            assertEquals(0L, state.get("io-pending"));
+        }
+    }
+
+    @Test void rejectedCheckpointWriteDoesNotTurnSuccessfulReductionIntoPlannerFailure() {
+        var recipe = PlanningFixtures.recipe(23);
+        var pump = new ManualExecutor();
+        var state = new ConcurrentHashMap<String, Long>();
+        var failures = new ArrayList<WallFailure>();
+        var attempts = new AtomicInteger();
+        var store = new SegmentCacheStore(directory, recipe);
+        var io = new PlannerCacheIo(pump, task -> {
+            if (attempts.getAndIncrement() == 0) task.run();
+            else throw new RejectedExecutionException("前缀缓存写入拒绝");
+        }, store, state, failures::add);
+        try (var index = new PrefixSummaryIndex(i -> new PlanLease<>(UUID.randomUUID(),
+                CompletableFuture.completedFuture(PlanningFixtures.geometry(recipe, i, Optional.empty())), () -> {}),
+                pump, io::readPrefix, io::persistPrefix);
+             var request = index.requireBefore(257)) {
+            pump.runAll();
+            assertEquals(257, request.future().join().beforeSegment());
+            assertTrue(attempts.get() >= 2, "必须实际走到检查点写入");
+            assertTrue(failures.isEmpty(), "前缀已可由几何重建，写缓存失败不能关闭规划器");
+            assertEquals(0L, state.get("io-pending"));
+        }
+    }
 
     @Test void earliestOceanWinsAllOrders() throws Exception {
         var recipe = PlanningFixtures.recipe(0);
@@ -133,5 +186,11 @@ class PrefixSummaryIndexTest {
         try (var request = index.requireBefore(segment)) {
             return request.future().get(5, TimeUnit.SECONDS);
         }
+    }
+
+    private static final class ManualExecutor implements Executor {
+        private final ArrayDeque<Runnable> tasks = new ArrayDeque<>();
+        @Override public void execute(Runnable task) { tasks.addLast(task); }
+        void runAll() { while (!tasks.isEmpty()) tasks.removeFirst().run(); }
     }
 }

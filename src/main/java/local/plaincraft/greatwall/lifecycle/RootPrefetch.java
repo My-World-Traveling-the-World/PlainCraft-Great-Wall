@@ -7,6 +7,8 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
+import local.plaincraft.greatwall.model.WallFailure;
+import local.plaincraft.greatwall.model.WallTypes.FailureCode;
 import local.plaincraft.greatwall.terrain.OracleLane;
 
 /** 只向空闲辅助通道预取有限地形列，候选顺序和最终选线仍由主通道决定。 */
@@ -17,9 +19,11 @@ final class RootPrefetch {
     private final AtomicLong batches = new AtomicLong();
     private final AtomicLong submissions = new AtomicLong();
     private final AtomicLong refusals = new AtomicLong();
+    private final AtomicLong taskFailures = new AtomicLong();
     private final AtomicLong busyLaneSkips = new AtomicLong();
     private final AtomicLong claimedColumns = new AtomicLong();
     private final AtomicLong completedColumns = new AtomicLong();
+    private final AtomicLong duplicateColumns = new AtomicLong();
     private volatile int lastSize;
 
     RootPrefetch(BooleanSupplier stopped) {
@@ -61,8 +65,8 @@ final class RootPrefetch {
                     try {
                         for (var key : mine) {
                             if (stopped.getAsBoolean()) break;
-                            search.prefetch(key, oracle);
-                            completedColumns.incrementAndGet();
+                            if (search.prefetch(key, oracle)) completedColumns.incrementAndGet();
+                            else duplicateColumns.incrementAndGet();
                         }
                     } finally {
                         search.releasePrefetch(mine);
@@ -74,7 +78,12 @@ final class RootPrefetch {
                 submitted = true;
                 accepted.whenComplete((ignored, failure) -> {
                     if (failure != null) {
-                        refusals.incrementAndGet();
+                        Throwable cause = failure instanceof java.util.concurrent.CompletionException
+                                ? failure.getCause() : failure;
+                        if (cause instanceof WallFailure wall
+                                && (wall.code() == FailureCode.CAPACITY || wall.code() == FailureCode.CLOSED)) {
+                            refusals.incrementAndGet();
+                        } else taskFailures.incrementAndGet();
                         search.releasePrefetch(mine);
                     }
                     inFlight.remove(lane);
@@ -95,10 +104,12 @@ final class RootPrefetch {
         return Map.of("prefetch-batches", batches.get(),
                 "prefetch-submissions", submissions.get(),
                 "prefetch-lane-refusals", refusals.get(),
+                "prefetch-task-failures", taskFailures.get(),
                 "prefetch-last-size", (long) lastSize,
                 "prefetch-busy-lane-skips", busyLaneSkips.get(),
                 "prefetch-active-lanes", (long) inFlight.size(),
                 "prefetch-claimed-columns", claimedColumns.get(),
-                "prefetch-completed-columns", completedColumns.get());
+                "prefetch-completed-columns", completedColumns.get(),
+                "prefetch-duplicate-columns", duplicateColumns.get());
     }
 }

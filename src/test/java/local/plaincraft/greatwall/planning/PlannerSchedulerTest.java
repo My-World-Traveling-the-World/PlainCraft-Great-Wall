@@ -630,6 +630,22 @@ class PlannerSchedulerTest {
         }
     }
 
+    @Test void rejectedRequiredFinalWriteTerminatesTheSchedulerWithItsOriginalCause() throws Exception {
+        var recipe = PlanningFixtures.recipe(0);
+        var rejection = new RejectedExecutionException("最终计划磁盘拒绝");
+        try (var scheduler = new PlannerScheduler(recipe, () -> AnalyticTerrainOracle.ridge(true),
+                new SegmentCacheStore(directory.resolve("required/cache"), recipe), task -> { throw rejection; })) {
+            var required = scheduler.freezeStartupPlans(List.of());
+            var error = assertThrows(ExecutionException.class, () -> required.get(5, TimeUnit.SECONDS));
+            var failure = assertInstanceOf(WallFailure.class, error.getCause());
+            assertEquals(FailureCode.IO_FAILED, failure.code());
+            assertSame(rejection, failure.getCause());
+            scheduler.drain().get(5, TimeUnit.SECONDS);
+            assertTrue(scheduler.closed());
+            assertEquals("CACHE_IO", scheduler.failures().get("first").phase());
+        }
+    }
+
     @Test void nonOverworldAndTamperedRecipeCannotCreateSecondPlanner() {
         var valid = PlanningFixtures.recipe(0);
         var otherDimension = new WorldRecipe(valid.instance(), valid.wallId(), valid.seed(), "minecraft:the_nether",

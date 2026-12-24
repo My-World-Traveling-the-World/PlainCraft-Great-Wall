@@ -13,6 +13,7 @@ import java.util.function.BiFunction;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.persistence.WorldManifest;
 import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
+import local.plaincraft.greatwall.terrain.NaturalTerrainOracle;
 import local.plaincraft.greatwall.terrain.OracleLane;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -48,6 +49,7 @@ final class WorldBootstrapPrefetchTest {
             assertEquals(0L, fixture.bootstrap.prefetchDiagnostics().get("prefetch-active-lanes"));
             assertEquals(64L, fixture.bootstrap.prefetchDiagnostics().get("prefetch-claimed-columns"));
             assertEquals(64L, fixture.bootstrap.prefetchDiagnostics().get("prefetch-completed-columns"));
+            assertEquals(0L, fixture.bootstrap.prefetchDiagnostics().get("prefetch-duplicate-columns"));
         }
     }
 
@@ -90,6 +92,60 @@ final class WorldBootstrapPrefetchTest {
             assertEquals(2L, fixture.bootstrap.prefetchDiagnostics().get("prefetch-lane-refusals"));
             assertEquals(0L, fixture.bootstrap.prefetchDiagnostics().get("prefetch-active-lanes"));
             assertEquals(0, fixture.reads.get());
+        }
+    }
+
+    @Test void aSamplingFailureIsReportedSeparatelyFromLaneAdmissionRejection() throws Exception {
+        try (var fixture = new Fixture(false, (x, z) -> {
+            throw new IllegalStateException("预取采样失败");
+        })) {
+            fixture.schedule();
+            assertThrows(java.util.concurrent.ExecutionException.class, fixture::settle);
+            var diagnostics = fixture.bootstrap.prefetchDiagnostics();
+            assertEquals(0L, diagnostics.get("prefetch-lane-refusals"));
+            assertEquals(1L, diagnostics.get("prefetch-task-failures"));
+            assertEquals(0L, diagnostics.get("prefetch-completed-columns"));
+            assertEquals(0L, diagnostics.get("prefetch-active-lanes"));
+        }
+    }
+
+    @Test void failedPrefetchAbandonsItsCursorAndAllowsRetryingThatColumn() {
+        var root = newRoot();
+        var key = root.pendingCoarseReads().getFirst();
+        var attempts = new AtomicInteger();
+        var abandoned = new AtomicInteger();
+        try (var oracle = new NaturalTerrainOracle() {
+            final AnalyticTerrainOracle delegate = flatOracle();
+            ColumnCursor active;
+            @Override public ColumnCursor begin(int x, int z, SampleKind kind) {
+                assertNull(active, "前一失败列必须先归还");
+                return active = delegate.begin(x, z, kind);
+            }
+            @Override public WorkState advance(ColumnCursor cursor, int limit) {
+                if (attempts.getAndIncrement() == 0) throw new IllegalStateException("首列失败");
+                return delegate.advance(cursor, limit);
+            }
+            @Override public ColumnSample finish(ColumnCursor cursor) {
+                var result = delegate.finish(cursor);
+                active = null;
+                return result;
+            }
+            @Override public void abandon(ColumnCursor cursor) {
+                assertSame(active, cursor);
+                delegate.abandon(cursor);
+                active = null;
+                abandoned.incrementAndGet();
+            }
+            @Override public String fingerprint() { return delegate.fingerprint(); }
+            @Override public void close() { delegate.close(); }
+        }) {
+            assertTrue(root.claimPrefetch(key));
+            assertThrows(IllegalStateException.class, () -> root.prefetch(key, oracle));
+            assertEquals(1, abandoned.get());
+            assertTrue(root.claimPrefetch(key), "失败必须归还列认领");
+            assertTrue(root.prefetch(key, oracle));
+            assertTrue(root.claimPrefetch(key));
+            assertFalse(root.prefetch(key, oracle), "已有结果不能再次计为实际完成采样");
         }
     }
 

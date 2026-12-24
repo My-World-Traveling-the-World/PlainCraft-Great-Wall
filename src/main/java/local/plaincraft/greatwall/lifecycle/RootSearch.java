@@ -826,19 +826,28 @@ public final class RootSearch {
         return List.copyOf(result);
     }
 
-    /** 在预取线程独立完成这一列，主采样线程只消费已完成的结果。 */
-    public void prefetch(ColumnKey key, NaturalTerrainOracle oracle) {
+    /** 返回本次是否完成采样；已有结果只释放认领，失败游标仍由原通道归还。 */
+    public boolean prefetch(ColumnKey key, NaturalTerrainOracle oracle) {
         if (prefetched.containsKey(key)) {
             claimed.remove(key);
-            return;
+            return false;
         }
+        NaturalTerrainOracle.ColumnCursor cursor = null;
         try {
-            var cursor = oracle.begin(key.x(), key.z(), key.kind());
+            cursor = oracle.begin(key.x(), key.z(), key.kind());
             while (!cursor.done()) oracle.advance(cursor, 64);
             // 结束采样会释放支撑证据，先完成地基核验。
             boolean support = !key.requireFoundation() || foundation.test(oracle, cursor);
             var sample = oracle.finish(cursor);
+            cursor = null;
             prefetched.put(key, new Prefetched(sample, support));
+            return true;
+        } catch (Throwable failure) {
+            if (cursor != null) {
+                try { oracle.abandon(cursor); }
+                catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
+            }
+            throw failure;
         } finally {
             claimed.remove(key);
         }

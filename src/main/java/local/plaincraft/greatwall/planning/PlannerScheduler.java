@@ -153,7 +153,8 @@ public final class PlannerScheduler implements AutoCloseable {
         this.admissions = new PlannerAdmissions(recipe.config().segmentBytes(), pump, state, this::closed,
                 this::closedFailure, PlannerScheduler::retainedBytes);
         this.cacheIo = new PlannerCacheIo(pump, io, cache, state, this::failCacheIo);
-        this.prefixes = new PrefixSummaryIndex(i -> requireGeometry(i, Priority.PLAYER_PREFETCH), pump, cache, cacheIo::execute);
+        this.prefixes = new PrefixSummaryIndex(i -> requireGeometry(i, Priority.PLAYER_PREFETCH),
+                pump, cacheIo::readPrefix, cacheIo::persistPrefix);
         this.bulkPrewarm = new BulkPrewarmStage(this, pump, state, laneState.size(), maxGeometryInflight);
         this.fineSamples = new FineSampleStage(this, pump, prefixes, sites, laneState.size(), geometryFlights::get, io,
                 bulkPrewarm::scheduledPlan);

@@ -10,6 +10,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.function.Function;
 import java.util.function.LongFunction;
 import local.plaincraft.greatwall.geometry.CanonicalCodec;
 import local.plaincraft.greatwall.geometry.DeterministicHash;
@@ -32,8 +33,8 @@ public final class PrefixSummaryIndex implements AutoCloseable {
     private final ConcurrentHashMap<UUID, PlanLease<SegmentGeometry>> leases = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Boolean> state = new ConcurrentHashMap<>();
     private final Executor owner;
-    private final Executor io;
-    private final SegmentCacheStore cache;
+    private final LongFunction<CompletableFuture<Optional<PrefixSummary>>> checkpointReads;
+    private final Function<PrefixSummary, CompletableFuture<Void>> checkpointWrites;
 
     public PrefixSummaryIndex(LongFunction<PlanLease<SegmentGeometry>> geometries, Executor owner, SegmentCacheStore cache) {
         this(geometries, owner, cache, owner);
@@ -41,8 +42,22 @@ public final class PrefixSummaryIndex implements AutoCloseable {
 
     public PrefixSummaryIndex(LongFunction<PlanLease<SegmentGeometry>> geometries, Executor owner,
             SegmentCacheStore cache, Executor io) {
+        this(geometries, owner, index -> CompletableFuture.supplyAsync(() -> {
+            try { return cache.readPrefix(index, cache.recipeHash()); }
+            catch (java.io.IOException failure) { throw new java.util.concurrent.CompletionException(failure); }
+        }, io), summary -> CompletableFuture.runAsync(() -> {
+            try { cache.writePrefix(summary, cache.recipeHash()); }
+            catch (java.io.IOException failure) { throw new java.util.concurrent.CompletionException(failure); }
+        }, io));
+    }
+
+    /** 调度器提供能在拒绝与关闭时结案的可重建缓存入口，前缀始终可由几何重新归约。 */
+    PrefixSummaryIndex(LongFunction<PlanLease<SegmentGeometry>> geometries, Executor owner,
+            LongFunction<CompletableFuture<Optional<PrefixSummary>>> checkpointReads,
+            Function<PrefixSummary, CompletableFuture<Void>> checkpointWrites) {
         this.geometries = Objects.requireNonNull(geometries); this.owner = Objects.requireNonNull(owner);
-        this.cache = Objects.requireNonNull(cache); this.io = Objects.requireNonNull(io);
+        this.checkpointReads = Objects.requireNonNull(checkpointReads);
+        this.checkpointWrites = Objects.requireNonNull(checkpointWrites);
         checkpoints.put(0L, origin());
     }
 
@@ -66,13 +81,15 @@ public final class PrefixSummaryIndex implements AutoCloseable {
                     long diskIndex = segment / CHECKPOINT_STRIDE * CHECKPOINT_STRIDE;
                     if (before.terminal().isEmpty() && diskIndex > before.beforeSegment()
                             && !state.containsKey("cache-read-disabled")) {
-                        try { CompletableFuture.supplyAsync(() -> {
-                            try { return cache.readPrefix(diskIndex, cache.recipeHash()); }
-                            catch (java.io.IOException failure) { state.put("cache-read-disabled", true); return Optional.<PrefixSummary>empty(); }
-                        }, io).whenCompleteAsync((cached, failure) -> {
-                            if (failure != null) identity.completeExceptionally(failure);
-                            else {
-                                cached.ifPresent(this::remember);
+                        try { checkpointReads.apply(diskIndex).whenCompleteAsync((cached, failure) -> {
+                            Throwable cause = failure instanceof java.util.concurrent.CompletionException
+                                    ? failure.getCause() : failure;
+                            if (cause != null && !(cause instanceof java.io.IOException)
+                                    && !(cause instanceof java.util.concurrent.RejectedExecutionException)) {
+                                identity.completeExceptionally(failure);
+                            } else {
+                                if (failure != null) state.put("cache-read-disabled", true);
+                                else cached.ifPresent(this::remember);
                                 // 磁盘等待期间可能已有较新的归约完成，仍须取不超过目标的摘要。
                                 var now = nearestBefore(segment);
                                 // 较早请求保存的摘要可能已经被淘汰，本次仍可从那里继续。
@@ -162,10 +179,9 @@ public final class PrefixSummaryIndex implements AutoCloseable {
                     if (r.before.beforeSegment() % CHECKPOINT_STRIDE == 0) {
                         var checkpoint = r.before;
                         if (!state.containsKey("cache-write-disabled")) {
-                            try { CompletableFuture.runAsync(() -> {
-                                try { cache.writePrefix(checkpoint, geometry.key().recipeHash()); }
-                                catch (java.io.IOException ignored) { state.put("cache-write-disabled", true); }
-                            }, io); }
+                            try { checkpointWrites.apply(checkpoint).whenComplete((ignored, failure) -> {
+                                if (failure != null) state.put("cache-write-disabled", true);
+                            }); }
                             catch (java.util.concurrent.RejectedExecutionException full) { state.put("cache-write-disabled", true); }
                         }
                     }
