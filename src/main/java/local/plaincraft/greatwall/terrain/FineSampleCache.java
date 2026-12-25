@@ -14,6 +14,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Objects;
 import java.util.OptionalInt;
 import java.util.TreeMap;
@@ -65,13 +66,13 @@ public final class FineSampleCache {
     /** 三层原始状态用字典索引保存，避免逐列重复持有相同方块属性。 */
     private final int[] supportIndex;
     private final byte[] supportMask;
-    private final BlockSpec[] supportStates;
+    private final SupportLayer[] supportLayers;
     private final java.util.concurrent.atomic.LongAdder hits = new java.util.concurrent.atomic.LongAdder();
     private final java.util.concurrent.atomic.LongAdder misses = new java.util.concurrent.atomic.LongAdder();
 
     private FineSampleCache(Path file, String identity, long[] keys, int[] groundTopY, int[] waterTopY,
                             int[] bedTopY, byte[] quality, byte[] flags, int[] biomeIndex, String[] biomes,
-                            int[] supportIndex, byte[] supportMask, BlockSpec[] supportStates) {
+                            int[] supportIndex, byte[] supportMask, SupportLayer[] supportLayers) {
         this.file = file;
         this.identity = identity;
         this.keys = keys;
@@ -84,13 +85,13 @@ public final class FineSampleCache {
         this.biomes = biomes;
         this.supportIndex = supportIndex;
         this.supportMask = supportMask;
-        this.supportStates = supportStates;
+        this.supportLayers = supportLayers;
     }
 
     private FineSampleCache(Path file, String identity, long[] keys, int[] groundTopY, int[] waterTopY,
                             int[] bedTopY, byte[] quality, byte[] flags, String[] biomes) {
         this(file, identity, keys, groundTopY, waterTopY, bedTopY, quality, flags, new int[0], biomes,
-                new int[0], new byte[0], new BlockSpec[0]);
+                new int[0], new byte[0], new SupportLayer[0]);
     }
 
     /** 禁用读写的缓存，用于必须重新精采的场景。 */
@@ -180,12 +181,20 @@ public final class FineSampleCache {
                     if (values.put(in.readUTF(), in.readUTF()) != null) throw new IOException("duplicate support property");
                 supportStates[i] = new BlockSpec(id, values);
             }
+            // 每个状态至多保留两种承重分类，命中时复用不可变层，不按列反复包装。
+            var supportLayers = new SupportLayer[stateCount * 2];
             for (int i = 0; i < count; i++) {
                 boolean missing = supportIndex[i * 3] == -1;
                 for (int layer = 0; layer < 3; layer++) {
                     int index = supportIndex[i * 3 + layer];
                     if (missing ? index != -1 : index < 0 || index >= stateCount)
                         throw new IOException("support state index");
+                    if (!missing) {
+                        boolean solid = (supportMask[i] & (1 << layer)) != 0;
+                        int decoded = index * 2 + (solid ? 1 : 0);
+                        if (supportLayers[decoded] == null)
+                            supportLayers[decoded] = new SupportLayer(supportStates[index], solid);
+                    }
                 }
                 if (missing && supportMask[i] != 0) throw new IOException("missing support has flags");
             }
@@ -196,7 +205,7 @@ public final class FineSampleCache {
             if (in.readLong() != actual || in.read() != -1) throw new IOException("sample cache CRC/length mismatch");
             GreatWallMod.LOGGER.info("[GreatWall:S1C] FINE_SAMPLE_CACHE loaded columns={} file={}", count, file);
             return new FineSampleCache(file, identity, keys, ground, water, bed, quality, flags, biomeIndex, biomes,
-                    supportIndex, supportMask, supportStates);
+                    supportIndex, supportMask, supportLayers);
         } catch (IOException | RuntimeException e) {
             GreatWallMod.LOGGER.warn("[GreatWall:S1C] fine sample cache {} could not be read ({}); probing every column",
                     file, e.toString());
@@ -235,12 +244,15 @@ public final class FineSampleCache {
     private ColumnSample sample(int index) {
         OptionalInt water = waterTopY[index] == NO_Y ? OptionalInt.empty() : OptionalInt.of(waterTopY[index]);
         OptionalInt bed = bedTopY[index] == NO_Y ? OptionalInt.empty() : OptionalInt.of(bedTopY[index]);
-        var support = new ArrayList<SupportLayer>(3);
-        if (supportIndex[index * 3] != -1) for (int layer = 0; layer < 3; layer++)
-            support.add(new SupportLayer(supportStates[supportIndex[index * 3 + layer]],
-                    (supportMask[index] & (1 << layer)) != 0));
+        List<SupportLayer> support = supportIndex[index * 3] == -1 ? List.of()
+                : List.of(support(index, 0), support(index, 1), support(index, 2));
         return new ColumnSample(groundTopY[index], water, bed, biomes[biomeIndex[index]],
                 QUALITIES[quality[index]], (flags[index] & UPPER_CENSORED) != 0, support);
+    }
+
+    private SupportLayer support(int index, int layer) {
+        int state = supportIndex[index * 3 + layer];
+        return state < 0 ? null : supportLayers[state * 2 + ((supportMask[index] >>> layer) & 1)];
     }
 
     /**
@@ -392,8 +404,8 @@ public final class FineSampleCache {
         BlockSpec support(int layer) {
             if (sample != null)
                 return sample.foundationSupport().isEmpty() ? null : sample.foundationSupport().get(layer).state();
-            int index = committed.supportIndex[currentCommitted * 3 + layer];
-            return index < 0 ? null : committed.supportStates[index];
+            var support = committed.support(currentCommitted, layer);
+            return support == null ? null : support.state();
         }
         int supportMask() {
             if (sample == null) return committed.supportMask[currentCommitted];

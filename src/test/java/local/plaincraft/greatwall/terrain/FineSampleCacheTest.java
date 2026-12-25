@@ -23,6 +23,68 @@ import org.junit.jupiter.api.io.TempDir;
 /** 验证地形身份不匹配或缓存文件不完整时拒绝复用。 */
 class FineSampleCacheTest {
 
+    @Test void decodedSupportLayersAreSharedAcrossColumnsAndReads(@TempDir Path dir) {
+        var entries = new java.util.ArrayList<FineSampleCache.Entry>();
+        var stone = new BlockSpec("minecraft:stone", Map.of());
+        var log = new BlockSpec("minecraft:oak_log", Map.of("axis", "x"));
+        for (int i = 0; i < 4096; i++) {
+            var support = List.of(new SupportLayer(stone, true), new SupportLayer(log, i % 2 == 0),
+                    new SupportLayer(stone, false));
+            var sample = new ColumnSample(60 + i % 40, OptionalInt.empty(), OptionalInt.of(59 + i % 40),
+                    "minecraft:plains", Quality.REFERENCE, false, support);
+            entries.add(new FineSampleCache.Entry(i - 2048, -i, sample));
+        }
+        Path file = dir.resolve("shared-support.bin");
+        assertTrue(FineSampleCache.load(file, "identity").tryStore(entries));
+        var loaded = FineSampleCache.load(file, "identity");
+        var identities = new java.util.IdentityHashMap<SupportLayer, Boolean>();
+        for (int pass = 0; pass < 2; pass++) for (var entry : entries) {
+            var decoded = loaded.get(entry.x(), entry.z());
+            assertEquals(entry.sample(), decoded);
+            for (var layer : decoded.foundationSupport()) identities.put(layer, Boolean.TRUE);
+            org.junit.jupiter.api.Assertions.assertThrows(UnsupportedOperationException.class,
+                    () -> decoded.foundationSupport().clear());
+        }
+        System.out.println("FINE_SAMPLE_DECODE columns=" + entries.size() + " reads=" + loaded.hits()
+                + " supportReferences=" + loaded.hits() * 3 + " distinctSupportLayers=" + identities.size());
+        assertEquals(4, identities.size(), "同一不可变状态与承重标志只需解码一次");
+        assertEquals(8192, loaded.hits());
+        assertEquals(0, loaded.misses());
+    }
+
+    @Test void invalidSupportRecordsWithValidChecksumsDiscardTheWholeCache(@TempDir Path dir) throws IOException {
+        Path file = dir.resolve("invalid-support.bin");
+        var stone = new SupportLayer(new BlockSpec("minecraft:stone", Map.of()), true);
+        var sample = new ColumnSample(64, OptionalInt.empty(), OptionalInt.of(63),
+                "minecraft:plains", Quality.REFERENCE, false, List.of(stone, stone, stone));
+        assertTrue(FineSampleCache.load(file, "identity").tryStore(List.of(new FineSampleCache.Entry(4, 4, sample))));
+        byte[] valid = Files.readAllBytes(file);
+        int supportOffset;
+        try (var data = new RandomAccessFile(file.toFile(), "r")) {
+            data.readInt();
+            data.readInt();
+            data.readUTF();
+            int biomes = data.readInt();
+            for (int i = 0; i < biomes; i++) data.readUTF();
+            assertEquals(1, data.readInt());
+            supportOffset = Math.toIntExact(data.getFilePointer() + Long.BYTES + 4L * Integer.BYTES + 2);
+        }
+        for (int[] record : List.of(new int[]{-2, 0, 0, 7}, new int[]{-1, 0, 0, 7},
+                new int[]{1, 0, 0, 7}, new int[]{-1, -1, -1, 1}, new int[]{0, 0, 0, 8})) {
+            byte[] invalid = valid.clone();
+            var bytes = java.nio.ByteBuffer.wrap(invalid);
+            for (int layer = 0; layer < 3; layer++) bytes.putInt(supportOffset + layer * Integer.BYTES, record[layer]);
+            bytes.put(supportOffset + 3 * Integer.BYTES, (byte) record[3]);
+            var checksum = new java.util.zip.CRC32C();
+            checksum.update(invalid, 0, invalid.length - Long.BYTES);
+            bytes.putLong(invalid.length - Long.BYTES, checksum.getValue());
+            Files.write(file, invalid);
+            var rejected = FineSampleCache.load(file, "identity");
+            assertEquals(0, rejected.size(), "坏支撑不能发布任何已提前解码的列");
+            assertNull(rejected.get(4, 4));
+        }
+    }
+
     @Test void incrementalMergesMatchCompleteWritesForMixedKeysAndSupport(@TempDir Path dir) throws IOException {
         var random = new java.util.Random(20261225L);
         var previous = new java.util.TreeMap<Long, FineSampleCache.Entry>();
