@@ -8,6 +8,22 @@ import local.plaincraft.greatwall.model.WallTypes.*;
 import org.junit.jupiter.api.Test;
 
 class FineHeightIndexTest {
+    @Test void capturedSupportReplacesHeightOnlyEvidenceAndNaturalGapsWinInBothOrders() {
+        var unknown = column(1, 2, 64);
+        var captured = new WallFinePlanner.FineColumn(1, 2, 0,
+                local.plaincraft.greatwall.terrain.AnalyticTerrainOracle.dry(64));
+        var layers = new java.util.ArrayList<>(captured.sample().foundationSupport());
+        layers.set(1, new SupportLayer(new BlockSpec("minecraft:cave_air", java.util.Map.of()), false));
+        var gap = new WallFinePlanner.FineColumn(1, 2, 0, new ColumnSample(64, OptionalInt.empty(),
+                OptionalInt.empty(), "minecraft:plains", Quality.REFERENCE, false, layers));
+        for (var order : List.of(List.of(unknown, captured), List.of(captured, unknown)))
+            assertEquals(captured.sample(), FineHeightIndex.of(order, true).at(1, 2));
+        for (var order : List.of(List.of(captured, gap), List.of(gap, captured)))
+            assertEquals(gap.sample(), FineHeightIndex.of(order, true).at(1, 2));
+        assertEquals(captured.sample(), FineHeightIndex.of(List.of(unknown), true)
+                .withSupplemental(List.of(captured)).at(1, 2));
+    }
+
     private static WallFinePlanner.FineColumn column(int x, int z, int ground) {
         return new WallFinePlanner.FineColumn(x, z, 0,
                 new ColumnSample(ground, OptionalInt.empty(), OptionalInt.empty(), "minecraft:plains", Quality.REFERENCE, false));

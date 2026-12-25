@@ -186,13 +186,31 @@ public final class WallTypes {
         }
     }
 
+    /** 天然地表下实际采到的一层，承重分类随本世界的方块规则一起冻结。 */
+    public record SupportLayer(BlockSpec state, boolean solidSupport) {
+        public SupportLayer { Objects.requireNonNull(state, "state"); }
+    }
+
     public record ColumnSample(int groundTopY, OptionalInt waterTopY,
-            OptionalInt bedTopY, String biomeKey, Quality quality, boolean upperCensored) {
+            OptionalInt bedTopY, String biomeKey, Quality quality, boolean upperCensored,
+            List<SupportLayer> foundationSupport) {
+        /** 高度预测和没有承重取证的调用方保留缺证，不能据高度合成石层。 */
+        public ColumnSample(int groundTopY, OptionalInt waterTopY, OptionalInt bedTopY,
+                String biomeKey, Quality quality, boolean upperCensored) {
+            this(groundTopY, waterTopY, bedTopY, biomeKey, quality, upperCensored, List.of());
+        }
         public ColumnSample {
             Objects.requireNonNull(waterTopY, "waterTopY");
             Objects.requireNonNull(bedTopY, "bedTopY");
             requireResourceKey(biomeKey);
             Objects.requireNonNull(quality, "quality");
+            foundationSupport = List.copyOf(foundationSupport);
+            if (!foundationSupport.isEmpty() && foundationSupport.size() != 3)
+                throw new IllegalArgumentException("foundation support requires exactly three captured layers");
+        }
+        /** 顺序固定为 groundTopY-1、-2、-3，缺层与不承重层均不能认证连续墙基。 */
+        public boolean hasContinuousFoundation() {
+            return foundationSupport.size() == 3 && foundationSupport.stream().allMatch(SupportLayer::solidSupport);
         }
     }
 

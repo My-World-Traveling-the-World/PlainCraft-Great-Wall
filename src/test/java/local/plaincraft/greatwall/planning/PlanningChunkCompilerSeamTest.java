@@ -6,10 +6,10 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.OptionalInt;
 import local.plaincraft.greatwall.generation.ChunkPlanCompiler;
 import local.plaincraft.greatwall.generation.CoveragePlanner;
 import local.plaincraft.greatwall.geometry.CanonicalCodec;
+import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
 import local.plaincraft.greatwall.terrain.RealizationPlanner;
 import org.junit.jupiter.api.Test;
 
@@ -235,8 +235,7 @@ class PlanningChunkCompilerSeamTest {
     }
 
     private static WallFinePlanner.FineColumn column(Point3i pos, int y) {
-        return new WallFinePlanner.FineColumn(pos.x(), pos.z(), 0, new ColumnSample(y, OptionalInt.empty(),
-                OptionalInt.empty(), "minecraft:plains", Quality.REFERENCE, false));
+        return new WallFinePlanner.FineColumn(pos.x(), pos.z(), 0, AnalyticTerrainOracle.dry(y));
     }
 
     private static ChunkKey owner(Point3i pos) { return new ChunkKey(DIM, pos.x() >> 4, pos.z() >> 4); }

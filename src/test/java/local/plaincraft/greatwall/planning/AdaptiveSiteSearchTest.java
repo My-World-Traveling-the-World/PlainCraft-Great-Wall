@@ -14,6 +14,38 @@ import static org.junit.jupiter.api.Assertions.*;
 class AdaptiveSiteSearchTest {
     private static final String H = PlanningFixtures.HASH;
 
+    @Test void oneLayerOfShallowWaterKeepsTheNominalTowerAndItsCapturedBed() {
+        var recipe = recipe(); var segment = straight(recipe);
+        var scheduler = new SiteScheduler(recipe);
+        var id = new SiteId(recipe.wallId(), SiteKind.ENEMY_TOWER, 1);
+        var original = scheduler.at(id, 300L * 256, segment, 300L * 256);
+        int wetX = original.bounds().minX() + 1, wetZ = original.bounds().minZ() + 1;
+        var shallow = AnalyticTerrainOracle.water(64, 63);
+        var search = new AdaptiveSiteSearch(recipe, scheduler, StructureObstacleIndex.empty(0),
+                new GeometryWindow(List.of(segment), List.of(PrefixSummaryIndex.origin())), 0, 1000L * 256);
+        try (var oracle = new AnalyticTerrainOracle((x, z) -> x == wetX && z == wetZ
+                ? shallow : AnalyticTerrainOracle.dry(64), true)) {
+            for (int i = 0; i < 200000 && !search.done(); i++) search.advance(oracle);
+        }
+        assertTrue(search.done());
+        var tower = search.result().stream().filter(site -> site.id().equals(id)).findFirst().orElseThrow();
+        assertEquals(SiteState.PLANNED, tower.state());
+        assertEquals(300L * 256, tower.globalSQ8(), "连续承重的一层浅水不应挪走整座敌楼");
+        var verified = new HashMap<Point2q, ColumnSample>();
+        search.reuseVerified(List.of(tower), verified);
+        assertSame(shallow, verified.get(new Point2q(wetX * 256L + 128, wetZ * 256L + 128)));
+        var height = new HeightContractPlanner(recipe);
+        for (var p : height.samplePoints(segment, PrefixSummaryIndex.origin(), List.of(tower)))
+            verified.putIfAbsent(p, AnalyticTerrainOracle.dry(64));
+        assertEquals(SiteState.PLANNED, height.solveWithSites(segment, PrefixSummaryIndex.origin(),
+                List.of(tower), verified).sites().getFirst().state());
+        var unknown = new ColumnSample(63, shallow.waterTopY(), shallow.bedTopY(),
+                shallow.biomeKey(), Quality.REFERENCE, false);
+        verified.put(new Point2q(wetX * 256L + 128, wetZ * 256L + 128), unknown);
+        assertEquals(SiteState.SUPPRESSED, height.solveWithSites(segment, PrefixSummaryIndex.origin(),
+                List.of(tower), verified).sites().getFirst().state(), "同一浅水缺少原始支撑时仍须拒绝");
+    }
+
     static WorldRecipe recipe() {
         var r = ImportedSiteScheduleTest.recipe(3);
         var c = r.config();

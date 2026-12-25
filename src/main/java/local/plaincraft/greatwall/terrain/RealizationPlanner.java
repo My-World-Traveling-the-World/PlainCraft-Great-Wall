@@ -46,8 +46,6 @@ public final class RealizationPlanner {
     private final Map<SiteKind,ComponentTemplate> templates;
     private final WorldRecipe recipe;
     private final local.plaincraft.greatwall.decay.BiomePaletteIndex biomeIndex;
-    /** 缓存当前实现器首次通过 {@link #wallMaterials} 解析的统一材料带。 */
-    private volatile List<local.plaincraft.greatwall.decay.PaletteTypes.BiomeStation> wallMaterialCache;
 
     /** 根堡垒实现失败时置位的共享诊断标记，由 {@link #resetRootDegraded} 显式清除。 */
     private static final java.util.concurrent.atomic.AtomicBoolean ROOT_DEGRADED =
@@ -407,7 +405,7 @@ public final class RealizationPlanner {
                 throw new WallFailure(FailureCode.OUT_OF_BOUNDS,"实物墙构件身份超出范围");
             long ordinal=ImportedSiteGeometry.enabled(recipe)?(segment<<32)|input.key().arcCell():input.key().arcCell();
             var site=site(wall,SiteKind.WALL,ordinal,input.key().arcCell()*64L*256+32L*256,stations);
-            // 墙体沿用当前实现器的统一材料带，与楼体使用相同的材料解析入口。
+            // 墙体复用当前计划的统一材料带，与楼体使用相同的材料解析入口。
             var candidate=new ComponentInput(site,stations,supported,field.sample(site.globalSQ8(),PaletteFamily.STONE,maintained),
                     PaletteFamily.STONE,false,List.of(),wallMaterials(input,stations),
                     ImportedSiteGeometry.enabled(recipe)?new GroundEntranceContract.Evidence(
@@ -780,15 +778,12 @@ public final class RealizationPlanner {
                 // 接引区不能被旧断头坡道反向占走，衰败从回到原路线之后再恢复。
                 && Math.abs(site.globalSQ8()-s)<=ImportedSiteGeometry.reach(site.id())*256L);
     }
-    /** 首次输入的群系材料带决定当前实现器的统一材料，后续墙段复用该结果。 */
+    /** 同一计划的各单元复用材料带，换段或计划换版时按其冻结群系重新解析。 */
     private List<local.plaincraft.greatwall.decay.PaletteTypes.BiomeStation> wallMaterials(
             Input input, List<Station> stations) {
-        var cached = wallMaterialCache;
-        if (cached == null) {
-            cached = materials(input, stations);
-            wallMaterialCache = cached;
-        }
-        return cached;
+        if (memos == null || input.plans().plans().size() != 1) return materials(input, stations);
+        var plan = input.plans().plans().getFirst();
+        return memos.materials(plan, () -> materials(input, stations));
     }
 
     private List<local.plaincraft.greatwall.decay.PaletteTypes.BiomeStation> materials(Input input, List<Station> stations) {

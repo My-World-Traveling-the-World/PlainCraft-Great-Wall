@@ -93,7 +93,7 @@ class WindowHeightEnvelopeTest {
         var columns = new ArrayList<WallFinePlanner.FineColumn>();
         for (int x = -8; x <= 2056; x++) for (int z = -8; z <= 8; z++)
             columns.add(new WallFinePlanner.FineColumn(x, z, 0, x >= 1008 && x <= 1040
-                    ? new ColumnSample(42, OptionalInt.of(94), OptionalInt.of(42), "minecraft:river", Quality.REFERENCE, false)
+                    ? AnalyticTerrainOracle.water(94, 42)
                     : AnalyticTerrainOracle.dry(64)));
         var fine = FineHeightIndex.of(columns,true);
         var result = WindowHeightEnvelope.solve(recipe,List.of(plan(recipe,0)),fine).getFirst();

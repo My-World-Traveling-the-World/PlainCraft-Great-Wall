@@ -7,6 +7,7 @@ import java.util.function.LongFunction;
 import local.plaincraft.greatwall.decay.DecayField;
 import local.plaincraft.greatwall.diagnostics.CompiledAllocation;
 import local.plaincraft.greatwall.geometry.FixedMath;
+import local.plaincraft.greatwall.generation.SurfaceProbe;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import net.minecraft.core.Direction;
@@ -56,6 +57,8 @@ public final class ImportedRibbonSection implements IntervalWallTemplate {
             var column = columns.get(new Point3i(x, 0, z));
             if (column == null) throw new WallFailure(FailureCode.T0_MISSING, "配套墙缺少终态列证据: " + x + "," + z);
             int surface = column.highestNonPlantFeet();
+            if (!SurfaceProbe.continuousSupport(column, surface))
+                throw new WallFailure(FailureCode.OWNERSHIP_CONFLICT, "配套墙没有连续承重面: " + x + "," + z);
             if (surface >= w) throw new WallFailure(FailureCode.OWNERSHIP_CONFLICT, "配套墙马道撞入自然地表: " + x + "," + z);
             var tangent = tangent(stations, s);
             Direction side = Math.abs(tangent[0]) >= Math.abs(tangent[1])

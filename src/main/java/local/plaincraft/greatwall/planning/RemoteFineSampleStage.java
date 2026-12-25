@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import local.plaincraft.greatwall.GreatWallMod;
 import local.plaincraft.greatwall.model.WallTypes.Priority;
 import local.plaincraft.greatwall.model.WallTypes.SegmentPlan;
@@ -19,27 +20,49 @@ final class RemoteFineSampleStage {
             WorldRecipe recipe, SegmentPlan plan, Path file, Executor io, int lanes, Priority priority) {
         var request = new PlanningRequest<FineHeightIndex>();
         String identity = recipe.recipeHash() + '|' + recipe.terrainHash() + '|' + recipe.dimension();
-        var loaded = request.track(CompletableFuture.supplyAsync(() -> {
-            request.active();
-            if (scheduler.closed()) throw scheduler.closedFailure();
-            return FineSampleCache.load(file, identity);
-        }, io));
+        CompletableFuture<FineSampleCache> loaded;
+        try {
+            loaded = request.track(CompletableFuture.supplyAsync(() -> {
+                request.active();
+                if (scheduler.closed()) throw scheduler.closedFailure();
+                return FineSampleCache.load(file, identity);
+            }, io));
+        } catch (RejectedExecutionException rejected) {
+            // 可重建文件没有取得读通道时直接精采，不把磁盘读取退回推进器。
+            GreatWallMod.LOGGER.warn("[GreatWall] 远段精采缓存读取被拒绝，继续采集完整证据 segment={} reason={}",
+                    plan.geometry().key().index(), rejected.toString());
+            loaded = CompletableFuture.completedFuture(FineSampleCache.none());
+        }
         var prepared = loaded.thenCompose(cache -> request.track(CompletableFuture.supplyAsync(() -> {
             request.active();
             if (scheduler.closed()) throw scheduler.closedFailure();
             return sample(scheduler, pump, plan, cache, priority, lanes, request);
-        }, pump)).thenCompose(result -> result).thenApplyAsync(index -> {
+        }, pump)).thenCompose(result -> result).thenCompose(index -> {
             request.active();
             if (scheduler.closed()) throw scheduler.closedFailure();
-            // 每段独立缓存，避免覆盖已封口的启动样本；全命中时也交回完整索引。
-            if ((cache.misses() > 0 || cache.hits() < index.size()) && !cache.tryStore(index.columns().stream()
-                    .map(column -> new FineSampleCache.Entry(column.x(), column.z(), column.sample())).toList()))
-                throw new IllegalStateException("远段精采缓存写入失败 segment=" + plan.geometry().key().index());
-            if (scheduler.closed()) throw scheduler.closedFailure();
-            GreatWallMod.LOGGER.info("[GreatWall] REMOTE_FINE_READY segment={} columns={} hits={} misses={}",
-                    plan.geometry().key().index(), index.size(), cache.hits(), cache.misses());
-            return index;
-        }, io));
+            var saved = CompletableFuture.<Void>completedFuture(null);
+            // 每段独立缓存；全命中无需再派磁盘任务，写失败也保留本次完整的内存证据。
+            if (cache.persistent() && (cache.misses() > 0 || cache.hits() < index.size())) {
+                try {
+                    saved = request.track(CompletableFuture.runAsync(() -> {
+                        request.active();
+                        if (scheduler.closed()) throw scheduler.closedFailure();
+                        cache.tryStore(index.columns().stream()
+                                .map(column -> new FineSampleCache.Entry(column.x(), column.z(), column.sample())).toList());
+                    }, io));
+                } catch (RejectedExecutionException rejected) {
+                    GreatWallMod.LOGGER.warn("[GreatWall] 远段精采缓存写入被拒绝，保留已完成证据 segment={} reason={}",
+                            plan.geometry().key().index(), rejected.toString());
+                }
+            }
+            return saved.thenApply(ignored -> {
+                request.active();
+                if (scheduler.closed()) throw scheduler.closedFailure();
+                GreatWallMod.LOGGER.info("[GreatWall] REMOTE_FINE_READY segment={} columns={} hits={} misses={}",
+                        plan.geometry().key().index(), index.size(), cache.hits(), cache.misses());
+                return index;
+            });
+        }));
         request.finishWith(prepared);
         return request;
     }

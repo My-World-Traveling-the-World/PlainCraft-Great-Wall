@@ -24,6 +24,12 @@ public final class SurfaceProbe {
 
     public SurfaceProbe() {}
 
+    /** 规划列与真实快照都按同一承重面下连续三层验收。 */
+    public static boolean continuousSupport(ColumnView column, int surfaceY) {
+        return column.solidSupport(surfaceY - 1) && column.solidSupport(surfaceY - 2)
+                && column.solidSupport(surfaceY - 3);
+    }
+
     public ProbeResult probe(ColumnView column, int walkY, DimensionBounds bounds) {
         Objects.requireNonNull(column); Objects.requireNonNull(bounds);
         int g = Math.subtractExact(walkY, 20);
@@ -48,7 +54,7 @@ public final class SurfaceProbe {
             } else if (!column.airOrReplaceablePlant(h)) {
                 exposed = false;
             }
-            if (column.solidSupport(h - 1) && column.solidSupport(h - 2) && column.solidSupport(h - 3)) {
+            if (continuousSupport(column, h)) {
                 int drop = Math.max(0, Math.subtractExact(g, h));
                 if (h >= walkY) return result(ProbeKind.UPPER_CENSORED, h, water, drop, hash);
                 if (drop > 12) return result(ProbeKind.NO_SUPPORT, h, water, drop, hash);

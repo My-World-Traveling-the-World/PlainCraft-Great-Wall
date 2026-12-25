@@ -13,6 +13,7 @@ public final class RealizationWindow implements AutoCloseable {
     private final Map<SegmentPlan,List<Station>> stations=new IdentityHashMap<>();
     private final Map<SegmentPlan,List<SiteRecord>> sites=new IdentityHashMap<>();
     private final Map<SegmentPlan,List<WaterEvidence>> waters=new IdentityHashMap<>();
+    private final Map<SegmentPlan,List<local.plaincraft.greatwall.decay.PaletteTypes.BiomeStation>> materials=new IdentityHashMap<>();
     private final Map<SegmentPlan,Map<CellKey,String>> evidence=new IdentityHashMap<>();
     private final Map<SegmentPlan,Map<Long,WallSection.ColumnContract>> contracts=new IdentityHashMap<>();
     private final RealizationPlanner planner;
@@ -29,13 +30,17 @@ public final class RealizationWindow implements AutoCloseable {
     public ImportedBuildingMemo.Stats buildingMemoStats(){return buildings.stats();}
     public ImportedProjectionMemo.Stats projectionMemoStats(){return projections.stats();}
 
-    /** 写入时增量记账，检查点不再扫描随段数增长的五张派生表；估算口径保持原常数。 */
+    /** 写入时增量记账，检查点不再扫描随段数增长的派生表；估算口径保持原常数。 */
     public CompileWindowMemory.Retained windowMemoStats(){
         return new CompileWindowMemory.Retained(buildings.stats().bytes(),projections.stats().bytes(),derivedBytes);
     }
     List<Station> stations(SegmentPlan plan,Supplier<List<Station>> compute){return list(stations,plan,compute,64);}
     List<SiteRecord> sites(SegmentPlan plan,Supplier<List<SiteRecord>> compute){return list(sites,plan,compute,128);}
     List<WaterEvidence> waters(SegmentPlan plan,Supplier<List<WaterEvidence>> compute){return list(waters,plan,compute,256);}
+    List<local.plaincraft.greatwall.decay.PaletteTypes.BiomeStation> materials(SegmentPlan plan,
+            Supplier<List<local.plaincraft.greatwall.decay.PaletteTypes.BiomeStation>> compute){
+        return list(materials,plan,compute,64);
+    }
     private <T> List<T> list(Map<SegmentPlan,List<T>> cache,SegmentPlan plan,Supplier<List<T>> compute,long weight){
         var cached=cache.get(plan);if(cached!=null)return cached;
         var computed=compute.get();cache.put(plan,computed);derivedBytes+=64+weight*computed.size();return computed;
@@ -55,7 +60,7 @@ public final class RealizationWindow implements AutoCloseable {
     /** 成功/失败都释放全部计划引用；清理后可在下一次同步调用重新计算，产物不依赖缓存。 */
     public void clearCompiledBuildings(){close();}
     @Override public void close(){
-        buildings.clear();projections.clear();stations.clear();sites.clear();waters.clear();
+        buildings.clear();projections.clear();stations.clear();sites.clear();waters.clear();materials.clear();
         evidence.clear();contracts.clear();derivedBytes=0;
     }
 }

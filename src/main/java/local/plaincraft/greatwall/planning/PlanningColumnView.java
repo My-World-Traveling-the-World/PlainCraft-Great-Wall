@@ -3,12 +3,13 @@ package local.plaincraft.greatwall.planning;
 import local.plaincraft.greatwall.generation.SurfaceProbe;
 import local.plaincraft.greatwall.geometry.DeterministicHash;
 import local.plaincraft.greatwall.model.WallTypes.ColumnSample;
+import local.plaincraft.greatwall.model.WallTypes.Quality;
 
 import java.nio.charset.StandardCharsets;
 
 /**
  * 由已解析 ColumnSample 提供规划用的地形列视图。
- * 地表以下推导为石质支撑，水体区间保留水状态，其他位置为空气。
+ * 地表下三层只读取原始支撑证据，未捕获的地下层不参与承重认证。
  * 结构保护另由 ProtectedColumnView 叠加，摘要按需计算。
  */
 public final class PlanningColumnView implements SurfaceProbe.ColumnView {
@@ -28,7 +29,11 @@ public final class PlanningColumnView implements SurfaceProbe.ColumnView {
 
     @Override
     public String state(int y) {
-        if (y < sample.groundTopY()) return "minecraft:stone{}";
+        int depth = sample.groundTopY() - 1 - y;
+        if (depth >= 0 && depth < sample.foundationSupport().size()) {
+            var state = sample.foundationSupport().get(depth).state();
+            return state.id() + new java.util.TreeMap<>(state.properties());
+        }
         if (sample.waterTopY().isPresent() && y >= sample.bedTopY().orElse(sample.groundTopY())
                 && y < sample.waterTopY().getAsInt()) return "minecraft:water{}";
         return "minecraft:air{}";
@@ -36,7 +41,10 @@ public final class PlanningColumnView implements SurfaceProbe.ColumnView {
 
     @Override
     public boolean solidSupport(int y) {
-        return y < sample.groundTopY();
+        int depth = sample.groundTopY() - 1 - y;
+        return sample.quality() == Quality.REFERENCE && !sample.upperCensored()
+                && depth >= 0 && depth < sample.foundationSupport().size()
+                && sample.foundationSupport().get(depth).solidSupport();
     }
 
     @Override
@@ -49,6 +57,9 @@ public final class PlanningColumnView implements SurfaceProbe.ColumnView {
 
     @Override
     public boolean water(int y) {
+        int depth = sample.groundTopY() - 1 - y;
+        if (depth >= 0 && depth < sample.foundationSupport().size())
+            return sample.foundationSupport().get(depth).state().id().equals("minecraft:water");
         return sample.waterTopY().isPresent()
                 && y >= sample.bedTopY().orElse(sample.groundTopY())
                 && y < sample.waterTopY().getAsInt();
@@ -56,6 +67,12 @@ public final class PlanningColumnView implements SurfaceProbe.ColumnView {
 
     @Override
     public boolean airOrReplaceablePlant(int y) {
+        if (y < sample.groundTopY()) {
+            return switch (state(y)) {
+                case "minecraft:air{}", "minecraft:cave_air{}", "minecraft:void_air{}" -> true;
+                default -> false;
+            };
+        }
         return !solidSupport(y) && !water(y);
     }
 
@@ -69,6 +86,10 @@ public final class PlanningColumnView implements SurfaceProbe.ColumnView {
         var cached = hash;
         if (cached != null) return cached;
         return hash = DeterministicHash.sha256((x + ":" + z + ":" + sample.groundTopY() + ":"
-                + sample.waterTopY() + ":" + sample.bedTopY()).getBytes(StandardCharsets.UTF_8));
+                + sample.waterTopY() + ":" + sample.bedTopY() + ":" + sample.quality() + ":"
+                + sample.upperCensored() + ":" + sample.foundationSupport().stream()
+                .map(layer -> layer.state().id() + new java.util.TreeMap<>(layer.state().properties())
+                        + ":" + layer.solidSupport()).toList())
+                .getBytes(StandardCharsets.UTF_8));
     }
 }

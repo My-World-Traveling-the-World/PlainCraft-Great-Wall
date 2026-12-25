@@ -151,7 +151,7 @@ final class AdaptiveSiteSearch {
     private static Point2q center(int x, int z) { return new Point2q(x * 256L + 128, z * 256L + 128); }
 
     private static boolean unusable(ColumnSample sample) {
-        return sample.upperCensored() || sample.quality() != Quality.REFERENCE || sample.waterTopY().isPresent();
+        return !ImportedSiteHeightPolicy.usableColumn(sample);
     }
 
     private void advanceExact(NaturalTerrainOracle oracle) {

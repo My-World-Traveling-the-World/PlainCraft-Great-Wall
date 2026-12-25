@@ -35,7 +35,7 @@ public record ProductionInputs(WorldBootstrap.Frozen bootstrap, BlockCatalog blo
         // 预热半径只约束主轴查询域。永久配方识别实际水文规则，重载时也要核对。
         inputs.put("river-water-rules", new JsonPrimitive(riverWater.identity()));
         String terrainHash = WorldRecipeGuard.fingerprint(inputs);
-        var frozen = CpuTerrainOracle.freeze(level, terrainHash);
+        var frozen = CpuTerrainOracle.freeze(level, terrainHash, blocks);
         var catalog = local.plaincraft.greatwall.decay.PaletteResolver.load(level.getServer().getResourceManager());
         new local.plaincraft.greatwall.decay.PaletteResolver(0, catalog);
         var biomeSnapshot = local.plaincraft.greatwall.decay.BiomePaletteIndex.freeze(level.registryAccess(), catalog);

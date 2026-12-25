@@ -56,17 +56,17 @@ record ImportedTemplateFoundation(List<Point3i> bottom, BlockSpec fill) {
             var column = columns.apply(new Point3i(p.x(), 0, p.z()));
             if (column == null) throw new WallFailure(FailureCode.T0_MISSING, "模板地基缺少施工前地表: " + p);
             int surface = column.highestNonPlantFeet();
-            if (surface >= p.y()) continue;
-            if (surface <= limits.minY() || !column.solidSupport(surface - 1)) {
+            if (surface <= limits.minY() || !SurfaceProbe.continuousSupport(column, surface)) {
                 throw new WallFailure(FailureCode.OWNERSHIP_CONFLICT, "模板地基没有有效承重面: " + p);
             }
+            if (surface >= p.y()) continue;
             for (int y = p.y() - 1; y >= surface; y--) {
                 var target = new Point3i(p.x(), y, p.z());
                 if (column.protectedAt(y)) {
                     throw new WallFailure(FailureCode.OWNERSHIP_CONFLICT, "模板地基碰到保护位置: " + target);
                 }
-                // 旧规则只补实际空气；低洼里的水或其他已有方块不由地基改写。
-                if (!column.airOrReplaceablePlant(y) || !isAir(column.state(y))) continue;
+                // 已认证的河床以上可把水和空气一并压实，避免留下悬空楼基。
+                if (!column.water(y) && (!column.airOrReplaceablePlant(y) || !isAir(column.state(y)))) continue;
                 CompiledAllocation.charge(256);
                 output.add(new VoxelIntent(target, IntentKind.SOLID, Part.FOUNDATION, material,
                         site, ComponentAssembly.priority(site.kind()), true, false));

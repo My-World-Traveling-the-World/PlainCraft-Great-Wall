@@ -11,14 +11,37 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.OptionalInt;
+import java.util.Map;
 
 import local.plaincraft.greatwall.model.WallTypes.ColumnSample;
 import local.plaincraft.greatwall.model.WallTypes.Quality;
+import local.plaincraft.greatwall.model.WallTypes.SupportLayer;
+import local.plaincraft.greatwall.model.WallTypes.BlockSpec;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /** 验证地形身份不匹配或缓存文件不完整时拒绝复用。 */
 class FineSampleCacheTest {
+
+    @Test void capturedSupportStatesAndGapsSurviveWarmReload(@TempDir Path dir) throws IOException {
+        Path file = dir.resolve("support.bin");
+        var stone = new SupportLayer(new BlockSpec("minecraft:stone", Map.of()), true);
+        var air = new SupportLayer(new BlockSpec("minecraft:cave_air", Map.of()), false);
+        var support = List.of(stone, air, stone);
+        var thinBed = new ColumnSample(64, OptionalInt.of(65), OptionalInt.of(64),
+                "minecraft:river", Quality.REFERENCE, false, support);
+        assertTrue(FineSampleCache.load(file, "identity").tryStore(List.of(new FineSampleCache.Entry(7, 8, thinBed))));
+        var warm = FineSampleCache.load(file, "identity").get(7, 8);
+        assertEquals(thinBed, warm);
+        assertEquals(support, warm.foundationSupport());
+        org.junit.jupiter.api.Assertions.assertFalse(warm.hasContinuousFoundation());
+        // 没有支撑字段的旧缓存整文件作废，不能按高度补成连续石层。
+        try (var data = new RandomAccessFile(file.toFile(), "rw")) {
+            data.seek(Integer.BYTES);
+            data.writeInt(2);
+        }
+        assertEquals(0, FineSampleCache.load(file, "identity").size());
+    }
 
     @Test void validLookingHeightDamageAndTrailingBytesInvalidateTheWholeCache(@TempDir Path dir) throws IOException {
         Path file = dir.resolve("checksummed.bin");

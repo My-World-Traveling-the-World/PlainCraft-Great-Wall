@@ -28,7 +28,12 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
     /** 冻结世界的噪声输入与已初始化状态，通道只独占可变的噪声单元及游标。 */
     public record FrozenInput(NoiseGeneratorSettings settings, HolderGetter<NormalNoise.NoiseParameters> noises,
             Aquifer.FluidPicker fluidPicker, BiomeSource biomeSource, DimensionBounds bounds,
-            long seed, String fingerprint, RandomState hostRandomState) {
+            long seed, String fingerprint, RandomState hostRandomState, BlockCatalog blocks) {
+        public FrozenInput(NoiseGeneratorSettings settings, HolderGetter<NormalNoise.NoiseParameters> noises,
+                Aquifer.FluidPicker fluidPicker, BiomeSource biomeSource, DimensionBounds bounds,
+                long seed, String fingerprint, RandomState hostRandomState) {
+            this(settings, noises, fluidPicker, biomeSource, bounds, seed, fingerprint, hostRandomState, null);
+        }
         /** 独立烟测可不绑定宿主状态，继续用给定种子创建本地噪声输入。 */
         public FrozenInput(NoiseGeneratorSettings settings, HolderGetter<NormalNoise.NoiseParameters> noises,
                 Aquifer.FluidPicker fluidPicker, BiomeSource biomeSource, DimensionBounds bounds,
@@ -94,6 +99,7 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
     private final BiomeSource biomeSource;
     private final DimensionBounds bounds;
     private final String fingerprint;
+    private final BlockCatalog blocks;
     private final long randomStateNanos;
     private final boolean hostRandomStateReused;
     private Cursor active;
@@ -143,7 +149,7 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
         OracleLane.claimNativeInitialization();
         Objects.requireNonNull(frozen);
         settings = frozen.settings(); biomeSource = frozen.biomeSource();
-        bounds = frozen.bounds(); fingerprint = frozen.fingerprint();
+        bounds = frozen.bounds(); fingerprint = frozen.fingerprint(); blocks = frozen.blocks();
         noise = settings.noiseSettings().clampToHeightAccessor(
                 LevelHeightAccessor.create(bounds.minY(), bounds.maxYExclusive() - bounds.minY()));
         hostRandomStateReused = frozen.hostRandomState() != null;
@@ -163,6 +169,10 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
 
     /** 在世界加载回调结束后，由服务器线程冻结输入，再交给采样通道。 */
     public static FrozenInput freeze(ServerLevel level, String fingerprint) {
+        return freeze(level, fingerprint, new BlockCatalog(level.registryAccess()));
+    }
+
+    public static FrozenInput freeze(ServerLevel level, String fingerprint, BlockCatalog blocks) {
         Objects.requireNonNull(level);
         if (!level.getServer().isSameThread()) {
             throw new IllegalStateException("terrain inputs must freeze on the server owner");
@@ -176,7 +186,7 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
                 level.registryAccess().registryOrThrow(Registries.NOISE).asLookup(),
                 ((NoiseGeneratorAccess) (Object) generator).greatwall$fluidPicker().get(), generator.getBiomeSource(),
                 new DimensionBounds(level.getMinBuildHeight(), level.getMaxBuildHeight(), horizontalLimit),
-                level.getSeed(), fingerprint, level.getChunkSource().getGeneratorState().randomState());
+                level.getSeed(), fingerprint, level.getChunkSource().getGeneratorState().randomState(), blocks);
     }
 
     @Override public ColumnCursor begin(int x, int z, SampleKind kind) {
@@ -226,7 +236,14 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
                 if (support[i] != null) active.supportCount = i + 1;
             }
         }
-        active.result = new ColumnSample(active.groundTop, active.waterTop, active.bedTop, biome, quality, active.censored);
+        var foundation = new java.util.ArrayList<SupportLayer>(3);
+        if (active.supportCount >= 3) for (int i = 0; i < 3; i++) {
+            var state = active.support[i];
+            foundation.add(new SupportLayer(BlockCatalog.specification(state),
+                    blocks != null && blocks.flags(BlockCatalog.token(state, false)).support()));
+        }
+        active.result = new ColumnSample(active.groundTop, active.waterTop, active.bedTop, biome, quality,
+                active.censored, foundation);
         return active;
     }
 

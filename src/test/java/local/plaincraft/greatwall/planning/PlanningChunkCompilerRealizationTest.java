@@ -141,7 +141,7 @@ class PlanningChunkCompilerRealizationTest {
         assertEquivalent(wholeWithFailure, splitWithFailure);
     }
 
-    @Test void independentlyClaimedSamplingWindowsAreNotEquivalentAtTheRealSeam() {
+    @Test void legacySectionsKeepDifferentEvidenceAndCannotInventSupportFromHeights() {
         var plans = new PlanWindow(List.of(segment(0), segment(1)));
         var config = GreatWallConfig.get();
         int savedGrid = config.fineSampleGridStep();
@@ -172,19 +172,38 @@ class PlanningChunkCompilerRealizationTest {
             assertEquals(127L * 256L, leftOwned.getFirst().globalSQ8());
             assertEquals(leftOwned.getFirst(), bothOwned.getFirst());
 
-            // 用真实地基和墙体编译证明差异，不以两个不相等的内存对象代替产物验证。
+            // 旧路线的插值只有高度，不能把它带入正式施工时继续伪造三层石质支撑。
             var foundationShared = WallFoundationPlanner.plan(shared.orderedColumns());
             var foundationReset = WallFoundationPlanner.plan(reset.orderedColumns());
             assertNotEquals(foundationShared, foundationReset);
+            assertTrue(shared.at(SEAM - 1, 5).foundationSupport().isEmpty());
+            assertEquals(ProbeKind.NO_SUPPORT, new SurfaceProbe().probe(
+                    new PlanningColumnView(SEAM - 1, 5, shared.at(SEAM - 1, 5)), WALK_Y,
+                    new DimensionBounds(0, 128, 29_999_000)).kind());
             var seam = new ChunkKey(DIM, 0, 0);
-            var whole = compile(plans, shared, 64, 1).get(seam);
-            var split = compile(plans, reset, 64, 1).get(seam);
+            var gaps = new ArrayList<BreakInterval>();
+            var real = realization();
+            var whole = new PlanningChunkCompiler(input -> {
+                var result = real.resolve(input);
+                gaps.addAll(result.breaks());
+                return result;
+            }, new ChunkPlanCompiler(), shared, List.of()).compileWindow(plans, HASH, DIM, null, 64, 1).get(seam);
+            var splitGaps = new ArrayList<BreakInterval>();
+            var splitReal = realization();
+            var split = new PlanningChunkCompiler(input -> {
+                var result = splitReal.resolve(input);
+                splitGaps.addAll(result.breaks());
+                return result;
+            }, new ChunkPlanCompiler(), reset, List.of()).compileWindow(plans, HASH, DIM, null, 64, 1).get(seam);
             assertNotNull(whole);
             assertNotNull(split);
-            assertTrue(whole.voxels().stream().anyMatch(v -> v.component().kind() == SiteKind.WALL));
-            assertTrue(split.voxels().stream().anyMatch(v -> v.component().kind() == SiteKind.WALL));
-            assertFalse(java.util.Arrays.equals(CanonicalCodec.writePlan(whole), CanonicalCodec.writePlan(split)),
-                    "未证明产物等价前，不得把独立认领接入生产");
+            assertTrue(gaps.stream().anyMatch(gap -> gap.reason() == BreakReason.NO_SUPPORT
+                    && gap.scope() == BreakScope.REALIZED));
+            assertTrue(whole.voxels().stream().noneMatch(v -> v.component().kind() == SiteKind.WALL));
+            assertTrue(splitGaps.stream().anyMatch(gap -> gap.reason() == BreakReason.NO_SUPPORT
+                    && gap.scope() == BreakScope.REALIZED));
+            assertTrue(split.voxels().stream().noneMatch(v -> v.component().kind() == SiteKind.WALL));
+            // 高度和归属仍不同；两种旧路线均缺原始承重，正式精确足迹的可施工性由跨段实墙回归另验。
         } finally {
             config.setFineSampleGridStep(savedGrid);
             config.setFineStep(savedStep);
@@ -313,7 +332,7 @@ class PlanningChunkCompilerRealizationTest {
         var columns = new ArrayList<>(original);
         // 后一截面折回同一 XZ；坐标择高保留 54，地基仍按后一个弧长采用 53。
         var flat = original.getFirst().sample();
-        var low = new ColumnSample(53, OptionalInt.empty(), OptionalInt.empty(), "minecraft:plains", Quality.REFERENCE, false);
+        var low = AnalyticTerrainOracle.dry(53);
         long arc = 192L * 256;
         columns.add(new WallFinePlanner.FineColumn(SEAM, 0, 0, flat, arc, SEAM, 0));
         columns.add(new WallFinePlanner.FineColumn(SEAM, 5, 5, low, arc, SEAM, 0));
@@ -365,9 +384,9 @@ class PlanningChunkCompilerRealizationTest {
 
     private static FineHeightIndex samples() {
         var columns = new ArrayList<WallFinePlanner.FineColumn>();
-        var flat = new ColumnSample(64, OptionalInt.empty(), OptionalInt.empty(), "minecraft:plains", Quality.REFERENCE, false);
+        var flat = AnalyticTerrainOracle.dry(64);
         // 比自然承重基准低 10 格，仍在真实探针的寻底范围内，不能把无承重导致的拒绝混入测试。
-        var low = new ColumnSample(54, OptionalInt.empty(), OptionalInt.empty(), "minecraft:plains", Quality.REFERENCE, false);
+        var low = AnalyticTerrainOracle.dry(54);
         // 给墙体足迹两侧都留采样余量，避免把缺证据造成的空计划误当成接缝结果。
         for (int x = SEAM - 144; x <= SEAM + 144; x++) {
             for (int z = -12; z <= 12; z++) {

@@ -9,8 +9,8 @@ public final class WallRecipeRules {
     public static final int AUTHORED = 2;
     public static final int INTACT = 3;
     private static final int FIRST_LAND_FIRST_PLANNING = 2;
-    // 天然顶部从世界上沿认证，楼址坡度交全窗定高；配方换代，防止混用旧几何和精采缓存。
-    public static final int LAND_FIRST_PLANNING = 13;
+    // 原始连续三层支撑与水下楼基填方参与正式裁决，避免混用旧几何、成品和高度缓存。
+    public static final int LAND_FIRST_PLANNING = 14;
 
     private WallRecipeRules() {}
 

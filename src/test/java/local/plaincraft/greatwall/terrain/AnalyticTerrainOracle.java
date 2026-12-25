@@ -2,6 +2,7 @@ package local.plaincraft.greatwall.terrain;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.List;
 import java.util.OptionalInt;
 import java.util.function.BiFunction;
 import local.plaincraft.greatwall.model.WallTypes.*;
@@ -25,11 +26,18 @@ public final class AnalyticTerrainOracle implements NaturalTerrainOracle {
     }
 
     public static ColumnSample dry(int height) {
-        return new ColumnSample(height, OptionalInt.empty(), OptionalInt.empty(), "minecraft:plains", Quality.REFERENCE, false);
+        return new ColumnSample(height, OptionalInt.empty(), OptionalInt.empty(), "minecraft:plains",
+                Quality.REFERENCE, false, stoneSupport());
     }
 
     public static ColumnSample water(int top, int bed) {
-        return new ColumnSample(bed, OptionalInt.of(top), OptionalInt.of(bed), "minecraft:river", Quality.REFERENCE, false);
+        return new ColumnSample(bed, OptionalInt.of(top), OptionalInt.of(bed), "minecraft:river",
+                Quality.REFERENCE, false, stoneSupport());
+    }
+
+    public static List<SupportLayer> stoneSupport() {
+        var stone = new SupportLayer(new BlockSpec("minecraft:stone", Map.of()), true);
+        return List.of(stone, stone, stone);
     }
 
     @Override public ColumnCursor begin(int x, int z, SampleKind kind) {

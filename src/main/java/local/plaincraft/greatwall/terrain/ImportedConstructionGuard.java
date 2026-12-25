@@ -16,6 +16,7 @@ final class ImportedConstructionGuard {
         // 与配套墙同一个写入范围：从实际地表到垛口。仅测马道附近会漏掉深地基。
         if (surface < limits.minY() || walkY + 3 > limits.maxYExclusive()) return BreakReason.WORLD_LIMIT;
         if (surface >= walkY) return BreakReason.BURIED;
+        if (!SurfaceProbe.continuousSupport(column, surface)) return BreakReason.NO_SUPPORT;
         if (column.protectedBetween(surface, walkY + 3)) return BreakReason.STRUCTURE_CONFLICT;
         // 两层马道净空不能是岩石或水；冻结高度已抬过正常河面，这里保留终态边界。
         if (Math.abs(lateral) < 5 && (!column.airOrReplaceablePlant(walkY) || !column.airOrReplaceablePlant(walkY + 1)))

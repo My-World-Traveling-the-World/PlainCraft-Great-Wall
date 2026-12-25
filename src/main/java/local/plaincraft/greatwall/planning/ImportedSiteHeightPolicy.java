@@ -29,8 +29,7 @@ final class ImportedSiteHeightPolicy {
                     if (column == null) throw new IllegalArgumentException("missing frozen platform column " + point);
                     highest = Math.max(highest, column.groundTopY());
                     // 粗选网格可能跳过一格窄水或截断列，不能据此批准整座楼。
-                    if (adaptive && (column.waterTopY().isPresent() || column.upperCensored()
-                            || column.quality() != Quality.REFERENCE)) unsafe = true;
+                    if (adaptive && !usableColumn(column)) unsafe = true;
                 }
             long platform = (long) highest + 15;
             long low = platform + box.minY() - site.frame().walkY();
@@ -50,5 +49,14 @@ final class ImportedSiteHeightPolicy {
             }
         }
         return new Result(List.copyOf(accepted), List.copyOf(breaks));
+    }
+
+    /** 一层浅水可由实际楼基填实；深水、未知河床及断续支撑继续交给另一个楼址。 */
+    static boolean usableColumn(ColumnSample column) {
+        if (column.upperCensored() || column.quality() != Quality.REFERENCE) return false;
+        if (column.waterTopY().isEmpty()) return true;
+        return column.hasContinuousFoundation() && column.bedTopY().isPresent()
+                && column.bedTopY().getAsInt() == column.groundTopY()
+                && (long) column.waterTopY().getAsInt() - column.groundTopY() == 1;
     }
 }

@@ -16,10 +16,13 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Objects;
 import java.util.OptionalInt;
+import java.util.TreeMap;
 
 import local.plaincraft.greatwall.GreatWallMod;
 import local.plaincraft.greatwall.model.WallTypes.ColumnSample;
+import local.plaincraft.greatwall.model.WallTypes.BlockSpec;
 import local.plaincraft.greatwall.model.WallTypes.Quality;
+import local.plaincraft.greatwall.model.WallTypes.SupportLayer;
 
 /**
  * 按方块列坐标缓存已精采的地形结果，文件绑定配方、地形及维度身份。
@@ -36,7 +39,7 @@ public final class FineSampleCache {
     }
 
     private static final int MAGIC = 0x50475743; // 文件魔数对应 ASCII 标识 PGWC。
-    private static final int FORMAT = 2;
+    private static final int FORMAT = 3;
     private static final int MAX_ENTRIES = 8_000_000;
     private static final int MAX_BIOMES = 65_536;
     private static final int NO_Y = Integer.MIN_VALUE;
@@ -59,11 +62,16 @@ public final class FineSampleCache {
     private final byte[] quality;
     private final byte[] flags;
     private final String[] biomes;
+    /** 三层原始状态用字典索引保存，避免逐列重复持有相同方块属性。 */
+    private final int[] supportIndex;
+    private final byte[] supportMask;
+    private final BlockSpec[] supportStates;
     private final java.util.concurrent.atomic.LongAdder hits = new java.util.concurrent.atomic.LongAdder();
     private final java.util.concurrent.atomic.LongAdder misses = new java.util.concurrent.atomic.LongAdder();
 
     private FineSampleCache(Path file, String identity, long[] keys, int[] groundTopY, int[] waterTopY,
-                            int[] bedTopY, byte[] quality, byte[] flags, int[] biomeIndex, String[] biomes) {
+                            int[] bedTopY, byte[] quality, byte[] flags, int[] biomeIndex, String[] biomes,
+                            int[] supportIndex, byte[] supportMask, BlockSpec[] supportStates) {
         this.file = file;
         this.identity = identity;
         this.keys = keys;
@@ -74,11 +82,15 @@ public final class FineSampleCache {
         this.flags = flags;
         this.biomeIndex = biomeIndex;
         this.biomes = biomes;
+        this.supportIndex = supportIndex;
+        this.supportMask = supportMask;
+        this.supportStates = supportStates;
     }
 
     private FineSampleCache(Path file, String identity, long[] keys, int[] groundTopY, int[] waterTopY,
                             int[] bedTopY, byte[] quality, byte[] flags, String[] biomes) {
-        this(file, identity, keys, groundTopY, waterTopY, bedTopY, quality, flags, new int[0], biomes);
+        this(file, identity, keys, groundTopY, waterTopY, bedTopY, quality, flags, new int[0], biomes,
+                new int[0], new byte[0], new BlockSpec[0]);
     }
 
     /** 禁用读写的缓存，用于必须重新精采的场景。 */
@@ -102,7 +114,7 @@ public final class FineSampleCache {
 
     private static FineSampleCache loadLocked(Path file, String identity) {
         var empty = new FineSampleCache(file, identity, new long[0], new int[0], new int[0], new int[0],
-                new byte[0], new byte[0], new int[0], new String[0]);
+                new byte[0], new byte[0], new String[0]);
         if (!Files.isRegularFile(file)) return empty;
         var checksum = new java.util.zip.CRC32C();
         try (var in = new DataInputStream(new java.util.zip.CheckedInputStream(
@@ -131,7 +143,7 @@ public final class FineSampleCache {
                 local.plaincraft.greatwall.model.WallTypes.requireResourceKey(biomes[i]);
             }
             int count = in.readInt();
-            if (count < 0 || count > MAX_ENTRIES || 26L * count > Files.size(file))
+            if (count < 0 || count > MAX_ENTRIES || 39L * count > Files.size(file))
                 throw new EOFException("entry count " + count);
             var keys = new long[count];
             var ground = new int[count];
@@ -140,6 +152,8 @@ public final class FineSampleCache {
             var quality = new byte[count];
             var flags = new byte[count];
             var biomeIndex = new int[count];
+            var supportIndex = new int[Math.multiplyExact(count, 3)];
+            var supportMask = new byte[count];
             for (int i = 0; i < count; i++) {
                 keys[i] = in.readLong();
                 ground[i] = in.readInt();
@@ -151,6 +165,29 @@ public final class FineSampleCache {
                 if (flags[i] != 0) throw new IOException("censored or unknown sample flags");
                 biomeIndex[i] = in.readInt();
                 if (biomeIndex[i] < 0 || biomeIndex[i] >= biomeCount) throw new EOFException("biome index");
+                for (int layer = 0; layer < 3; layer++) supportIndex[i * 3 + layer] = in.readInt();
+                supportMask[i] = in.readByte();
+                if (supportMask[i] < 0 || supportMask[i] > 7) throw new IOException("support flags");
+            }
+            int stateCount = in.readInt();
+            if (stateCount < 0 || stateCount > MAX_BIOMES) throw new IOException("support state table");
+            var supportStates = new BlockSpec[stateCount];
+            for (int i = 0; i < stateCount; i++) {
+                String id = in.readUTF();
+                int properties = in.readUnsignedByte();
+                var values = new TreeMap<String, String>();
+                for (int p = 0; p < properties; p++)
+                    if (values.put(in.readUTF(), in.readUTF()) != null) throw new IOException("duplicate support property");
+                supportStates[i] = new BlockSpec(id, values);
+            }
+            for (int i = 0; i < count; i++) {
+                boolean missing = supportIndex[i * 3] == -1;
+                for (int layer = 0; layer < 3; layer++) {
+                    int index = supportIndex[i * 3 + layer];
+                    if (missing ? index != -1 : index < 0 || index >= stateCount)
+                        throw new IOException("support state index");
+                }
+                if (missing && supportMask[i] != 0) throw new IOException("missing support has flags");
             }
             for (int i = 1; i < count; i++) {
                 if (keys[i - 1] >= keys[i]) throw new EOFException("keys are not strictly increasing");
@@ -158,7 +195,8 @@ public final class FineSampleCache {
             long actual = checksum.getValue();
             if (in.readLong() != actual || in.read() != -1) throw new IOException("sample cache CRC/length mismatch");
             GreatWallMod.LOGGER.info("[GreatWall:S1C] FINE_SAMPLE_CACHE loaded columns={} file={}", count, file);
-            return new FineSampleCache(file, identity, keys, ground, water, bed, quality, flags, biomeIndex, biomes);
+            return new FineSampleCache(file, identity, keys, ground, water, bed, quality, flags, biomeIndex, biomes,
+                    supportIndex, supportMask, supportStates);
         } catch (IOException | RuntimeException e) {
             GreatWallMod.LOGGER.warn("[GreatWall:S1C] fine sample cache {} could not be read ({}); probing every column",
                     file, e.toString());
@@ -197,8 +235,12 @@ public final class FineSampleCache {
     private ColumnSample sample(int index) {
         OptionalInt water = waterTopY[index] == NO_Y ? OptionalInt.empty() : OptionalInt.of(waterTopY[index]);
         OptionalInt bed = bedTopY[index] == NO_Y ? OptionalInt.empty() : OptionalInt.of(bedTopY[index]);
+        var support = new ArrayList<SupportLayer>(3);
+        if (supportIndex[index * 3] != -1) for (int layer = 0; layer < 3; layer++)
+            support.add(new SupportLayer(supportStates[supportIndex[index * 3 + layer]],
+                    (supportMask[index] & (1 << layer)) != 0));
         return new ColumnSample(groundTopY[index], water, bed, biomes[biomeIndex[index]],
-                QUALITIES[quality[index]], (flags[index] & UPPER_CENSORED) != 0);
+                QUALITIES[quality[index]], (flags[index] & UPPER_CENSORED) != 0, support);
     }
 
     /**
@@ -238,6 +280,8 @@ public final class FineSampleCache {
             temp = Files.createTempFile(parent, file.getFileName().toString() + "-", ".tmp");
             var biomeTable = new HashMap<String, Integer>();
             var biomeNames = new ArrayList<String>();
+            var supportTable = new HashMap<BlockSpec, Integer>();
+            var supportNames = new ArrayList<BlockSpec>();
             // 先确定去重后的列和群系表，再直接写流，省去整份正文的字节数组副本。
             var unique = new ArrayList<Entry>(kept.size());
             long previous = 0;
@@ -253,8 +297,12 @@ public final class FineSampleCache {
                     biomeTable.put(biome, biomeNames.size());
                     biomeNames.add(biome);
                 }
+                for (var layer : entry.sample().foundationSupport()) if (!supportTable.containsKey(layer.state())) {
+                    supportTable.put(layer.state(), supportNames.size());
+                    supportNames.add(layer.state());
+                }
             }
-            if (unique.size() > MAX_ENTRIES || biomeNames.size() > MAX_BIOMES)
+            if (unique.size() > MAX_ENTRIES || biomeNames.size() > MAX_BIOMES || supportNames.size() > MAX_BIOMES)
                 throw new IOException("sample cache capacity exceeded");
             var checksum = new java.util.zip.CRC32C();
             try (var out = new DataOutputStream(new java.util.zip.CheckedOutputStream(
@@ -274,6 +322,22 @@ public final class FineSampleCache {
                     out.writeByte(sample.quality().ordinal());
                     out.writeByte(0);
                     out.writeInt(biomeTable.get(sample.biomeKey()));
+                    var support = sample.foundationSupport();
+                    int mask = 0;
+                    for (int layer = 0; layer < 3; layer++) {
+                        out.writeInt(support.isEmpty() ? -1 : supportTable.get(support.get(layer).state()));
+                        if (!support.isEmpty() && support.get(layer).solidSupport()) mask |= 1 << layer;
+                    }
+                    out.writeByte(mask);
+                }
+                out.writeInt(supportNames.size());
+                for (var state : supportNames) {
+                    out.writeUTF(state.id());
+                    out.writeByte(state.properties().size());
+                    for (var property : new TreeMap<>(state.properties()).entrySet()) {
+                        out.writeUTF(property.getKey());
+                        out.writeUTF(property.getValue());
+                    }
                 }
                 out.writeLong(checksum.getValue());
             }

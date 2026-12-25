@@ -13,11 +13,13 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import local.plaincraft.greatwall.geometry.CanonicalCodec;
 import local.plaincraft.greatwall.geometry.DeterministicHash;
 import local.plaincraft.greatwall.model.WallTypes.*;
+import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.persistence.SegmentCacheStore;
 import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
 import local.plaincraft.greatwall.terrain.FineSampleCache;
@@ -132,19 +134,95 @@ class RemoteFineSampleStageTest {
         }
     }
 
-    @Test void failedWriteFailsPreparationAndTheSameSegmentCanRetry() throws Exception {
+    @Test void failedOptionalWriteRetainsCompleteTerrainAndTheSameSegmentCanRebuildItsCache() throws Exception {
         var recipe = recipe();
         var file = directory.resolve("blocked.bin");
         var blocker = Files.createDirectory(file);
+        var occupant = Files.writeString(blocker.resolve("occupied"), "保留目标");
+        var reads = new AtomicInteger();
+        try (var io = Executors.newSingleThreadExecutor(); var scheduler = new PlannerScheduler(recipe,
+                () -> new AnalyticTerrainOracle((x, z) -> {
+                    reads.incrementAndGet();
+                    return AnalyticTerrainOracle.dry(64);
+                }, true),
+                new SegmentCacheStore(directory.resolve("retry"), recipe), io)) {
+            var terrain = scheduler.prepareRemoteSamples(plan(recipe, false), file).get(10, TimeUnit.SECONDS);
+            assertTrue(terrain.exact());
+            assertTrue(terrain.size() > 0);
+            assertEquals(terrain.size(), reads.get());
+            assertTrue(terrain.columns().stream().allMatch(c -> c.sample().quality() == Quality.REFERENCE));
+            assertFalse(scheduler.closed(), "可重建缓存失败不能结束拥有完整精采证据的规划器");
+            assertTrue(Files.isDirectory(file));
+            assertEquals("保留目标", Files.readString(occupant));
+            try (var files = Files.list(directory)) {
+                assertFalse(files.anyMatch(path -> path.getFileName().toString().endsWith(".tmp")));
+            }
+            Files.delete(occupant);
+            Files.delete(blocker);
+            var retried = scheduler.prepareRemoteSamples(plan(recipe, false), file).get(10, TimeUnit.SECONDS);
+            assertEquals(terrain.size(), retried.size(), "缓存失败后仍能交回完整内存证据");
+            for (var column : terrain.columns()) {
+                assertEquals(column.sample(), retried.at(column.x(), column.z()));
+            }
+            assertEquals(terrain.size(), reads.get(), "同会话重试应复用已完成列");
+            assertTrue(Files.isRegularFile(file));
+        }
+    }
+
+    @Test void rejectedOptionalWriteReturnsTerrainWhileRequiredFinalWritesStillFail() throws Exception {
+        var recipe = recipe();
+        var file = directory.resolve("rejected.bin");
+        var submissions = new AtomicInteger();
+        var rejected = new RejectedExecutionException("远段缓存执行器拒绝写入");
         try (var io = Executors.newSingleThreadExecutor(); var scheduler = new PlannerScheduler(recipe,
                 () -> new AnalyticTerrainOracle((x, z) -> AnalyticTerrainOracle.dry(64), true),
-                new SegmentCacheStore(directory.resolve("retry"), recipe), io)) {
-            assertThrows(ExecutionException.class,
-                    () -> scheduler.prepareRemoteSamples(plan(recipe, false), file).get(10, TimeUnit.SECONDS));
-            assertTrue(Files.isDirectory(file));
-            Files.delete(blocker);
-            assertTrue(scheduler.prepareRemoteSamples(plan(recipe, false), file).get(10, TimeUnit.SECONDS).size() > 0);
-            assertTrue(Files.isRegularFile(file));
+                new SegmentCacheStore(directory.resolve("rejected"), recipe), action -> {
+                    if (submissions.incrementAndGet() > 1) throw rejected;
+                    io.execute(action);
+                })) {
+            var terrain = scheduler.prepareRemoteSamples(plan(recipe, false), file).get(10, TimeUnit.SECONDS);
+            assertTrue(terrain.exact());
+            assertTrue(terrain.size() > 0);
+            assertFalse(Files.exists(file), "被拒的可选写入没有产生缓存文件");
+            assertFalse(scheduler.closed());
+            assertEquals(2, submissions.get(), "首次读缓存成功，精采完成后的第二次提交才被拒绝");
+
+            var failure = assertThrows(ExecutionException.class,
+                    () -> scheduler.freezeStartupPlans(List.of()).get(10, TimeUnit.SECONDS));
+            var required = assertInstanceOf(WallFailure.class, failure.getCause());
+            assertEquals(FailureCode.IO_FAILED, required.code());
+            assertSame(rejected, required.getCause(), "必需计划写入仍保留磁盘拒绝原因");
+        }
+    }
+
+    @Test void rejectedOptionalReadProbesCompleteTerrainWithoutReadingTheFileOnThePump() throws Exception {
+        var recipe = recipe();
+        var file = directory.resolve("rejected-read.bin");
+        String identity = recipe.recipeHash() + '|' + recipe.terrainHash() + '|' + recipe.dimension();
+        FineSampleCache.load(file, identity).store(List.of(
+                new FineSampleCache.Entry(4096, 0, AnalyticTerrainOracle.dry(12))));
+        byte[] saved = Files.readAllBytes(file);
+        var submissions = new AtomicInteger();
+        var reads = new AtomicInteger();
+        var rejected = new RejectedExecutionException("远段缓存执行器拒绝读取");
+        try (var scheduler = new PlannerScheduler(recipe,
+                () -> new AnalyticTerrainOracle((x, z) -> {
+                    reads.incrementAndGet();
+                    return AnalyticTerrainOracle.dry(64);
+                }, true), new SegmentCacheStore(directory.resolve("rejected-read"), recipe), action -> {
+                    submissions.incrementAndGet();
+                    throw rejected;
+                })) {
+            var future = scheduler.prepareRemoteSamples(plan(recipe, false), file);
+            var terrain = future.get(10, TimeUnit.SECONDS);
+            assertTrue(terrain.exact());
+            assertEquals(493, terrain.size());
+            assertEquals(terrain.size(), reads.get(), "没有可用文件缓存时完整重采实际占地");
+            assertEquals(64, terrain.at(4096, 0).groundTopY(), "读提交被拒后不能转到推进器同步读文件");
+            assertTrue(terrain.columns().stream().allMatch(c -> c.sample().quality() == Quality.REFERENCE));
+            assertArrayEquals(saved, Files.readAllBytes(file));
+            assertEquals(1, submissions.get(), "禁用持久缓存后不再提交无效写入");
+            assertFalse(scheduler.closed());
         }
     }
 

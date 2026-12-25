@@ -27,10 +27,20 @@ public final class FineHeightIndex {
                     .thenComparingInt(column -> heightKey(column.sample().bedTopY()))
                     .thenComparingInt(column -> -column.sample().groundTopY())
                     .thenComparingInt(column -> qualityRank(column.sample().quality()))
+                    // 同高时真实补证可以替换高度预测，断续天然支撑不能被同列的乐观证据盖掉。
+                    .thenComparing(column -> column.sample().foundationSupport().isEmpty())
+                    .thenComparing(column -> column.sample().hasContinuousFoundation())
+                    .thenComparing((a, b) -> a.sample().foundationSupport().equals(b.sample().foundationSupport())
+                            ? 0 : supportKey(a.sample()).compareTo(supportKey(b.sample())))
                     .thenComparingInt(column -> Math.abs(column.lateral()))
                     .thenComparingInt(WallFinePlanner.FineColumn::lateral)
                     .thenComparing(column -> column.sample().biomeKey())
                     .thenComparing(column -> column.sample().upperCensored());
+
+    private static String supportKey(ColumnSample sample) {
+        return sample.foundationSupport().stream().map(layer -> layer.state().id()
+                + new java.util.TreeMap<>(layer.state().properties()) + ":" + layer.solidSupport()).toList().toString();
+    }
 
     // 实物足迹模式逐列实测，编译时使用对应列的证据。
     private final boolean exact;
