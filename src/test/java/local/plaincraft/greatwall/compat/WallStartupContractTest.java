@@ -114,6 +114,23 @@ class WallStartupContractTest {
     }
 
     @Test
+    void startupCommitRequiresBothPlanPublicationAndCurrentProtectionReadiness() {
+        GreatWallReadinessProvider.register();
+        PrewarmProgress.begin(2, 1);
+        assertFalse(GreatWallReadinessApi.isStartupCommitted());
+        PrewarmProgress.markPublished();
+        assertFalse(GreatWallReadinessApi.isStartupCommitted(), "发布计划尚未恢复完整保护时仍等待");
+        PrewarmProgress.finish(true);
+        assertTrue(GreatWallReadinessApi.isStartupCommitted());
+        ShowcaseGate.expect("commit-showcase");
+        assertFalse(GreatWallReadinessApi.isStartupCommitted());
+        ShowcaseGate.done("commit-showcase");
+        assertTrue(GreatWallReadinessApi.isStartupCommitted());
+        PrewarmProgress.clear();
+        assertFalse(GreatWallReadinessApi.isStartupCommitted(), "下一个世界不能沿用上一世界的提交");
+    }
+
+    @Test
     void explicitFailureIsPublishedWithoutOpeningTheGateAndClearsForTheNextWorld() {
         GreatWallReadinessProvider.register();
         // 使用实际失败和清理入口，防止只把进度签名的变化误当作终态信号。

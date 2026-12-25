@@ -1,5 +1,13 @@
 # 万里长城开发指南与交接
 
+## 2026-12-25 启动提交与严格依赖交接
+
+`GreatWallReadinessProvider.isStartupCommitted()` 要求 `PrewarmProgress.isPublished()`、非失败及现有严格 `isReady()` 同时成立。`StartupWindowPublisher` 在整窗编译、计划提交及保护发布完成后标记发布，现有 Showcase 等待仍参与严格就绪。
+
+公共 API 新增两类的默认凭据方法后，本地 Loom 派生坐标由输入内容改变。已逐项核对两份 API 类，登记 `roadweaver-api-fabric-devmod-37f46004:193f592d84` 的稳定内容摘要及无依赖 POM 精确摘要，继续严格依赖校验。此次只涉及该本地派生输入。
+
+严格全量 1539/1539、启动工具 17/17、客户端、服务端烟测及 GameTest 源码编译通过，22:56:04 已与启用的道路及 API 包联合部署，其余 521 份文件摘要一致。构件及摘要见[本批交付](../roadweaver-next/docs/maintenance/2026-12-25-road-latency-eight-fixes.md)。完整开局与实际耗时归 R7/R10，隔离服保持暂停，运行期严格串行。
+
 ## 2026-12-25 逐列取证与选线交接
 
 从 `cae2fc37` 继续。精确证据按坐标建立只读列视图，构件重试共享独立冻结存储，元数据查询不提前展开视图。所有模板路径移除 256 取证数量拒绝及按数量漏取依赖。真实缺列继续按坐标补采，指纹契约保留完整取证。

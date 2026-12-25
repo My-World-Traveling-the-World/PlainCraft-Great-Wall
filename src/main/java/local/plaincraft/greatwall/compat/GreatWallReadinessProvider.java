@@ -63,6 +63,12 @@ public final class GreatWallReadinessProvider implements GreatWallReadiness {
     }
 
     @Override
+    public boolean isStartupCommitted() {
+        // PUBLISHED 只在整窗编译、计划提交完成后置位，严格就绪门还要求当前会话的保护恢复完成。
+        return PrewarmProgress.isPublished() && !PrewarmProgress.isFailed() && isReady();
+    }
+
+    @Override
     public boolean awaitReady(long timeoutMillis) {
         if (timeoutMillis <= 0L) return isReady();
         try {
