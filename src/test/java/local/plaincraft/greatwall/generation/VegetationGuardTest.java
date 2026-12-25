@@ -53,6 +53,73 @@ final class VegetationGuardTest {
         assertFalse(guard.mayAffect(new ChunkKey("minecraft:overworld", 62, 400), 8),
                 "a chunk far along z cannot touch the band");
     }
+
+    @Test void adjacentOwnerCanQueryTheWholeCanopyWithoutItsOwnLease() {
+        var guard = new VegetationGuard();
+        guard.publish(OWNER, plans());
+        var neighbor = new ChunkKey(OWNER.dimension(), 62, 4);
+        var canopy = new Bounds(1000, 84, 64, 1008, 110, 82);
+        assertTrue(guard.mayAffect(neighbor, 16));
+        assertTrue(guard.intersects(neighbor, canopy), "邻块树冠仍触及已发布走廊");
+        assertEquals(1, guard.leases(), "查询不能创建归属租约");
+        assertEquals(1, guard.misses(), "缺少归属快照仍须单独计数");
+        assertFalse(guard.intersects(neighbor, new Bounds(1000, 84, 69, 1008, 110, 82)));
+
+        guard.publish(neighbor, new PlanWindow(List.of()));
+        assertTrue(guard.intersects(neighbor, canopy), "空的本块证据不能遮掉相邻走廊");
+        assertEquals(2, guard.misses());
+    }
+
+    @Test void sharedCorridorRemainsUntilItsLastLeaseIsReleased() {
+        var guard = new VegetationGuard();
+        var corridor = CorridorIndex.prepareStartupWindow(plans(), OWNER.dimension());
+        var second = new ChunkKey(OWNER.dimension(), 63, 0);
+        var neighbor = new ChunkKey(OWNER.dimension(), 62, 4);
+        var canopy = new Bounds(1000, 84, 64, 1008, 110, 82);
+        guard.publishPrepared(OWNER, corridor);
+        guard.publishPrepared(OWNER, corridor);
+        guard.publishPrepared(second, corridor);
+        assertEquals(2, guard.leases());
+        guard.release(OWNER);
+        assertTrue(guard.intersects(neighbor, canopy));
+        guard.release(second);
+        assertFalse(guard.mayAffect(neighbor, 16), "最后一份引用释放后粗筛同步撤回");
+        assertFalse(guard.intersects(neighbor, canopy));
+        assertEquals(0, guard.leases());
+    }
+
+    @Test void replacingOneOwnerPreservesOtherOwnersOldAndNewCorridors() {
+        var guard = new VegetationGuard();
+        var second = new ChunkKey(OWNER.dimension(), 63, 0);
+        var neighbor = new ChunkKey(OWNER.dimension(), 62, 4);
+        var original = CorridorIndex.prepareStartupWindow(plans(), OWNER.dimension());
+        var moved = new CorridorIndex(OWNER.dimension(),
+                List.of(new Bounds(2000, Integer.MIN_VALUE, 0, 2010, Integer.MAX_VALUE, 10)));
+        guard.publishPrepared(OWNER, original);
+        guard.publishPrepared(second, original);
+        guard.publishPrepared(OWNER, moved);
+        assertTrue(guard.intersects(neighbor, new Bounds(1000, 84, 64, 1008, 110, 82)));
+        assertTrue(guard.intersects(OWNER, new Bounds(2000, 84, 0, 2001, 110, 1)));
+        guard.release(second);
+        assertFalse(guard.mayAffect(neighbor, 16));
+        assertFalse(guard.intersects(neighbor, new Bounds(1000, 84, 64, 1008, 110, 82)));
+        assertTrue(guard.intersects(OWNER, new Bounds(2000, 84, 0, 2001, 110, 1)));
+    }
+
+    @Test void nearbyQueriesKeepCorridorHolesAndDimensionIdentity() {
+        var guard = new VegetationGuard();
+        var corridor = new CorridorIndex(OWNER.dimension(), List.of(
+                new Bounds(0, Integer.MIN_VALUE, 0, 16, Integer.MAX_VALUE, 16),
+                new Bounds(256, Integer.MIN_VALUE, 0, 272, Integer.MAX_VALUE, 16)));
+        guard.publishPrepared(OWNER, corridor);
+        assertFalse(guard.mayAffect(new ChunkKey(OWNER.dimension(), 8, 0), 16),
+                "走廊并集的空洞不应触发植被查询");
+        var sameCoordinates = new ChunkKey("minecraft:the_nether", 0, 0);
+        assertFalse(guard.mayAffect(sameCoordinates, 16));
+        assertFalse(guard.intersects(sameCoordinates, new Bounds(0, 0, 0, 1, 10, 1)));
+        assertThrows(IllegalArgumentException.class, () -> guard.publishPrepared(sameCoordinates, corridor));
+    }
+
     private static PlanWindow plans() {
         var recipe = PlanningFixtures.recipe(0);
         var geometry = PlanningFixtures.geometry(recipe, 0, java.util.Optional.empty());

@@ -77,7 +77,7 @@ final class GreatWallBiomeRuntimeTest {
         guard.release(first);
         runtime.release(first);
         var canopy = new Bounds(1000, 0, 50, 1001, 8, 66);
-        assertFalse(guard.intersects(first, canopy));
+        assertTrue(guard.intersects(first, canopy), "相邻归属仍持有同一走廊时继续保护树冠");
         assertTrue(guard.intersects(second, canopy));
         assertSame(b, runtime.require(second));
         assertTrue(b.touchesHard(canopy));
