@@ -244,7 +244,7 @@ public final class FineSampleCache {
     }
 
     /**
-     * 合并本轮有效列和已加载的旧列，排除截断结果，同列优先本轮结果。
+     * 合并本轮有效列和同身份的最新已提交列，排除截断结果，同列优先本轮结果。
      * 完整写入同目录临时文件后替换正式缓存。
      */
     public void store(Collection<Entry> entries) {
@@ -267,12 +267,15 @@ public final class FineSampleCache {
         }
         if (kept.isEmpty()) return true;
         int fresh = kept.size();
-        for (int i = 0; i < keys.length; i++) {
-            long key = keys[i];
-            kept.add(new Entry((int) (key >> 32), (int) key, sample(i)));
+        // 锁内重读已提交快照，避免旧写者覆盖其他写者的新列；文件失效时仍可保留本实例已验证的列。
+        var committed = loadLocked(file, identity);
+        if (committed.keys.length == 0) committed = this;
+        for (int i = 0; i < committed.keys.length; i++) {
+            long key = committed.keys[i];
+            kept.add(new Entry((int) (key >> 32), (int) key, committed.sample(i)));
         }
         kept.sort(Comparator.comparingLong(entry -> pack(entry.x(), entry.z())));
-        int carried = keys.length;
+        int carried = committed.keys.length;
         Path temp = null;
         try {
             Path parent = file.toAbsolutePath().getParent();

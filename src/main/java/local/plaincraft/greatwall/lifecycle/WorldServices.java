@@ -479,34 +479,47 @@ public final class WorldServices {
                                         local.plaincraft.greatwall.model.WallTypes.ChunkWritePlan plan,
                                         local.plaincraft.greatwall.generation.WallPlanSupport.Prepared prepared) {
         if (level == null || chunk == null || plan == null) return;
+        wallChunkPublication(level, chunk, plan, prepared).advance(() -> false);
+    }
+
+    /** 回填持有发布游标直到所有阶段结束，启动保护发布继续沿原有完整确认路径。 */
+    public static WallChunkPublication wallChunkPublication(ServerLevel level,
+            net.minecraft.world.level.chunk.ChunkAccess chunk,
+            local.plaincraft.greatwall.model.WallTypes.ChunkWritePlan plan,
+            local.plaincraft.greatwall.generation.WallPlanSupport.Prepared prepared) {
         var services = find(level.getServer());
-        if (services != null && services.recipeRejected()) return;
-        // 仅真实施工结案才通知远景刷新，不能把计划发布当成已落块。
-        net.shiroha233.roadweaver.api.outgoing.WorldgenPreviewApi.completed(level,plan.owner().x(),plan.owner().z());
-        // 区块从磁盘恢复也复用实际体素占地，不能只恢复道路保护而漏掉结构保护。
-        var structures = services == null || services.production == null ? null : services.structures();
-        if (prepared == null) local.plaincraft.greatwall.generation.WallPlanSupport.publishPlannedColumns(plan, structures);
-        else local.plaincraft.greatwall.generation.WallPlanSupport.publishPlannedColumns(plan, structures, prepared);
-        if (services == null || services.production == null) return;
-        // 开局加载区块可能先于走廊发布；落地后补刷本区块，且只同步确实改变的群系。
-        var runtime = services.production.biomeRuntime();
-        if (runtime != null && runtime.identityBound() && level.dimension() == net.minecraft.world.level.Level.OVERWORLD) {
-            var mask = runtime.find(plan.owner()).orElse(null);
-            if (mask != null && local.plaincraft.greatwall.compat.biome.GreatWallBiomeWriter.paint(
-                    chunk, level.getChunkSource().randomState().sampler(), mask, runtime.requireIdentity())
-                    && chunk instanceof net.minecraft.world.level.chunk.LevelChunk) {
-                level.getChunkSource().chunkMap.resendBiomesForChunks(java.util.List.of(chunk));
-                local.plaincraft.greatwall.generation.WholeStructureRemoval.protectionPublished(level);
+        return new WallChunkPublication(() -> {
+            if (services != null && services.recipeRejected()) return;
+            // 仅真实施工结案才通知远景刷新，不能把计划发布当成已落块。
+            net.shiroha233.roadweaver.api.outgoing.WorldgenPreviewApi.completed(level,plan.owner().x(),plan.owner().z());
+            // 区块从磁盘恢复也复用实际体素占地，不能只恢复道路保护而漏掉结构保护。
+            var structures = services == null || services.production == null ? null : services.structures();
+            if (prepared == null) local.plaincraft.greatwall.generation.WallPlanSupport.publishPlannedColumns(plan, structures);
+            else local.plaincraft.greatwall.generation.WallPlanSupport.publishPlannedColumns(plan, structures, prepared);
+        }, () -> {
+            if (services == null || services.production == null || services.recipeRejected()) return;
+            // 开局加载区块可能先于走廊发布；落地后补刷本区块，且只同步确实改变的群系。
+            var runtime = services.production.biomeRuntime();
+            if (runtime != null && runtime.identityBound() && level.dimension() == net.minecraft.world.level.Level.OVERWORLD) {
+                var mask = runtime.find(plan.owner()).orElse(null);
+                if (mask != null && local.plaincraft.greatwall.compat.biome.GreatWallBiomeWriter.paint(
+                        chunk, level.getChunkSource().randomState().sampler(), mask, runtime.requireIdentity())
+                        && chunk instanceof net.minecraft.world.level.chunk.LevelChunk) {
+                    level.getChunkSource().chunkMap.resendBiomesForChunks(java.util.List.of(chunk));
+                    local.plaincraft.greatwall.generation.WholeStructureRemoval.protectionPublished(level);
+                }
             }
-        }
-        if (!(chunk instanceof LevelChunk loadedChunk)) return;
-        if (level.getServer().isSameThread()) services.loadSiteChunk(loadedChunk);
-        else level.getServer().execute(() -> {
-            // 异步完工通知到达时，原区块可能已经卸载，或世界已经切换。
-            if (find(level.getServer()) == services && !services.recipeRejected()
-                    && level.getChunkSource().getChunkNow(plan.owner().x(), plan.owner().z()) == loadedChunk) {
-                services.loadSiteChunk(loadedChunk);
-            }
+        }, () -> {
+            if (services == null || services.production == null || services.recipeRejected()
+                    || !(chunk instanceof LevelChunk loadedChunk)) return;
+            if (level.getServer().isSameThread()) services.loadSiteChunk(loadedChunk);
+            else level.getServer().execute(() -> {
+                // 异步完工通知到达时，原区块可能已经卸载，或世界已经切换。
+                if (find(level.getServer()) == services && !services.recipeRejected()
+                        && level.getChunkSource().getChunkNow(plan.owner().x(), plan.owner().z()) == loadedChunk) {
+                    services.loadSiteChunk(loadedChunk);
+                }
+            });
         });
     }
 

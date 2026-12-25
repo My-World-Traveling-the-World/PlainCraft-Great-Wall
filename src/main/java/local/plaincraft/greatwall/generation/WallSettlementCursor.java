@@ -19,6 +19,8 @@ final class WallSettlementCursor<S> {
         /** 每批落块临时领取自有写入授权，暂停或异常后必须归还。 */
         default boolean paint(BooleanSupplier batch) { return batch.getAsBoolean(); }
         void publish();
+        /** 发布未完时保留区块租约，下次继续相同计划。 */
+        default boolean publish(BooleanSupplier shouldYield) { publish(); return true; }
         default void release() {}
         /** 跨刻续建时验证世界、已加载区块租约和计划摘要。 */
         default boolean current() { return true; }
@@ -49,6 +51,7 @@ final class WallSettlementCursor<S> {
         if (terminal()) return true;
         try {
             if (!boundary.current()) { cancel(); return true; }
+            if (shouldYield.getAsBoolean()) return false;
             switch (stage) {
                 case CHECK -> stage = boundary.preserveCompleted() ? Stage.REUSE : Stage.PREPARE;
                 case REUSE -> {
@@ -69,7 +72,7 @@ final class WallSettlementCursor<S> {
                     }
                 }
                 case METADATA -> {
-                    try { world.finish(satisfied, complete); }
+                    try { if (!world.finish(satisfied, complete, shouldYield)) return false; }
                     catch (RuntimeException failure) {
                         result = new PublishedPlanPainter.Result(false, result.written(), result.failed() + 1);
                         world.failure(null, failure);
@@ -77,7 +80,7 @@ final class WallSettlementCursor<S> {
                     stage = result.complete() ? Stage.PUBLISH : Stage.CLOSED;
                     if (stage == Stage.CLOSED) release();
                 }
-                case PUBLISH -> { boundary.publish(); close(); }
+                case PUBLISH -> { if (boundary.publish(shouldYield)) close(); }
                 default -> throw new IllegalStateException("已结案阶段不能执行");
             }
             return terminal();
@@ -96,6 +99,7 @@ final class WallSettlementCursor<S> {
             public void written(Point3i p, S state, int count) { world.written(p, state, count); }
             // 暂停封装只延迟结案，保留正式施工所需的坐标范围。
             public boolean trackOnlyEntityPositions() { return world.trackOnlyEntityPositions(); }
+            public Set<Point3i> trackedEntityPositions() { return world.trackedEntityPositions(); }
             public void failure(Point3i p, RuntimeException failure) { world.failure(p, failure); }
             public void finish(Set<Point3i> points, boolean success) {
                 // 只暂存真实满足集合；取消/换代不能把实体或完成章写入旧计划。

@@ -41,6 +41,7 @@ public final class WallPlanSupport {
         }
 
         TerrainMarkers.Ownership ownership() { return ownership; }
+        Set<Point3i> entityPositions() { return entityStates.keySet(); }
     }
 
     /** 只读不可变计划，无世界读写。取消检查使过期大计划不继续构造归属集合。 */
@@ -196,39 +197,64 @@ public final class WallPlanSupport {
         if (chunk == null || plan == null) return 0;
         int written = 0;
         for (BlockEntityIntent entity : plan.blockEntities()) {
-            Point3i p = entity.pos();
-            if (!owns(plan, p)) continue;
-            // 部分施工只给已落块或已匹配目标的位置安装实体数据。
-            if (touched != null && !touched.contains(p)) continue;
-            BlockPos pos = new BlockPos(p.x(), p.y(), p.z());
-            var existing = chunk.getBlockEntity(pos);
-            // 已有实体未列入本轮满足集合时跳过，避免写入未经确认的位置。
-            if (existing != null && (touched == null || !touched.contains(p))) continue;
-            String receipt = PlannedBlockEntityNbt.lootReceipt(plan.recipeHash(), entity);
-            if (receipt != null) {
-                // 部分施工重试时，已初始化的容器可能还在待加载 NBT 中，也可能已被玩家开空。
-                if (existing != null && receipt.equals(existing.getAttached(TerrainMarkers.TEMPLATE_LOOT_RECEIPT))) continue;
-                if (existing == null && !(chunk instanceof net.minecraft.world.level.chunk.LevelChunk)) {
-                    var pending = chunk.getBlockEntityNbt(pos);
-                    if (pending != null && receipt.equals(pending.getCompound(AttachmentTarget.NBT_ATTACHMENT_KEY)
-                            .getString(TerrainMarkers.TEMPLATE_LOOT_RECEIPT_ID.toString()))) continue;
-                }
-            }
-            var tag = PlannedBlockEntityNbt.encode(entity, receipt);
-            if(chunk instanceof net.minecraft.world.level.chunk.LevelChunk loaded) {
-                // 已加载区块不能只存待加载NBT：现有实体会继续生效，重开前看不到计划身份。
-                var replacement=net.minecraft.world.level.block.entity.BlockEntity.loadStatic(
-                        pos,chunk.getBlockState(pos),tag,loaded.getLevel().registryAccess());
-                if(replacement==null)throw new IllegalStateException("无法创建计划方块实体: "+entity.type()+" "+p);
-                loaded.removeBlockEntity(pos);
-                loaded.addAndRegisterBlockEntity(replacement);
-                replacement.setChanged();
-            } else {
-                chunk.setBlockEntityNbt(tag);
-            }
-            written++;
+            if (writeBlockEntity(chunk, plan, touched, entity)) written++;
         }
         return written;
+    }
+
+    /** 每项安装前重读实体底块，暂停后不能把模板装到玩家新放的方块上。 */
+    static int writeBlockEntities(ChunkAccess chunk, ChunkWritePlan plan, Set<Point3i> touched,
+            Prepared prepared, int next, int limit, java.util.function.BooleanSupplier shouldYield) {
+        prepared.require(plan);
+        int end = Math.min(plan.blockEntities().size(), next + limit);
+        while (next < end) {
+            if (shouldYield.getAsBoolean()) return next;
+            var entity = plan.blockEntities().get(next);
+            Point3i p = entity.pos();
+            var expected = prepared.entityStates.get(p);
+            if (touched.contains(p) && expected != null
+                    && chunk.getBlockState(new BlockPos(p.x(), p.y(), p.z()))
+                            != local.plaincraft.greatwall.terrain.BlockCatalog.resolveState(expected))
+                throw new IllegalStateException("长城实体方块在补建暂停时变化: " + p);
+            writeBlockEntity(chunk, plan, touched, entity);
+            next++;
+        }
+        return next;
+    }
+
+    private static boolean writeBlockEntity(ChunkAccess chunk, ChunkWritePlan plan, Set<Point3i> touched,
+            BlockEntityIntent entity) {
+        Point3i p = entity.pos();
+        if (!owns(plan, p)) return false;
+        // 部分施工只给已落块或已匹配目标的位置安装实体数据。
+        if (touched != null && !touched.contains(p)) return false;
+        BlockPos pos = new BlockPos(p.x(), p.y(), p.z());
+        var existing = chunk.getBlockEntity(pos);
+        // 已有实体未列入本轮满足集合时跳过，避免写入未经确认的位置。
+        if (existing != null && (touched == null || !touched.contains(p))) return false;
+        String receipt = PlannedBlockEntityNbt.lootReceipt(plan.recipeHash(), entity);
+        if (receipt != null) {
+            // 部分施工重试时，已初始化的容器可能还在待加载 NBT 中，也可能已被玩家开空。
+            if (existing != null && receipt.equals(existing.getAttached(TerrainMarkers.TEMPLATE_LOOT_RECEIPT))) return false;
+            if (existing == null && !(chunk instanceof net.minecraft.world.level.chunk.LevelChunk)) {
+                var pending = chunk.getBlockEntityNbt(pos);
+                if (pending != null && receipt.equals(pending.getCompound(AttachmentTarget.NBT_ATTACHMENT_KEY)
+                        .getString(TerrainMarkers.TEMPLATE_LOOT_RECEIPT_ID.toString()))) return false;
+            }
+        }
+        var tag = PlannedBlockEntityNbt.encode(entity, receipt);
+        if(chunk instanceof net.minecraft.world.level.chunk.LevelChunk loaded) {
+            // 已加载区块不能只存待加载NBT：现有实体会继续生效，重开前看不到计划身份。
+            var replacement=net.minecraft.world.level.block.entity.BlockEntity.loadStatic(
+                    pos,chunk.getBlockState(pos),tag,loaded.getLevel().registryAccess());
+            if(replacement==null)throw new IllegalStateException("无法创建计划方块实体: "+entity.type()+" "+p);
+            loaded.removeBlockEntity(pos);
+            loaded.addAndRegisterBlockEntity(replacement);
+            replacement.setChanged();
+        } else {
+            chunk.setBlockEntityNbt(tag);
+        }
+        return true;
     }
 
     /** 供玩法、驻军和墓碑跟踪使用的持久施工与归属数据。 */

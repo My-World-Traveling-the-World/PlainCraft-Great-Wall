@@ -111,7 +111,7 @@ public final class WallBodyBackfill {
 
     /** 超时后释放区块票，待建任务留在队列。 */
     private static final long REQUEST_GIVE_UP_NANOS = 90_000_000_000L;
-    /** 体素施工使用软预算；单次原版更新和实体结案不能从中间打断。 */
+    /** 施工共用软预算；单次原版更新或单个实体安装仍不可从中间打断。 */
     private static final long DRAIN_BUDGET_NANOS = 4_000_000L;
     /** 同时持有的区块票上限。 */
     private static final int MAX_DRAIN_REQUESTS = 8;
@@ -412,8 +412,13 @@ public final class WallBodyBackfill {
             List<ChunkKey> candidates = nearestFirst(level, state, MAX_DRAIN_CHECKS, expired);
             long selectionNanos = BACKFILL_TIMINGS ? System.nanoTime() - startedAt : 0L;
             boolean mayLoadChunks = FORCE_LOAD.get() && !level.players().isEmpty();
+            var requests = new WallBackfillSlice.Requests();
             int inspected = state.candidates.inspect(candidates, expired,
-                    key -> tryStart(level, state, key, mayLoadChunks));
+                    key -> tryStart(level, state, key, mayLoadChunks, requests));
+            // 尚未请求的候选仍需尽快轮询，不能因每刻请求额度而长时间停建。
+            if (requests.claimed() && state.requests.size() < MAX_DRAIN_REQUESTS) {
+                state.tick = DRAIN_INTERVAL_TICKS - 1;
+            }
             if (state.candidates.hasContinuation()) state.tick = DRAIN_INTERVAL_TICKS - 1;
             if (state.active != null) advanceActive(level, state, startedAt);
             if (!state.pending.isEmpty() && ++drainsSinceLog >= 200) {
@@ -432,11 +437,12 @@ public final class WallBodyBackfill {
     }
 
     /** 区块和计划都已就绪才占用施工游标。缺项暂缓到下一轮，加载或发布后可提前唤醒。 */
-    private static boolean tryStart(ServerLevel level, State state, ChunkKey key, boolean mayLoadChunks) {
+    private static boolean tryStart(ServerLevel level, State state, ChunkKey key, boolean mayLoadChunks,
+            WallBackfillSlice.Requests requests) {
         LevelChunk chunk = level.getChunkSource().getChunkNow(key.x(), key.z());
         if (chunk == null) {
             if (mayLoadChunks && state.requests.size() < MAX_DRAIN_REQUESTS
-                    && !state.requests.containsKey(key)) {
+                    && !state.requests.containsKey(key) && requests.claim()) {
                 StartupRequest request = requestChunk(level, key, "drain");
                 if (request != null) state.requests.put(key, request);
             }
@@ -566,6 +572,7 @@ public final class WallBodyBackfill {
             private final java.util.concurrent.atomic.AtomicBoolean released = new java.util.concurrent.atomic.AtomicBoolean();
             private java.util.concurrent.CompletableFuture<WallPlanSupport.Prepared> preparation;
             private WallPlanSupport.Prepared prepared;
+            private local.plaincraft.greatwall.lifecycle.WallChunkPublication publication;
 
             private boolean prepareData() {
                 if (prepared != null) return true;
@@ -592,7 +599,8 @@ public final class WallBodyBackfill {
             }
             public boolean reuseCompleted(BooleanSupplier shouldYield) {
                 if (!prepareData()) return false;
-                reuseCompleted();
+                if (!publish(shouldYield)) return false;
+                ALREADY_BUILT.incrementAndGet();
                 return true;
             }
             public void prepare() {
@@ -616,11 +624,17 @@ public final class WallBodyBackfill {
             public void publish() {
                 local.plaincraft.greatwall.lifecycle.WorldServices.onWallChunkReady(level, chunk, plan, prepared);
             }
+            public boolean publish(BooleanSupplier shouldYield) {
+                if (publication == null) publication =
+                        local.plaincraft.greatwall.lifecycle.WorldServices.wallChunkPublication(level, chunk, plan, prepared);
+                return publication.advance(shouldYield);
+            }
             public void release() {
                 released.set(true);
                 if (preparation != null) preparation.cancel(false);
                 preparation = null;
                 prepared = null;
+                publication = null;
             }
         });
     }
@@ -631,6 +645,7 @@ public final class WallBodyBackfill {
         boolean authored=services!=null&&services.productionFixture()
                 &&local.plaincraft.greatwall.component.ImportedSiteGeometry.enabled(services.recipe());
         return new PublishedPlanPainter.World<BlockState>() {
+            private int nextEntity;
             public boolean validHeight(int y) { return !level.isOutsideBuildHeight(y); }
             public BlockState resolve(local.plaincraft.greatwall.model.WallTypes.BlockSpec spec) {
                 return BlockCatalog.resolveState(spec);
@@ -653,11 +668,19 @@ public final class WallBodyBackfill {
             }
             // 跨刻 只保留需复核的实体坐标；普通墙体仍逐格校验写入结果。
             public boolean trackOnlyEntityPositions() { return true; }
+            public Set<Point3i> trackedEntityPositions() { return prepared.entityPositions(); }
             public void finish(java.util.Set<Point3i> satisfied,boolean complete) {
                 // 跨刻 时实体位置可能已变；重试该块，不能把模板数据装到别的方块上。
                 WallPlanSupport.requireCurrentEntityBlocks(chunk, plan, satisfied, prepared);
                 WallPlanSupport.writeBlockEntities(chunk,plan,satisfied);
                 WallPlanSupport.writeMarkers(chunk,plan,complete,prepared);
+            }
+            public boolean finish(java.util.Set<Point3i> satisfied, boolean complete, BooleanSupplier shouldYield) {
+                nextEntity = WallPlanSupport.writeBlockEntities(chunk, plan, satisfied, prepared, nextEntity,
+                        16, shouldYield);
+                if (nextEntity < plan.blockEntities().size() || shouldYield.getAsBoolean()) return false;
+                WallPlanSupport.writeMarkers(chunk, plan, complete, prepared);
+                return true;
             }
             public void failure(Point3i p,RuntimeException failure) {
                 if (++unresolvableVoxels % 512 == 1) {

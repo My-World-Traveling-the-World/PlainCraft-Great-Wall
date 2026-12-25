@@ -15,7 +15,7 @@ final class PublishedPlanCursor<S> {
     private final PublishedPlanPainter.World<S> world;
     private final Thread owner=Thread.currentThread();
     private final HashMap<BlockSpec,S> palette=new HashMap<>();
-    private final HashSet<Point3i> satisfied=new HashSet<>();
+    private HashSet<Point3i> satisfied=new HashSet<>();
     private final Set<Point3i> trackedPositions;
     private State state=State.NEW;
     private int next,written,failed;
@@ -25,9 +25,14 @@ final class PublishedPlanCursor<S> {
         this.world=Objects.requireNonNull(world);
         // 普通墙段没有实体，不为成千上万的地基和墙砖分配集合节点。
         if (world.trackOnlyEntityPositions()) {
-            var positions = new HashSet<Point3i>();
-            for (var entity : plan.blockEntities()) positions.add(entity.pos());
-            trackedPositions = positions.isEmpty() ? Set.of() : positions;
+            var preparedPositions = world.trackedEntityPositions();
+            if (preparedPositions != null) {
+                trackedPositions = preparedPositions;
+            } else {
+                var positions = new HashSet<Point3i>();
+                for (var entity : plan.blockEntities()) positions.add(entity.pos());
+                trackedPositions = positions.isEmpty() ? Set.of() : positions;
+            }
         } else {
             trackedPositions = null;
         }
@@ -56,7 +61,10 @@ final class PublishedPlanCursor<S> {
             if(next<plan.voxels().size())return false;
             try {
                 // 完整遍历后才运行实体/标记阶段；暂停不得被理解为本块已经完成。
-                world.finish(Set.copyOf(satisfied),failed==0);
+                // 将已完成集合交给只读结案快照，不在世界线程重复复制所有实体坐标。
+                var finished = java.util.Collections.unmodifiableSet(satisfied);
+                satisfied = new HashSet<>();
+                world.finish(finished,failed==0);
             } catch(RuntimeException failure) {
                 failed++;
                 world.failure(null,failure);

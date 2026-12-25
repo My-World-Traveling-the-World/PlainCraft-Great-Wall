@@ -9,6 +9,83 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 外层事务使用独立冻结落块参照进行事件对照。 */
 class WallSettlementCursorTest {
+    @Test void reuseKeepsItsLeaseDuringPublicationAndCanCancelBeforeRemainingStages() {
+        var actual = new Fake(1);
+        actual.publicationRemaining = 5;
+        var cursor = new WallSettlementCursor<>(plan(), actual);
+        WallBackfillSlice.advance(cursor, () -> actual.publicationRemaining <= 3);
+        assertEquals(WallSettlementCursor.Stage.REUSE, cursor.stage());
+        assertEquals(3, actual.publicationRemaining);
+        assertFalse(actual.events.contains("reuse"));
+        assertFalse(actual.events.contains("release"));
+        cursor.cancel();
+        assertEquals(WallSettlementCursor.Stage.CANCELLED, cursor.stage());
+        assertEquals(2, Collections.frequency(actual.events, "publication"));
+        assertEquals(1, Collections.frequency(actual.events, "release"));
+    }
+
+    @Test void metadataAndPublicationResumeWithoutRepeatingCompletedItems() {
+        var actual = new Fake(0);
+        actual.metadataRemaining = 7;
+        actual.publicationRemaining = 5;
+        var cursor = new WallSettlementCursor<>(plan(), actual);
+        WallBackfillSlice.advance(cursor, () -> false);
+        assertEquals(WallSettlementCursor.Stage.METADATA, cursor.stage());
+        WallBackfillSlice.advance(cursor, () -> actual.metadataRemaining <= 4);
+        assertEquals(4, actual.metadataRemaining);
+        assertEquals(WallSettlementCursor.Stage.METADATA, cursor.stage());
+        assertFalse(actual.events.contains("publish"));
+        assertFalse(actual.events.contains("release"));
+        WallBackfillSlice.advance(cursor, () -> actual.publicationRemaining <= 3);
+        assertEquals(WallSettlementCursor.Stage.PUBLISH, cursor.stage());
+        assertEquals(3, actual.publicationRemaining);
+        assertFalse(actual.events.contains("release"));
+        WallBackfillSlice.advance(cursor, () -> false);
+        assertTrue(cursor.result().complete());
+        assertEquals(7, Collections.frequency(actual.events, "entity"));
+        assertEquals(5, Collections.frequency(actual.events, "publication"));
+        assertEquals(1, Collections.frequency(actual.events, "finish:true"));
+        assertEquals(1, Collections.frequency(actual.events, "publish"));
+        assertEquals(1, Collections.frequency(actual.events, "release"));
+    }
+
+    @Test void replacementDuringPartialMetadataOrPublicationCancelsWithoutMoreItems() {
+        for (boolean metadata : List.of(false, true)) {
+            var actual = new Fake(0);
+            actual.metadataRemaining = metadata ? 7 : 0;
+            actual.publicationRemaining = 5;
+            var cursor = new WallSettlementCursor<>(plan(), actual);
+            WallBackfillSlice.advance(cursor, () -> false);
+            WallBackfillSlice.advance(cursor, () -> metadata
+                    ? actual.metadataRemaining <= 4 : actual.publicationRemaining <= 3);
+            assertEquals(metadata ? WallSettlementCursor.Stage.METADATA : WallSettlementCursor.Stage.PUBLISH,
+                    cursor.stage());
+            var before = List.copyOf(actual.events);
+            actual.current = false;
+            WallBackfillSlice.advance(cursor, () -> false);
+            assertEquals(WallSettlementCursor.Stage.CANCELLED, cursor.stage());
+            assertEquals(before, actual.events.subList(0, before.size()));
+            assertEquals(before.size() + 1, actual.events.size());
+            assertEquals("release", actual.events.getLast());
+        }
+    }
+
+    @Test void directAdvanceChecksBudgetBeforeEveryWorldStageButStillCancelsLostLease() {
+        var actual = new Fake(0);
+        var cursor = new WallSettlementCursor<>(plan(), actual);
+        assertFalse(cursor.advance(10, () -> true));
+        assertEquals(WallSettlementCursor.Stage.CHECK, cursor.stage());
+        assertTrue(actual.events.isEmpty());
+        cursor.advance(10, () -> false);
+        assertEquals(WallSettlementCursor.Stage.PREPARE, cursor.stage());
+        assertFalse(cursor.advance(10, () -> true));
+        assertEquals(List.of("check"), actual.events);
+        actual.current = false;
+        assertTrue(cursor.advance(10, () -> true));
+        assertEquals(WallSettlementCursor.Stage.CANCELLED, cursor.stage());
+        assertEquals(List.of("check", "release"), actual.events);
+    }
+
     @Test void pendingBackgroundPreparationYieldsOnceAndNeverPublishesAnOldLease() {
         for (boolean reuse : List.of(false, true)) {
             var actual = new Fake(reuse ? 1 : 0);
@@ -232,6 +309,7 @@ class WallSettlementCursorTest {
         final int flags;
         String failure;
         boolean current = true;
+        int metadataRemaining, publicationRemaining;
         Fake(int flags) {
             this.flags = flags;
             if ((flags & 8) != 0) blocks.put(new Point3i(0, 1, 0), "minecraft:stone");
@@ -239,9 +317,23 @@ class WallSettlementCursorTest {
         void event(String text) { events.add(text); if (text.equals(failure)) throw new IllegalStateException(text); }
         public boolean preserveCompleted() { event("check"); return (flags & 1) != 0; }
         public void reuseCompleted() { event("reuse"); }
+        public boolean reuseCompleted(java.util.function.BooleanSupplier shouldYield) {
+            if (publicationRemaining > 0 && !publish(shouldYield)) return false;
+            reuseCompleted();
+            return true;
+        }
         public void prepare() { event("prepare"); }
         public PublishedPlanPainter.World<String> world() { event("world"); return this; }
         public void publish() { event("publish"); }
+        public boolean publish(java.util.function.BooleanSupplier shouldYield) {
+            while (publicationRemaining > 0) {
+                if (shouldYield.getAsBoolean()) return false;
+                event("publication");
+                publicationRemaining--;
+            }
+            publish();
+            return true;
+        }
         public void release() { event("release"); }
         public boolean current() { return current; }
         public boolean validHeight(int y) { return true; }
@@ -259,6 +351,16 @@ class WallSettlementCursorTest {
             satisfied = points;
             if ((flags & 4) != 0) throw new IllegalStateException("元数据故障");
             event("finish:" + complete);
+        }
+        public boolean finish(Set<Point3i> points, boolean complete,
+                java.util.function.BooleanSupplier shouldYield) {
+            while (metadataRemaining > 0) {
+                if (shouldYield.getAsBoolean()) return false;
+                event("entity");
+                metadataRemaining--;
+            }
+            finish(points, complete);
+            return true;
         }
         public void failure(Point3i p, RuntimeException failure) { event("failure:" + failure.getMessage()); }
         public void written(Point3i p, String target, int count) {}

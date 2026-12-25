@@ -8,6 +8,19 @@ final class WallBackfillSlice {
 
     private WallBackfillSlice() {}
 
+    /** 每刻只发起一次昂贵的 FULL 请求，失败也消费本次额度；下一刻重新领取。 */
+    static final class Requests {
+        private boolean claimed;
+
+        boolean claim() {
+            if (claimed) return false;
+            claimed = true;
+            return true;
+        }
+
+        boolean claimed() { return claimed; }
+    }
+
     static void advance(WallSettlementCursor<?> cursor, BooleanSupplier shouldYield) {
         while (!cursor.terminal() && !shouldYield.getAsBoolean()) {
             var stage = cursor.stage();

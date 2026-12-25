@@ -85,6 +85,77 @@ class FineSampleCacheTest {
         }
     }
 
+    @Test void successiveStoresRetainEarlierCommittedColumns(@TempDir Path dir) {
+        Path file = dir.resolve("successive.bin");
+        var cache = FineSampleCache.load(file, "identity");
+        assertTrue(cache.tryStore(List.of(new FineSampleCache.Entry(1, 2, reference(64)))));
+        assertTrue(cache.tryStore(List.of(new FineSampleCache.Entry(3, 4, reference(80)))));
+
+        var loaded = FineSampleCache.load(file, "identity");
+        assertEquals(2, loaded.size(), "后续增量不能撤回先前已成功提交的列");
+        assertEquals(reference(64), loaded.get(1, 2));
+        assertEquals(reference(80), loaded.get(3, 4));
+    }
+
+    @Test void staleWritersMergeTheLatestCommittedFileAndFreshColumnsWin(@TempDir Path dir) {
+        Path file = dir.resolve("stale-writers.bin");
+        assertTrue(FineSampleCache.load(file, "identity").tryStore(
+                List.of(new FineSampleCache.Entry(1, 2, reference(60)))));
+        var first = FineSampleCache.load(file, "identity");
+        var second = FineSampleCache.load(file, "identity");
+        assertTrue(first.tryStore(List.of(new FineSampleCache.Entry(1, 2, reference(64)),
+                new FineSampleCache.Entry(3, 4, reference(70)))));
+        assertTrue(second.tryStore(List.of(new FineSampleCache.Entry(3, 4, reference(80)),
+                new FineSampleCache.Entry(5, 6, reference(90)))));
+
+        var loaded = FineSampleCache.load(file, "identity");
+        assertEquals(3, loaded.size(), "持有旧快照的写者不能覆盖其他写者已提交的新列");
+        assertEquals(reference(64), loaded.get(1, 2));
+        assertEquals(reference(80), loaded.get(3, 4));
+        assertEquals(reference(90), loaded.get(5, 6));
+    }
+
+    @Test void mergingACommittedFileNeverImportsAnotherIdentity(@TempDir Path dir) {
+        Path file = dir.resolve("worlds.bin");
+        var first = FineSampleCache.load(file, "world-a");
+        var second = FineSampleCache.load(file, "world-b");
+        assertTrue(first.tryStore(List.of(new FineSampleCache.Entry(1, 2, reference(64)))));
+        assertTrue(second.tryStore(List.of(new FineSampleCache.Entry(3, 4, reference(80)))));
+
+        var loaded = FineSampleCache.load(file, "world-b");
+        assertEquals(1, loaded.size());
+        assertNull(loaded.get(1, 2));
+        assertEquals(reference(80), loaded.get(3, 4));
+        assertEquals(0, FineSampleCache.load(file, "world-a").size());
+    }
+
+    @Test void failedAtomicReplacementPreservesTheTargetAndCanRetry(@TempDir Path dir) throws IOException {
+        Path file = dir.resolve("blocked.bin");
+        var cache = FineSampleCache.load(file, "identity");
+        assertTrue(cache.tryStore(List.of(new FineSampleCache.Entry(1, 2, reference(64)))));
+        var loaded = FineSampleCache.load(file, "identity");
+        Path previous = dir.resolve("previous.bin");
+        Files.move(file, previous);
+        byte[] original = Files.readAllBytes(previous);
+        // 非空目录占用正式目标，让真实原子替换失败，验证不会删除目标或遗留临时文件。
+        Files.createDirectory(file);
+        Path occupant = file.resolve("occupied");
+        Files.writeString(occupant, "keep");
+        var fresh = List.of(new FineSampleCache.Entry(3, 4, reference(80)));
+        org.junit.jupiter.api.Assertions.assertFalse(loaded.tryStore(fresh));
+        assertEquals("keep", Files.readString(occupant));
+        org.junit.jupiter.api.Assertions.assertArrayEquals(original, Files.readAllBytes(previous));
+        try (var files = Files.list(dir)) {
+            org.junit.jupiter.api.Assertions.assertFalse(files.anyMatch(path -> path.toString().endsWith(".tmp")));
+        }
+        Files.delete(occupant);
+        Files.delete(file);
+        assertTrue(loaded.tryStore(fresh));
+        var retried = FineSampleCache.load(file, "identity");
+        assertEquals(reference(64), retried.get(1, 2));
+        assertEquals(reference(80), retried.get(3, 4));
+    }
+
     private static ColumnSample reference(int groundTopY) {
         return new ColumnSample(groundTopY, OptionalInt.of(groundTopY + 1), OptionalInt.empty(),
                 "minecraft:plains", Quality.REFERENCE, false);

@@ -7,9 +7,14 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
+import local.plaincraft.greatwall.geometry.CanonicalCodec;
+import local.plaincraft.greatwall.geometry.DeterministicHash;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.FailureCode;
 import local.plaincraft.greatwall.model.WallTypes.SegmentKey;
+import local.plaincraft.greatwall.model.WallTypes.SegmentPlan;
+import local.plaincraft.greatwall.model.WallTypes.Station;
+import local.plaincraft.greatwall.model.WallTypes.StationTable;
 import local.plaincraft.greatwall.persistence.SegmentCacheStore;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -304,6 +309,69 @@ class PlannerCacheIoTest {
         state.put("closed", 1L);
         io.discardQueued();
         assertTrue(io.drain().isDone());
+    }
+
+    @Test void optionalAtomicFailureDoesNotSkipFinalPlanFailureOrItsExplicitRetry() throws Exception {
+        var pump = new ManualExecutor();
+        var disk = new ManualExecutor();
+        var state = new ConcurrentHashMap<String, Long>();
+        var failures = new ArrayList<WallFailure>();
+        var recipe = PlanningFixtures.recipe(28);
+        var store = new SegmentCacheStore(directory, recipe);
+        var geometry = PlanningFixtures.geometry(recipe, 0, java.util.Optional.empty());
+        store.writeGeometry(geometry);
+        java.nio.file.Path geometryPointer;
+        try (var files = java.nio.file.Files.walk(directory)) {
+            geometryPointer = files.filter(path -> path.getFileName().toString().equals("segment_0.geometry"))
+                    .findFirst().orElseThrow();
+        }
+        java.nio.file.Files.delete(geometryPointer);
+        java.nio.file.Files.createDirectory(geometryPointer);
+        java.nio.file.Files.writeString(geometryPointer.resolve("occupied"), "keep optional target");
+        var planPointer = geometryPointer.resolveSibling("segment_0.plan");
+        java.nio.file.Files.createDirectory(planPointer);
+        var occupant = planPointer.resolve("occupied");
+        java.nio.file.Files.writeString(occupant, "keep final target");
+        var io = new PlannerCacheIo(pump, disk, store, state, failures::add);
+        io.persist(geometry);
+        pump.runAll();
+        disk.runAll();
+        pump.runAll();
+        assertEquals(1L, state.get("cache-disabled"));
+        assertTrue(failures.isEmpty(), "可重建写入失败不能终止已有完整结果");
+
+        var prefix = PrefixSummaryIndex.origin();
+        var stations = new StationTable(List.of(
+                new Station(0, geometry.points().getFirst(), geometry.start().walkY(), 0),
+                new Station(geometry.localSQ8().getLast(), geometry.points().getLast(), geometry.end().walkY(), 0)),
+                List.of(), PlanningFixtures.HASH);
+        stations = new StationTable(stations.stations(), stations.breaks(), CanonicalCodec.hashStations(stations));
+        var draft = new SegmentPlan(geometry, prefix, stations, List.of(), PlanningFixtures.HASH);
+        var plan = new SegmentPlan(geometry, prefix, stations, List.of(),
+                DeterministicHash.sha256(CanonicalCodec.plan(draft)));
+        var refused = io.persistFinalPlans(List.of(plan));
+        pump.runAll();
+        disk.runAll();
+        pump.runAll();
+        var error = assertThrows(java.util.concurrent.CompletionException.class, refused::join);
+        assertInstanceOf(java.io.IOException.class, error.getCause(), "必需计划失败不能被缓存禁用状态掩盖");
+        assertEquals("keep final target", java.nio.file.Files.readString(occupant));
+        assertEquals(0L, state.get("io-pending"));
+        try (var files = java.nio.file.Files.walk(directory)) {
+            assertFalse(files.anyMatch(path -> path.toString().endsWith(".tmp")));
+        }
+
+        java.nio.file.Files.delete(occupant);
+        java.nio.file.Files.delete(planPointer);
+        var retry = io.persistFinalPlans(List.of(plan));
+        pump.runAll();
+        disk.runAll();
+        pump.runAll();
+        retry.join();
+        assertEquals(plan, new SegmentCacheStore(directory, recipe).readPlan(geometry.key()).orElseThrow());
+        assertEquals("keep optional target", java.nio.file.Files.readString(geometryPointer.resolve("occupied")));
+        assertEquals(0L, state.get("io-pending"));
+        assertTrue(failures.isEmpty());
     }
 
     private static final class ManualExecutor implements Executor {

@@ -1,6 +1,7 @@
 package local.plaincraft.greatwall.generation;
 
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.model.WallTypes.BlockSpec;
 
@@ -12,10 +13,17 @@ final class PublishedPlanPainter {
         S read(Point3i point);
         boolean write(Point3i point,S state);
         void finish(Set<Point3i> satisfied,boolean complete);
+        /** 回填结案允许暂停；普通生成继续使用一次性结案入口。 */
+        default boolean finish(Set<Point3i> satisfied, boolean complete, BooleanSupplier shouldYield) {
+            finish(satisfied, complete);
+            return true;
+        }
         void failure(Point3i point,RuntimeException failure);
         default void written(Point3i point,S state,int count) {}
         /** 正式施工只有实体结案消费满足坐标，其他调用方仍可读取完整集合。 */
         default boolean trackOnlyEntityPositions() { return false; }
+        /** 回填可直接使用后台准备的只读实体坐标，省去世界线程重建索引。 */
+        default Set<Point3i> trackedEntityPositions() { return null; }
     }
 
     record Result(boolean complete,int written,int failed) {}

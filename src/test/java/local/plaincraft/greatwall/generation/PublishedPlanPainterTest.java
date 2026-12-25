@@ -12,6 +12,19 @@ class PublishedPlanPainterTest {
     private static final String H="a".repeat(64);
     private static final SiteId ID=new SiteId("wall",SiteKind.WALL,1);
 
+    @Test void completedPayloadRemainsAnImmutableSnapshotAfterCursorCloses() {
+        var actual = new Fake();
+        var cursor = new PublishedPlanCursor<>(plan(), actual);
+        assertTrue(cursor.advance(8, () -> false));
+        var retained = actual.satisfied;
+        assertEquals(Set.of(new Point3i(0, 1, 0), new Point3i(1, 1, 0)), retained);
+        assertThrows(UnsupportedOperationException.class, retained::clear);
+        cursor.cancel();
+        assertTrue(cursor.advance(8, () -> false));
+        assertSame(retained, actual.satisfied);
+        assertEquals(2, retained.size());
+    }
+
     @Test void firstBuildOverridesUnrecordedBuildingAndResolvesPaletteOnce() {
         var plan=plan();var world=new Fake();
         world.blocks.put(new Point3i(0,1,0),"foreign:chest_with_payload");
