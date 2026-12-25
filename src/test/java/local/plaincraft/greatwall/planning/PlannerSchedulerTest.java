@@ -135,6 +135,12 @@ class PlannerSchedulerTest {
             var recovered = scheduler.requireSupplementalColumns(targets, Priority.PLAYER).get(10, TimeUnit.SECONDS);
             assertEquals(1, recovered.size());
             assertEquals(64, recovered.getFirst().sample().groundTopY());
+            var metrics = scheduler.diagnostics();
+            assertTrue(metrics.get("SUPPLEMENTAL_COLUMNS-batch-count") >= 2L, "失败批次也须计入阶段统计");
+            assertEquals(metrics.get("batch-count"), metrics.get("SUPPLEMENTAL_COLUMNS-batch-count"));
+            assertTrue(metrics.get("SUPPLEMENTAL_COLUMNS-batch-nanos")
+                    >= metrics.get("SUPPLEMENTAL_COLUMNS-max-batch-nanos"));
+            assertTrue(metrics.get("SUPPLEMENTAL_COLUMNS-max-batch-nanos") > 0L);
         }
     }
 
@@ -289,6 +295,78 @@ class PlannerSchedulerTest {
                 proceed.countDown();
             }
         }
+    }
+
+    @Test void overlappingFinalWritesRetainBothPublishedSegmentsAndTheirDiskVersions() throws Exception {
+        var recipe = PlanningFixtures.recipe(0);
+        var path = directory.resolve("overlapping-final/cache");
+        var paused = new java.util.concurrent.atomic.AtomicBoolean();
+        var reached = new CountDownLatch(1);
+        var proceed = new CountDownLatch(1);
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            Executor disk = task -> worker.execute(() -> {
+                if (paused.get()) {
+                    reached.countDown();
+                    try { assertTrue(proceed.await(10, TimeUnit.SECONDS)); }
+                    catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw new AssertionError(interrupted);
+                    }
+                }
+                task.run();
+            });
+            try (var scheduler = new PlannerScheduler(recipe,
+                    () -> new AnalyticTerrainOracle((x, z) -> AnalyticTerrainOracle.dry(64), true),
+                    new SegmentCacheStore(path, recipe), disk);
+                 var first = scheduler.requirePlan(0, Priority.PLAYER);
+                 var second = scheduler.requirePlan(1, Priority.PLAYER)) {
+                scheduler.startupPump();
+                var rawFirst = first.future().get(30, TimeUnit.SECONDS);
+                var rawSecond = second.future().get(30, TimeUnit.SECONDS);
+                var finalFirst = raisedPlan(rawFirst, 20);
+                var finalSecond = raisedPlan(rawSecond, 30);
+                paused.set(true);
+                var firstWrite = scheduler.freezeStartupPlans(List.of(finalFirst));
+                assertTrue(reached.await(5, TimeUnit.SECONDS));
+                var secondWrite = scheduler.freezeStartupPlans(List.of(finalSecond));
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (scheduler.diagnostics().getOrDefault("io-required-pending", 0L) < 2
+                        && System.nanoTime() < deadline) Thread.sleep(5);
+                assertEquals(2L, scheduler.diagnostics().get("io-required-pending"),
+                        "第二批必须在第一批写盘被阻塞时完成登记");
+                try (var queryFirst = scheduler.requirePlan(0, Priority.PLAYER);
+                     var querySecond = scheduler.requirePlan(1, Priority.PLAYER)) {
+                    assertEquals(rawFirst, queryFirst.future().get(5, TimeUnit.SECONDS));
+                    assertEquals(rawSecond, querySecond.future().get(5, TimeUnit.SECONDS));
+                }
+                paused.set(false);
+                proceed.countDown();
+                CompletableFuture.allOf(firstWrite, secondWrite).get(10, TimeUnit.SECONDS);
+                try (var queryFirst = scheduler.requirePlan(0, Priority.PLAYER);
+                     var querySecond = scheduler.requirePlan(1, Priority.PLAYER)) {
+                    assertEquals(finalFirst.hash(), queryFirst.future().get(5, TimeUnit.SECONDS).hash(),
+                            "后批发布必须保留前批已经持久化的段");
+                    assertEquals(finalSecond, querySecond.future().get(5, TimeUnit.SECONDS));
+                }
+                var reopened = new SegmentCacheStore(path, recipe);
+                assertEquals(finalFirst, reopened.readPlan(finalFirst.geometry().key()).orElseThrow());
+                assertEquals(finalSecond, reopened.readPlan(finalSecond.geometry().key()).orElseThrow());
+            } finally {
+                proceed.countDown();
+            }
+        }
+    }
+
+    private static SegmentPlan raisedPlan(SegmentPlan raw, int delta) {
+        var stations = raw.stations().stations().stream().map(station -> new Station(station.globalSQ8(),
+                station.point(), station.walkY() + delta, station.flags())).toList();
+        var unhashed = new StationTable(stations, raw.stations().breaks(), "0".repeat(64), raw.stations().biomeKeys());
+        var table = new StationTable(stations, unhashed.breaks(),
+                local.plaincraft.greatwall.geometry.DeterministicHash.sha256(CanonicalCodec.stations(unhashed)),
+                unhashed.biomeKeys());
+        var plan = new SegmentPlan(raw.geometry(), raw.prefix(), table, raw.sites(), "0".repeat(64));
+        return new SegmentPlan(plan.geometry(), plan.prefix(), plan.stations(), plan.sites(),
+                local.plaincraft.greatwall.geometry.DeterministicHash.sha256(CanonicalCodec.plan(plan)));
     }
 
     @Test void samplingFailureIsNotReplacedByGenericClosedInParentPlan() throws Exception {

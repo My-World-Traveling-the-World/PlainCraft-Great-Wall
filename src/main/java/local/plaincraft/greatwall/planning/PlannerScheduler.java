@@ -38,10 +38,7 @@ public final class PlannerScheduler implements AutoCloseable {
     private final ConcurrentHashMap<SegmentKey, CompletableFuture<RouteShape>> routeFlights = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<SegmentKey, CompletableFuture<SegmentGeometry>> geometryFlights = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<SegmentKey, CompletableFuture<SegmentPlan>> planFlights = new ConcurrentHashMap<>();
-    // 仅保留已冻结的有限启动窗口；旧租约不可改写，新查询必须看到实际施工高度。
-    private volatile Map<Long, SegmentPlan> finalStartupPlans = Map.of();
-    // 在途版本只用于阻止原始计划迟到覆写，磁盘确认之前不交给查询与施工。
-    private volatile Map<Long, SegmentPlan> pendingFinalPlans = Map.of();
+    private final FinalPlanStage finalPlans;
     private final ConcurrentHashMap<UUID, JobProgress> progress = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Long> state = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, FailureEvidence> failures = new ConcurrentHashMap<>();
@@ -160,6 +157,7 @@ public final class PlannerScheduler implements AutoCloseable {
         this.admissions = new PlannerAdmissions(recipe.config().segmentBytes(), pump, state, this::closed,
                 this::closedFailure, PlannerScheduler::retainedBytes);
         this.cacheIo = new PlannerCacheIo(pump, io, cache, state, this::failCacheIo);
+        this.finalPlans = new FinalPlanStage(pump, cacheIo::persistFinalPlans, this::closed, this::closedFailure, state);
         this.prefixes = new PrefixSummaryIndex(i -> requireGeometry(i, Priority.PLAYER_PREFETCH),
                 pump, cacheIo::readPrefix, cacheIo::persistPrefix);
         this.bulkPrewarm = new BulkPrewarmStage(this, pump, state, laneState.size(), maxGeometryInflight);
@@ -207,8 +205,7 @@ public final class PlannerScheduler implements AutoCloseable {
             afterStructurePreparation(segment, result, () -> startPlan(key, priority, result));
             return result.thenApply(v -> v);
         });
-        return new PlanLease<>(lease.id(), lease.future().thenApply(plan ->
-                finalStartupPlans.getOrDefault(segment, plan)), lease::close);
+        return new PlanLease<>(lease.id(), lease.future().thenApply(finalPlans::published), lease::close);
     }
 
     private void startPlan(SegmentKey key, Priority priority, CompletableFuture<SegmentPlan> result) {
@@ -276,43 +273,7 @@ public final class PlannerScheduler implements AutoCloseable {
 
     /** 最终缓坡先持久化再交给施工；重进档和运行中查询共享同一版站线。 */
     public CompletableFuture<Void> freezeStartupPlans(List<SegmentPlan> plans) {
-        var frozen = List.copyOf(plans);
-        var result = new CompletableFuture<Void>();
-        if (closed()) return CompletableFuture.failedFuture(closedFailure());
-        try {
-            pump.execute(() -> {
-                if (closed()) { result.completeExceptionally(closedFailure()); return; }
-                var values = new java.util.HashMap<Long, SegmentPlan>(finalStartupPlans);
-                for (var plan : frozen) values.put(plan.geometry().key().index(), plan);
-                var pending = Map.copyOf(values);
-                pendingFinalPlans = pending;
-                cacheIo.persistFinalPlans(frozen).whenComplete((ignored, failure) -> {
-                    // 关闭会撤销调度队列，直接结束原异步结果，不再向已停止的推进器入队。
-                    if (closed()) {
-                        result.completeExceptionally(failure == null ? closedFailure() : failure);
-                        return;
-                    }
-                    try {
-                        pump.execute(() -> {
-                            if (failure != null) {
-                                if (pendingFinalPlans == pending) pendingFinalPlans = Map.of();
-                                result.completeExceptionally(failure);
-                                return;
-                            }
-                            if (closed()) { result.completeExceptionally(closedFailure()); return; }
-                            finalStartupPlans = pending;
-                            if (pendingFinalPlans == pending) pendingFinalPlans = Map.of();
-                            result.complete(null);
-                        });
-                    } catch (RejectedExecutionException closing) {
-                        result.completeExceptionally(closing);
-                    }
-                });
-            });
-        } catch (RejectedExecutionException closing) {
-            result.completeExceptionally(closing);
-        }
-        return result;
+        return finalPlans.freeze(plans);
     }
 
     /** 对外保留原调度入口；精采样和批量预热不创建额外线程池。 */
@@ -688,8 +649,7 @@ public final class PlannerScheduler implements AutoCloseable {
                     var resolved = ContractColumnSamples.resolve(points, choice.columns(), sampled);
                     // 列已冻结，求解不再初始化原生地形或领取采样预算。
                     long segment = inputs.geometry.key().index();
-                    result.thenAcceptAsync(plan -> cacheIo.persist(pendingFinalPlans.getOrDefault(
-                            segment, finalStartupPlans.getOrDefault(segment, plan))), pump);
+                    result.thenAcceptAsync(plan -> cacheIo.persist(finalPlans.forPersistence(plan)), pump);
                     var requested = requestedPriorities.getOrDefault(segment, priority);
                     contracts.submit(segment, requested.compareTo(priority) < 0 ? requested : priority, result, () -> {
                         var solved = heights.solveWithSites(inputs.geometry, inputs.prefix, choice.sites(), resolved);
@@ -868,11 +828,16 @@ public final class PlannerScheduler implements AutoCloseable {
                         if (cleanupFailure != failure) failure.addSuppressed(cleanupFailure);
                         reusable = false;
                     }
+                } finally {
+                    // 按原生通道实际执行区间计时，包含异常清理和取消归还，跨通道累计值可能重叠。
+                    long duration = System.nanoTime() - started;
+                    state.merge("max-batch-nanos", duration, Math::max);
+                    state.merge("batch-count", 1L, Long::sum);
+                    state.merge(job.phase + "-batch-count", 1L, Long::sum);
+                    state.merge(job.phase + "-batch-nanos", duration, Long::sum);
+                    state.merge(job.phase + "-max-batch-nanos", duration, Math::max);
+                    if (duration > TimeUnit.MILLISECONDS.toNanos(40)) state.merge("over-40ms-batches", 1L, Long::sum);
                 }
-                long duration = System.nanoTime() - started;
-                state.merge("max-batch-nanos", duration, Math::max);
-                state.merge("batch-count", 1L, Long::sum);
-                if (duration > TimeUnit.MILLISECONDS.toNanos(40)) state.merge("over-40ms-batches", 1L, Long::sum);
                 return new Batch(done, error, value, reusable);
             }).whenComplete((batch, submitError) -> {
                 try { pump.execute(() -> {
@@ -1016,6 +981,7 @@ public final class PlannerScheduler implements AutoCloseable {
             // 已派发任务不在等待队列，关闭时须主动结束它们，避免晚回调被拒后永久挂起。
             activeJobs.values().forEach(job -> job.result.completeExceptionally(closedFailure()));
             pending.clear(); synchronized (geometryLock) { geometryQueue.clear(); }
+            finalPlans.close();
             cacheIo.discardQueued();
             admissions.clearQueued();
             activeJobs.clear(); progress.clear();
