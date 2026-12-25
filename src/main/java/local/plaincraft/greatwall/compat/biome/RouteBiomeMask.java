@@ -70,6 +70,8 @@ public final class RouteBiomeMask {
     }
 
     public MaskKey key() { return key; }
+    /** 运行时按索引身份识别已覆盖当前全部窗口的掩码。 */
+    CorridorIndex corridor() { return corridor; }
     public List<Bounds> hardBoxes() { return corridor.boxes(); }
     public int writeRadius() { return writeRadius; }
     public int tileCount() { return tiles.size(); }

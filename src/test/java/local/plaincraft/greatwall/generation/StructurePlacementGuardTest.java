@@ -29,5 +29,22 @@ class StructurePlacementGuardTest {
         assertFalse(guard.intersects(box(32, 32)));
     }
 
+    @Test void heightPublicationCopiesInputAndMergesOnlyTheMarkedColumns() {
+        var guard = new StructurePlacementGuard();
+        long[] bits = {1L, 0, 0, 0};
+        int[] low = new int[256], high = new int[256];
+        low[0] = 60; high[0] = 63;
+        guard.mark(-1, -1, bits, low, high);
+        low[0] = -64; high[0] = 319; bits[0] = 0;
+        assertTrue(guard.intersects(new Bounds(-16, 63, -16, -15, 64, -15)));
+        assertFalse(guard.intersects(new Bounds(-16, 64, -16, -15, 65, -15)));
+        assertFalse(guard.intersects(new Bounds(-16, 59, -16, -15, 60, -15)));
+        low[0] = 70; high[0] = 72;
+        guard.mark(-1, -1, new long[]{1L, 0, 0, 0}, low, high);
+        assertTrue(guard.intersects(new Bounds(-16, 71, -16, -15, 72, -15)));
+        assertFalse(guard.intersects(new Bounds(-16, 73, -16, -15, 74, -15)));
+        assertFalse(guard.intersects(new Bounds(1, 60, -16, 2, 64, -15)), "水平余量仍为原有十六格");
+    }
+
     private static Bounds box(int x, int z) { return new Bounds(x, -64, z, x + 1, 320, z + 1); }
 }

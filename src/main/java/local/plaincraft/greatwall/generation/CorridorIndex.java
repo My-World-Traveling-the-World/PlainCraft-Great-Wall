@@ -25,6 +25,19 @@ public final class CorridorIndex {
         return new CorridorIndex(dimension, CorridorBoxes.hardForIndex(plans, dimension));
     }
 
+    /** 合并仍有发布引用的窗口；单窗口沿用原索引，避免为每个查询重复建立空间树。 */
+    public static CorridorIndex combine(String dimension, List<CorridorIndex> snapshots) {
+        if (snapshots.size() == 1 && dimension.equals(snapshots.getFirst().dimension())) {
+            return snapshots.getFirst();
+        }
+        var boxes = new java.util.LinkedHashSet<Bounds>();
+        for (var snapshot : snapshots) {
+            if (!dimension.equals(snapshot.dimension())) throw new IllegalArgumentException("走廊维度不一致");
+            boxes.addAll(snapshot.boxes());
+        }
+        return new CorridorIndex(dimension, List.copyOf(boxes));
+    }
+
     CorridorIndex(String dimension, List<Bounds> boxes) {
         this.dimension = Objects.requireNonNull(dimension);
         this.boxes = List.copyOf(boxes);

@@ -55,9 +55,14 @@ flowchart TD
 - `PlanningChunkCompiler` 与 `ChunkPlanCompiler` 将线段、模板体素（`ImportedGateBody` / `ImportedTowerBody` / `PairedWallProfile`）、群系调色板（`PaletteResolver`）、楼梯斜坡（`Ramp`）与战利品/刷怪槽位编译为按区块分组的 `ChunkWritePlan`。
 - 同一批次后续区块可并发编译，同时由写入线程按归属顺序将区块计划与证明（`ChunkWritePlan` / `build-proof.bin`）全字段流式压缩并计算 CRC32C 与 SHA-256 后原子写入 `ChunkEvidenceStore`。
 - 取证区块与潜在写入区块分别枚举，收口、楼体、地基、实体和流体任务仍完整保留。远段更新凭已读版本摘要修订权威计划，原子提交后才发布。
-- 全部区块落盘后，`StartupRoadProtection` 通过 `WallRoadRecovery` 核对并填充 `WallRoadGuard` 列掩码，登记 `StructurePlacementGuard`（+16 格保护），最后标记 `PrewarmProgress.finish(true)` 放行道路。
+- 全部区块落盘后，`StartupRoadProtection` 通过 `WallRoadRecovery` 核对并填充 `WallRoadGuard` 列掩码，将编译墙列已有的最小和最大 Y 一并登记到 `StructurePlacementGuard`，保留水平 16 格余量，最后标记 `PrewarmProgress.finish(true)` 放行道路。
+
+群系查询合并仍有施工租约的有效窗口。外扩 64 格涉及的区块即使没有墙体计划，也能取得查询掩码。本块空计划不会遮住相邻窗口，替换和最后释放会撤回派生缓存。道路继续在整个水平群系范围内停铺。
+
+普通建筑是否整座取消，按真实构件与墙列三维范围或实际群系数组相交判断。构件之间的空地不由总包围盒填满，地下独立结构也不会仅凭水平投影被取消。群系涂写与查询都使用原生四格单元，结构查询直接读取已保存群系，避免墙体改变高度图后重算出不同范围。
 
 ### 阶段 10：落块与补建
 
 - **新生成区块**：`WallFeature.place()` 直接从缓存取 `ChunkWritePlan` 写入方块、更新高度图与标记后处理。
 - **先于计划生成的区块（如出生点附近）**：`WallBodyBackfill` 在主世界有玩家在线时，按 `4 ms` 软预算与并发 ticket 上限增量落块并写入完成章 `TerrainMarkers.PRODUCTION`。
+- 已加载的外圈区块通过 `BiomeRefreshQueue` 分刻补刷群系，窗口换版后重新核对，卸载实例停止处理。真正发生涂写时同步客户端群系并通知整座结构清理服务复核。

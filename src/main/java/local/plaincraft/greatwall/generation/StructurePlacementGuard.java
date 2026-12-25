@@ -3,17 +3,41 @@ package local.plaincraft.greatwall.generation;
 import java.util.concurrent.ConcurrentHashMap;
 import local.plaincraft.greatwall.model.WallTypes.Bounds;
 
-/** 按已编译的真实占地挡住后续结构；每个世界独立持有，不扩大精采范围。 */
+/** 按已编译墙列的真实三维范围取消冲突结构；每个世界独立持有，不扩大精采范围。 */
 public final class StructurePlacementGuard {
     public static final int MARGIN = 16;
-    private final ConcurrentHashMap<Long, long[]> columns = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, Columns> columns = new ConcurrentHashMap<>();
 
+    /** 只有平面占地的调用方保留整列语义，正式施工计划应传入已有高度数组。 */
     public void mark(int chunkX, int chunkZ, long[] mask) {
+        mark(chunkX, chunkZ, mask, null, null);
+    }
+
+    /** 位图与高度合为不可变快照发布，不能让生成线程读到半份列。 */
+    public void mark(int chunkX, int chunkZ, long[] mask, int[] minY, int[] maxY) {
         if ((mask[0] | mask[1] | mask[2] | mask[3]) == 0) return;
-        // 发布后数组不可变，生成线程查询不会读到一半更新的四行位图。
-        columns.compute(key(chunkX, chunkZ), (key, old) -> new long[] {
-                mask[0] | (old == null ? 0 : old[0]), mask[1] | (old == null ? 0 : old[1]),
-                mask[2] | (old == null ? 0 : old[2]), mask[3] | (old == null ? 0 : old[3])});
+        columns.compute(key(chunkX, chunkZ), (key, old) -> {
+            var merged = old == null ? new Columns(new long[4], new int[256], new int[256])
+                    : new Columns(old.bits.clone(), old.minY.clone(), old.maxY.clone());
+            for (int word = 0; word < 4; word++) {
+                long remaining = mask[word];
+                while (remaining != 0) {
+                    int bit = word * 64 + Long.numberOfTrailingZeros(remaining);
+                    int low = minY == null ? Integer.MIN_VALUE : minY[bit];
+                    int high = maxY == null ? Integer.MAX_VALUE : maxY[bit];
+                    long flag = 1L << (bit & 63);
+                    if ((merged.bits[word] & flag) != 0) {
+                        low = Math.min(low, merged.minY[bit]);
+                        high = Math.max(high, merged.maxY[bit]);
+                    }
+                    merged.bits[word] |= flag;
+                    merged.minY[bit] = low;
+                    merged.maxY[bit] = high;
+                    remaining &= remaining - 1;
+                }
+            }
+            return merged;
+        });
     }
 
     public boolean intersects(Bounds structure) {
@@ -28,12 +52,20 @@ public final class StructurePlacementGuard {
                 var mask = columns.get(key(cx, cz));
                 if (mask == null) continue;
                 int top = Math.max(0, z0 - cz * 16), bottom = Math.min(15, z1 - cz * 16);
-                for (int z = top; z <= bottom; z++)
-                    if ((mask[z >> 2] & (row << ((z & 3) * 16))) != 0) return true;
+                for (int z = top; z <= bottom; z++) {
+                    long matching = mask.bits[z >> 2] & (row << ((z & 3) * 16));
+                    while (matching != 0) {
+                        int bit = (z >> 2) * 64 + Long.numberOfTrailingZeros(matching);
+                        if (mask.minY[bit] < structure.maxYExclusive()
+                                && mask.maxY[bit] >= structure.minY()) return true;
+                        matching &= matching - 1;
+                    }
+                }
             }
         }
         return false;
     }
 
     private static long key(int x, int z) { return ((long) x << 32) ^ Integer.toUnsignedLong(z); }
+    private record Columns(long[] bits, int[] minY, int[] maxY) {}
 }

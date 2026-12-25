@@ -61,6 +61,9 @@ public final class WorldServices {
             new java.util.concurrent.ConcurrentHashMap<>();
     private final WallRiverStartupGate riverStartup = new WallRiverStartupGate();
     private final LoadedSiteChunks siteChunks = new LoadedSiteChunks();
+    private final local.plaincraft.greatwall.compat.biome.BiomeRefreshQueue<LevelChunk> biomeChunks =
+            new local.plaincraft.greatwall.compat.biome.BiomeRefreshQueue<>();
+    private long biomeRefreshChanges, biomeRefreshFailures;
     private final ProbePlanner planner;
     private final ProductionSession production;
     private final MinecraftServer server;
@@ -144,12 +147,16 @@ public final class WorldServices {
             // 先于计划生成的区块在自然加载时补建，已经完工的区块直接登记玩法。
             WallBodyBackfill.onChunkLoaded(level,
                     new ChunkKey(level.dimension().location().toString(), chunk.getPos().x, chunk.getPos().z));
-            if (service.production != null) service.loadSiteChunk(chunk);
+            if (service.production != null) {
+                service.loadSiteChunk(chunk);
+                if (Level.OVERWORLD.equals(level.dimension())) service.biomeChunks.loaded(chunk.getPos().toLong(), chunk);
+            }
         });
         ServerChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> {
             var service = find(level.getServer());
             if (service == null || service.production == null) return;
             service.siteChunks.unloaded(chunk, service.production.sitesIfReady());
+            if (Level.OVERWORLD.equals(level.dimension())) service.biomeChunks.unloaded(chunk.getPos().toLong(), chunk);
         });
         ServerEntityEvents.ENTITY_LOAD.register((entity, level) -> {
             var service = find(level.getServer());
@@ -183,6 +190,8 @@ public final class WorldServices {
             var services = find(server);
             if (services != null && services.production != null) services.production.tick();
             var overworld = server.overworld();
+            if (services != null && !services.recipeRejected() && services.production != null)
+                services.refreshLoadedBiomes(overworld);
             maybeStartFlatShowcase(overworld);
             // 计划读取器在世界加载时安装，拒绝重载后停止消费施工队列。
             if (services != null && !services.recipeRejected()) WallBodyBackfill.drain(overworld);
@@ -404,7 +413,13 @@ public final class WorldServices {
     }
     public TreeBoundsCatalog trees() { return requireProductionSession().trees(); }
     public CompletableFuture<WorldRecipe> recipeReady() { return requireProductionSession().recipeReady(); }
-    public Map<String, Object> productionDiagnostics() { return requireProductionSession().diagnostics(); }
+    public Map<String, Object> productionDiagnostics() {
+        var result = new java.util.HashMap<>(requireProductionSession().diagnostics());
+        result.put("loaded-biome-checks", biomeChunks.completed());
+        result.put("loaded-biome-changes", biomeRefreshChanges);
+        result.put("loaded-biome-failures", biomeRefreshFailures);
+        return Map.copyOf(result);
+    }
     public BeaconLedger beacons() { return requireProductionSession().requireGameplay().beacons(); }
     private GameplayServices gameplayIfReady() {
         return production == null ? null : production.gameplayIfReady();
@@ -425,6 +440,30 @@ public final class WorldServices {
         var gameplay = production.gameplayIfReady();
         if (gameplay == null) siteChunks.beforeActivation(chunk);
         else LoadedSiteChunks.loaded(chunk, gameplay.sites(), gameplay.ignition(), gameplay.garrison());
+    }
+
+    /** 补刷早于窗口发布的外圈区块，只访问已经加载的区块并同步真正改变的群系。 */
+    private void refreshLoadedBiomes(ServerLevel level) {
+        var runtime = production.biomeRuntime();
+        if (runtime == null || runtime.closed() || !runtime.identityBound()) return;
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(1);
+        try {
+            biomeChunks.advance(runtime.coverageRevision(),
+                    () -> System.nanoTime() >= deadline, chunk -> {
+                        var mask = runtime.find(new ChunkKey(runtime.dimension(),
+                                chunk.getPos().x, chunk.getPos().z)).orElse(null);
+                        if (mask != null && local.plaincraft.greatwall.compat.biome.GreatWallBiomeWriter.paint(
+                                chunk, level.getChunkSource().randomState().sampler(), mask, runtime.requireIdentity())) {
+                            biomeRefreshChanges++;
+                            level.getChunkSource().chunkMap.resendBiomesForChunks(java.util.List.of(chunk));
+                            local.plaincraft.greatwall.generation.WholeStructureRemoval.protectionPublished(level);
+                        }
+                    });
+        } catch (RuntimeException failure) {
+            long failures = ++biomeRefreshFailures;
+            if (failures == 1 || failures % 100 == 0)
+                GreatWallMod.LOGGER.warn("[GreatWall] BIOME_REFRESH_RETRY failures={}", failures, failure);
+        }
     }
 
     /** 施工完成或复用旧完成章时，按实际落块恢复保护和站点。 */
@@ -457,6 +496,7 @@ public final class WorldServices {
                     chunk, level.getChunkSource().randomState().sampler(), mask, runtime.requireIdentity())
                     && chunk instanceof net.minecraft.world.level.chunk.LevelChunk) {
                 level.getChunkSource().chunkMap.resendBiomesForChunks(java.util.List.of(chunk));
+                local.plaincraft.greatwall.generation.WholeStructureRemoval.protectionPublished(level);
             }
         }
         if (!(chunk instanceof LevelChunk loadedChunk)) return;

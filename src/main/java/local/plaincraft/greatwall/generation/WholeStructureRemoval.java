@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import local.plaincraft.greatwall.GreatWallMod;
 import local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance;
 import local.plaincraft.greatwall.compat.road.WallRoadGuard;
+import local.plaincraft.greatwall.compat.biome.GreatWallBiomeWriter;
 import local.plaincraft.greatwall.lifecycle.WorldServices;
 import local.plaincraft.greatwall.model.StructureRemoval;
 import local.plaincraft.greatwall.persistence.StructureRemovalStore;
@@ -93,7 +94,7 @@ public final class WholeStructureRemoval {
         if (state == null || !start.isValid()) return false;
         var removal = state.describe(start);
         state.observe(removal);
-        if (!state.blocked(removal)) return false;
+        if (!state.blocked(removal, world)) return false;
         ChunkAccess chunk = world.getChunk(owner.x, owner.z);
         // FEATURES 尚未开始写这座结构，此块可直接确认已取消，避免以后清理原生地形。
         if (!chunk.getPersistedStatus().isOrAfter(ChunkStatus.FEATURES)) markCleared(chunk, removal.id() + "@unplaced");
@@ -122,6 +123,13 @@ public final class WholeStructureRemoval {
     }
 
     private record Work(StructureRemoval removal, long chunk) {}
+
+    /** 整座决定由任一真实构件触发，不能用跨空地或跨高度的总包围盒代替构件。 */
+    static boolean intersectsProtectedPieces(StructureRemoval removal,
+            java.util.function.Predicate<local.plaincraft.greatwall.model.WallTypes.Bounds> protectedArea) {
+        for (var piece : removal.pieces()) if (protectedArea.test(piece)) return true;
+        return false;
+    }
 
     private static final class State implements AutoCloseable {
         private final ServerLevel level;
@@ -166,11 +174,25 @@ public final class WholeStructureRemoval {
         }
 
         private boolean blocked(StructureRemoval removal) {
+            return blocked(removal, level);
+        }
+
+        private boolean blocked(StructureRemoval removal, WorldGenLevel world) {
             if (!configured || sanctuary.intersects(removal.bounds())) return false;
             if (store.contains(removal.id())) return true;
             var services = WorldServices.find(level.getServer());
-            return services != null && (WallRoadGuard.biomeExcludesStructure(removal.bounds())
-                    || services.structures().intersects(removal.bounds()));
+            var runtime = services == null ? null : services.biomeRuntime();
+            var identity = runtime == null || runtime.closed() || !runtime.identityBound()
+                    ? null : runtime.requireIdentity();
+            return services != null && intersectsProtectedPieces(removal,
+                    piece -> services.structures().intersects(piece)
+                    || identity != null && WallRoadGuard.biomeExcludesStructure(piece, (x, z, minY, maxY) -> {
+                        // 只读当前生成区域或已加载区块。不得因结构粗筛同步加载远端地形。
+                        if (!world.hasChunk(x >> 4, z >> 4)) return false;
+                        var chunk = world.getChunk(x >> 4, z >> 4, ChunkStatus.BIOMES, false);
+                        return chunk != null && GreatWallBiomeWriter.intersectsPaintedBiome(
+                                chunk, x, z, minY, maxY, identity);
+                    }));
         }
 
         private void loaded(LevelChunk chunk) {

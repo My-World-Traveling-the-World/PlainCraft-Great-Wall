@@ -121,12 +121,15 @@ public final class WallPlanSupport {
 
         int publish(StructurePlacementGuard structures) {
             int columns = publishMask(ownerX, ownerZ, ownerMask);
-            if (structures != null) structures.mark(ownerX, ownerZ, ownerMask.bits);
+            if (structures != null) structures.mark(ownerX, ownerZ, ownerMask.bits, ownerMask.minY, ownerMask.maxY);
             if (spill != null) {
                 for (var entry : spill.entrySet()) {
                     long key = entry.getKey();
                     columns += publishMask((int) (key >> 32), (int) key, entry.getValue());
-                    if (structures != null) structures.mark((int) (key >> 32), (int) key, entry.getValue().bits);
+                    if (structures != null) {
+                        var mask = entry.getValue();
+                        structures.mark((int) (key >> 32), (int) key, mask.bits, mask.minY, mask.maxY);
+                    }
                 }
             }
             return columns;

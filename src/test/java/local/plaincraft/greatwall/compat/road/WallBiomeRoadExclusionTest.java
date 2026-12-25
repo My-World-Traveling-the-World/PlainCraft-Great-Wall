@@ -101,7 +101,7 @@ final class WallBiomeRoadExclusionTest {
         assertEquals(0, WallRoadGuard.biomeCorridorCount());
     }
 
-    @Test void structureFootprintsUseTheSamePaintedBandAtEveryHeight() {
+    @Test void horizontalStructureBroadphaseUsesTheSameQuartFootprintAtEveryHeight() {
         var plans = plans(OVERWORLD, new int[][]{{-19, -9}, {-15, -9}});
         WallRoadGuard.publishBiomeCorridor(CorridorIndex.prepare(plans, OVERWORLD));
         for (int x = -110; x <= 80; x += 3) {

@@ -186,6 +186,79 @@ final class GreatWallBiomeRuntimeTest {
         assertThrows(WallFailure.class, () -> runtime.publish(owner, plans(), 1));
     }
 
+    @Test void biomeHaloWithoutAWallPlanStillResolvesItsPaintedQuart() {
+        var runtime = runtime(OVERWORLD);
+        var owner = new ChunkKey(OVERWORLD, 62, 0);
+        var halo = new ChunkKey(OVERWORLD, 62, 7);
+        var corridor = CorridorIndex.prepareStartupWindow(plans(), OVERWORLD);
+        runtime.publishPrepared(owner, corridor, 1);
+        var expected = RouteBiomeMask.compilePrepared(
+                new RouteBiomeMask.MaskKey(SESSION, OVERWORLD, PlanningFixtures.HASH, 1, 62, 7),
+                corridor, 0, 992, 112);
+        assertTrue(expected.paintQuart(1000, 112), "反例必须位于群系外圈");
+        var actual = runtime.find(halo).orElseThrow();
+        assertTrue(actual.paintQuart(1000, 112));
+        assertSame(actual, runtime.find(halo).orElseThrow(), "重复装饰查询应复用掩码");
+        assertEquals(1, runtime.leases(), "外圈查询不能领取墙体施工租约");
+        assertTrue(runtime.find(new ChunkKey(OVERWORLD, 200, 200)).isEmpty());
+    }
+
+    @Test void emptyOwnerMaskCannotHideAnotherPublishedCorridor() {
+        var runtime = runtime(OVERWORLD);
+        var halo = new ChunkKey(OVERWORLD, 62, 7);
+        runtime.publishPrepared(halo,
+                CorridorIndex.prepareStartupWindow(new PlanWindow(List.of()), OVERWORLD), 0);
+        var wall = new ChunkKey(OVERWORLD, 62, 0);
+        runtime.publishPrepared(wall, CorridorIndex.prepareStartupWindow(plans(), OVERWORLD), 1);
+        assertTrue(runtime.require(halo).paintQuart(1000, 112));
+        runtime.release(wall);
+        assertFalse(runtime.require(halo).paintQuart(1000, 112), "最后引用释放后不保留旧外圈");
+    }
+
+    @Test void sharedHaloSurvivesOneReleaseButTracksReplacementAndLastRelease() {
+        var runtime = runtime(OVERWORLD);
+        var first = new ChunkKey(OVERWORLD, 62, 0);
+        var second = new ChunkKey(OVERWORLD, 63, 0);
+        var halo = new ChunkKey(OVERWORLD, 62, 7);
+        var corridor = CorridorIndex.prepareStartupWindow(plans(), OVERWORLD);
+        runtime.publishPrepared(first, corridor, 1);
+        runtime.publishPrepared(second, corridor, 1);
+        assertTrue(runtime.require(halo).paintQuart(1000, 112));
+        runtime.release(first);
+        assertTrue(runtime.require(halo).paintQuart(1000, 112));
+        var replacement = CorridorIndex.prepareStartupWindow(
+                new PlanWindow(List.of(planIn(OVERWORLD, 1300))), OVERWORLD);
+        runtime.refreshPrepared(second, replacement, 1);
+        assertTrue(runtime.find(halo).isEmpty(), "远段换版后不能命中旧走廊缓存");
+        runtime.release(second);
+        assertTrue(runtime.find(new ChunkKey(OVERWORLD, 81, 7)).isEmpty());
+    }
+
+    @Test void foreignReleaseCannotRemoveAnOverworldLease() {
+        var runtime = runtime(OVERWORLD);
+        var owner = new ChunkKey(OVERWORLD, 62, 0);
+        var mask = runtime.publish(owner, plans(), 1);
+        runtime.release(new ChunkKey("minecraft:the_nether", 62, 0));
+        assertEquals(1, runtime.leases());
+        assertSame(mask, runtime.require(owner));
+    }
+
+    @Test void haloCacheStaysBoundedAndDrainsWhenTheRuntimeCloses() {
+        var runtime = runtime(OVERWORLD);
+        runtime.publish(new ChunkKey(OVERWORLD, 62, 0), plans(), 1);
+        int found = 0;
+        for (int x = 54; x <= 72; x++) for (int z = -9; z <= 8; z++) {
+            if (runtime.find(new ChunkKey(OVERWORLD, x, z)).isPresent()) found++;
+        }
+        assertTrue(found > 256, "反例须超过缓存容量");
+        assertEquals(256, runtime.diagnostics().get("query-masks-retained"));
+        assertEquals(1, runtime.leases());
+        runtime.closeAsync().join();
+        assertEquals(0, runtime.diagnostics().get("query-masks-retained"));
+        assertEquals(0, runtime.diagnostics().get("published-corridors"));
+        assertTrue(runtime.find(new ChunkKey(OVERWORLD, 62, 7)).isEmpty());
+    }
+
     private static PlanWindow plans() {
         return new PlanWindow(List.of(planIn(OVERWORLD)));
     }

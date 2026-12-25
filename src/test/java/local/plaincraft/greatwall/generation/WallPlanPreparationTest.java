@@ -49,6 +49,24 @@ class WallPlanPreparationTest {
         assertEquals(2, checks.get());
     }
 
+    @Test void structureProtectionRetainsTheCompiledHeightInsteadOfBlockingAllLevels() {
+        var plan = WallSettlementCursorTest.plan(1);
+        var voxel = plan.voxels().getFirst().pos();
+        for (boolean prepared : List.of(false, true)) {
+            var structures = new StructurePlacementGuard();
+            if (prepared) WallPlanSupport.publishPlannedColumns(
+                    plan, structures, WallPlanSupport.prepare(plan, () -> {}));
+            else WallPlanSupport.publishPlannedColumns(plan, structures);
+            assertTrue(structures.intersects(new Bounds(voxel.x(), voxel.y(), voxel.z(),
+                    voxel.x() + 1, voxel.y() + 1, voxel.z() + 1)));
+            assertFalse(structures.intersects(new Bounds(voxel.x(), voxel.y() - 80, voxel.z(),
+                    voxel.x() + 1, voxel.y() - 60, voxel.z() + 1)),
+                    "独立地下结构不能因水平投影命中而被整座删除");
+            assertFalse(structures.intersects(new Bounds(voxel.x(), voxel.y() + 60, voxel.z(),
+                    voxel.x() + 1, voxel.y() + 80, voxel.z() + 1)));
+        }
+    }
+
     @Test void preparedOwnershipKeepsOwnedAirAndBeaconButExcludesKeepAndForeignColumns() {
         var original = WallSettlementCursorTest.plan(1);
         var site = original.voxels().getFirst().component();

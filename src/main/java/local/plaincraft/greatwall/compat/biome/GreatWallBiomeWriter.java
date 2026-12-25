@@ -46,14 +46,8 @@ public final class GreatWallBiomeWriter {
                 int blockZ = minZ + localQuartZ * 4;
                 int index = localQuartX + localQuartZ * 4;
                 if (!mask.paintQuart(blockX, blockZ)) { columns[index] = null; continue; }
-                int surface = surfaceHeight(chunk, localQuartX, localQuartZ);
-                if (surface == Integer.MIN_VALUE) { columns[index] = null; continue; }
-                int lo = Math.max(minY, surface - BAND_BELOW);
-                int hi = Math.min(maxY, surface + BAND_ABOVE);
-                if (hi <= lo) { columns[index] = null; continue; }
-                // 下界包含、上界不包含，转换四格上界时先取 hi - 1。
-                columns[index] = new Column(QuartPos.fromBlock(lo), QuartPos.fromBlock(hi - 1) + 1);
-                any = true;
+                columns[index] = band(surfaceHeight(chunk, blockX, blockZ), minY, maxY);
+                any |= columns[index] != null;
             }
         }
         if (!any) return false;
@@ -103,15 +97,38 @@ public final class GreatWallBiomeWriter {
      * 读取已存在高度图中四格列中心的最高占用方块 Y。
      * 高度图未初始化或该列为空时返回 NO_SURFACE，避免在此额外初始化高度图。
      */
-    private static int surfaceHeight(ChunkAccess chunk, int localQuartX, int localQuartZ) {
+    static int surfaceHeight(ChunkAccess chunk, int blockX, int blockZ) {
         if (!chunk.hasPrimedHeightmap(SURFACE_HEIGHTMAP)) return NO_SURFACE;
         var heightmap = chunk.getOrCreateHeightmapUnprimed(SURFACE_HEIGHTMAP);
-        // 读取四格列中心方块的高度。
-        int localX = Math.min(15, localQuartX * 4 + 2);
-        int localZ = Math.min(15, localQuartZ * 4 + 2);
+        // 所有消费者都取所在四格列的中心，负坐标也不能改取建筑自身脚下。
+        int localX = ((blockX & 15) >> 2) * 4 + 2;
+        int localZ = ((blockZ & 15) >> 2) * 4 + 2;
         int highest = heightmap.getHighestTaken(localX, localZ);
         // 未设置的条目返回维度下界减一，按缺少地表处理。
         return highest < chunk.getMinBuildHeight() ? NO_SURFACE : highest;
+    }
+
+    /** 计算实际四格涂写高度带，缺少地表时保持原群系。 */
+    private static Column band(int surface, int minY, int maxY) {
+        if (surface == NO_SURFACE) return null;
+        long lo = Math.max((long) minY, (long) surface - BAND_BELOW);
+        long hi = Math.min((long) maxY, (long) surface + BAND_ABOVE);
+        if (hi <= lo) return null;
+        return new Column(QuartPos.fromBlock((int) lo), QuartPos.fromBlock((int) (hi - 1)) + 1);
+    }
+
+    /** 只读实际群系数组，结构保护不能因墙顶或建筑改变高度图而重新猜测旧涂写范围。 */
+    public static boolean intersectsPaintedBiome(ChunkAccess chunk, int blockX, int blockZ,
+            int minY, int maxYExclusive, Holder<Biome> identity) {
+        int low = Math.max(minY, chunk.getMinBuildHeight());
+        int high = Math.min(maxYExclusive, chunk.getMaxBuildHeight());
+        if (low >= high) return false;
+        int quartX = QuartPos.fromBlock(blockX), quartZ = QuartPos.fromBlock(blockZ);
+        int last = QuartPos.fromBlock(high - 1);
+        for (int quartY = QuartPos.fromBlock(low); quartY <= last; quartY++) {
+            if (identity.equals(chunk.getNoiseBiome(quartX, quartY, quartZ))) return true;
+        }
+        return false;
     }
 
     /** 无可用地表高度的哨兵值。 */
@@ -127,5 +144,6 @@ public final class GreatWallBiomeWriter {
                 throw new WallFailure(FailureCode.INVALID_RESOURCE, "empty biome paint band");
             }
         }
+
     }
 }

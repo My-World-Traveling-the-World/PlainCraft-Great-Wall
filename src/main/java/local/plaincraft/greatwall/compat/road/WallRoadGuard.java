@@ -99,10 +99,33 @@ public final class WallRoadGuard {
         return biomeIntersects((long) x - reach, (long) z - reach, (long) x + reach, (long) z + reach);
     }
 
-    /** 建筑整盒只要碰到长城群系就停建，使用与道路相同的四格涂写边界。 */
+    /** 建筑的水平粗筛，正式整座取消还须核对实际四格高度带。 */
     public static boolean biomeExcludesStructure(Bounds structure) {
         return biomeIntersects(structure.minX(), structure.minZ(),
                 (long) structure.maxXExclusive() - 1, (long) structure.maxZExclusive() - 1);
+    }
+
+    /**
+     * 群系三维相交才取消整座结构。读取已有区块的实际群系，缺证列交回后续加载复核，
+     * 不能把地下独立结构仅凭 XZ 投影判为挡墙。
+     */
+    public static boolean biomeExcludesStructure(Bounds structure, BiomeColumn biomes) {
+        if (!biomeExcludesStructure(structure)) return false;
+        int firstX = Math.floorDiv(structure.minX(), 4) * 4;
+        int firstZ = Math.floorDiv(structure.minZ(), 4) * 4;
+        for (int x = firstX; x < structure.maxXExclusive(); x += 4) {
+            for (int z = firstZ; z < structure.maxZExclusive(); z += 4) {
+                if (!biomeExcludesRoad(x, z)) continue;
+                if (biomes.intersects(x + 2, z + 2, structure.minY(), structure.maxYExclusive())) return true;
+            }
+        }
+        return false;
+    }
+
+    /** 查询四格列中给定方块高度半开区间是否确实含有长城群系。 */
+    @FunctionalInterface
+    public interface BiomeColumn {
+        boolean intersects(int x, int z, int minY, int maxYExclusive);
     }
 
     /** 输入水平边界均包含端点，长矩形保持原状，避免用包围圆扩大禁建带。 */
