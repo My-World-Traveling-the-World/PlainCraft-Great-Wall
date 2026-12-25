@@ -1,5 +1,9 @@
 # 长城模组任务清单
 
+## 2026-12-25 第十七批读取校验优化
+
+OF17-W01 已完成限定正文的分块 CRC 读取，定向 37/37、全量 1529/1529、启动工具 17/17，通过正式打包与启用包替换。约 3.9 MB 正文读取的校验更新降至 60 次，大小文件量测及小文件固定开销见[第十七批交付](../roadweaver-next/docs/maintenance/2026-12-25-independent-audits-seventeenth-fixes.md)。五项状态见[执行清单](../roadweaver-next/docs/maintenance/2026-12-25-offline-optimization-checklist.md)。隔离服保持暂停，三阶段严格串行。
+
 ## 2026-12-25 第十六批具体离线任务
 
 OF16-W01 已完成 `FineSampleCache` CRC 分块写入和正文刷出，定向 35/35、全量 1527/1527、启动工具 17/17，通过打包和当前启用包替换。同输入文件逐字节一致，CPU 和分配量未证明下降。逐项状态及联合交付见[离线优化执行清单](../roadweaver-next/docs/maintenance/2026-12-25-offline-optimization-checklist.md)。隔离服保持暂停，河流、长城、道路严格串行。

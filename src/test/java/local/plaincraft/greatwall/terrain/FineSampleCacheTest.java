@@ -23,6 +23,78 @@ import org.junit.jupiter.api.io.TempDir;
 /** 验证地形身份不匹配或缓存文件不完整时拒绝复用。 */
 class FineSampleCacheTest {
 
+    @Test void boundedReadsValidateChecksumsAtBufferEdges(@TempDir Path dir) throws IOException {
+        for (int bodyLength : new int[]{256, 65528, 65529, 65530, 65531, 65532, 65533, 65534,
+                65535, 65536, 65537, 131071, 131072, 131073}) {
+            Path file = dir.resolve("body-" + bodyLength + ".bin");
+            int count = bodyLength > 65537 ? 2000 : 1;
+            var entries = new java.util.ArrayList<FineSampleCache.Entry>();
+            for (int i = 0; i < count; i++) entries.add(new FineSampleCache.Entry(i, -i, reference(64 + i % 32)));
+            assertTrue(FineSampleCache.load(file, "i").tryStore(entries));
+            String identity = "i".repeat(Math.toIntExact(1 + bodyLength - (Files.size(file) - Long.BYTES)));
+            Files.delete(file);
+            assertTrue(FineSampleCache.load(file, identity).tryStore(entries));
+            byte[] valid = Files.readAllBytes(file);
+            assertEquals(bodyLength, valid.length - Long.BYTES);
+            var loaded = FineSampleCache.load(file, identity);
+            assertEquals(count, loaded.size(), "正文与尾部跨缓冲边界时也必须完整校验");
+            for (var entry : entries) assertEquals(entry.sample(), loaded.get(entry.x(), entry.z()));
+
+            // 将额外字节插入正文并重算 CRC，解析后的正文 EOF 检查仍须拒绝多余内容。
+            byte[] extraBody = java.util.Arrays.copyOf(valid, valid.length + 1);
+            System.arraycopy(valid, bodyLength, extraBody, bodyLength + 1, Long.BYTES);
+            extraBody[bodyLength] = 42;
+            rewriteChecksum(extraBody);
+            Files.write(file, extraBody);
+            assertEquals(0, FineSampleCache.load(file, identity).size());
+            for (int missing = 1; missing <= Long.BYTES; missing++) {
+                Files.write(file, java.util.Arrays.copyOf(valid, valid.length - missing));
+                assertEquals(0, FineSampleCache.load(file, identity).size(), "截断尾部不能发布任何列");
+            }
+            Files.write(file, valid);
+            assertEquals(count, FineSampleCache.load(file, identity).size());
+        }
+    }
+
+    @Test void validChecksumsCannotBypassCountBoundsOrShortBodies(@TempDir Path dir) throws IOException {
+        Path file = dir.resolve("bounded-invalid.bin");
+        assertTrue(FineSampleCache.load(file, "identity").tryStore(
+                List.of(new FineSampleCache.Entry(4, 4, reference(64)))));
+        byte[] valid = Files.readAllBytes(file);
+        int biomeCountOffset, countOffset;
+        try (var bytes = new java.io.ByteArrayInputStream(valid);
+             var data = new java.io.DataInputStream(bytes)) {
+            data.readInt();
+            data.readInt();
+            data.readUTF();
+            biomeCountOffset = valid.length - bytes.available();
+            int biomes = data.readInt();
+            for (int i = 0; i < biomes; i++) data.readUTF();
+            countOffset = valid.length - bytes.available();
+        }
+        for (int[] field : List.of(new int[]{biomeCountOffset, -1}, new int[]{biomeCountOffset, 65537},
+                new int[]{countOffset, -1}, new int[]{countOffset, 8000001},
+                new int[]{countOffset, 1000})) {
+            byte[] invalid = valid.clone();
+            java.nio.ByteBuffer.wrap(invalid).putInt(field[0], field[1]);
+            rewriteChecksum(invalid);
+            Files.write(file, invalid);
+            assertEquals(0, FineSampleCache.load(file, "identity").size());
+        }
+        for (int length = 0; length < Long.BYTES; length++) {
+            Files.write(file, java.util.Arrays.copyOf(valid, length));
+            assertEquals(0, FineSampleCache.load(file, "identity").size());
+        }
+        Files.write(file, valid);
+        assertEquals(reference(64), FineSampleCache.load(file, "identity").get(4, 4));
+    }
+
+    private static void rewriteChecksum(byte[] bytes) {
+        var checksum = new java.util.zip.CRC32C();
+        checksum.update(bytes, 0, bytes.length - Long.BYTES);
+        java.nio.ByteBuffer.wrap(bytes).putLong(bytes.length - Long.BYTES, checksum.getValue());
+    }
+
     @Test void bufferedWritesChecksumOnlyTheBodyAndEmptyStoresKeepTheFile(@TempDir Path dir) throws IOException {
         for (int count : new int[]{0, 1, 2048, 8192}) {
             Path file = dir.resolve("buffered-" + count + ".bin");

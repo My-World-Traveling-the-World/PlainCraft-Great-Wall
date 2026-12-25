@@ -6,6 +6,7 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -118,8 +119,9 @@ public final class FineSampleCache {
                 new byte[0], new byte[0], new String[0]);
         if (!Files.isRegularFile(file)) return empty;
         var checksum = new java.util.zip.CRC32C();
-        try (var in = new DataInputStream(new java.util.zip.CheckedInputStream(
-                new BufferedInputStream(Files.newInputStream(file), 1 << 16), checksum))) {
+        try (var source = new DataInputStream(Files.newInputStream(file));
+             var in = new DataInputStream(new BufferedInputStream(new java.util.zip.CheckedInputStream(
+                     new BodyInputStream(source, Files.size(file) - Long.BYTES), checksum), 1 << 16))) {
             if (in.readInt() != MAGIC) {
                 GreatWallMod.LOGGER.warn("[GreatWall:S1C] fine sample cache {} has an unknown format; ignoring", file);
                 return empty;
@@ -201,8 +203,10 @@ public final class FineSampleCache {
             for (int i = 1; i < count; i++) {
                 if (keys[i - 1] >= keys[i]) throw new EOFException("keys are not strictly increasing");
             }
+            if (in.read() != -1) throw new IOException("sample cache body length mismatch");
             long actual = checksum.getValue();
-            if (in.readLong() != actual || in.read() != -1) throw new IOException("sample cache CRC/length mismatch");
+            if (source.readLong() != actual || source.read() != -1)
+                throw new IOException("sample cache CRC/length mismatch");
             GreatWallMod.LOGGER.info("[GreatWall:S1C] FINE_SAMPLE_CACHE loaded columns={} file={}", count, file);
             return new FineSampleCache(file, identity, keys, ground, water, bed, quality, flags, biomeIndex, biomes,
                     supportIndex, supportMask, supportLayers);
@@ -210,6 +214,38 @@ public final class FineSampleCache {
             GreatWallMod.LOGGER.warn("[GreatWall:S1C] fine sample cache {} could not be read ({}); probing every column",
                     file, e.toString());
             return empty;
+        }
+    }
+
+    /** 限定正文边界，使缓冲预读不把末尾八字节校验值计入 CRC。 */
+    private static final class BodyInputStream extends InputStream {
+        private final InputStream source;
+        private long remaining;
+
+        BodyInputStream(InputStream source, long length) throws EOFException {
+            if (length < 0) throw new EOFException("missing sample cache checksum");
+            this.source = source;
+            remaining = length;
+        }
+
+        @Override public int read() throws IOException {
+            if (remaining == 0) return -1;
+            int value = source.read();
+            if (value >= 0) remaining--;
+            return value;
+        }
+
+        @Override public int read(byte[] bytes, int offset, int length) throws IOException {
+            Objects.checkFromIndexSize(offset, length, bytes.length);
+            if (length == 0) return 0;
+            if (remaining == 0) return -1;
+            int count = source.read(bytes, offset, (int) Math.min(remaining, length));
+            if (count > 0) remaining -= count;
+            return count;
+        }
+
+        @Override public void close() throws IOException {
+            source.close();
         }
     }
 
