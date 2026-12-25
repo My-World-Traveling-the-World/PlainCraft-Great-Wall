@@ -119,9 +119,11 @@ public final class FineSampleCache {
                 new byte[0], new byte[0], new String[0]);
         if (!Files.isRegularFile(file)) return empty;
         var checksum = new java.util.zip.CRC32C();
-        try (var source = new DataInputStream(Files.newInputStream(file));
-             var in = new DataInputStream(new BufferedInputStream(new java.util.zip.CheckedInputStream(
-                     new BodyInputStream(source, Files.size(file) - Long.BYTES), checksum), 1 << 16))) {
+        try (var source = new DataInputStream(Files.newInputStream(file))) {
+            // 同一长度快照同时约束正文与列数，包装流的底层资源统一由 source 关闭。
+            long fileSize = Files.size(file);
+            var in = new DataInputStream(new BufferedInputStream(new java.util.zip.CheckedInputStream(
+                    new BodyInputStream(source, fileSize - Long.BYTES), checksum), 1 << 16));
             if (in.readInt() != MAGIC) {
                 GreatWallMod.LOGGER.warn("[GreatWall:S1C] fine sample cache {} has an unknown format; ignoring", file);
                 return empty;
@@ -146,7 +148,7 @@ public final class FineSampleCache {
                 local.plaincraft.greatwall.model.WallTypes.requireResourceKey(biomes[i]);
             }
             int count = in.readInt();
-            if (count < 0 || count > MAX_ENTRIES || 39L * count > Files.size(file))
+            if (count < 0 || count > MAX_ENTRIES || 39L * count > fileSize)
                 throw new EOFException("entry count " + count);
             var keys = new long[count];
             var ground = new int[count];

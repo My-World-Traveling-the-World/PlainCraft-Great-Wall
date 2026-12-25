@@ -1,5 +1,9 @@
 # 长城模组任务清单
 
+## 2026-12-25 第十八批大小缓存验证
+
+OF18-W01 已完成 60 个独立 JVM 及每版 17 个并发故障场景，范围为每文件百万列、四并发，最高采样堆约 337 MiB，样本已清理，现有合并规则按证据保留。OF18-W02 复用一次文件长度，完整小文件读取中位数约快 9.62%，相关 37/37、全量 1529/1529、启动工具 17/17 通过，并完成正式构建和启用包替换。具体状态见[执行清单](../roadweaver-next/docs/maintenance/2026-12-25-offline-optimization-checklist.md)，方法与范围见[第十八批交付](../roadweaver-next/docs/maintenance/2026-12-25-independent-audits-eighteenth-fixes.md)。隔离服保持暂停。
+
 ## 2026-12-25 第十七批读取校验优化
 
 OF17-W01 已完成限定正文的分块 CRC 读取，定向 37/37、全量 1529/1529、启动工具 17/17，通过正式打包与启用包替换。约 3.9 MB 正文读取的校验更新降至 60 次，大小文件量测及小文件固定开销见[第十七批交付](../roadweaver-next/docs/maintenance/2026-12-25-independent-audits-seventeenth-fixes.md)。五项状态见[执行清单](../roadweaver-next/docs/maintenance/2026-12-25-offline-optimization-checklist.md)。隔离服保持暂停，三阶段严格串行。
