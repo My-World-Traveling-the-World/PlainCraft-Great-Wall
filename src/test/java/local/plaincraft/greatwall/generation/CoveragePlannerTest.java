@@ -9,6 +9,40 @@ import org.junit.jupiter.api.Test;
 class CoveragePlannerTest {
     private static final String H="a".repeat(64);
 
+    @Test void exactDiagonalCapsKeepCompleteCaptureBeyondTheLegacyOwnerLimit() {
+        var source = window(1600).plans().getFirst();
+        var stations = source.stations().stations().stream().map(s -> new Station(s.globalSQ8(),
+                new Point2q(Math.round(s.point().xQ8() * 0.8660254037844386),
+                        s.point().xQ8() / 2), s.walkY(), s.flags())).toList();
+        var plan = new SegmentPlan(source.geometry(), source.prefix(),
+                new StationTable(stations, List.of(), H), List.of(), H);
+        var gaps = new ArrayList<BreakInterval>();
+        for (long s = 64L * 256; s < 1536L * 256; s += 64L * 256)
+            gaps.add(new BreakInterval(new ArcInterval(s, s + 256),
+                    BreakReason.NO_SUPPORT, BreakScope.REALIZED));
+        var caps = local.plaincraft.greatwall.planning.ImportedSamplingFootprint.realizedCaps(plan, gaps);
+        var lookup = new CoveragePlanner(3, true, Map.of(0L, caps)).prepareOwners(new PlanWindow(List.of(plan)));
+        var key = new CellKey(H, "minecraft:overworld", 12);
+        var expected = new TreeSet<ChunkKey>(Comparator.comparing(ChunkKey::dimension)
+                .thenComparingInt(ChunkKey::x).thenComparingInt(ChunkKey::z));
+        long lower = (12 * 64 - 192) * 256L, upper = (13 * 64 + 192) * 256L;
+        for (var station : stations) {
+            if (station.globalSQ8() < lower || station.globalSQ8() > upper) continue;
+            int x = (int) Math.floorDiv(station.point().xQ8(), 256), z = (int) Math.floorDiv(station.point().zQ8(), 256);
+            expected.addAll(Rasterizer.owners(key.dimension(), new Bounds(x - 16, 0, z - 16, x + 17, 1, z + 17)));
+        }
+        for (var cap : caps) {
+            if (cap.arc() < lower || cap.arc() > upper) continue;
+            var b = cap.bounds();
+            expected.addAll(Rasterizer.owners(key.dimension(), new Bounds(b.minX() - 1, b.minY(), b.minZ() - 1,
+                    b.maxXExclusive() + 1, b.maxYExclusive(), b.maxZExclusive() + 1)));
+        }
+        assertTrue(expected.size() > 256, "斜向收口的真实读取范围必须越过旧上限");
+        assertEquals(List.copyOf(expected), lookup.forCell(key));
+        assertEquals(List.copyOf(expected), lookup.forCell(key), "重复查询不能改变归属或丢失附件");
+        assertTrue(lookup.writeOwners(key).size() < expected.size(), "读取余量不能全部变成施工区块");
+    }
+
     @Test void preparedLookupMatchesFullScanOnBothSidesOfASeam() {
         String dimension = "minecraft:overworld";
         var base = window(1280).plans().getFirst();

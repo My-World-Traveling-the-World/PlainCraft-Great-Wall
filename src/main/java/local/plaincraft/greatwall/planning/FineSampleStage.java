@@ -54,6 +54,8 @@ final class FineSampleStage {
     private volatile java.util.concurrent.atomic.AtomicLong fineSampleWideSections;
     private volatile java.util.concurrent.atomic.AtomicLong fineSampleProbed;
     private volatile long fineSampleStartNanos;
+    /** 列吞吐从首批切片入队计时，等待分段路线的时间单独保留在主阶段账本。 */
+    private volatile long fineSampleSamplingStartNanos;
     private java.util.Map<String, Long> fineSampleBaseline = java.util.Map.of();
     private final long progressEpoch = local.plaincraft.greatwall.lifecycle.PrewarmProgress.epoch();
     private volatile long fineSampleLastLogNanos;
@@ -180,6 +182,7 @@ final class FineSampleStage {
         fineSampleWideSections = wideSections;
         fineSampleProbed = probedColumns;
         fineSampleStartNanos = System.nanoTime();
+        fineSampleSamplingStartNanos = 0L;
         fineSampleBaseline = scheduler.laneDiagnostics();
         fineSampleLastLogNanos = 0L;
         // 上次强制结案不能让本次在样本不足时提前发布。
@@ -235,6 +238,9 @@ final class FineSampleStage {
                         local.plaincraft.greatwall.lifecycle.PrewarmProgress.Stage.FINE_SAMPLE, Math.min(done, Math.max(1, expectedColumns.get())), expectedColumns.get());
                 // 拆开地形步进、构建和缓存成本，便于定位耗时。
                 var costs = sampleDiagnostics();
+                local.plaincraft.greatwall.lifecycle.PrewarmProgress.ifCurrent(progressEpoch, () ->
+                        local.plaincraft.greatwall.lifecycle.PrewarmProgress.recordTerrainCells(
+                                Math.toIntExact(Math.min(Integer.MAX_VALUE, costs.getOrDefault("chunk-cache-misses", 0L)))));
                 long blockMs = costs.getOrDefault("block-ms", 0L);
                 long sliceMs = costs.getOrDefault("slice-ms", 0L);
                 long constructMs = costs.getOrDefault("construct-ms", 0L);
@@ -410,8 +416,10 @@ final class FineSampleStage {
                             job.result().whenComplete((columns, failure) -> {
                                 if (failure != null) aggregate.completeExceptionally(failure);
                             });
-                            if (firstSlice.compareAndSet(false, true))
+                            if (firstSlice.compareAndSet(false, true)) {
+                                fineSampleSamplingStartNanos = System.nanoTime();
                                 local.plaincraft.greatwall.lifecycle.PrewarmProgress.fineSliceScheduled();
+                            }
                             slicesPending.incrementAndGet();
                             segmentLease.retainSlice();
                             job.result().whenCompleteAsync((columns, sampleError) -> {
@@ -558,12 +566,21 @@ final class FineSampleStage {
         long sections = sectionCounter == null ? 0L : sectionCounter.get();
         long wideSections = wideCounter == null ? 0L : wideCounter.get();
         long probes = probeCounter == null ? 0L : probeCounter.get();
-        double seconds = Math.max(0.001, (now - start) / 1_000_000_000.0);
+        long samplingStart = fineSampleSamplingStartNanos;
+        double seconds = samplingStart == 0L ? 0.001 : Math.max(0.001, (now - samplingStart) / 1_000_000_000.0);
         double rate = columns / seconds;
         String eta = expected > columns && rate > 0.0
                 ? String.format(java.util.Locale.ROOT, "%.0f", (expected - columns) / rate)
                 : "?";
         var costs = sampleDiagnostics();
+        int terrainCells = Math.toIntExact(Math.min(Integer.MAX_VALUE, costs.getOrDefault("chunk-cache-misses", 0L)));
+        local.plaincraft.greatwall.lifecycle.PrewarmProgress.ifCurrent(progressEpoch, () ->
+                local.plaincraft.greatwall.lifecycle.PrewarmProgress.recordTerrainCells(terrainCells));
+        GreatWallMod.LOGGER.info("[GreatWall:预热工作量] WALL_TERRAIN_WORK waitingRoutes={} pendingSlices={} sampledColumns={} expectedColumns={} terrainCells={} laneLimit={} samplingElapsedMs={}",
+                fineSampleRoutesPending == null ? 0 : fineSampleRoutesPending.get(),
+                fineSampleSlicesPending == null ? 0 : fineSampleSlicesPending.get(),
+                columns, expected, terrainCells, laneCount,
+                samplingStart == 0L ? 0L : (now - samplingStart) / 1_000_000L);
         GreatWallMod.LOGGER.info("[GreatWall:S1C] FINE_SAMPLE_PROGRESS metricScope=lane_delta_since_fine_start columns={} expected={} rate={}/s "
                         + "eta={}s raw={} repeatedPct={} expectedSections={} lanes={} chunkCacheHits={} "
                         + "chunkCacheMisses={} walkedBlocks={} "

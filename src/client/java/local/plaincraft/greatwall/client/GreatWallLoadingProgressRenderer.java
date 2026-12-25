@@ -50,8 +50,10 @@ public final class GreatWallLoadingProgressRenderer {
         int width = layout.width();
         int innerWidth = width - PADDING * 2;
         int height = layout.height();
+        // 先结算原版文字批次，再把整张卡片置于其前方，避免文字与背景按渲染类型重排。
+        graphics.flush();
         graphics.pose().pushPose();
-        graphics.pose().translate(layout.x(), layout.y(), 0);
+        graphics.pose().translate(layout.x(), layout.y(), 300);
         graphics.pose().scale(layout.scale(), layout.scale(), 1F);
         int left = 0;
         int top = 0;
@@ -96,6 +98,7 @@ public final class GreatWallLoadingProgressRenderer {
 
         y += LINE + 4;
         drawDetail(graphics, font, snapshot, x, y, innerWidth);
+        graphics.flush();
         graphics.pose().popPose();
     }
 
@@ -273,7 +276,7 @@ public final class GreatWallLoadingProgressRenderer {
 
     private static int detailLineCount(PrewarmProgress.Snapshot snapshot) {
         // 每阶段占一行，另加通道与汇总信息。
-        return PrewarmUiModel.stages().size() + 1;
+        return PrewarmUiModel.stages().size() + 2;
     }
 
     private static int drawDetail(GuiGraphics graphics, Font font, PrewarmProgress.Snapshot snapshot,
@@ -287,6 +290,10 @@ public final class GreatWallLoadingProgressRenderer {
             drawFitted(graphics, font, line, x, y, width, color);
             y += LINE;
         }
+        Component terrain = Component.translatable(LANG + "detail_terrain",
+                snapshot.subFor(PrewarmProgress.Stage.PREWARM)[0]);
+        drawFitted(graphics, font, terrain, x, y, width, TEXT_MUTED);
+        y += LINE;
         Component lanes = Component.translatable("plaincraft.great_wall.loading_progress.detail_lanes",
                 snapshot.activeLanes() < 0 ? "?" : snapshot.activeLanes(), snapshot.lanes(), snapshot.overallPercent());
         drawFitted(graphics, font, lanes, x, y, width, TEXT_MUTED);

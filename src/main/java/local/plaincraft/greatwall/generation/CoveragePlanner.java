@@ -113,7 +113,7 @@ public final class CoveragePlanner {
         return prepareOwners(plans).forCell(cell);
     }
 
-    /** 冻结窗口内的多次归属查询共用站点顺序和模板足迹，逐单元核对预算。 */
+    /** 冻结窗口内共享站序与附件归属，读取余量和实际施工范围分别枚举。 */
     public OwnerLookup prepareOwners(PlanWindow plans) {
         // 单段站表已校验弧长严格递增；只有多段才需要合并并检查接缝。
         var orderedStations = plans.plans().size() == 1
@@ -136,7 +136,8 @@ public final class CoveragePlanner {
                 ? new local.plaincraft.greatwall.component.ImportedRibbonFootprint(orderedStations,
                         plans.plans().stream().flatMap(plan -> plan.sites().stream()).toList()) : null;
         long activeEnd = plans.plans().stream().mapToLong(WallRecipeRules::activeEnd).max().orElse(0);
-        return new OwnerLookup(orderedStations, List.copyOf(footprints), attachments, ribbon, activeEnd);
+        String dimension = plans.plans().isEmpty() ? "" : plans.plans().getFirst().geometry().key().dimension();
+        return new OwnerLookup(orderedStations, List.copyOf(footprints), attachments, ribbon, activeEnd, dimension);
     }
 
     private record SiteFootprint(long arc, long reach, Bounds bounds) { }
@@ -145,14 +146,22 @@ public final class CoveragePlanner {
         private final List<Station> stations;
         private final List<SiteFootprint> footprints;
 
-        private final List<ImportedSamplingFootprint.Attachment> attachments;
+        private final java.util.NavigableMap<Long,List<ChunkKey>> attachmentOwners;
         private final local.plaincraft.greatwall.component.ImportedRibbonFootprint ribbon;
         private final long activeEnd;
+        private final java.util.concurrent.atomic.AtomicBoolean largeCaptureReported = new java.util.concurrent.atomic.AtomicBoolean();
 
         private OwnerLookup(List<Station> stations, List<SiteFootprint> footprints,
                 List<ImportedSamplingFootprint.Attachment> attachments,
-                local.plaincraft.greatwall.component.ImportedRibbonFootprint ribbon, long activeEnd) {
-            this.attachments = attachments;
+                local.plaincraft.greatwall.component.ImportedRibbonFootprint ribbon, long activeEnd, String dimension) {
+            var byArc = new TreeMap<Long,TreeSet<ChunkKey>>();
+            // 同一断点的全部退让候选只展开一次；后续查询按弧长取区块并集。
+            for (var attachment : attachments)
+                addOwners(byArc.computeIfAbsent(attachment.arc(), ignored -> new TreeSet<>(OWNER_ORDER)),
+                        dimension, attachment.bounds());
+            var frozen = new TreeMap<Long,List<ChunkKey>>();
+            byArc.forEach((arc, owners) -> frozen.put(arc, List.copyOf(owners)));
+            attachmentOwners = java.util.Collections.unmodifiableNavigableMap(frozen);
             this.stations = stations;
             this.footprints = footprints;
             this.ribbon = ribbon;
@@ -168,10 +177,8 @@ public final class CoveragePlanner {
             if (from < to) addOwners(owners, cell.dimension(), ribbon.bounds(from, to));
             long edgeFrom = cell.arcCell() * 64L * 256;
             long edgeTo = (cell.arcCell() + 1) * 64L * 256;
-            for (var attachment : attachments)
-                if (attachment.arc() >= edgeFrom && (attachment.arc() < edgeTo
-                        || attachment.arc() == edgeTo && edgeTo == activeEnd))
-                    addOwners(owners, cell.dimension(), attachment.bounds());
+            attachmentOwners.subMap(edgeFrom, true, edgeTo, edgeTo == activeEnd)
+                    .values().forEach(owners::addAll);
             return List.copyOf(owners);
         }
 
@@ -200,9 +207,19 @@ public final class CoveragePlanner {
                 if(owners.size()+footprintOwnerCount(b)>256 && (arc<from || arc>to))continue;
                 addOwners(owners,cell.dimension(),b);
             }
+            int baseOwners = owners.size();
             // 收口按断点选候选，落点和读列可退到断点较远的区块。
-            for (var a : attachments) if (a.arc() >= from && a.arc() <= to) addOwners(owners, cell.dimension(), a.bounds());
-            if(owners.size()>256)throw new WallFailure(FailureCode.CAPACITY,"realization footprint exceeds 256 capture owners");
+            attachmentOwners.subMap(from, true, to, true).values().forEach(owners::addAll);
+            if (owners.size() > 256) {
+                // 实物足迹已按有限弧长和冻结附件界定；旧矩形数量不是内存或编码容量。
+                // 保留完整证据，编译阶段仍按真实列、产物字节和窗口预算分批处理。
+                if (ribbon == null)
+                    throw new WallFailure(FailureCode.CAPACITY,"realization footprint exceeds 256 capture owners");
+                if (largeCaptureReported.compareAndSet(false, true))
+                    local.plaincraft.greatwall.GreatWallMod.LOGGER.info(
+                            "[GreatWall:取证] WALL_CAPTURE_EXTENDED cell={} arcFromQ8={} arcToQ8={} baseOwners={} attachmentAdded={} captureOwners={} writeOwners={}",
+                            cell.arcCell(), from, to, baseOwners, owners.size() - baseOwners, owners.size(), writeOwners(cell).size());
+            }
             return List.copyOf(owners);
         }
     }

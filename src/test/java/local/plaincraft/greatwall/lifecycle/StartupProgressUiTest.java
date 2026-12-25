@@ -18,6 +18,25 @@ class StartupProgressUiTest {
 
     @AfterEach void clear() { PrewarmProgress.clear(); }
 
+    @Test void terrainWorkRemainsSeparateFromPlannedSegmentsAndCannotFinishTheStartupGate() {
+        PrewarmProgress.clear(); PrewarmProgress.begin(4, 16);
+        PrewarmProgress.beginParallelPlanning();
+        PrewarmProgress.recordTerrainCells(23826);
+        var probing = PrewarmProgress.snapshot();
+        assertEquals(0, probing.completed());
+        assertEquals(23826, probing.subFor(PREWARM)[0]);
+        assertEquals(0, probing.subFor(FINE_SAMPLE)[0]);
+        assertFalse(PrewarmUiModel.complete(PREWARM, probing));
+        PrewarmProgress.setCompleted(4);
+        long planningElapsed = PrewarmProgress.snapshot().workElapsedMillis(PREWARM);
+        PrewarmProgress.recordTerrainCells(47504);
+        assertEquals(planningElapsed, PrewarmProgress.snapshot().workElapsedMillis(PREWARM));
+        PrewarmProgress.finish(false);
+        PrewarmProgress.recordTerrainCells(99999);
+        assertEquals(47504, PrewarmProgress.snapshot().subFor(PREWARM)[0]);
+        assertTrue(PrewarmProgress.snapshot().failed());
+    }
+
     @Test void parallelPlanningPublishesOneStableSamplingStageWithIndependentCounts() {
         PrewarmProgress.clear(); PrewarmProgress.begin(4, 2);
         PrewarmProgress.setStage(STRUCTURE_SCAN);
