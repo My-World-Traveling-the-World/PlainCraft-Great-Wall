@@ -66,6 +66,8 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
         private final FrozenInput frozen;
         private final SessionCellCache<NoiseSurfaceSampler.Heights> cache=new SessionCellCache<>(NoiseSurfaceSampler.CACHE_CELLS);
         private final SessionCellCache<ColumnSample> coarse=new SessionCellCache<>(NoiseSurfaceSampler.CACHE_CELLS);
+        private final SessionCellCache<NoiseSurfaceSampler.Column> routeColumns =
+                new SessionCellCache<>(NoiseSurfaceSampler.CACHE_CELLS);
         private boolean closed;
         private SharedOracleFactory(FrozenInput frozen) { this.frozen=frozen; }
         @Override public NaturalTerrainOracle get() {
@@ -73,11 +75,11 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
                 if(closed)throw new IllegalStateException("会话地形工厂已关闭");
             }
             // 构造通道本地的采样器，宿主噪声状态已在世界线程完成初始化并随输入发布。
-            return new CpuTerrainOracle(frozen,cache,coarse);
+            return new CpuTerrainOracle(frozen,cache,coarse,routeColumns);
         }
         @Override public synchronized void close() {
             if(closed)return;
-            closed=true;cache.close();coarse.close();
+            closed=true;cache.close();coarse.close();routeColumns.close();
         }
     }
 
@@ -124,6 +126,8 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
         costs.put("surface-wait-ms", surfaceSampler.waitNanos() / 1_000_000L);
         costs.put("surface-scanned-states", surfaceSampler.scannedStates());
         costs.put("surface-scanned-cells", surfaceSampler.scannedCells());
+        costs.put("route-column-hits", surfaceSampler.routeHits());
+        costs.put("route-column-misses", surfaceSampler.routeMisses());
         costs.put("coarse-ms", coarseNanos.get() / 1_000_000L);
         costs.put("coarse-memo-hits", coarseHits.get());
         costs.put("coarse-memo-misses", coarseMisses.get());
@@ -142,10 +146,10 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
 
     public CpuTerrainOracle(ServerLevel level, String fingerprint) { this(freeze(level, fingerprint)); }
 
-    public CpuTerrainOracle(FrozenInput frozen) { this(frozen,null,null); }
+    public CpuTerrainOracle(FrozenInput frozen) { this(frozen,null,null,null); }
 
     private CpuTerrainOracle(FrozenInput frozen,SessionCellCache<NoiseSurfaceSampler.Heights> shared,
-            SessionCellCache<ColumnSample> coarse) {
+            SessionCellCache<ColumnSample> coarse, SessionCellCache<NoiseSurfaceSampler.Column> routeColumns) {
         OracleLane.claimNativeInitialization();
         Objects.requireNonNull(frozen);
         settings = frozen.settings(); biomeSource = frozen.biomeSource();
@@ -162,7 +166,7 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
             randomStateNanos = System.nanoTime() - start;
         }
         // 每个通道独占原版噪声扫描器，仅将完成后的单元结果放入会话缓存。
-        surfaceSampler = new NoiseSurfaceSampler(randomState, noise, settings, frozen.fluidPicker(),shared);
+        surfaceSampler = new NoiseSurfaceSampler(randomState, noise, settings, frozen.fluidPicker(),shared,routeColumns);
         ownsCoarseCache = coarse == null;
         coarseCache = ownsCoarseCache ? new SessionCellCache<>(NoiseSurfaceSampler.CACHE_CELLS) : coarse;
     }
@@ -190,6 +194,14 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
     }
 
     @Override public ColumnCursor begin(int x, int z, SampleKind kind) {
+        return begin(x, z, kind, false);
+    }
+
+    @Override public ColumnCursor beginRoute(int x, int z) {
+        return begin(x, z, SampleKind.REFERENCE, true);
+    }
+
+    private ColumnCursor begin(int x, int z, SampleKind kind, boolean route) {
         checkOpen();
         Objects.requireNonNull(kind);
         if (Math.abs((long) x) > bounds.horizontalLimit() || Math.abs((long) z) > bounds.horizontalLimit()) {
@@ -200,10 +212,10 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
         if (kind == SampleKind.COARSE) {
             return beginCoarse(active);
         }
-        // 一次单元扫描同时得到地表、实心顶部和支撑层，advance 仅推进游标协议。
+        // 选线请求逐列扫描；密集精采仍复用完整单元，二者交付同一份证据定义。
         int sea = settings.seaLevel();
         long surfaceStarted = System.nanoTime();
-        var natural = surfaceSampler.column(x, z);
+        var natural = route ? surfaceSampler.routeColumn(x, z) : surfaceSampler.column(x, z);
         int surface = natural.surface();
         int solid = natural.solid();
         surfaceNanosTotal.addAndGet(System.nanoTime() - surfaceStarted);

@@ -258,6 +258,12 @@ public final class PlanningChunkCompiler {
                             RealizationCell cell;
                             try { cell = realization.resolve(context.input(item, evidence)); }
                             finally { sampleMemory(retained); }
+                            if (item.captureOwners().size() > 256)
+                                local.plaincraft.greatwall.GreatWallMod.LOGGER.info(
+                                        "[GreatWall:取证] WALL_COLUMN_DEMAND segment={} arcCell={} captureOwners={} availableColumns={} resolvedColumns={}",
+                                        item.plan().geometry().key().index(), item.cell().arcCell(),
+                                        item.captureOwners().size(), evidenceColumns,
+                                        local.plaincraft.greatwall.component.EntranceColumns.resolvedSize(evidence));
                             cancellation.check();
                             work = new CellWork(evidence, cell, new CellVoxelOwners(cell));
                             cellWork.put(item, work);

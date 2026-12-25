@@ -21,10 +21,11 @@ class StartupProgressUiTest {
     @Test void terrainWorkRemainsSeparateFromPlannedSegmentsAndCannotFinishTheStartupGate() {
         PrewarmProgress.clear(); PrewarmProgress.begin(4, 16);
         PrewarmProgress.beginParallelPlanning();
-        PrewarmProgress.recordTerrainCells(23826);
+        PrewarmProgress.recordTerrainWork(23826, 14837);
         var probing = PrewarmProgress.snapshot();
         assertEquals(0, probing.completed());
         assertEquals(23826, probing.subFor(PREWARM)[0]);
+        assertEquals(14837, probing.subFor(PREWARM)[1], "选线单列不能混成完整单元或分段完成数");
         assertEquals(0, probing.subFor(FINE_SAMPLE)[0]);
         assertFalse(PrewarmUiModel.complete(PREWARM, probing));
         PrewarmProgress.setCompleted(4);

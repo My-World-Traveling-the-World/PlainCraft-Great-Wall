@@ -49,6 +49,33 @@ class HostNoiseStateReuseTest {
                 SEED, FINGERPRINT, host);
     }
 
+    @Test void productionLanesBakeTheSameRouteColumnOnceAndCloseTheirSession() throws Exception {
+        var factory = frozen(state()).sharedFactory();
+        var lanes = new ArrayList<OracleLane>();
+        try {
+            var results = new ArrayList<java.util.concurrent.CompletableFuture<ColumnSample>>();
+            for (int n = 0; n < 4; n++) {
+                var lane = new OracleLane(UUID.randomUUID(), n, FINGERPRINT, factory);
+                lanes.add(lane);
+                results.add(lane.submit(oracle -> {
+                    var cursor = oracle.beginRoute(-513, -97);
+                    while (!cursor.done()) oracle.advance(cursor, 4096);
+                    return oracle.finish(cursor);
+                }));
+            }
+            var expected = results.getFirst().get(30, TimeUnit.SECONDS);
+            for (var result : results) assertEquals(expected, result.get(30, TimeUnit.SECONDS));
+            assertEquals(1, lanes.stream().mapToLong(
+                    lane -> lane.diagnostics().getOrDefault("route-column-misses", 0L)).sum());
+            assertEquals(0, lanes.stream().mapToLong(
+                    lane -> lane.diagnostics().getOrDefault("chunk-cache-misses", 0L)).sum());
+        } finally {
+            for (var lane : lanes) { lane.close(); lane.drain().get(10, TimeUnit.SECONDS); }
+            factory.close();
+        }
+        assertThrows(IllegalStateException.class, factory::get);
+    }
+
     @Test
     void productionFactoryReusesTheHostAcrossLanesAndMatchesIndependentReferenceColumns() throws Exception {
         var host = state();
@@ -90,6 +117,14 @@ class HostNoiseStateReuseTest {
                 while (!cursor.done()) oracle.advance(cursor, 4096);
                 output.add(oracle.finish(cursor));
             }
+            var route = oracle.beginRoute(x + 1, z - 1);
+            while (!route.done()) oracle.advance(route, 4096);
+            var actual = oracle.finish(route);
+            var dense = oracle.begin(x + 1, z - 1, SampleKind.REFERENCE);
+            while (!dense.done()) oracle.advance(dense, 4096);
+            assertEquals(oracle.finish(dense), actual,
+                    "生产工厂的逐列选线仍须交付相同群系、水面、地面和承重证据");
+            output.add(actual);
         }
         return output;
     }

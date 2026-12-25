@@ -10,6 +10,8 @@ public interface NaturalTerrainOracle extends AutoCloseable {
     default String biomeKeyAt(int x, int z) { return null; }
     interface ColumnCursor { boolean done(); }
     ColumnCursor begin(int x, int z, SampleKind kind);
+    /** 选线按单列索取完整天然证据；不区分稀疏请求的实现沿用正式采样。 */
+    default ColumnCursor beginRoute(int x, int z) { return begin(x, z, SampleKind.REFERENCE); }
     WorkState advance(ColumnCursor cursor, int primitiveLimit);
     ColumnSample finish(ColumnCursor cursor);
     /**

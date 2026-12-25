@@ -348,7 +348,7 @@ public final class RidgePlanner {
         ColumnSample cached = c.ownerCache.get(key);
         if (cached != null) return cached;
         c.columnKey = key;
-        c.column = c.oracle.begin(key.x(), key.z(), SampleKind.REFERENCE);
+        c.column = c.oracle.beginRoute(key.x(), key.z());
         return null;
     }
 

@@ -8,6 +8,36 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 复用必须以真正独立快照为前提，外部只读包装仍可能被原持有方修改。 */
 class EntranceColumnsTest {
+    @Test void frozenSamplesAreReadByCoordinateWithoutExpandingMetadataQueries() {
+        var samples = new ArrayList<Point3i>();
+        for (int x = -512; x < 512; x++) samples.add(new Point3i(x, 0, -17));
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        var column = new GroundEntranceContract.ClearSkyColumn(new ProbeResult(ProbeKind.SUPPORTED, 64,
+                OptionalInt.empty(), OptionalInt.empty(), 0, TemplateFixtures.HASH));
+        var frozen = EntranceColumns.sampled(samples, p -> p, p -> {
+            calls.incrementAndGet();
+            return column;
+        });
+        samples.clear();
+        assertEquals(1024, frozen.size(), "位置及样本必须独立冻结");
+        assertTrue(frozen.containsKey(new Point3i(0, 0, -17)));
+        assertTrue(frozen.keySet().contains(new Point3i(-512, 0, -17)));
+        assertEquals(1024, frozen.keySet().stream().count());
+        assertSame(frozen, EntranceColumns.copyOf(frozen), "输入及重试不能展开整张表");
+        assertEquals(0, calls.get());
+        assertEquals(0, EntranceColumns.resolvedSize(frozen));
+        assertSame(column, frozen.get(new Point3i(0, 0, -17)));
+        assertSame(column, frozen.get(new Point3i(0, 0, -17)));
+        assertNull(frozen.get(new Point3i(0, 1, -17)));
+        assertNull(frozen.get(new Point3i(1024, 0, -17)));
+        assertEquals(1, calls.get(), "缺列保持缺失，重复取列共用结果");
+        assertEquals(1, EntranceColumns.resolvedSize(frozen));
+        assertThrows(UnsupportedOperationException.class, () -> frozen.keySet().clear());
+        var entry = frozen.entrySet().iterator().next();
+        assertThrows(UnsupportedOperationException.class, () -> entry.setValue(column));
+        assertThrows(UnsupportedOperationException.class, () -> frozen.clear());
+    }
+
     @Test void sourceViewMutationCannotChangeEvidenceAndRetryReusesFrozenStorage(){
         var source=new HashMap<Point3i,SurfaceProbe.ColumnView>();
         var position=new Point3i(1,0,2);

@@ -170,7 +170,13 @@ public final class PrewarmProgress {
 
     /** 通道工作量独立于分段完成数，精采继续探测时不能重启已经结束的规划时钟。 */
     public static synchronized void recordTerrainCells(int cells) {
-        if (!FINISHED.get()) SUB_BY_STAGE.put(Stage.PREWARM, new int[] {Math.max(0, cells), 0});
+        recordTerrainWork(cells, 0);
+    }
+
+    /** 完整单元和选线单列分别计数，命中缓存不重复计入实际计算量。 */
+    public static synchronized void recordTerrainWork(int cells, int routeColumns) {
+        if (!FINISHED.get()) SUB_BY_STAGE.put(Stage.PREWARM,
+                new int[] {Math.max(0, cells), Math.max(0, routeColumns)});
     }
 
     /** 河流就绪和准备世界可能重复通知。登记请求时保留已经发布、正在恢复保护的整窗。 */

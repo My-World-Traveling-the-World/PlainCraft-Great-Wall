@@ -239,8 +239,9 @@ final class FineSampleStage {
                 // 拆开地形步进、构建和缓存成本，便于定位耗时。
                 var costs = sampleDiagnostics();
                 local.plaincraft.greatwall.lifecycle.PrewarmProgress.ifCurrent(progressEpoch, () ->
-                        local.plaincraft.greatwall.lifecycle.PrewarmProgress.recordTerrainCells(
-                                Math.toIntExact(Math.min(Integer.MAX_VALUE, costs.getOrDefault("chunk-cache-misses", 0L)))));
+                        local.plaincraft.greatwall.lifecycle.PrewarmProgress.recordTerrainWork(
+                                Math.toIntExact(Math.min(Integer.MAX_VALUE, costs.getOrDefault("chunk-cache-misses", 0L))),
+                                Math.toIntExact(Math.min(Integer.MAX_VALUE, costs.getOrDefault("route-column-misses", 0L)))));
                 long blockMs = costs.getOrDefault("block-ms", 0L);
                 long sliceMs = costs.getOrDefault("slice-ms", 0L);
                 long constructMs = costs.getOrDefault("construct-ms", 0L);
@@ -574,12 +575,14 @@ final class FineSampleStage {
                 : "?";
         var costs = sampleDiagnostics();
         int terrainCells = Math.toIntExact(Math.min(Integer.MAX_VALUE, costs.getOrDefault("chunk-cache-misses", 0L)));
+        int routeColumns = Math.toIntExact(Math.min(Integer.MAX_VALUE, costs.getOrDefault("route-column-misses", 0L)));
         local.plaincraft.greatwall.lifecycle.PrewarmProgress.ifCurrent(progressEpoch, () ->
-                local.plaincraft.greatwall.lifecycle.PrewarmProgress.recordTerrainCells(terrainCells));
-        GreatWallMod.LOGGER.info("[GreatWall:预热工作量] WALL_TERRAIN_WORK waitingRoutes={} pendingSlices={} sampledColumns={} expectedColumns={} terrainCells={} laneLimit={} samplingElapsedMs={}",
+                local.plaincraft.greatwall.lifecycle.PrewarmProgress.recordTerrainWork(terrainCells, routeColumns));
+        GreatWallMod.LOGGER.info("[GreatWall:预热工作量] WALL_TERRAIN_WORK waitingRoutes={} pendingSlices={} sampledColumns={} expectedColumns={} terrainCells={} routeColumns={} routeColumnHits={} scannedStates={} laneLimit={} samplingElapsedMs={}",
                 fineSampleRoutesPending == null ? 0 : fineSampleRoutesPending.get(),
                 fineSampleSlicesPending == null ? 0 : fineSampleSlicesPending.get(),
-                columns, expected, terrainCells, laneCount,
+                columns, expected, terrainCells, routeColumns, costs.getOrDefault("route-column-hits", 0L),
+                costs.getOrDefault("surface-scanned-states", 0L), laneCount,
                 samplingStart == 0L ? 0L : (now - samplingStart) / 1_000_000L);
         GreatWallMod.LOGGER.info("[GreatWall:S1C] FINE_SAMPLE_PROGRESS metricScope=lane_delta_since_fine_start columns={} expected={} rate={}/s "
                         + "eta={}s raw={} repeatedPct={} expectedSections={} lanes={} chunkCacheHits={} "

@@ -9,6 +9,30 @@ import static org.junit.jupiter.api.Assertions.*;
 /** 验同单元合并、失败释放和关闭唤醒，不靠扩大线程数或睡眠碰运气。 */
 @Timeout(10)
 class SessionCellCacheTest {
+    @Test void completedLookupDoesNotClaimOrWaitForUnfinishedWork() throws Exception {
+        try (var cache = new SessionCellCache<String>(1); var pool = Executors.newSingleThreadExecutor()) {
+            var entered = new CountDownLatch(1);
+            var release = new CountDownLatch(1);
+            var pending = pool.submit(() -> cache.get(1, () -> {
+                entered.countDown();
+                await(release);
+                return "complete";
+            }));
+            try {
+                assertTrue(entered.await(2, TimeUnit.SECONDS));
+                assertNull(cache.completed(1));
+                assertNull(cache.completed(2));
+                assertEquals(1, cache.inFlight());
+            } finally { release.countDown(); }
+            assertEquals("complete", pending.get(2, TimeUnit.SECONDS).value());
+            assertEquals("complete", cache.completed(1));
+            cache.get(2, () -> "replacement");
+            assertNull(cache.completed(1), "缓存淘汰后继续按需采样，不能拒绝生成");
+            cache.close();
+            assertThrows(IllegalStateException.class, () -> cache.completed(2));
+        }
+    }
+
     @Test void concurrentLanesBakeOnceAndDifferentSessionsNeverShare() throws Exception {
         try(var cache=new SessionCellCache<String>(2);var pool=Executors.newFixedThreadPool(2)) {
             var started=new CountDownLatch(1);var release=new CountDownLatch(1);var calls=new AtomicInteger();

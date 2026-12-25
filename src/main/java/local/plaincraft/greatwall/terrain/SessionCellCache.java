@@ -58,6 +58,12 @@ final class SessionCellCache<V> implements AutoCloseable {
     synchronized int size() { return values.size(); }
     synchronized int inFlight() { return flights.size(); }
 
+    /** 只借读已经完成的结果，不等待另一类缓存的在途采样，避免相互等待。 */
+    synchronized V completed(long key) {
+        ensureOpen();
+        return values.get(key);
+    }
+
     @Override public void close() {
         java.util.List<CompletableFuture<V>> waiting;
         synchronized(this) {

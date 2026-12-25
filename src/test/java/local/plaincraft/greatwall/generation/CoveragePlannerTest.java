@@ -9,6 +9,31 @@ import org.junit.jupiter.api.Test;
 class CoveragePlannerTest {
     private static final String H="a".repeat(64);
 
+    @Test void legacyTemplateEvidenceIsNotDroppedWhenNearbyFootprintsExceed256Owners() {
+        var source = window(640).plans().getFirst();
+        var sites = new ArrayList<SiteRecord>();
+        var expected = new HashSet<ChunkKey>();
+        var templates = local.plaincraft.greatwall.component.S1TemplateSet.create(0);
+        for (int n = 0; n < 20; n++) {
+            // 模板中心在读窗外但完整足迹仍与扩展窗相交，旧数量门曾依顺序跳过这些依赖。
+            var site = new SiteRecord(new SiteId("fixture", SiteKind.FORT, n), 300L * 256,
+                    new Frame(new Point2q(300L * 256, n * 96L * 256), 1 << 30, 0, 84, false),
+                    new Bounds(276, 49, n * 96 - 24, 324, 92, n * 96 + 24),
+                    SiteState.PLANNED, Optional.empty(), Optional.empty());
+            sites.add(site);
+            var input = new ComponentInput(site, List.of(), Map.of(), new DecaySample(DecayState.INTACT, 0, 20),
+                    PaletteFamily.STONE, false, List.of(), List.of());
+            var b = Rasterizer.worldBounds(site.frame(), templates.get(SiteKind.FORT).localBounds(input));
+            expected.addAll(Rasterizer.owners("minecraft:overworld",
+                    new Bounds(b.minX() - 1, b.minY(), b.minZ() - 1, b.maxXExclusive() + 1,
+                            b.maxYExclusive(), b.maxZExclusive() + 1)));
+        }
+        assertTrue(expected.size() > 256);
+        var plan = new SegmentPlan(source.geometry(), source.prefix(), source.stations(), sites, H);
+        var lookup = new CoveragePlanner().prepareOwners(new PlanWindow(List.of(plan)));
+        assertTrue(new HashSet<>(lookup.forCell(new CellKey(H, "minecraft:overworld", 0))).containsAll(expected));
+    }
+
     @Test void exactDiagonalCapsKeepCompleteCaptureBeyondTheLegacyOwnerLimit() {
         var source = window(1600).plans().getFirst();
         var stations = source.stations().stations().stream().map(s -> new Station(s.globalSQ8(),

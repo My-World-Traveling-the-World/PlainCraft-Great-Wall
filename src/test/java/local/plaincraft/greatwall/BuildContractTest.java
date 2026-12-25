@@ -350,10 +350,10 @@ class BuildContractTest {
         assertTrue(inputs.contains("factory.close()"));
         assertTrue(session.contains("frozenInputs.close()"));
         String compactOracle = oracle.replaceAll("\\s+", "");
-        assertTrue(compactOracle.contains("newCpuTerrainOracle(frozen,cache,coarse)"));
-        assertTrue(compactOracle.contains("closed=true;cache.close();coarse.close();"));
-        assertTrue(compactOracle.contains(
-                "newNoiseSurfaceSampler(randomState,noise,settings,frozen.fluidPicker(),shared)"));
+        // 共享结果和逐列缓存由 HostNoiseStateReuseTest 动态核验，此处只守护生命周期接线。
+        assertTrue(compactOracle.contains("cache.close()"));
+        assertTrue(compactOracle.contains("coarse.close()"));
+        assertTrue(compactOracle.contains("routeColumns.close()"));
         assertTrue(sampler.contains("cache=ownsCache ? new SessionCellCache<>(CACHE_CELLS) : shared"));
         assertFalse(sampler.contains("identityHashCode"));
         assertFalse(sampler.contains("SHARED"));

@@ -12,6 +12,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.ArrayList;
 import local.plaincraft.greatwall.generation.SurfaceProbe;
+import local.plaincraft.greatwall.component.EntranceColumns;
 import local.plaincraft.greatwall.model.WallTypes.ChunkKey;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
 
@@ -100,18 +101,18 @@ public final class PlanningColumnProvider {
             Long2ObjectMap<List<WallFinePlanner.FineColumn>> buckets, List<Offset> offsets) {
         Objects.requireNonNull(owners, "owners");
         if (offsets.isEmpty()) {
-            // 精确桶在全窗已经去重，直接转换最终视图，省去中间整图及其装箱坐标。
-            var result = new HashMap<Point3i, SurfaceProbe.ColumnView>();
+            // 精确桶在全窗已经裁决；这里只冻结样本引用，读取实际坐标时才建立列视图。
+            var result = new ArrayList<WallFinePlanner.FineColumn>();
             var visited = new LongOpenHashSet();
             for (var owner : owners) {
                 long key = chunkKey(owner.x(), owner.z());
                 if (!visited.add(key)) continue;
                 var columns = buckets.get(key);
                 if (columns == null) continue;
-                for (var column : columns) result.put(new Point3i(column.x(), 0, column.z()),
-                        new PlanningColumnView(column.x(), column.z(), column.sample()));
+                result.addAll(columns);
             }
-            return java.util.Collections.unmodifiableMap(result);
+            return EntranceColumns.sampled(result, column -> new Point3i(column.x(), 0, column.z()),
+                    column -> new PlanningColumnView(column.x(), column.z(), column.sample()));
         }
         // 索引已完成 XZ 冲突裁决，每个桶只收集一次。
         var resolved = new Long2ObjectOpenHashMap<WallFinePlanner.FineColumn>();

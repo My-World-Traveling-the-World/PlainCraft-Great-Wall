@@ -199,12 +199,11 @@ public final class CoveragePlanner {
                     for(int cz=Math.floorDiv(z-16,16);cz<=Math.floorDiv(z+16,16);cz++)
                         owners.add(new ChunkKey(cell.dimension(),cx,cz));
             }
-            // 模板按原次序增加归属区块，前面占用的额度会影响后续模板足迹。
+            // 读取范围由实际模板和弧长交集决定，不能按先后顺序挤掉后续模板证据。
             for (var footprint : footprints) {
                 long arc = footprint.arc(), reach = footprint.reach();
                 if(arc+reach<from-64L*256||arc-reach>to+64L*256)continue;
                 var b = footprint.bounds();
-                if(owners.size()+footprintOwnerCount(b)>256 && (arc<from || arc>to))continue;
                 addOwners(owners,cell.dimension(),b);
             }
             int baseOwners = owners.size();
@@ -213,12 +212,11 @@ public final class CoveragePlanner {
             if (owners.size() > 256) {
                 // 实物足迹已按有限弧长和冻结附件界定；旧矩形数量不是内存或编码容量。
                 // 保留完整证据，编译阶段仍按真实列、产物字节和窗口预算分批处理。
-                if (ribbon == null)
-                    throw new WallFailure(FailureCode.CAPACITY,"realization footprint exceeds 256 capture owners");
                 if (largeCaptureReported.compareAndSet(false, true))
                     local.plaincraft.greatwall.GreatWallMod.LOGGER.info(
                             "[GreatWall:取证] WALL_CAPTURE_EXTENDED cell={} arcFromQ8={} arcToQ8={} baseOwners={} attachmentAdded={} captureOwners={} writeOwners={}",
-                            cell.arcCell(), from, to, baseOwners, owners.size() - baseOwners, owners.size(), writeOwners(cell).size());
+                            cell.arcCell(), from, to, baseOwners, owners.size() - baseOwners, owners.size(),
+                            ribbon == null ? owners.size() : writeOwners(cell).size());
             }
             return List.copyOf(owners);
         }
@@ -227,13 +225,6 @@ public final class CoveragePlanner {
         for(int cx=Math.floorDiv(b.minX()-1,16);cx<=Math.floorDiv(b.maxXExclusive(),16);cx++)
             for(int cz=Math.floorDiv(b.minZ()-1,16);cz<=Math.floorDiv(b.maxZExclusive(),16);cz++)
                 owners.add(new ChunkKey(dimension,cx,cz));
-    }
-
-    /** 统计整个矩形的区块数，不能用与已选归属区块的差集大小替代。 */
-    private static long footprintOwnerCount(Bounds b){
-        long columns = Math.floorDiv(b.maxXExclusive(),16) - (long)Math.floorDiv(b.minX()-1,16) + 1;
-        long rows = Math.floorDiv(b.maxZExclusive(),16) - (long)Math.floorDiv(b.minZ()-1,16) + 1;
-        return Math.max(0,columns) * Math.max(0,rows);
     }
 
     /** 按站点中心至包围盒各边的最大轴向偏移，估算 Q8 弧长扩展量。 */

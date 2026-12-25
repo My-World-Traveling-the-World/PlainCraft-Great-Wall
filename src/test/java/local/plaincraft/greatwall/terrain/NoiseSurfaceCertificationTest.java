@@ -46,12 +46,20 @@ class NoiseSurfaceCertificationTest {
                     NoiseSurfaceSampler.fluidPicker(settings));
             var legacy = new NoiseSurfaceSampler(random, settings.noiseSettings(), settings,
                     NoiseSurfaceSampler.fluidPicker(settings));
+            var sparse = new NoiseSurfaceSampler(random, settings.noiseSettings(), settings,
+                    NoiseSurfaceSampler.fluidPicker(settings));
             int mismatches = 0, legacyMismatches = 0;
             try {
                 for (int ix = 0; ix < 16; ix++) for (int iz = 0; iz < 16; iz++) {
                     int x = (ix - 8) * 497 + 13, z = (iz - 8) * 509 + 29;
                     int expected = generator.getBaseHeight(x, z, Heightmap.Types.WORLD_SURFACE_WG, limits, random);
-                    if (expected != sampler.column(x, z).surface()) mismatches++;
+                    var denseColumn = sampler.column(x, z);
+                    if (expected != denseColumn.surface()) mismatches++;
+                    var sparseColumn = sparse.routeColumn(x, z);
+                    assertEquals(denseColumn.surface(), sparseColumn.surface());
+                    assertEquals(denseColumn.solid(), sparseColumn.solid());
+                    assertArrayEquals(denseColumn.support(), sparseColumn.support(),
+                            "逐列选线的水下地面与四层承重状态必须保持一致");
                     int width = settings.noiseSettings().getCellWidth();
                     var shortResult = (NoiseSurfaceSampler.Heights) shortSweep.invoke(legacy,
                             Math.floorDiv(x, width), Math.floorDiv(z, width), 32);
@@ -67,7 +75,9 @@ class NoiseSurfaceCertificationTest {
                                 + "legacyStates=%d certifiedStates=%d legacyCells=%d certifiedCells=%d%n",
                         key.location(), legacyMismatches, mismatches, legacy.scannedStates(), sampler.scannedStates(),
                         legacy.scannedCells(), sampler.scannedCells());
-            } finally { sampler.close(); legacy.close(); }
+                System.out.printf("SPARSE_SURFACE_WORK settings=%s columns=256 denseStates=%d sparseStates=%d%n",
+                        key.location(), sampler.scannedStates(), sparse.scannedStates());
+            } finally { sampler.close(); legacy.close(); sparse.close(); }
         }
     }
 
@@ -97,7 +107,89 @@ class NoiseSurfaceCertificationTest {
             assertEquals(141, actual.solid());
             assertNotNull(actual.support());
             for (var state : actual.support()) assertFalse(state.isAir());
+            var sparse = new NoiseSurfaceSampler(random, settings.noiseSettings(), settings,
+                    NoiseSurfaceSampler.fluidPicker(settings));
+            try {
+                var sparseColumn = sparse.routeColumn(0, 0);
+                assertEquals(actual.surface(), sparseColumn.surface(), "逐列扫描仍须保留高处悬浮地层");
+                assertArrayEquals(actual.support(), sparseColumn.support());
+            } finally { sparse.close(); }
         } finally { sampler.close(); }
+    }
+
+    @Test void sparseColumnsShareCompletedResultsAcrossLanesAndKeepDenseSamplingAvailable() {
+        var settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS)
+                .getOrThrow(NoiseGeneratorSettings.OVERWORLD).value();
+        var random = RandomState.create(settings, registries.lookupOrThrow(Registries.NOISE), 20261225L);
+        try (var cells = new SessionCellCache<NoiseSurfaceSampler.Heights>(2);
+                var columns = new SessionCellCache<NoiseSurfaceSampler.Column>(2)) {
+            var first = new NoiseSurfaceSampler(random, settings.noiseSettings(), settings,
+                    NoiseSurfaceSampler.fluidPicker(settings), cells, columns);
+            var second = new NoiseSurfaceSampler(random, settings.noiseSettings(), settings,
+                    NoiseSurfaceSampler.fluidPicker(settings), cells, columns);
+            try {
+                var actual = first.routeColumn(-1, -3);
+                assertSame(actual, second.routeColumn(-1, -3), "跨通道复用完整列，坐标不能按单元混淆");
+                assertEquals(0, second.scannedStates());
+                var dense = second.column(-1, -3);
+                assertEquals(actual.surface(), dense.surface());
+                assertEquals(actual.solid(), dense.solid());
+                assertArrayEquals(actual.support(), dense.support());
+                long scanned = first.scannedStates();
+                first.routeColumn(-2, -4);
+                assertEquals(scanned, first.scannedStates(), "已完成整单元可直接交付邻列");
+                first.routeColumn(100, 100);
+                first.routeColumn(200, 200);
+                assertNotNull(first.routeColumn(-1, -3), "容量只淘汰缓存，不能阻断后续选线");
+            } finally { first.close(); second.close(); }
+        }
+    }
+
+    @Test void denseSamplingReusesEveryPreviouslyCertifiedRouteColumn() {
+        var settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS)
+                .getOrThrow(NoiseGeneratorSettings.OVERWORLD).value();
+        var random = RandomState.create(settings, registries.lookupOrThrow(Registries.NOISE), 20261225L);
+        var sampler = new NoiseSurfaceSampler(random, settings.noiseSettings(), settings,
+                NoiseSurfaceSampler.fluidPicker(settings));
+        try {
+            int width = settings.noiseSettings().getCellWidth();
+            for (int z = -width; z < 0; z++) for (int x = -width; x < 0; x++)
+                assertNotNull(sampler.routeColumn(x, z).support());
+            long states = sampler.scannedStates(), cells = sampler.scannedCells();
+            assertNotNull(sampler.column(-1, -1).support());
+            assertEquals(states, sampler.scannedStates(), "精采不得再计算已认证的四层支撑及其上方空气");
+            assertEquals(cells, sampler.scannedCells());
+        } finally { sampler.close(); }
+    }
+
+    @Test void everyAcceptedCellWidthUsesTheActualColumnOffsetAcrossNegativeCoordinates() {
+        var original = registries.lookupOrThrow(Registries.NOISE_SETTINGS)
+                .getOrThrow(NoiseGeneratorSettings.OVERWORLD).value();
+        var random = RandomState.create(original, registries.lookupOrThrow(Registries.NOISE), 20261225L);
+        for (int horizontal = 1; horizontal <= 4; horizontal++) {
+            var noise = NoiseSettings.create(-64, 384, horizontal, 2);
+            int width = noise.getCellWidth();
+            int[] heights = new int[width * width];
+            for (int n = 0; n < heights.length; n++) heights[n] = 64 + n;
+            try (var completed = new SessionCellCache<NoiseSurfaceSampler.Heights>(1)) {
+                completed.get((long) -2 << 32 | 0xffffffffL, () -> new NoiseSurfaceSampler.Heights(
+                        heights, heights.clone(), new net.minecraft.world.level.block.state.BlockState[heights.length][],
+                        true));
+                var sampler = new NoiseSurfaceSampler(random, noise, original,
+                        NoiseSurfaceSampler.fluidPicker(original), completed);
+                try {
+                    for (int z = 0; z < width; z++) for (int x = 0; x < width; x++) {
+                        int worldX = -2 * width + x, worldZ = -width + z;
+                        int expected = 64 + x + z * width;
+                        assertEquals(expected, sampler.worldSurface(worldX, worldZ), "噪声单元宽度=" + width);
+                        assertEquals(expected, sampler.solidTop(worldX, worldZ));
+                        assertEquals(expected, sampler.column(worldX, worldZ).surface());
+                        assertEquals(expected, sampler.routeColumn(worldX, worldZ).surface());
+                    }
+                    assertEquals(0, sampler.scannedStates(), "完整缓存取列不能重新计算地形");
+                } finally { sampler.close(); }
+            }
+        }
     }
 
     @Test void certifiedAirScanningCostGrowsWithTheActualWorldHeightAndCacheHitsAddNoWork() {

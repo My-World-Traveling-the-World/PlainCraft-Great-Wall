@@ -36,7 +36,7 @@ public final class RealizationPlanner {
             // 只复用拥有独立存储的地基快照，其他调用者仍进行防御性复制。
             foundationFloor=FoundationFloorSnapshot.copyOf(foundationFloor);
             foundations=List.copyOf(foundations);
-            // 独立 HashMap 快照供各构件重试共享，避免反复复制整单元证据及开放寻址表的碰撞聚集。
+            // 已冻结的逐列证据供构件重试共享；外部可变表仍建立独立快照。
             columns=EntranceColumns.copyOf(columns);
             if(gateRevision<0)throw new IllegalArgumentException("negative revision");
             local.plaincraft.greatwall.model.WallTypes.requireHash(protectionHash);
@@ -243,20 +243,20 @@ public final class RealizationPlanner {
                 ?memos==null?new ImportedRibbonProjection(stations,sites):memos.projections.get(input.plans(),stations,sites):null;
         var importedBoxes=ImportedSiteGeometry.enabled(recipe)?sites.stream().filter(s->s.state()==SiteState.PLANNED)
                 .map(ImportedSiteGeometry::bounds).toList():List.<Bounds>of();
-        var columnEntries=input.columns().entrySet().stream().sorted(Map.Entry.<Point3i,SurfaceProbe.ColumnView>comparingByKey(
-                Comparator.comparingInt(Point3i::z).thenComparingInt(Point3i::x).thenComparingInt(Point3i::y))).toList();
-        for(var e:columnEntries) {
-            if(e.getKey().y()!=0)throw new IllegalArgumentException("column keys use y=0, independent of contract W");
-            int x=e.getKey().x(),z=e.getKey().z();
+        var columnPositions=input.columns().keySet().stream().sorted(
+                Comparator.comparingInt(Point3i::z).thenComparingInt(Point3i::x).thenComparingInt(Point3i::y)).toList();
+        for(var position:columnPositions) {
+            if(position.y()!=0)throw new IllegalArgumentException("column keys use y=0, independent of contract W");
+            int x=position.x(),z=position.z();
             // 大楼背后低地不属于接引墙，不可夹到端面并制造一段假的无支撑缺口。
             if(importedProjection!=null&&importedBoxes.stream().anyMatch(b->x>=b.minX()&&x<b.maxXExclusive()&&z>=b.minZ()&&z<b.maxZExclusive()))continue;
             var contract=importedProjection==null?contractFor(input,stations,x,z):importedProjection.contract(x,z);
             if(contract==null||importedProjection!=null&&(contract.globalSQ8()<stations.getFirst().globalSQ8()
                     ||contract.globalSQ8()>=stations.getLast().globalSQ8()))continue;
             if(contract.globalSQ8()<Math.max(0,from-160L*256)||contract.globalSQ8()>=to+160L*256)continue;
-            var gap=ProtectedColumnView.use(e.getValue(),e.getKey(),input.protectedBounds(),column->{
+            var gap=ProtectedColumnView.use(input.columns().get(position),position,input.protectedBounds(),column->{
                 var value=probe.probe(column,contract.walkY(),bounds);
-                supported.put(new Point3i(e.getKey().x(),contract.walkY(),e.getKey().z()),value);
+                supported.put(new Point3i(x,contract.walkY(),z),value);
                 int lateral=contract.lateralCell();
                 if(importedProjection!=null && Math.abs(lateral)<=5) {
                     // 预检按实际净空及深地基验收；有冲突交给收口流程，保留单元中其余区块。

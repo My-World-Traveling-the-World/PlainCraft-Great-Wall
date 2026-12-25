@@ -83,7 +83,7 @@
   "plaincraft.great_wall.loading_progress.detail.compile_unknown": "区块计划已发布",
   "plaincraft.great_wall.loading_progress.detail.done": "完成",
   "plaincraft.great_wall.loading_progress.detail_lanes": "活跃 %s / 上限 %s 通道 · 总进度 %s%%",
-  "plaincraft.great_wall.loading_progress.detail_terrain": "地形已计算 %s 个噪声单元（含选线与精采）",
+  "plaincraft.great_wall.loading_progress.detail_terrain": "地形计算：完整单元 %s，选线单列 %s",
   "plaincraft.great_wall.loading_progress.failed": "预热失败，请查看日志",
   "plaincraft.great_wall.loading_progress.root.macro": "原始地形与群系粗采样",
   "plaincraft.great_wall.loading_progress.status_macro": "原始地形与群系粗采样 · 已检查 %s/%s 个网格位置",

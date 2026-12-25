@@ -16,8 +16,9 @@ import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.blending.Blender;
 
 /**
- * 用原版 NoiseChunk 同步扫描一个噪声单元的地表、实心顶部和墙基支撑层。
- * 可变扫描器由单个通道独占，已完成的单元结果通过会话缓存跨通道复用。
+ * 用原版 NoiseChunk 取得地表、实心顶部和墙基支撑层。
+ * 精采按完整噪声单元复用，稀疏选线只扫描所求列，两类已完成结果在会话内共享。
+ * 可变扫描器由单个通道独占。
  * 扫描从维度上沿开始，正式证据始终来自实际方块状态。
  */
 final class NoiseSurfaceSampler {
@@ -34,14 +35,20 @@ final class NoiseSurfaceSampler {
     private final BlockState defaultBlock;
     // 会话工厂显式管理缓存，单独创建的采样器拥有自己的缓存。
     private final SessionCellCache<Heights> cache;
+    private final SessionCellCache<Column> routeColumns;
     private final boolean ownsCache;
+    private final boolean ownsRouteColumns;
     private final java.util.concurrent.atomic.AtomicLong cacheHits = new java.util.concurrent.atomic.AtomicLong();
     private final java.util.concurrent.atomic.AtomicLong cacheMisses = new java.util.concurrent.atomic.AtomicLong();
     private final java.util.concurrent.atomic.AtomicLong waitNanos = new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.atomic.AtomicLong routeHits = new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.atomic.AtomicLong routeMisses = new java.util.concurrent.atomic.AtomicLong();
 
     public long cacheHits() { return cacheHits.get(); }
     public long cacheMisses() { return cacheMisses.get(); }
     long waitNanos() { return waitNanos.get(); }
+    long routeHits() { return routeHits.get(); }
+    long routeMisses() { return routeMisses.get(); }
     private long sweeps;
     private long corrections;
     private final java.util.concurrent.atomic.AtomicLong scannedStates = new java.util.concurrent.atomic.AtomicLong();
@@ -54,41 +61,76 @@ final class NoiseSurfaceSampler {
 
     NoiseSurfaceSampler(RandomState randomState, NoiseSettings noiseSettings,
             NoiseGeneratorSettings generatorSettings, Aquifer.FluidPicker fluidPicker,SessionCellCache<Heights> shared) {
+        this(randomState, noiseSettings, generatorSettings, fluidPicker, shared, null);
+    }
+
+    NoiseSurfaceSampler(RandomState randomState, NoiseSettings noiseSettings,
+            NoiseGeneratorSettings generatorSettings, Aquifer.FluidPicker fluidPicker,
+            SessionCellCache<Heights> shared, SessionCellCache<Column> sharedRouteColumns) {
         this.randomState=randomState;this.noiseSettings=noiseSettings;
         this.generatorSettings=generatorSettings;this.fluidPicker=fluidPicker;
         this.defaultBlock=generatorSettings.defaultBlock();
         ownsCache=shared==null;
         cache=ownsCache ? new SessionCellCache<>(CACHE_CELLS) : shared;
+        ownsRouteColumns = sharedRouteColumns == null;
+        routeColumns = ownsRouteColumns ? new SessionCellCache<>(CACHE_CELLS) : sharedRouteColumns;
     }
 
-    void close() { if(ownsCache)cache.close(); }
+    void close() {
+        if (ownsCache) cache.close();
+        if (ownsRouteColumns) routeColumns.close();
+    }
 
     /** 返回原版 WORLD_SURFACE_WG 高度，即最上方非空气方块的上一格，无结果时为维度下界。 */
     int worldSurface(int x, int z) {
-        int cellWidth = noiseSettings.getCellWidth();
-        return heightsFor(x, z).worldSurface[(x & (cellWidth - 1)) + ((z & (cellWidth - 1)) * cellWidth)];
+        return heightsFor(x, z).worldSurface[columnIndex(x, z)];
     }
 
     /** 返回最上方非空气、非流体方块的上一格，墙基证据与该高度使用同一个锚点。 */
     int solidTop(int x, int z) {
-        int cellWidth = noiseSettings.getCellWidth();
-        return heightsFor(x, z).solidTop[(x & (cellWidth - 1)) + ((z & (cellWidth - 1)) * cellWidth)];
+        return heightsFor(x, z).solidTop[columnIndex(x, z)];
     }
 
     /** 返回从实心顶部向下的四层状态副本，包含空气；无法取得时返回 null。 */
     BlockState[] supportColumn(int x, int z) {
-        int cellWidth = noiseSettings.getCellWidth();
-        BlockState[] support = heightsFor(x, z).support[(x & (cellWidth - 1)) + ((z & (cellWidth - 1)) * cellWidth)];
+        BlockState[] support = heightsFor(x, z).support[columnIndex(x, z)];
         return support == null ? null : support.clone();
     }
 
     /** 一次查表交付同列的三份自然证据，支撑数组仅在包内借读，游标自行复制所需层。 */
     record Column(int surface, int solid, BlockState[] support) {}
     Column column(int x, int z) {
-        int width = noiseSettings.getCellWidth();
-        int index = (x & (width - 1)) + (z & (width - 1)) * width;
+        int index = columnIndex(x, z);
         var heights = heightsFor(x, z);
         return new Column(heights.worldSurface()[index], heights.solidTop()[index], heights.support()[index]);
+    }
+
+    /** 稀疏选线只扫描所求列；密集精采已完成时直接复用该单元。 */
+    Column routeColumn(int x, int z) {
+        int width = noiseSettings.getCellWidth();
+        int cellX = Math.floorDiv(x, width), cellZ = Math.floorDiv(z, width);
+        int index = columnIndex(x, z);
+        var completeCell = cache.completed(pack(cellX, cellZ));
+        if (completeCell != null) {
+            routeHits.incrementAndGet();
+            return new Column(completeCell.worldSurface()[index], completeCell.solidTop()[index],
+                    completeCell.support()[index]);
+        }
+        var lookup = routeColumns.get(pack(x, z), () -> {
+            var heights = sweepCell(cellX, cellZ, noiseSettings.height(), index);
+            return new Column(heights.worldSurface()[index], heights.solidTop()[index], heights.support()[index]);
+        });
+        waitNanos.addAndGet(lookup.waitNanos());
+        if (lookup.built()) routeMisses.incrementAndGet(); else routeHits.incrementAndGet();
+        return lookup.value();
+    }
+
+    private static long pack(int x, int z) { return (long) x << 32 | z & 0xffffffffL; }
+
+    /** 原版还接受 12 格宽单元，负坐标取余不能用二次幂掩码代替。 */
+    private int columnIndex(int x, int z) {
+        int width = noiseSettings.getCellWidth();
+        return Math.floorMod(x, width) + Math.floorMod(z, width) * width;
     }
 
     long sweeps() { return sweeps; }
@@ -98,7 +140,7 @@ final class NoiseSurfaceSampler {
     void countedCorrection() { corrections++; }
 
     private Heights heightsFor(int x, int z) {
-        // 以噪声单元为键，稀疏列请求只计算 cellWidth² 列，避免放大到整块的 256 列。
+        // 连续精采以噪声单元为键；稀疏选线由 routeColumn 逐列请求，均不扩成整个区块。
         int cellWidth = noiseSettings.getCellWidth();
         long key = ((long) Math.floorDiv(x, cellWidth) << 32) ^ (Math.floorDiv(z, cellWidth) & 0xffffffffL);
         int cellX = Math.floorDiv(x, cellWidth);
@@ -117,6 +159,11 @@ final class NoiseSurfaceSampler {
     }
 
     private Heights sweepCell(int cellX, int cellZ, int airSkipMargin) {
+        return sweepCell(cellX, cellZ, airSkipMargin, -1);
+    }
+
+    /** requested 为负数时采完整单元，否则只认证所求列，扫描高度及支撑规则相同。 */
+    private Heights sweepCell(int cellX, int cellZ, int airSkipMargin, int requested) {
         int cellWidth = noiseSettings.getCellWidth();
         int columns = cellWidth * cellWidth;
         int[] worldSurface = new int[columns];
@@ -134,8 +181,13 @@ final class NoiseSurfaceSampler {
         java.util.Arrays.fill(supportDepth, -1);
         byte[] unresolvedMasks = new byte[columns];
         // 三个位分别跟踪地表、实心顶部与支撑层，支撑完成前继续扫描顶部以下的方块。
-        Arrays.fill(unresolvedMasks, (byte) 0x07);
-        int unresolvedColumns = columns;
+        if (requested < 0) Arrays.fill(unresolvedMasks, (byte) 0x07);
+        else unresolvedMasks[requested] = 0x07;
+        int unresolvedColumns = requested < 0 ? columns : 1;
+        int firstX = requested < 0 ? 0 : requested % cellWidth;
+        int endX = requested < 0 ? cellWidth : firstX + 1;
+        int firstZ = requested < 0 ? 0 : requested / cellWidth;
+        int endZ = requested < 0 ? cellWidth : firstZ + 1;
 
         Predicate<BlockState> worldSurfacePredicate = Heightmap.Types.WORLD_SURFACE_WG.isOpaque();
         // 支撑锚点使用首个非空气、非流体方块，与 solidTop 的高度口径保持一致。
@@ -145,6 +197,23 @@ final class NoiseSurfaceSampler {
         int minBlockZ = cellZ * cellWidth;
         // 首行实体保留未认证标记，诊断短扫可能漏顶，正式上沿命中仍交给世界上界判据。
         boolean startedInsideGround = false;
+        if (requested < 0 && airSkipMargin >= noiseSettings.height()) {
+            // 精采只补尚未完成的列。借读不等待在途选线，两个缓存之间没有交叉等待。
+            for (int z = 0; z < cellWidth; z++) for (int x = 0; x < cellWidth; x++) {
+                var completed = routeColumns.completed(pack(minBlockX + x, minBlockZ + z));
+                if (completed == null || completed.support() == null
+                        || completed.support()[SUPPORT_STATES - 1] == null) continue;
+                int index = x + z * cellWidth;
+                worldSurface[index] = completed.surface();
+                solidTop[index] = completed.solid();
+                support[index] = completed.support();
+                unresolvedMasks[index] = 0;
+                unresolvedColumns--;
+                startedInsideGround |= completed.solid() == minY + noiseSettings.height();
+            }
+            if (unresolvedColumns == 0)
+                return new Heights(worldSurface, solidTop, support, !startedInsideGround);
+        }
         long states = 0, cells = 0;
         AccessibleNoiseChunk noiseChunk = new AccessibleNoiseChunk(1, randomState, minBlockX, minBlockZ,
                 noiseSettings, ZeroBeardifier.INSTANCE, generatorSettings, fluidPicker);
@@ -169,9 +238,9 @@ final class NoiseSurfaceSampler {
                 for (int inCellY = cellHeight - 1; inCellY >= 0; inCellY--) {
                     int blockY = (cellNoiseMinY + cellY) * cellHeight + inCellY;
                     noiseChunk.updateForY(blockY, (double) inCellY / cellHeight);
-                    for (int inCellX = 0; inCellX < cellWidth; inCellX++) {
+                    for (int inCellX = firstX; inCellX < endX; inCellX++) {
                         noiseChunk.updateForX(minBlockX + inCellX, (double) inCellX / cellWidth);
-                        for (int inCellZ = 0; inCellZ < cellWidth; inCellZ++) {
+                        for (int inCellZ = firstZ; inCellZ < endZ; inCellZ++) {
                             int index = inCellX + inCellZ * cellWidth;
                             byte mask = unresolvedMasks[index];
                             if (mask == 0) continue;

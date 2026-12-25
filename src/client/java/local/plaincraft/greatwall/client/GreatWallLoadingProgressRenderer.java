@@ -291,7 +291,8 @@ public final class GreatWallLoadingProgressRenderer {
             y += LINE;
         }
         Component terrain = Component.translatable(LANG + "detail_terrain",
-                snapshot.subFor(PrewarmProgress.Stage.PREWARM)[0]);
+                snapshot.subFor(PrewarmProgress.Stage.PREWARM)[0],
+                snapshot.subFor(PrewarmProgress.Stage.PREWARM)[1]);
         drawFitted(graphics, font, terrain, x, y, width, TEXT_MUTED);
         y += LINE;
         Component lanes = Component.translatable("plaincraft.great_wall.loading_progress.detail_lanes",
