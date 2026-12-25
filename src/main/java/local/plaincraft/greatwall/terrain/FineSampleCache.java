@@ -259,7 +259,7 @@ public final class FineSampleCache {
     }
 
     private boolean storeLocked(Collection<Entry> entries) {
-        var kept = new ArrayList<Entry>(entries.size() + keys.length);
+        var kept = new ArrayList<Entry>(entries.size());
         for (var entry : entries) {
             var sample = entry.sample();
             if (sample.quality() != Quality.REFERENCE || sample.upperCensored()) continue;
@@ -270,10 +270,7 @@ public final class FineSampleCache {
         // 锁内重读已提交快照，避免旧写者覆盖其他写者的新列；文件失效时仍可保留本实例已验证的列。
         var committed = loadLocked(file, identity);
         if (committed.keys.length == 0) committed = this;
-        for (int i = 0; i < committed.keys.length; i++) {
-            long key = committed.keys[i];
-            kept.add(new Entry((int) (key >> 32), (int) key, committed.sample(i)));
-        }
+        // 只排序本轮输入，旧列保持原有有序数组，不再逐列还原采样对象。
         kept.sort(Comparator.comparingLong(entry -> pack(entry.x(), entry.z())));
         int carried = committed.keys.length;
         Path temp = null;
@@ -285,27 +282,25 @@ public final class FineSampleCache {
             var biomeNames = new ArrayList<String>();
             var supportTable = new HashMap<BlockSpec, Integer>();
             var supportNames = new ArrayList<BlockSpec>();
-            // 先确定去重后的列和群系表，再直接写流，省去整份正文的字节数组副本。
-            var unique = new ArrayList<Entry>(kept.size());
-            long previous = 0;
-            boolean hasPrevious = false;
-            for (var entry : kept) {
-                long key = pack(entry.x(), entry.z());
-                if (hasPrevious && key == previous) continue;
-                hasPrevious = true;
-                previous = key;
-                unique.add(entry);
-                String biome = entry.sample().biomeKey();
+            // 两遍有序归并分别建立字典与写正文，只保留本轮输入和一个常数大小的游标。
+            int count = 0;
+            var columns = new MergedColumns(committed, kept);
+            while (columns.next()) {
+                if (++count > MAX_ENTRIES) throw new IOException("sample cache capacity exceeded");
+                String biome = columns.biome();
                 if (!biomeTable.containsKey(biome)) {
                     biomeTable.put(biome, biomeNames.size());
                     biomeNames.add(biome);
                 }
-                for (var layer : entry.sample().foundationSupport()) if (!supportTable.containsKey(layer.state())) {
-                    supportTable.put(layer.state(), supportNames.size());
-                    supportNames.add(layer.state());
+                for (int layer = 0; layer < 3; layer++) {
+                    var state = columns.support(layer);
+                    if (state != null && !supportTable.containsKey(state)) {
+                        supportTable.put(state, supportNames.size());
+                        supportNames.add(state);
+                    }
                 }
             }
-            if (unique.size() > MAX_ENTRIES || biomeNames.size() > MAX_BIOMES || supportNames.size() > MAX_BIOMES)
+            if (biomeNames.size() > MAX_BIOMES || supportNames.size() > MAX_BIOMES)
                 throw new IOException("sample cache capacity exceeded");
             var checksum = new java.util.zip.CRC32C();
             try (var out = new DataOutputStream(new java.util.zip.CheckedOutputStream(
@@ -315,23 +310,21 @@ public final class FineSampleCache {
                 out.writeUTF(identity);
                 out.writeInt(biomeNames.size());
                 for (String name : biomeNames) out.writeUTF(name);
-                out.writeInt(unique.size());
-                for (var entry : unique) {
-                    var sample = entry.sample();
-                    out.writeLong(pack(entry.x(), entry.z()));
-                    out.writeInt(sample.groundTopY());
-                    out.writeInt(sample.waterTopY().orElse(NO_Y));
-                    out.writeInt(sample.bedTopY().orElse(NO_Y));
-                    out.writeByte(sample.quality().ordinal());
+                out.writeInt(count);
+                columns = new MergedColumns(committed, kept);
+                while (columns.next()) {
+                    out.writeLong(columns.key);
+                    out.writeInt(columns.ground());
+                    out.writeInt(columns.water());
+                    out.writeInt(columns.bed());
+                    out.writeByte(Quality.REFERENCE.ordinal());
                     out.writeByte(0);
-                    out.writeInt(biomeTable.get(sample.biomeKey()));
-                    var support = sample.foundationSupport();
-                    int mask = 0;
+                    out.writeInt(biomeTable.get(columns.biome()));
                     for (int layer = 0; layer < 3; layer++) {
-                        out.writeInt(support.isEmpty() ? -1 : supportTable.get(support.get(layer).state()));
-                        if (!support.isEmpty() && support.get(layer).solidSupport()) mask |= 1 << layer;
+                        var state = columns.support(layer);
+                        out.writeInt(state == null ? -1 : supportTable.get(state));
                     }
-                    out.writeByte(mask);
+                    out.writeByte(columns.supportMask());
                 }
                 out.writeInt(supportNames.size());
                 for (var state : supportNames) {
@@ -346,7 +339,7 @@ public final class FineSampleCache {
             }
             Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             GreatWallMod.LOGGER.info("[GreatWall:S1C] FINE_SAMPLE_CACHE stored columns={} fresh={} carried={} file={}",
-                    unique.size(), fresh, carried, file);
+                    count, fresh, carried, file);
             return true;
         } catch (IOException e) {
             GreatWallMod.LOGGER.warn("[GreatWall:S1C] fine sample cache {} could not be written ({})", file, e.toString());
@@ -356,6 +349,58 @@ public final class FineSampleCache {
             catch (IOException cleanup) {
                 GreatWallMod.LOGGER.warn("[GreatWall:采样] 缓存临时文件清理失败 file={} reason={}", temp, cleanup.toString());
             }
+        }
+    }
+
+    /** 按已提交数组与本轮有序输入归并，同列先用本轮第一份有效样本。 */
+    private static final class MergedColumns {
+        private final FineSampleCache committed;
+        private final java.util.List<Entry> fresh;
+        private int nextCommitted, nextFresh, currentCommitted;
+        private long key;
+        private ColumnSample sample;
+
+        MergedColumns(FineSampleCache committed, java.util.List<Entry> fresh) {
+            this.committed = committed;
+            this.fresh = fresh;
+        }
+
+        boolean next() {
+            if (nextCommitted == committed.keys.length && nextFresh == fresh.size()) return false;
+            if (nextCommitted < committed.keys.length && (nextFresh == fresh.size()
+                    || committed.keys[nextCommitted] < pack(fresh.get(nextFresh).x(), fresh.get(nextFresh).z()))) {
+                currentCommitted = nextCommitted++;
+                key = committed.keys[currentCommitted];
+                sample = null;
+            } else {
+                var entry = fresh.get(nextFresh++);
+                key = pack(entry.x(), entry.z());
+                sample = entry.sample();
+                while (nextFresh < fresh.size() && pack(fresh.get(nextFresh).x(), fresh.get(nextFresh).z()) == key)
+                    nextFresh++;
+                if (nextCommitted < committed.keys.length && committed.keys[nextCommitted] == key) nextCommitted++;
+            }
+            return true;
+        }
+
+        int ground() { return sample == null ? committed.groundTopY[currentCommitted] : sample.groundTopY(); }
+        int water() { return sample == null ? committed.waterTopY[currentCommitted] : sample.waterTopY().orElse(NO_Y); }
+        int bed() { return sample == null ? committed.bedTopY[currentCommitted] : sample.bedTopY().orElse(NO_Y); }
+        String biome() {
+            return sample == null ? committed.biomes[committed.biomeIndex[currentCommitted]] : sample.biomeKey();
+        }
+        BlockSpec support(int layer) {
+            if (sample != null)
+                return sample.foundationSupport().isEmpty() ? null : sample.foundationSupport().get(layer).state();
+            int index = committed.supportIndex[currentCommitted * 3 + layer];
+            return index < 0 ? null : committed.supportStates[index];
+        }
+        int supportMask() {
+            if (sample == null) return committed.supportMask[currentCommitted];
+            int mask = 0;
+            for (int layer = 0; layer < sample.foundationSupport().size(); layer++)
+                if (sample.foundationSupport().get(layer).solidSupport()) mask |= 1 << layer;
+            return mask;
         }
     }
 

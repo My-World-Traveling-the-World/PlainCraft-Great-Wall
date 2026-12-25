@@ -23,6 +23,49 @@ import org.junit.jupiter.api.io.TempDir;
 /** 验证地形身份不匹配或缓存文件不完整时拒绝复用。 */
 class FineSampleCacheTest {
 
+    @Test void incrementalMergesMatchCompleteWritesForMixedKeysAndSupport(@TempDir Path dir) throws IOException {
+        var random = new java.util.Random(20261225L);
+        var previous = new java.util.TreeMap<Long, FineSampleCache.Entry>();
+        var file = dir.resolve("incremental.bin");
+        var cache = FineSampleCache.load(file, "identity");
+        for (int round = 0; round < 8; round++) {
+            var updates = new java.util.ArrayList<FineSampleCache.Entry>();
+            updates.add(new FineSampleCache.Entry(Integer.MIN_VALUE, Integer.MIN_VALUE, mixedSample(60 + round, round)));
+            updates.add(new FineSampleCache.Entry(Integer.MAX_VALUE, Integer.MAX_VALUE, mixedSample(80 + round, round + 1)));
+            for (int i = 0; i < 40; i++) {
+                int x = random.nextInt(13) - 6, z = random.nextInt(13) - 6;
+                updates.add(new FineSampleCache.Entry(x, z, mixedSample(64 + i, i)));
+                updates.add(new FineSampleCache.Entry(x, z, reference(200)));
+                updates.add(new FineSampleCache.Entry(x, z, new ColumnSample(300, OptionalInt.empty(),
+                        OptionalInt.empty(), "minecraft:plains", Quality.COARSE, false)));
+            }
+            var expected = new java.util.TreeMap<Long, FineSampleCache.Entry>();
+            for (var update : updates) if (update.sample().quality() == Quality.REFERENCE)
+                expected.putIfAbsent(FineSampleCache.pack(update.x(), update.z()), update);
+            previous.forEach(expected::putIfAbsent);
+
+            // 故意复用最初的空实例，保存必须合并最新磁盘，不能依赖本实例旧列。
+            assertTrue(cache.tryStore(updates));
+            var complete = dir.resolve("complete-" + round + ".bin");
+            assertTrue(FineSampleCache.load(complete, "identity").tryStore(expected.values()));
+            org.junit.jupiter.api.Assertions.assertArrayEquals(Files.readAllBytes(complete), Files.readAllBytes(file),
+                    "增量与完整写入的字典、列顺序、支撑位和校验和应逐字节相同");
+            var reopened = FineSampleCache.load(file, "identity");
+            assertEquals(expected.size(), reopened.size());
+            for (var entry : expected.values()) assertEquals(entry.sample(), reopened.get(entry.x(), entry.z()));
+            previous = expected;
+        }
+    }
+
+    private static ColumnSample mixedSample(int y, int variant) {
+        var log = new SupportLayer(new BlockSpec("minecraft:oak_log",
+                Map.of("axis", variant % 2 == 0 ? "x" : "y")), true);
+        var air = new SupportLayer(new BlockSpec("minecraft:cave_air", Map.of()), false);
+        return new ColumnSample(y, variant % 2 == 0 ? OptionalInt.of(y + 1) : OptionalInt.empty(),
+                OptionalInt.of(y), variant % 2 == 0 ? "minecraft:river" : "minecraft:plains",
+                Quality.REFERENCE, false, variant % 3 == 0 ? List.of() : List.of(log, air, log));
+    }
+
     @Test void capturedSupportStatesAndGapsSurviveWarmReload(@TempDir Path dir) throws IOException {
         Path file = dir.resolve("support.bin");
         var stone = new SupportLayer(new BlockSpec("minecraft:stone", Map.of()), true);
