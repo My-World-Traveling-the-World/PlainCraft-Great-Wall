@@ -315,8 +315,8 @@ public final class FineSampleCache {
             if (biomeNames.size() > MAX_BIOMES || supportNames.size() > MAX_BIOMES)
                 throw new IOException("sample cache capacity exceeded");
             var checksum = new java.util.zip.CRC32C();
-            try (var out = new DataOutputStream(new java.util.zip.CheckedOutputStream(
-                    new BufferedOutputStream(Files.newOutputStream(temp), 1 << 16), checksum))) {
+            try (var out = new DataOutputStream(new BufferedOutputStream(
+                    new java.util.zip.CheckedOutputStream(Files.newOutputStream(temp), checksum), 1 << 16))) {
                 out.writeInt(MAGIC);
                 out.writeInt(FORMAT);
                 out.writeUTF(identity);
@@ -347,6 +347,8 @@ public final class FineSampleCache {
                         out.writeUTF(property.getValue());
                     }
                 }
+                // 正文先按缓冲块计入 CRC，再写入尾部校验值；尾部自身不参与该值。
+                out.flush();
                 out.writeLong(checksum.getValue());
             }
             Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);

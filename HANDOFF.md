@@ -1,5 +1,11 @@
 # 万里长城开发指南与交接
 
+## 2026-12-25 第十六批缓存写入交接
+
+`FineSampleCache` 将既有缓冲放到 CRC 流外层，刷出完整正文后保存校验值，再关闭并原子替换。约 10 万列保存的写侧校验更新由 1101434 次降至 61 次，同输入文件逐字节一致。新增边界测试和刷出异常证据，定向 35/35 通过。
+
+21 个样本的完整保存墙钟中位数有下降，线程 CPU 和分配量未证明下降。正式全量、部署与同步状态见[逐项清单](../roadweaver-next/docs/maintenance/2026-12-25-offline-optimization-checklist.md)，量测方法和限制见[第十六批交付](../roadweaver-next/docs/maintenance/2026-12-25-independent-audits-sixteenth-fixes.md)。三阶段严格串行，隔离服保持暂停。
+
 ## 2026-12-25 任务状态更正交接
 
 W57–W61 的具体交付已完成多个批次，历史主题仍挂“部分完成”源于混入后续优化及实机证据。当前将已交付修复结案，扫描上界、文件故障扩展及职责整理列为优化候选，实际峰值与最终变换归入 R7/R10，见[任务状态更正](../roadweaver-next/docs/maintenance/2026-12-25-task-status-correction.md)。本次仅调整文档，隔离服保持暂停。

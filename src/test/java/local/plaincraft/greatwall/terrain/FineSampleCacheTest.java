@@ -23,6 +23,30 @@ import org.junit.jupiter.api.io.TempDir;
 /** 验证地形身份不匹配或缓存文件不完整时拒绝复用。 */
 class FineSampleCacheTest {
 
+    @Test void bufferedWritesChecksumOnlyTheBodyAndEmptyStoresKeepTheFile(@TempDir Path dir) throws IOException {
+        for (int count : new int[]{0, 1, 2048, 8192}) {
+            Path file = dir.resolve("buffered-" + count + ".bin");
+            var writer = FineSampleCache.load(file, "identity");
+            assertTrue(writer.tryStore(List.of()));
+            org.junit.jupiter.api.Assertions.assertFalse(Files.exists(file));
+            if (count == 0) continue;
+            var entries = new java.util.ArrayList<FineSampleCache.Entry>();
+            for (int i = 0; i < count; i++) entries.add(new FineSampleCache.Entry(i, -i, mixedSample(64 + i % 32, i)));
+            assertTrue(writer.tryStore(entries));
+            byte[] written = Files.readAllBytes(file);
+            assertEquals(count > 1, written.length > (1 << 16));
+            var checksum = new java.util.zip.CRC32C();
+            checksum.update(written, 0, written.length - Long.BYTES);
+            assertEquals(checksum.getValue(), java.nio.ByteBuffer.wrap(written).getLong(written.length - Long.BYTES),
+                    "尾部必须保存全部正文的 CRC，不能漏掉尚未刷出的正文或计入尾部自身");
+            var reloaded = FineSampleCache.load(file, "identity");
+            assertEquals(count, reloaded.size());
+            assertEquals(entries.getLast().sample(), reloaded.get(count - 1, 1 - count));
+            assertTrue(writer.tryStore(List.of()));
+            org.junit.jupiter.api.Assertions.assertArrayEquals(written, Files.readAllBytes(file));
+        }
+    }
+
     @Test void decodedSupportLayersAreSharedAcrossColumnsAndReads(@TempDir Path dir) {
         var entries = new java.util.ArrayList<FineSampleCache.Entry>();
         var stone = new BlockSpec("minecraft:stone", Map.of());
