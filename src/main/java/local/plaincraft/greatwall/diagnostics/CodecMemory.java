@@ -174,6 +174,7 @@ public final class CodecMemory implements AutoCloseable {
     }
 
     public static void writeUtf8(DataOutputStream out, String value, int limit) throws IOException {
+        if (value.length() <= limit && out instanceof CodecIO.BoundedOutput stream && stream.tryAscii(value)) return;
         int length = utf8Length(value);
         if (length > limit) throw new IOException("string exceeds " + limit + " bytes");
         out.writeInt(length);

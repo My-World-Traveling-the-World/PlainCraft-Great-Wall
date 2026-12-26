@@ -38,9 +38,20 @@ final class LandCorridor {
     private int station, probe, side, bank, count, columnCount;
     private int maximumCertifiedShore;
     private boolean wetCenter, wetLeft, wetRight, routing;
+    private final int firstStation, stationStride;
+    private final boolean surveyOnly;
 
     LandCorridor(GreatWallConfig.Semantic parameters, int start, int end) {
+        this(parameters, start, end, 0, 1);
+    }
+
+    /** 分片按截面交错取证。岸线向相邻截面延伸、引导候选和到达代价仍由整段顺序计算。 */
+    LandCorridor(GreatWallConfig.Semantic parameters, int start, int end, int firstStation, int stationStride) {
         this.parameters = parameters;
+        this.firstStation = firstStation;
+        this.stationStride = stationStride;
+        this.surveyOnly = stationStride > 1;
+        station = firstStation;
         if (Math.abs((long) end - start) > SharedLandSeam.MAX_CHANGE) {
             throw new IllegalArgumentException("shared seam exceeds the production heading envelope");
         }
@@ -66,12 +77,17 @@ final class LandCorridor {
             survey(obstacle || wet);
             return false;
         }
-        int index = columnIndexes.get(columns[probe]);
-        heights[index] = height;
-        obstacles[index] = obstacle;
-        water[index] = wet;
+        heights[probe] = height;
+        obstacles[probe] = obstacle;
+        water[probe] = wet;
         if (++probe < columnCount) return false;
         probe = 0;
+        if (surveyOnly) {
+            station += stationStride;
+            if (station > LAST) return true;
+            prepareCandidates();
+            return false;
+        }
         for (int i = 0; i < count; i++) current[i] = bestArrival(candidates[i]);
         if (station == LAST) {
             // 首个候选始终是双方约定的接缝。岸线质量在可接入该端点的路线中比较，
@@ -119,11 +135,15 @@ final class LandCorridor {
             bank = 0;
             side = side < 0 && wetRight ? 1 : 0;
         }
-        if (side != 0 || ++station <= LAST) return;
-        spread(left);
-        spread(right);
+        if (side != 0) return;
+        station += stationStride;
+        if (station <= LAST) return;
+        if (!surveyOnly) {
+            spread(left);
+            spread(right);
+        }
         routing = true;
-        station = 0;
+        station = firstStation;
         prepareCandidates();
     }
 
@@ -145,6 +165,8 @@ final class LandCorridor {
         columnIndexes.clear();
         add(Math.clamp(endQ8, low, high));
         for (int near : NEAR) add(Math.clamp(near * 256, low, high));
+        // 接缝已冻结，以上候选一定会用到。其余列依赖整段岸线或上一站的最优路径。
+        if (surveyOnly) return;
         Path guide = guidingPath();
         if (maximumCertifiedShore > 512 && guide != null) {
             int target = preferredDryOffset(guide.offsetQ8);

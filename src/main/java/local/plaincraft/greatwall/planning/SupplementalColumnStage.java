@@ -57,7 +57,7 @@ final class SupplementalColumnStage {
                     int size=(missing.size()+lanes-1)/lanes;
                     for(int from=0;from<missing.size()&&!result.isDone();from+=size) {
                         var slice=scheduler.enqueueSupplemental(missing.subList(
-                                from,Math.min(missing.size(),from+size)),cache,priority,segment);
+                                from,Math.min(missing.size(),from+size)),priority,segment);
                         slices.add(slice);
                         // allOf 会等全部兄弟结束，首错必须另行传播，才能及时撤销仍在采样的列。
                         slice.whenComplete((columns,error)->{

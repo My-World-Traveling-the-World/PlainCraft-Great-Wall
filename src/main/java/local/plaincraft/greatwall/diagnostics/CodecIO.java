@@ -35,7 +35,7 @@ public final class CodecIO {
     public static int size(int limit, Writer writer) throws IOException {
         try (var memory = CodecMemory.open()) {
             var sink = new Sink(limit, null, false);
-            writer.write(new DataOutputStream(sink));
+            writer.write(new BoundedOutput(sink));
             return sink.count;
         }
     }
@@ -55,7 +55,7 @@ public final class CodecIO {
     public static String hash(int limit, Writer writer) {
         try (var memory = CodecMemory.open()) {
             var sink = new Sink(limit, null, true, false);
-            writer.write(new DataOutputStream(sink));
+            writer.write(new BoundedOutput(sink));
             sink.flush();
             CodecMemory.charge(CodecMemory.stringBytes(64));
             return memory.keep(HexFormat.of().formatHex(sink.digest.digest()), CodecMemory.stringBytes(64));
@@ -73,7 +73,7 @@ public final class CodecIO {
     public static void write(OutputStream target, int limit, Writer writer) throws IOException {
         try (var memory = CodecMemory.open()) {
             var sink = new Sink(limit, target, false);
-            writer.write(new DataOutputStream(sink));
+            writer.write(new BoundedOutput(sink));
             sink.flush();
         }
     }
@@ -81,7 +81,7 @@ public final class CodecIO {
     private static Summary writeAndSummarizeInScope(OutputStream target, int limit, Writer writer,
             CodecMemory memory) throws IOException {
         var sink = new Sink(limit, target, true);
-        writer.write(new DataOutputStream(sink));
+        writer.write(new BoundedOutput(sink));
         sink.flush();
         long retained = 128 + CodecMemory.stringBytes(64);
         CodecMemory.charge(retained);
@@ -120,6 +120,36 @@ public final class CodecIO {
     public static MessageDigest digest() {
         try { return MessageDigest.getInstance("SHA-256"); }
         catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
+    }
+
+    /** 区块凭据中的方块名、状态和摘要多为短 ASCII 串，整串计长后直接填入原有缓冲。 */
+    static final class BoundedOutput extends DataOutputStream {
+        private final Sink sink;
+
+        private BoundedOutput(Sink sink) {
+            super(sink);
+            this.sink = sink;
+        }
+
+        boolean tryAscii(String value) throws IOException {
+            int length = value.length();
+            for (int i = 0; i < length; i++) if (value.charAt(i) > 127) return false;
+            writeInt(length);
+            sink.admit(length);
+            if (sink.buffer != null) {
+                int offset = 0;
+                while (offset < length) {
+                    int count = Math.min(length - offset, sink.buffer.length - sink.buffered);
+                    for (int i = 0; i < count; i++) sink.buffer[sink.buffered + i] = (byte) value.charAt(offset + i);
+                    offset += count;
+                    sink.buffered += count;
+                    if (sink.buffered == sink.buffer.length) sink.flush();
+                }
+            }
+            // 直接填入缓冲的字节也需反映在 DataOutputStream.size()。准入已保证总长不溢出。
+            written += length;
+            return true;
+        }
     }
 
     private static final class Sink extends OutputStream {

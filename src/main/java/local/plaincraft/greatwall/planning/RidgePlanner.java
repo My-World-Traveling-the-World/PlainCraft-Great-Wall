@@ -66,9 +66,14 @@ public final class RidgePlanner {
     }
 
     public WorkState advance(Cursor c, int primitiveLimit) {
+        return advance(c, primitiveLimit, 5);
+    }
+
+    /** 到达阶段边界后归还通道。只有不可变的天然列和接缝可以跨通道，游标始终原地结束。 */
+    private WorkState advance(Cursor c, int primitiveLimit, int untilPhase) {
         if (primitiveLimit < 1 || primitiveLimit > 4096) throw new IllegalArgumentException("primitive limit 1..4096");
         c.claimOwner();
-        for (int op = 0; op < primitiveLimit && !c.done(); op++) {
+        for (int op = 0; op < primitiveLimit && !c.done() && c.phase < untilPhase; op++) {
             if (Thread.currentThread().isInterrupted()) throw new WallFailure(FailureCode.CLOSED, "route interrupted");
             switch (c.phase) {
                 case 0 -> boundaryStep(c);
@@ -79,7 +84,33 @@ public final class RidgePlanner {
                 default -> throw new IllegalStateException("unknown route phase");
             }
         }
-        return c.done() ? WorkState.DONE : WorkState.MORE;
+        return c.done() || c.phase >= untilPhase ? WorkState.DONE : WorkState.MORE;
+    }
+
+    record SurveyStart(SegmentKey key, StructureObstacleIndex obstacles, Boundary start, Boundary end,
+            int startOffset, int endOffset, int searchColumns, int boundaryColumns,
+            Map<ColumnKey, ColumnSample> evidence) {}
+
+    boolean advanceBoundary(Cursor c, int limit) { return advance(c, limit, 1) == WorkState.DONE; }
+    boolean advanceSurvey(Cursor c, int limit) { return advance(c, limit, 3) == WorkState.DONE; }
+
+    SurveyStart boundary(Cursor c) {
+        return new SurveyStart(c.key, c.obstacles, c.start, c.end, c.startOffset, c.seamOffset,
+                c.searchColumns, c.boundaryColumns, Map.copyOf(c.ownerCache));
+    }
+
+    /** 分片只查确定会用到的列。合并后再从站零逐步评分，保留原接缝、逻辑列计数和相同的选线顺序。 */
+    Cursor resume(SurveyStart start, NaturalTerrainOracle oracle, int firstStation, int stride) {
+        Cursor c = new Cursor(start.key, oracle, start.obstacles);
+        c.phase = 1;
+        c.start = start.start;
+        c.end = start.end;
+        c.corridor = new LandCorridor(parameters, start.startOffset, start.endOffset, firstStation, stride);
+        c.searchColumns = start.searchColumns;
+        c.boundaryColumns = start.boundaryColumns;
+        c.logicalColumns = c.searchColumns + c.boundaryColumns;
+        c.seamColumns = start.evidence;
+        return c;
     }
 
     public RouteShape finish(Cursor cursor) {
@@ -338,7 +369,7 @@ public final class RidgePlanner {
         return new Point2q(center.xQ8() + dx, center.zQ8() + dz);
     }
 
-    private record ColumnKey(int x, int z) {}
+    record ColumnKey(int x, int z) {}
 
     /** 接缝和路线都需要准确地面和水面，段内同一列共享一次精采。 */
     private ColumnSample beginSample(Cursor c, Point2q point, boolean boundary) {
@@ -346,6 +377,7 @@ public final class RidgePlanner {
         c.logicalColumns++;
         var key = new ColumnKey(FixedMath.floorBlock(point.xQ8()), FixedMath.floorBlock(point.zQ8()));
         ColumnSample cached = c.ownerCache.get(key);
+        if (cached == null) cached = c.seamColumns.get(key);
         if (cached != null) return cached;
         c.columnKey = key;
         c.column = c.oracle.beginRoute(key.x(), key.z());
@@ -509,6 +541,8 @@ public final class RidgePlanner {
         private final List<Long> controls = new ArrayList<>();
         private final List<Point2q> points = new ArrayList<>();
         private final Map<ColumnKey, ColumnSample> ownerCache = new HashMap<>();
+        private Map<ColumnKey, ColumnSample> seamColumns = Map.of();
+        Map<ColumnKey, ColumnSample> surveyColumns() { return ownerCache; }
         private final Map<Long, Integer> seamEvidence = new HashMap<>();
         private final Map<Integer, Point2q> carrierCache = new HashMap<>();
         private final ColumnSample[] samples = new ColumnSample[9];

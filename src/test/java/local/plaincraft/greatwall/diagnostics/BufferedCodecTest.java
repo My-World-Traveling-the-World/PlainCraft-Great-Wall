@@ -11,6 +11,28 @@ import java.util.zip.CRC32C;
 import org.junit.jupiter.api.Test;
 
 class BufferedCodecTest {
+    @Test void utf8BulkWritesPreserveBytesPositionsAndBothLimits() throws Exception {
+        var reference = new ByteArrayOutputStream();
+        var out = new DataOutputStream(reference);
+        String[] values = {"A".repeat(8187), "minecraft:stone", "", "a\u0000b", "长城", "\ud834\udd1e", "\ud834"};
+        for (String value : values) {
+            byte[] utf8 = value.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            out.writeInt(utf8.length);
+            out.write(utf8);
+        }
+        CodecIO.Writer writer = stream -> {
+            for (String value : values) CodecMemory.writeUtf8(stream, value, 8192);
+            assertEquals(reference.size(), stream.size());
+        };
+        var target = new ByteArrayOutputStream();
+        var summary = CodecIO.writeAndSummarize(target, reference.size(), writer);
+        assertArrayEquals(reference.toByteArray(), target.toByteArray());
+        assertEquals(CodecIO.sha256(reference.toByteArray()), summary.sha256());
+        assertEquals(reference.size(), CodecIO.size(reference.size(), writer));
+        assertThrows(IOException.class, () -> CodecIO.size(reference.size() - 1, writer));
+        assertThrows(IOException.class, () -> CodecIO.size(32, stream -> CodecMemory.writeUtf8(stream, "wall", 3)));
+    }
+
     @Test void byteLengthShaCrcAndTargetMatchAnIndependentUnbufferedReference() throws Exception {
         for(int length:new int[]{0,1,8191,8192,8193,32769}){
             byte[] payload=new byte[length];new Random(length).nextBytes(payload);

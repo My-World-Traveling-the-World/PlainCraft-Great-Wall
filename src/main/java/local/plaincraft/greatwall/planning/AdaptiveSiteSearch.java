@@ -140,7 +140,9 @@ final class AdaptiveSiteSearch {
         var sample = probes.get(point);
         if (sample != null) return sample;
         if (column == null) {
-            column = oracle.begin(FixedMath.floorBlock(point.xQ8()), FixedMath.floorBlock(point.zQ8()), SampleKind.REFERENCE);
+            int x = FixedMath.floorBlock(point.xQ8()), z = FixedMath.floorBlock(point.zQ8());
+            // 间距 12 格的筛选点只取所在列。楼脚复核逐格相邻，沿用整噪声单元复用。
+            column = exact == null ? oracle.beginRoute(x, z) : oracle.begin(x, z, SampleKind.REFERENCE);
             return null;
         }
         if (!column.done()) { oracle.advance(column, 1); return null; }

@@ -49,10 +49,15 @@ public final class EndCap implements ComponentTemplate {
         return List.copyOf(result);
     }
     private static Station[] edge(List<Station> stations,long s) {
-        for(int i=1;i<stations.size();i++)if(s>=stations.get(i-1).globalSQ8()&&s<=stations.get(i).globalSQ8())
-            return new Station[]{stations.get(i-1),stations.get(i)};
-        // 弧长超出全部站点区间时无可用锚点。
-        return null;
+        if (s < stations.getFirst().globalSQ8() || s > stations.getLast().globalSQ8()) return null;
+        // 找到首个不小于 s 的后站。恰落在转角时仍沿用前一段的方向。
+        int left = 1, right = stations.size() - 1;
+        while (left < right) {
+            int mid = (left + right) >>> 1;
+            if (stations.get(mid).globalSQ8() < s) left = mid + 1;
+            else right = mid;
+        }
+        return new Station[]{stations.get(left - 1), stations.get(left)};
     }
     @Override public ComponentVoxels compile(ComponentInput input) {
         ComponentVoxels last=null;
@@ -83,12 +88,19 @@ public final class EndCap implements ComponentTemplate {
         }catch(WallFailure e){if(e.code()!=FailureCode.OWNERSHIP_CONFLICT)throw e;}
         return ComponentAssembly.empty(current.site().id(),Rasterizer.worldBounds(current.site().frame(),ENVELOPE));
     }
+    static Frame bodyFrame(Frame f, int candidate) {
+        return new Frame(f.center(), f.txQ30(), f.tzQ30(), f.walkY(), f.mirror() ^ (candidate % 2 == 1));
+    }
+    static Frame rampFrame(Frame body, int candidate) {
+        if (candidate < 2) return body;
+        return new Frame(body.center(), -body.txQ30(), -body.tzQ30(), body.walkY(), !body.mirror());
+    }
     private ComponentVoxels compileVariant(ComponentInput input,int candidate) {
-                var f=input.site().frame();boolean positiveX=candidate>=2;
-                var bodyFrame=new Frame(f.center(),f.txQ30(),f.tzQ30(),f.walkY(),f.mirror()^(candidate%2==1));
+                boolean positiveX=candidate>=2;
+                var bodyFrame=bodyFrame(input.site().frame(),candidate);
                 var current=ComponentComposer.frame(input,bodyFrame,input.site().globalSQ8());
                 // 入口无效的组合最终必为空；先验证同一个出口，避免构造随后丢弃的整座收口。
-                var rampFrame=positiveX?new Frame(f.center(),-bodyFrame.txQ30(),-bodyFrame.tzQ30(),f.walkY(),!bodyFrame.mirror()):bodyFrame;
+                var rampFrame=rampFrame(bodyFrame,candidate);
                 var rampInput=ComponentComposer.frame(current,rampFrame,current.site().globalSQ8());
                 int lower=Ramp.ground(rampInput);
                 if(lower==Integer.MIN_VALUE)return ComponentAssembly.empty(current.site().id(),Rasterizer.worldBounds(current.site().frame(),localBounds(current)));

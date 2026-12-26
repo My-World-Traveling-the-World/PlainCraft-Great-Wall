@@ -8,23 +8,21 @@ import local.plaincraft.greatwall.terrain.NaturalTerrainOracle;
 /** 游标始终留在既有原生通道，补列与初采共用REFERENCE口径和原语预算。 */
 final class SupplementalColumnCursor {
     private final List<WallFinePlanner.Target> targets;
-    private final FineSampleCache cache;
     private final Map<Long, ColumnSample> memo;
     private final List<WallFinePlanner.FineColumn> output=new ArrayList<>();
     private final List<WallFinePlanner.FineColumn> probed=new ArrayList<>();
     private int index;
     private NaturalTerrainOracle.ColumnCursor column;
-    SupplementalColumnCursor(List<WallFinePlanner.Target> targets,FineSampleCache cache,Map<Long,ColumnSample> memo) {
-        this.targets=targets;this.cache=cache;this.memo=memo;
+    SupplementalColumnCursor(List<WallFinePlanner.Target> targets, Map<Long,ColumnSample> memo) {
+        this.targets=targets;this.memo=memo;
     }
     boolean advance(NaturalTerrainOracle oracle,int limit) {
         for(int used=0;used<limit&&index<targets.size();used++) {
             var target=targets.get(index);
             if(column==null) {
+                // 分片前已查过本轮只读缓存。排队期间其他通道可能填入会话列，仅复查这部分。
                 var cached=memo.get(FineSampleCache.pack(target.x(),target.z()));
-                if(cached==null)cached=cache.get(target.x(),target.z());
                 if(cached!=null){
-                    memo.putIfAbsent(FineSampleCache.pack(target.x(),target.z()),cached);
                     output.add(target.resolve(cached));index++;
                 }
                 else column=oracle.begin(target.x(),target.z(),SampleKind.REFERENCE);

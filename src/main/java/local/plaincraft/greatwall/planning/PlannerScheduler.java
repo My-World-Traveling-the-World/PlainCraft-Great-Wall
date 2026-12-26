@@ -179,7 +179,11 @@ public final class PlannerScheduler implements AutoCloseable {
         promote(segment, priority);
         return admissions.acquire(new PlannerAdmissions.Key("route", segment), MIB, RouteShape.class, () -> {
             var result = flight(routeFlights, key);
-            afterStructurePreparation(segment, result, () -> enqueue(new RouteJob(key, priority, result)));
+            afterStructurePreparation(segment, result, () -> {
+                int stripes = landFirstPlanning() && !state.containsKey("startup-handoff")
+                        ? Math.toIntExact(Math.ceilDiv(lanes.size(), Math.max(1, startupRange.segments()))) : 1;
+                new RouteStage(key, priority, ridge, pump, this::enqueue, () -> sequence++).start(stripes, result);
+            });
             return result.thenApply(v -> v);
         });
     }
@@ -351,9 +355,9 @@ public final class PlannerScheduler implements AutoCloseable {
     }
 
     CompletableFuture<List<WallFinePlanner.FineColumn>> enqueueSupplemental(List<WallFinePlanner.Target> targets,
-            local.plaincraft.greatwall.terrain.FineSampleCache cache,Priority priority,long segment) {
+            Priority priority,long segment) {
         var result=new CompletableFuture<List<WallFinePlanner.FineColumn>>();
-        enqueue(new SupplementalJob(targets,cache,priority,result,segment));
+        enqueue(new SupplementalJob(targets,priority,result,segment));
         return result;
     }
 
@@ -930,7 +934,7 @@ public final class PlannerScheduler implements AutoCloseable {
     }
     private static long segmentOf(PlannerJob<?> job) {
         return switch (job) {
-            case PlannerScheduler.RouteJob route -> route.key.index();
+            case RouteStage.Step<?> route -> route.segment();
             case PlannerScheduler.HydroJob hydro -> hydro.routes.center().key().index();
             case PlannerScheduler.SiteSelectionJob selection -> selection.inputs.geometry.key().index();
             case PlannerScheduler.SupplementalJob supplemental -> supplemental.segment;
@@ -1009,10 +1013,10 @@ public final class PlannerScheduler implements AutoCloseable {
         private final CompletableFuture<List<WallFinePlanner.FineColumn>> completion;
         private final long segment;
         private SupplementalJob(List<WallFinePlanner.Target> targets,
-                local.plaincraft.greatwall.terrain.FineSampleCache cache,Priority priority,
+                Priority priority,
                 CompletableFuture<List<WallFinePlanner.FineColumn>> result,long segment) {
             super(PlannerScheduler.this.sequence++,priority,"SUPPLEMENTAL_COLUMNS",result);
-            cursor=new SupplementalColumnCursor(targets,cache,referenceColumns);completion=result;this.segment=segment;
+            cursor=new SupplementalColumnCursor(targets,referenceColumns);completion=result;this.segment=segment;
         }
         @Override boolean advance(NaturalTerrainOracle oracle,int limit){
             if(completion.isDone()){cursor.abandon(oracle);return true;}
@@ -1024,20 +1028,6 @@ public final class PlannerScheduler implements AutoCloseable {
             fineSamples.acceptSupplemental(cursor.probed());
             return cursor.result();
         }
-    }
-
-    private final class RouteJob extends PlannerJob<RouteShape> {
-        private final SegmentKey key;
-        private RidgePlanner.Cursor cursor;
-        private RouteJob(SegmentKey key, Priority priority, CompletableFuture<RouteShape> result) {
-            super(PlannerScheduler.this.sequence++, priority, "ROUTE", result); this.key = key;
-        }
-        @Override boolean advance(NaturalTerrainOracle oracle, int limit) {
-            if (cursor == null) cursor = ridge.begin(key, oracle);
-            operations += limit; return ridge.advance(cursor, limit) == WorkState.DONE;
-        }
-        @Override RouteShape value() { return ridge.finish(cursor); }
-        @Override void abandon(NaturalTerrainOracle oracle) { ridge.abandon(cursor); }
     }
 
     // 阶段只拿完成信号和切片统计，游标调度与提权仍由同一队列负责。

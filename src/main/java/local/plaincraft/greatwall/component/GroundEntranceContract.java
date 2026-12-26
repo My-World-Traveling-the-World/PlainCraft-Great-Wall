@@ -207,7 +207,7 @@ public final class GroundEntranceContract {
         return Optional.empty();
     }
 
-    private static boolean valid(ProbeResult p,int w,int g){
+    static boolean valid(ProbeResult p,int w,int g){
         return p!=null&&p.kind()==ProbeKind.SUPPORTED&&p.drop()>=0&&p.drop()<=12
                 &&p.groundTopY()>=g-12&&p.groundTopY()<w&&p.waterTopY().isEmpty();
     }

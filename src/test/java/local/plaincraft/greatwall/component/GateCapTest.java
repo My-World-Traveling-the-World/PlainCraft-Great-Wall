@@ -7,6 +7,35 @@ import local.plaincraft.greatwall.model.WallTypes.*;
 import org.junit.jupiter.api.Test;
 
 class GateCapTest {
+    @Test void repeatedEmptyCapRechecksAllDirectionsAgainstCurrentTerrain() {
+        var memo = new CapSupportMemo();
+        for (int angle : new int[]{0, 45, 115}) {
+            var missing = TemplateFixtures.input(SiteKind.END_CAP, EndCap.potentialLocalBounds(),
+                    10, -7, angle, PaletteFamily.STONE, DecayState.INTACT, 13);
+            var supported = TemplateFixtures.input(SiteKind.END_CAP, EndCap.potentialLocalBounds(),
+                    10, -7, angle, PaletteFamily.STONE, DecayState.INTACT, 12);
+            var frame = missing.site().frame();
+            assertNotNull(memo.unsupported(frame, missing.supports()::get));
+            var checked = new java.util.ArrayList<Point3i>();
+            assertNotNull(memo.unsupported(frame, point -> {
+                checked.add(point);
+                return missing.supports().get(point);
+            }));
+            assertEquals(4, checked.stream().distinct().count());
+            assertNull(memo.unsupported(frame, p -> null));
+            assertNull(memo.unsupported(frame, supported.supports()::get));
+            for (var good : checked) {
+                assertNull(memo.unsupported(frame, point -> point.equals(good)
+                        ? supported.supports().get(point) : missing.supports().get(point)));
+            }
+            var template = new EndCap(new DecayField(0), TemplateFixtures.PALETTE);
+            assertTrue(template.compileAt(missing).voxels().isEmpty());
+        }
+        assertTrue(memo.retainedBytes() > 0);
+        memo.clear();
+        assertEquals(0, memo.retainedBytes());
+    }
+
     @Test void nonWalkableCapStatesRetainRuinsWithoutReadingANonexistentRoute() {
         for(var state:java.util.List.of(DecayState.RUIN,DecayState.BURIED)) {
             var input=TemplateFixtures.input(SiteKind.END_CAP,new Bounds(-30,-33,-15,30,3,15),

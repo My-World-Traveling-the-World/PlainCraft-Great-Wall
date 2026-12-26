@@ -1,0 +1,128 @@
+package local.plaincraft.greatwall.planning;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.function.Consumer;
+import java.util.function.LongSupplier;
+import local.plaincraft.greatwall.model.WallTypes.*;
+import local.plaincraft.greatwall.terrain.NaturalTerrainOracle;
+
+/** 接缝确定后把独立截面交给现有采样通道，全部归还后再沿弧长顺序选路。 */
+final class RouteStage {
+    private final SegmentKey key;
+    private final Priority priority;
+    private final RidgePlanner planner;
+    private final Executor pump;
+    private final Consumer<PlannerJob<?>> enqueue;
+    private final LongSupplier sequence;
+
+    RouteStage(SegmentKey key, Priority priority, RidgePlanner planner, Executor pump,
+            Consumer<PlannerJob<?>> enqueue, LongSupplier sequence) {
+        this.key = key;
+        this.priority = priority;
+        this.planner = planner;
+        this.pump = pump;
+        this.enqueue = enqueue;
+        this.sequence = sequence;
+    }
+
+    void start(int stripes, CompletableFuture<RouteShape> result) {
+        if (stripes <= 1) {
+            enqueue.accept(new RouteJob(result, null, List.of()));
+            return;
+        }
+        var request = new PlanningRequest<RouteShape>();
+        result.whenComplete((route, failure) -> { if (failure != null) request.cancel(false); });
+        request.whenComplete((route, failure) -> {
+            if (failure != null) result.completeExceptionally(failure);
+            else result.complete(route);
+        });
+        var boundaries = new BoundaryJob();
+        request.track(boundaries.result).thenComposeAsync(start -> {
+            request.active();
+            var columns = new ArrayList<CompletableFuture<Map<RidgePlanner.ColumnKey, ColumnSample>>>(stripes);
+            for (int i = 0; i < stripes; i++) {
+                var stripe = new SurveyJob(start, i, stripes);
+                columns.add(request.track(stripe.result));
+                // 首错立即撤销其余分片，不能等到下一批或整段超时才归还游标。
+                stripe.result.whenComplete((v, error) -> { if (error != null) request.completeExceptionally(error); });
+                enqueue.accept(stripe);
+            }
+            return CompletableFuture.allOf(columns.toArray(CompletableFuture[]::new)).thenRunAsync(() -> {
+                request.active();
+                enqueue.accept(new RouteJob(request, start, columns.stream().map(CompletableFuture::join).toList()));
+            }, pump);
+        }, pump).whenComplete((v, error) -> { if (error != null) request.completeExceptionally(error); });
+        enqueue.accept(boundaries);
+    }
+
+    abstract class Step<T> extends PlannerJob<T> {
+        RidgePlanner.Cursor cursor;
+
+        Step(String phase, CompletableFuture<T> result) {
+            super(RouteStage.this.sequence.getAsLong(), RouteStage.this.priority, phase, result);
+        }
+
+        long segment() { return key.index(); }
+
+        @Override void abandon(NaturalTerrainOracle oracle) { planner.abandon(cursor); }
+    }
+
+    private final class BoundaryJob extends Step<RidgePlanner.SurveyStart> {
+        BoundaryJob() { super("ROUTE_SEAM", new CompletableFuture<>()); }
+
+        @Override boolean advance(NaturalTerrainOracle oracle, int limit) {
+            if (cursor == null) cursor = planner.begin(key, oracle);
+            operations += limit;
+            return planner.advanceBoundary(cursor, limit);
+        }
+
+        @Override RidgePlanner.SurveyStart value() { return planner.boundary(cursor); }
+    }
+
+    private final class SurveyJob extends Step<Map<RidgePlanner.ColumnKey, ColumnSample>> {
+        private final RidgePlanner.SurveyStart start;
+        private final int first, stride;
+
+        SurveyJob(RidgePlanner.SurveyStart start, int first, int stride) {
+            super("ROUTE_SURVEY", new CompletableFuture<>());
+            this.start = start;
+            this.first = first;
+            this.stride = stride;
+        }
+
+        @Override boolean advance(NaturalTerrainOracle oracle, int limit) {
+            if (cursor == null) cursor = planner.resume(start, oracle, first, stride);
+            operations += limit;
+            return planner.advanceSurvey(cursor, limit);
+        }
+
+        @Override Map<RidgePlanner.ColumnKey, ColumnSample> value() { return cursor.surveyColumns(); }
+    }
+
+    private final class RouteJob extends Step<RouteShape> {
+        private final RidgePlanner.SurveyStart start;
+        private final List<Map<RidgePlanner.ColumnKey, ColumnSample>> columns;
+
+        RouteJob(CompletableFuture<RouteShape> result, RidgePlanner.SurveyStart start,
+                List<Map<RidgePlanner.ColumnKey, ColumnSample>> columns) {
+            super("ROUTE", result);
+            this.start = start;
+            this.columns = columns;
+        }
+
+        @Override boolean advance(NaturalTerrainOracle oracle, int limit) {
+            if (cursor == null) {
+                cursor = start == null ? planner.begin(key, oracle) : planner.resume(start, oracle, 0, 1);
+                for (var stripe : columns) cursor.surveyColumns().putAll(stripe);
+            }
+            operations += limit;
+            return planner.advance(cursor, limit) == WorkState.DONE;
+        }
+
+        @Override RouteShape value() { return planner.finish(cursor); }
+    }
+}

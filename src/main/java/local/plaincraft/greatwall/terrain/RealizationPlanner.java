@@ -464,29 +464,40 @@ public final class RealizationPlanner {
                 input.tiles().keySet().stream().mapToInt(k->k.maxY()+1).max().orElseThrow(),29_999_000):recipe.bounds();
         var original=capSite(wall,edge.sQ8(),edge.reverse(),ribbon);
         var occupied=capObstacles(input,ribbon,limits,edge.sQ8());
+        var capSupports = memos == null ? new CapSupportMemo() : memos.capSupports;
         for(var attempt:EndCap.candidates(original,ribbon)) {
             long a=edge.reverse()?attempt.globalSQ8():attempt.globalSQ8()-30L*256;
             long b=edge.reverse()?attempt.globalSQ8()+30L*256:attempt.globalSQ8();
             if(a<edge.allowed().fromQ8()||b>edge.allowed().toQ8())continue;
+            if (capSupports.unsupported(attempt.frame(), p -> capSupport(input, p, limits, Map.of())) != null) continue;
             try {
                 var c=CompiledAllocation.component(()->((EndCap)templates.get(SiteKind.END_CAP)).compileAt(componentInput(input,attempt,ribbon,
                         new DecaySample(DecayState.INTACT,0,20),List.of(),limits,Map.of()),candidate->{
-                            var footprint=capFootprint(candidate,ribbon);
+                            var footprint=capFootprint(input,candidate,ribbon);
                             return footprint.fromQ8()>=edge.allowed().fromQ8()&&footprint.toQ8()<=edge.allowed().toQ8()
                                     &&occupied.stream().noneMatch(r->r.fromQ8()<footprint.toQ8()&&r.toQ8()>footprint.fromQ8());
                         }));
                 if(!c.voxels().isEmpty()) {
                     return capVote(Optional.of(new GroundExitDecision.Cap(c.id(),edge,
-                            attempt.globalSQ8(),c.hash(),capFootprint(c,ribbon))),evidenceHashFor(input));
+                            attempt.globalSQ8(),c.hash(),capFootprint(input,c,ribbon))),evidenceHashFor(input));
                 }
             }catch(WallFailure e){if(e.code()!=FailureCode.OWNERSHIP_CONFLICT)throw e;}
         }
         return capVote(Optional.empty(),evidenceHashFor(input));
     }
-    private static ArcInterval capFootprint(ComponentVoxels component,List<Station> ribbon) {
+    private ProbeResult capSupport(Input input, Point3i point, DimensionBounds bounds, Map<Point3i, ProbeResult> known) {
+        var existing = known.get(point);
+        if (existing != null) return existing;
+        var pos = new Point3i(point.x(), 0, point.z());
+        var column = input.columns().get(pos);
+        if (column == null) return null;
+        return ProtectedColumnView.use(column, pos, input.protectedBounds(), view -> probe.probe(view, point.y(), bounds));
+    }
+
+    private ArcInterval capFootprint(Input input,ComponentVoxels component,List<Station> ribbon) {
         long min=Long.MAX_VALUE,max=Long.MIN_VALUE;
         for(var voxel:component.voxels()) {
-            long s=WallSection.contract(ribbon,voxel.pos().x(),voxel.pos().z()).globalSQ8();
+            long s=contractFor(input,ribbon,voxel.pos().x(),voxel.pos().z()).globalSQ8();
             min=Math.min(min,Math.floorDiv(s,256)*256);max=Math.max(max,(Math.floorDiv(s,256)+1)*256);
         }
         return new ArcInterval(min,max);
@@ -596,16 +607,26 @@ public final class RealizationPlanner {
         var candidates=EndCap.candidates(site,stations);
         // 编译拒绝与空体素分别计数，每类只记录首个候选的细节，避免多候选重复刷屏。
         int capFailed=0,capEmpty=0;
+        var capSupports = memos == null ? new CapSupportMemo() : memos.capSupports;
+        var planned = ImportedSiteGeometry.enabled(recipe)
+                ? siteList(input.plans()).stream().filter(v -> v.state() == SiteState.PLANNED).toList() : List.<SiteRecord>of();
         FailureCode capFirstFailure=null;
         for(var attempt:candidates){
             if(ImportedSiteGeometry.enabled(recipe)) {
                 long a=reverse?s:Math.max(0,attempt.globalSQ8()-30L*256);
                 long b=reverse?attempt.globalSQ8()+30L*256:s;
-                boolean conflicts=siteList(input.plans()).stream().filter(v->v.state()==SiteState.PLANNED).anyMatch(v->{
+                boolean conflicts=planned.stream().anyMatch(v->{
                     long reach=ImportedSiteGeometry.reach(v.id())*256L;
                     return a<v.globalSQ8()+reach+256&&b>Math.max(0,v.globalSQ8()-reach);
                 });
                 if(conflicts)continue;
+            }
+            var unsupported = capSupports.unsupported(attempt.frame(), p -> capSupport(input, p, bounds, known));
+            if (unsupported != null) {
+                if (capEmpty++ == 0) local.plaincraft.greatwall.GreatWallMod.LOGGER.debug(
+                        "[GreatWall:diag] CAP_EMPTY s={} attemptGlobalSQ8={} walkY={} entranceReason=unsupported_all_variants first={}",
+                        s, attempt.globalSQ8(), attempt.frame().walkY(), unsupported);
+                continue;
             }
             ComponentVoxels cap;
             try{cap=CompiledAllocation.component(()->template.compileAt(componentInput(input,attempt,stations,
@@ -624,7 +645,7 @@ public final class RealizationPlanner {
             if(cap.voxels().isEmpty()){
                 if(capEmpty++==0)local.plaincraft.greatwall.GreatWallMod.LOGGER.warn(
                         "[GreatWall:diag] CAP_EMPTY 收口无合格地面入口 s={} attemptGlobalSQ8={} walkY={} entranceReason={}",
-                        s,attempt.globalSQ8(),attempt.frame().walkY(),GroundEntranceContract.lastRejectionReason());
+                        s,attempt.globalSQ8(),attempt.frame().walkY(),Objects.requireNonNullElse(GroundEntranceContract.lastRejectionReason(),"no_admissible_variant"));
                 continue;
             }
             long actual=attempt.globalSQ8();

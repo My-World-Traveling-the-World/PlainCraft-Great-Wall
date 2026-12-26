@@ -1,6 +1,7 @@
 package local.plaincraft.greatwall.terrain;
 
 import java.util.*;
+import local.plaincraft.greatwall.component.CapSupportMemo;
 import local.plaincraft.greatwall.component.WallSection;
 import java.util.function.Supplier;
 import local.plaincraft.greatwall.model.WallTypes.*;
@@ -8,6 +9,7 @@ import local.plaincraft.greatwall.diagnostics.CompileWindowMemory;
 
 /** 独占窗口拥有缓存和实现器视图；同一源可开多窗，互不替换可变状态。 */
 public final class RealizationWindow implements AutoCloseable {
+    final CapSupportMemo capSupports = new CapSupportMemo();
     final ImportedBuildingMemo buildings=new ImportedBuildingMemo();
     final ImportedProjectionMemo projections=new ImportedProjectionMemo();
     private final Map<SegmentPlan,List<Station>> stations=new IdentityHashMap<>();
@@ -32,7 +34,7 @@ public final class RealizationWindow implements AutoCloseable {
 
     /** 写入时增量记账，检查点不再扫描随段数增长的派生表；估算口径保持原常数。 */
     public CompileWindowMemory.Retained windowMemoStats(){
-        return new CompileWindowMemory.Retained(buildings.stats().bytes(),projections.stats().bytes(),derivedBytes);
+        return new CompileWindowMemory.Retained(buildings.stats().bytes(),projections.stats().bytes(),derivedBytes + capSupports.retainedBytes());
     }
     List<Station> stations(SegmentPlan plan,Supplier<List<Station>> compute){return list(stations,plan,compute,64);}
     List<SiteRecord> sites(SegmentPlan plan,Supplier<List<SiteRecord>> compute){return list(sites,plan,compute,128);}
@@ -60,7 +62,7 @@ public final class RealizationWindow implements AutoCloseable {
     /** 成功/失败都释放全部计划引用；清理后可在下一次同步调用重新计算，产物不依赖缓存。 */
     public void clearCompiledBuildings(){close();}
     @Override public void close(){
-        buildings.clear();projections.clear();stations.clear();sites.clear();waters.clear();materials.clear();
+        capSupports.clear();buildings.clear();projections.clear();stations.clear();sites.clear();waters.clear();materials.clear();
         evidence.clear();contracts.clear();derivedBytes=0;
     }
 }
