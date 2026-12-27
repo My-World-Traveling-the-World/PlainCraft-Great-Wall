@@ -71,7 +71,7 @@ final class SiteProbeBatch {
                     // 保留排在失格列之前的所有证据，后面的列停止发起新请求。
                     if (target.order > firstRejected.get()) return true;
                     long key = FineSampleCache.pack(target.x, target.z);
-                    target.sample = memo.get(key);
+                    target.sample = memo.surveyed(key);
                     if (target.sample == null && cache.size() > 0) {
                         target.sample = cache.get(target.x, target.z);
                         // 读盘已有的列登记到会话表，移交获选楼址时不再算作新采。
@@ -88,6 +88,7 @@ final class SiteProbeBatch {
                 } else {
                     target.sample = oracle.finish(column);
                     column = null;
+                    memo.rememberSurvey(FineSampleCache.pack(target.x, target.z), target.sample);
                     sampled++;
                 }
                 index++;

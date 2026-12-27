@@ -142,7 +142,7 @@ public final class PlannerScheduler implements AutoCloseable {
                 segment -> StartupWallRange.segmentFits(recipe, configuredSegments, segment));
         this.remote = new RemoteSegmentPrefetch(startupRange.segments());
         this.anchors = new AnchorField(recipe);
-        this.ridge = new RidgePlanner(recipe, anchors, settings.parameters());
+        this.ridge = new RidgePlanner(recipe, anchors, settings.parameters(), referenceColumns);
         this.heights = new HeightContractPlanner(recipe); this.sites = new SiteScheduler(recipe);
         this.pump = new PlannerPump(factory("pgw-planner-" + recipe.instance()));
         pump.setRemoveOnCancelPolicy(true);
@@ -489,7 +489,7 @@ public final class PlannerScheduler implements AutoCloseable {
         if (state.putIfAbsent("tick-enqueued", 1L) != null) return;
         pump.execute(() -> {
             state.remove("tick-enqueued");
-            state.put("startup-handoff", 1L);
+            if (state.putIfAbsent("startup-handoff", 1L) == null) referenceColumns.finishSurvey();
             if (startupTimer != null) {
                 startupTimer.cancel(false);
                 startupTimer = null;

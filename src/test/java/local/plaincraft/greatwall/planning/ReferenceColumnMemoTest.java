@@ -9,6 +9,29 @@ import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
 import org.junit.jupiter.api.Test;
 
 class ReferenceColumnMemoTest {
+    @Test void preliminarySurveysEvictIndependentlyAndReleaseOnHandoff() {
+        var memo = new ReferenceColumnMemo(2);
+        var actual = AnalyticTerrainOracle.dry(74);
+        memo.putIfAbsent(1L, actual);
+        memo.rememberSurvey(2L, actual);
+        memo.rememberSurvey(3L, actual);
+        memo.rememberSurvey(4L, actual);
+        memo.rememberSurvey(5L, new ColumnSample(90, OptionalInt.empty(), OptionalInt.empty(),
+                "minecraft:plains", Quality.COARSE, false));
+        memo.rememberSurvey(6L, new ColumnSample(80, OptionalInt.empty(), OptionalInt.empty(),
+                "minecraft:plains", Quality.REFERENCE, true));
+        assertNull(memo.surveyed(2L));
+        assertNull(memo.surveyed(5L));
+        assertNull(memo.surveyed(6L));
+        assertSame(actual, memo.surveyed(3L));
+        assertNull(memo.get(3L));
+        assertEquals(1, memo.size());
+        memo.finishSurvey();
+        memo.rememberSurvey(4L, actual);
+        assertNull(memo.surveyed(4L));
+        assertSame(actual, memo.get(1L));
+    }
+
     @Test void boundedCompletedColumnsKeepTheOriginalEvidenceAndExcludeIncompleteSamples() {
         var memo = new ReferenceColumnMemo(2);
         var original = AnalyticTerrainOracle.water(75, 70);

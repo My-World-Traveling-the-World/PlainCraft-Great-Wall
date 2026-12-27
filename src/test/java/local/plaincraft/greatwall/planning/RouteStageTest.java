@@ -18,17 +18,65 @@ class RouteStageTest {
     private final ArrayDeque<PlannerJob<?>> queue = new ArrayDeque<>();
     private final Set<RidgePlanner.ColumnKey> sampled = new HashSet<>();
 
+    @Test void adjacentSegmentsBorrowShoreEvidenceWithoutChangingTheirRoutesOrBudgets() {
+        var recipe = productionRecipe();
+        var parameters = local.plaincraft.greatwall.config.GreatWallConfig.parameters();
+        var coldPlanner = new RidgePlanner(recipe, new AnchorField(recipe), parameters);
+        try (var memo = new ReferenceColumnMemo(65536);
+             var cold = AnalyticTerrainOracle.ridge(true); var warm = AnalyticTerrainOracle.ridge(true)) {
+            var planner = new RidgePlanner(recipe, new AnchorField(recipe), parameters, memo);
+            for (int i = 0; i < 2; i++) {
+                var key = new SegmentKey(recipe.recipeHash(), recipe.dimension(), i);
+                var baseline = coldPlanner.begin(key, cold);
+                var shared = planner.begin(key, warm);
+                while (coldPlanner.advance(baseline, 64) != WorkState.DONE) { }
+                while (planner.advance(shared, 64) != WorkState.DONE) { }
+                assertEquals(coldPlanner.finish(baseline), planner.finish(shared));
+                assertEquals(baseline.logicalColumns(), shared.logicalColumns());
+            }
+            assertTrue(warm.begun() < cold.begun(), "相邻段必须实际省去接缝采样");
+        }
+    }
+
     private CompletableFuture<RouteShape> start(int stripes) {
         return start(AdaptiveSiteSearchTest.recipe(), stripes);
     }
 
     private CompletableFuture<RouteShape> start(WorldRecipe recipe, int stripes) {
-        var planner = new RidgePlanner(recipe, new AnchorField(recipe));
+        return start(recipe, stripes, null);
+    }
+
+    private CompletableFuture<RouteShape> start(WorldRecipe recipe, int stripes, ReferenceColumnMemo memo) {
+        var planner = new RidgePlanner(recipe, new AnchorField(recipe),
+                local.plaincraft.greatwall.config.GreatWallConfig.parameters(), memo);
         var key = new SegmentKey(recipe.recipeHash(), recipe.dimension(), 0);
         var stage = new RouteStage(key, Priority.PLAYER, planner, Runnable::run, queue::add, new AtomicLong()::getAndIncrement);
         var result = new CompletableFuture<RouteShape>();
         stage.start(stripes, result);
         return result;
+    }
+
+    @Test void completedSurveyBeforeCancellationCanBeReusedByDifferentStripeCounts() {
+        var recipe = productionRecipe();
+        var serial = start(recipe, 1);
+        finishLast();
+        var expected = Set.copyOf(sampled);
+        try (var memo = new ReferenceColumnMemo(65536)) {
+            sampled.clear();
+            var cancelled = start(recipe, 4, memo);
+            while (!queue.isEmpty() && !queue.getLast().phase.equals("ROUTE_CANDIDATES")) finishLast();
+            finishLast();
+            assertTrue(cancelled.cancel(false));
+            assertEquals(3, queue.size());
+            while (!queue.isEmpty()) assertTrue(queue.removeLast().result.isCancelled());
+            assertFalse(sampled.isEmpty());
+            sampled.clear();
+            var retry = start(recipe, 16, memo);
+            while (!queue.isEmpty()) finishLast();
+            assertEquals(serial.join(), retry.join());
+            assertTrue(sampled.size() < expected.size());
+            assertTrue(memo.isEmpty(), "选线调查不能直接变成正式截面");
+        }
     }
 
     private void finishLast() {

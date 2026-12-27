@@ -147,6 +147,12 @@ public final class WallFinePlanner {
                 c.column = null;
             }
         } finally {
+            if (c.walks instanceof ReferenceColumnMemo memo) {
+                for (var column : c.probed) {
+                    memo.abandonMeasurement(key(column.x(), column.z()), column.sample());
+                }
+                c.probed.clear();
+            }
             if (c.claims != null) c.claims.removeAll(c.ownedClaims);
             c.ownedClaims.clear();
         }
@@ -213,16 +219,7 @@ public final class WallFinePlanner {
             }
             var sample = c.oracle.finish(c.column);
             c.column = null;
-            c.plan.record(c.slot, sample);
-            var walked = c.pending.get(c.slot);
-            // 只有未触及探测上限的参考样本可以共享，截断值还取决于本次探测的起点。
-            if (c.walks != null && sample.quality() == Quality.REFERENCE && !sample.upperCensored()) {
-                c.walks.putIfAbsent(key(walked.x(), walked.z()), sample);
-            }
-            // 只在启用持久缓存时保留新探测结果，避免额外持有整批列。
-            if (c.cache.persistent()) {
-                c.probed.add(walked.resolve(sample));
-            }
+            recordMeasured(c, sample);
             return;
         }
         int next = c.plan.nextSlot();
@@ -230,11 +227,20 @@ public final class WallFinePlanner {
             c.slot = next;
             var target = c.pending.get(next);
             // 先查会话内实测结果，再查磁盘缓存，避免把会话命中计为磁盘未命中。
-            var cached = c.walks == null ? null : c.walks.get(key(target.x(), target.z()));
+            long packed = key(target.x(), target.z());
+            var cached = c.walks == null ? null : c.walks.get(packed);
             if (cached == null) cached = c.cache.get(target.x(), target.z());
             if (cached != null) {
                 c.plan.record(next, cached);
                 return;
+            }
+            // 选线与楼址调查只暂存候选列。首次进入正式截面时仍要登记写盘，不能当作已提交。
+            if (c.walks instanceof ReferenceColumnMemo memo) {
+                var surveyed = memo.surveyed(packed);
+                if (surveyed != null) {
+                    recordMeasured(c, surveyed);
+                    return;
+                }
             }
             c.column = c.oracle.begin(target.x(), target.z(), SampleKind.REFERENCE);
             c.probedColumns++;
@@ -263,6 +269,15 @@ public final class WallFinePlanner {
             if (FineHeightIndex.prefers(column, existing)) c.results.set(previous, column);
         }
         c.sampled.add(columnKey);
+    }
+
+    private static void recordMeasured(Cursor c, ColumnSample sample) {
+        c.plan.record(c.slot, sample);
+        var walked = c.pending.get(c.slot);
+        if (c.walks != null && sample.quality() == Quality.REFERENCE && !sample.upperCensored()) {
+            if (c.walks.putIfAbsent(key(walked.x(), walked.z()), sample) != null) return;
+        }
+        if (c.cache.persistent()) c.probed.add(walked.resolve(sample));
     }
 
     /** 普通截面可复用共享实测结果。实物占地仍需为本次施工索引输出命中的列。 */

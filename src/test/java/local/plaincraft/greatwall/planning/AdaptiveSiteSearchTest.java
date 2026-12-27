@@ -15,6 +15,66 @@ import static org.junit.jupiter.api.Assertions.*;
 class AdaptiveSiteSearchTest {
     private static final String H = PlanningFixtures.HASH;
 
+    @Test void overlappingWindowsReuseFullColumnsAndDistributeDryRowsAcrossFreeLanes() {
+        var recipe = recipe();
+        var scheduler = new SiteScheduler(recipe);
+        var window = new GeometryWindow(List.of(straight(recipe)), List.of(PrefixSummaryIndex.origin()));
+        var first = new AdaptiveSiteSearch(recipe, scheduler, StructureObstacleIndex.empty(0), window, 0, 500L * 256);
+        var next = new AdaptiveSiteSearch(recipe, scheduler, StructureObstacleIndex.empty(0), window, 500L * 256, 1000L * 256);
+        try (var terrain = new AnalyticTerrainOracle((x, z) -> AnalyticTerrainOracle.dry(70), true);
+             var memo = new ReferenceColumnMemo(65536)) {
+            int serial = surveyBatches(first, terrain, memo, 1);
+            int sampled = terrain.begun();
+            int parallel = surveyBatches(next, terrain, memo, 16);
+            assertTrue(sampled > 0);
+            assertEquals(sampled, terrain.begun(), "同一段内两个重叠调查窗的完整列只取一次");
+            assertEquals(first.result(), next.result());
+            var verified = new HashMap<Point2q, ColumnSample>();
+            next.reuseVerified(next.result(), verified);
+            assertFalse(verified.isEmpty());
+            assertTrue(parallel < serial, () -> "串行批数=" + serial + "，并行批数=" + parallel);
+        }
+    }
+
+    private static int surveyBatches(AdaptiveSiteSearch search, AnalyticTerrainOracle terrain,
+                                     ReferenceColumnMemo memo, int lanes) {
+        int batches = 0;
+        while (!search.done()) {
+            search.advance();
+            if (!search.needsColumns()) continue;
+            var batch = search.batch(8, lanes);
+            for (var slice : batch.slices().reversed()) {
+                while (!slice.advance(terrain, 32, memo, FineSampleCache.none())) { }
+            }
+            search.provide(batch);
+            batches++;
+        }
+        return batches;
+    }
+
+    @Test void cancelledSurveySharesOnlyFinishedColumnsWithTheNextBatch() {
+        var points = List.of(new Point2q(-128, 128), new Point2q(128, 128));
+        try (var terrain = AnalyticTerrainOracle.ridge(true); var memo = new ReferenceColumnMemo(4)) {
+            var first = new SiteProbeBatch(points, false, 4, 1).slices().getFirst();
+            assertFalse(first.advance(terrain, 4, memo, FineSampleCache.none()));
+            first.abandon(terrain);
+            assertEquals(2, terrain.begun());
+            assertNotNull(memo.surveyed(FineSampleCache.pack(-1, 0)));
+            assertNull(memo.surveyed(FineSampleCache.pack(0, 0)));
+            assertTrue(memo.isEmpty());
+
+            var retry = new SiteProbeBatch(points, true, 4, 2);
+            for (var slice : retry.slices().reversed()) {
+                while (!slice.advance(terrain, 1, memo, FineSampleCache.none())) { }
+            }
+            assertEquals(3, terrain.begun());
+            var output = new HashMap<Point2q, ColumnSample>();
+            retry.copyInto(output);
+            assertEquals(java.util.Set.copyOf(points), output.keySet());
+            assertTrue(memo.isEmpty());
+        }
+    }
+
     @ParameterizedTest @ValueSource(ints = {4, 8, 12, 16})
     void reverseBatchCompletionKeepsSerialSitesAndEveryFootprintColumn(int width) {
         var recipe = recipe();

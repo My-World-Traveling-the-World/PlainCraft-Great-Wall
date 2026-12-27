@@ -591,12 +591,23 @@ public final class AdjacentComponentMatrixTests implements FabricGameTest {
         for (var c : complete.values()) for (var v : c.voxels()) if (v.kind() != IntentKind.KEEP) {
             owners.add(owner(v.pos())); expectedPositions.add(v.pos());
         }
-        var compiler = new ChunkPlanCompiler(); var plans = new LinkedHashMap<ChunkKey, ChunkWritePlan>();
+        // 按生产窗口裁切整组构件。正反顺序各自解析，避免两个方向共享结果掩盖顺序差异。
+        var compiler = new ChunkPlanCompiler();
+        var forwardWindow = compiler.window();
+        var reverseWindow = compiler.window();
+        var reversedCells = cells.reversed();
+        var plans = new LinkedHashMap<ChunkKey, ChunkWritePlan>();
         var states = new HashMap<Point3i, BlockState>();
         for (var owner : owners) {
-            var a = compiler.bindCoverage(compiler.compile(owner, H, cells, before), H);
-            var b = compiler.bindCoverage(compiler.compile(owner, H, cells.reversed(), before), H);
-            require(Arrays.equals(CanonicalCodec.writePlan(a), CanonicalCodec.writePlan(b)), "opposite cell arrival changed owner bytes: " + owner);
+            var a = forwardWindow.compileWithCoverage(owner, H, cells, before, () -> H);
+            var b = reverseWindow.compileWithCoverage(owner, H, reversedCells, before, () -> H);
+            var bytes = CanonicalCodec.writePlan(a);
+            require(Arrays.equals(bytes, CanonicalCodec.writePlan(b)), "opposite cell arrival changed owner bytes: " + owner);
+            // 每个场景另取首块走独立编译，校对分组索引和覆盖凭据。
+            if (plans.isEmpty()) {
+                var independent = compiler.bindCoverage(compiler.compile(owner, H, cells, before), H);
+                require(Arrays.equals(bytes, CanonicalCodec.writePlan(independent)), "window changed owner bytes: " + owner);
+            }
             require(a.voxels().size() == a.proofs().size(), "every merged write has exactly one proof");
             for (var v : a.voxels()) {
                 require(owner(v.pos()).equals(owner), "owner clipping escaped its chunk");
@@ -604,6 +615,8 @@ public final class AdjacentComponentMatrixTests implements FabricGameTest {
             }
             plans.put(owner, a);
         }
+        require(forwardWindow.resolutions() == 1 && reverseWindow.resolutions() == 1,
+                "each direction must resolve the full group once");
         require(states.keySet().equals(expectedPositions), "whole-component owner union lost or invented coordinates");
         for (var p : states.keySet()) {
             var key = new Point3i(p.x(), 0, p.z());

@@ -9,6 +9,34 @@ import java.util.OptionalInt;
 import org.junit.jupiter.api.Test;
 
 class WallFinePlannerTest {
+    @Test void borrowedSurveyColumnsEnterTheFinalFootprintAndCacheOnce(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) {
+        var path = route(PlanningFixtures.recipe(9282026));
+        var file = FineSampleCache.load(dir.resolve("columns.bin"), PlanningFixtures.HASH);
+        try (var oracle = AnalyticTerrainOracle.ridge(true)) {
+            var cold = WallFinePlanner.begin(path, oracle, 0, 2, file, null,
+                    new java.util.HashMap<>(), new java.util.HashSet<>());
+            while (WallFinePlanner.advance(cold, 64) != WorkState.DONE) { }
+            var expected = WallFinePlanner.probed(cold);
+            assertFalse(expected.isEmpty());
+            try (var memo = new ReferenceColumnMemo(expected.size())) {
+                for (var c : expected) memo.rememberSurvey(key(c.x(), c.z()), c.sample());
+                var claims = new java.util.HashSet<Long>();
+                var cancelled = WallFinePlanner.begin(path, oracle, 0, 2, file, null, memo, claims);
+                WallFinePlanner.advance(cancelled, 8);
+                assertFalse(WallFinePlanner.probed(cancelled).isEmpty());
+                WallFinePlanner.abandon(cancelled);
+                assertTrue(claims.isEmpty());
+                var warm = WallFinePlanner.begin(path, oracle, 0, 2, file, null, memo, claims);
+                while (WallFinePlanner.advance(warm, 64) != WorkState.DONE) { }
+                assertEquals(0, WallFinePlanner.probedColumns(warm));
+                assertEquals(WallFinePlanner.finish(cold), WallFinePlanner.finish(warm));
+                assertEquals(expected, WallFinePlanner.probed(warm));
+                memo.finishSurvey();
+                assertEquals(expected.size(), memo.size());
+            }
+        }
+    }
+
     @Test void abandonedSliceReleasesOnlyItsOwnClaimsAndCanBeResampled() {
         var path = route(PlanningFixtures.recipe(9282026));
         var claims = new java.util.HashSet<Long>();

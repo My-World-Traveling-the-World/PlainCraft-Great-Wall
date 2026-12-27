@@ -14,6 +14,7 @@ import local.plaincraft.greatwall.geometry.FixedMath;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
+import local.plaincraft.greatwall.terrain.FineSampleCache;
 import local.plaincraft.greatwall.terrain.NaturalTerrainOracle;
 import local.plaincraft.greatwall.terrain.WaterBiome;
 
@@ -28,6 +29,7 @@ public final class RidgePlanner {
     private final WorldRecipe recipe;
     private final GreatWallConfig.Semantic parameters;
     private final AnchorField anchors;
+    private final ReferenceColumnMemo referenceColumns;
     private final boolean gentle;
     private final boolean landFirst;
     private final boolean grounded;
@@ -38,6 +40,12 @@ public final class RidgePlanner {
     }
 
     public RidgePlanner(WorldRecipe recipe, AnchorField anchors, GreatWallConfig.Semantic parameters) {
+        this(recipe, anchors, parameters, null);
+    }
+
+    RidgePlanner(WorldRecipe recipe, AnchorField anchors, GreatWallConfig.Semantic parameters,
+                 ReferenceColumnMemo referenceColumns) {
+        this.referenceColumns = referenceColumns;
         this.recipe = Objects.requireNonNull(recipe, "recipe");
         this.parameters = Objects.requireNonNull(parameters, "parameters");
         this.obstacles = StructureObstacleIndex.empty(parameters.obstacleMarginBlocks());
@@ -418,7 +426,7 @@ public final class RidgePlanner {
 
     record ColumnKey(int x, int z) {}
 
-    /** 接缝和路线都需要准确地面和水面，段内同一列共享一次精采。 */
+    /** 优先用本分片和接缝证据，再借相邻窗口的完整列。命中仍计入逻辑列数，避免改变选线预算。 */
     private ColumnSample beginSample(Cursor c, Point2q point, boolean boundary) {
         if (boundary) c.boundaryColumns++; else c.searchColumns++;
         c.logicalColumns++;
@@ -426,6 +434,13 @@ public final class RidgePlanner {
         ColumnSample cached = c.ownerCache.get(key);
         if (cached == null) cached = c.seamColumns.get(key);
         if (cached != null) return cached;
+        if (referenceColumns != null) {
+            cached = referenceColumns.surveyed(FineSampleCache.pack(key.x(), key.z()));
+            if (cached != null) {
+                c.ownerCache.put(key, cached);
+                return cached;
+            }
+        }
         c.columnKey = key;
         c.column = c.oracle.beginRoute(key.x(), key.z());
         return null;
@@ -436,6 +451,9 @@ public final class RidgePlanner {
         var result = c.oracle.finish(c.column);
         c.column = null;
         c.ownerCache.put(c.columnKey, result);
+        if (referenceColumns != null) {
+            referenceColumns.rememberSurvey(FineSampleCache.pack(c.columnKey.x(), c.columnKey.z()), result);
+        }
         return result;
     }
 

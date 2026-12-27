@@ -184,7 +184,7 @@ final class AdaptiveSiteSearch {
 
     boolean needsColumns() { return requested != null; }
 
-    /** 疏点只派发当前候选的下一组，楼脚最多取一排噪声单元，未知结果不能越过候选边界。 */
+    /** 每批只取当前候选。楼脚首排先验证水况，随后按空闲通道并行推进相邻单元排。 */
     SiteProbeBatch batch(int width, int lanes) {
         var missing = new LinkedHashSet<Point2q>();
         if (exact == null) {
@@ -198,7 +198,10 @@ final class AdaptiveSiteSearch {
             }
         } else {
             var box = exact.site().bounds();
-            int endZ = Math.min(box.maxZExclusive(), exactZ + width - Math.floorMod(exactZ, width));
+            int across = Math.floorDiv(box.maxXExclusive() - 1, width) - Math.floorDiv(box.minX(), width) + 1;
+            // 同一噪声单元只交给一个通道。首排通过后再扩到四排，限制遇到陡坡或窄水时的无效取证。
+            int rows = exactZ == box.minZ() ? 1 : Math.min(4, Math.ceilDiv(lanes, across));
+            int endZ = Math.min(box.maxZExclusive(), exactZ + rows * width - Math.floorMod(exactZ, width));
             for (int z = exactZ; z < endZ; z++) {
                 for (int x = z == exactZ ? exactX : box.minX(); x < box.maxXExclusive(); x++) {
                     var point = center(x, z);
@@ -230,7 +233,9 @@ final class AdaptiveSiteSearch {
         exactLow = Math.min(exactLow, sample.groundTopY());
         exactHigh = Math.max(exactHigh, sample.groundTopY());
         int relief = exactHigh - exactLow;
-        if (relief > FLAT_RELIEF && !improves(relief, exact.order())) { exact = null; return; }
+        // 门楼马道至少要比楼脚最高点高一格。已知高差和接坡代价只会上升，平地仍按原序优先。
+        int lowerBound = exact.score(relief, exactHigh + 1 - WallGrade.BODY_HEIGHT);
+        if (lowerBound > FLAT_RELIEF && !improves(lowerBound, exact.order())) { exact = null; return; }
         if (++exactX < box.maxXExclusive()) return;
         exactX = box.minX();
         if (++exactZ < box.maxZExclusive()) return;
