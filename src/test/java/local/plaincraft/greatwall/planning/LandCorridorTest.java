@@ -22,6 +22,39 @@ class LandCorridorTest {
     private static final ColumnSample WATER = AnalyticTerrainOracle.water(63, 30);
 
     @ParameterizedTest
+    @CsvSource({"-1,true", "1,true", "-1,false", "1,false"})
+    void sampleOnlyTheUncertainWallEdgeAndDistinguishOneBlockOfShore(int side, boolean river) {
+        for (int boundary : new int[] {5, 6}) {
+            var route = new LandCorridor(local.plaincraft.greatwall.config.GreatWallConfig.parameters(),
+                    0, 0, 0, 1, true);
+            int edgeReads = 0;
+            while (true) {
+                int u = route.along(), v = side * route.across();
+                boolean near = u >= 864 && u <= 920;
+                if (route.routing() && v == 5 && near) edgeReads++;
+                boolean beyond = near && v >= boundary;
+                if (route.accept(beyond && !river ? 184 : 64, false, beyond && river)) break;
+            }
+            assertEquals(8, edgeReads, "八个可疑截面每处只补一次同侧墙缘");
+            for (int u = 864; u <= 920; u += 8) {
+                long lateral = side * route.offsetQ8(u);
+                if (boundary == 6) assertEquals(0, lateral, "完整十一格的干岸保留直线");
+                else assertTrue(lateral < 0, "第五格压水或撞山时向内收线");
+            }
+        }
+    }
+
+    @Test void flatGroundNeedsNoAdditionalShoulderReads() {
+        int[] reads = new int[2];
+        for (int mode = 0; mode < 2; mode++) {
+            var route = new LandCorridor(local.plaincraft.greatwall.config.GreatWallConfig.parameters(),
+                    0, 0, 0, 1, mode == 1);
+            do { reads[mode]++; } while (!route.accept(64, false, false));
+        }
+        assertEquals(reads[0], reads[1]);
+    }
+
+    @ParameterizedTest
     @ValueSource(ints = {-1, 1})
     void oppositeFarBanksCoordinateBeforeSegmentsAreGenerated(int side) {
         int originX = RECIPE.axis().origin().x(), originZ = RECIPE.axis().origin().z();

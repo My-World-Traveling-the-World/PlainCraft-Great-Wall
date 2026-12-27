@@ -32,11 +32,14 @@ public final class TreeBoundsCatalog {
     private static final int MAX_FALLBACK_RADIUS = 64;
     private final HolderLookup.Provider registries;
     private final Map<String, Integer> radii;
+    // 注册表中的原始配置对象在当前世界内稳定，热路径直接查实例，避免每株重编码和计算摘要。
+    private final Map<TreeConfiguration, Integer> byIdentity;
     private final int maximumRadius;
 
     public TreeBoundsCatalog(HolderLookup.Provider registries, Collection<ConfiguredFeature<?, ?>> configured) {
         this.registries = Objects.requireNonNull(registries);
         var values = new TreeMap<String, Integer>();
+        var observed = new java.util.IdentityHashMap<TreeConfiguration, Integer>();
         long[] visited = {0};
         // 按实例身份遍历配置引用图，使用显式队列避免循环引用递归溢出。
         Set<ConfiguredFeature<?, ?>> seen =
@@ -56,6 +59,7 @@ public final class TreeBoundsCatalog {
                     encoded = encode(tree);
                     radius = radius(encoded);
                 } catch (Throwable failure) {
+                    observed.put(tree, -1);
                     // 第三方树配置无法编码或测量时告警后跳过，生成期使用保守半径。
                     String skipped = feature.feature().toString();
                     if (warnedSkips.add(skipped)) {
@@ -72,6 +76,7 @@ public final class TreeBoundsCatalog {
                 }
                 if (radius > 2048) throw unsupported("tree radius exceeds 2048: " + radius);
                 values.put(hash(encoded), radius);
+                observed.put(tree, radius);
                 continue;
             }
             for (var child : nestedFeatures(feature)) {
@@ -79,20 +84,22 @@ public final class TreeBoundsCatalog {
             }
         }
         radii = Map.copyOf(values);
+        byIdentity = java.util.Collections.unmodifiableMap(observed);
         maximumRadius = values.values().stream().mapToInt(Integer::intValue).max().orElse(0);
     }
 
     public Bounds vanilla(BlockPos origin, TreeConfiguration config, DimensionBounds dimension) {
         // 查询不到精确冠幅时使用有界保守半径，保持区块生成可继续。
-        Integer radius = null;
-        try {
-            radius = radii.get(hash(encode(config)));
-        } catch (Throwable unencodable) {
-            // 生成期编码失败也使用保守半径。
-            GreatWallMod.LOGGER.debug("Tree configuration not encodable at place time; "
-                    + "falling back to the conservative radius", unencodable);
+        Integer radius = byIdentity.get(config);
+        if (radius == null) {
+            try {
+                radius = radii.get(hash(encode(config)));
+            } catch (RuntimeException unencodable) {
+                GreatWallMod.LOGGER.debug("Tree configuration not encodable at place time; "
+                        + "falling back to the conservative radius", unencodable);
+            }
         }
-        int effective = radius != null ? radius : conservativeRadius();
+        int effective = radius == null || radius < 0 ? conservativeRadius() : radius;
         return new Bounds(Math.subtractExact(origin.getX(), effective), dimension.minY(),
                 Math.subtractExact(origin.getZ(), effective),
                 Math.addExact(origin.getX(), effective + 1), dimension.maxYExclusive(),

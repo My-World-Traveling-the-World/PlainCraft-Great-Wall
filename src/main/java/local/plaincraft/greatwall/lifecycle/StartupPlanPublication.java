@@ -11,6 +11,7 @@ import local.plaincraft.greatwall.model.WallTypes.ChunkWritePlan;
 final class StartupPlanPublication {
     private final Map<ChunkKey, String> queuedHashes = new LinkedHashMap<>();
     private int published;
+    private int empty;
     private int failed;
     private Throwable firstFailure;
     private long publishNanos;
@@ -28,6 +29,7 @@ final class StartupPlanPublication {
             queuedHashes.put(plan.owner(), plan.hash());
             publishFootprint.accept(plan);
             published++;
+            if (plan.voxels().isEmpty()) empty++;
         } catch (Throwable failure) {
             failed++;
             if (firstFailure == null) firstFailure = failure;
@@ -43,6 +45,7 @@ final class StartupPlanPublication {
     }
 
     int published() { return published; }
+    int empty() { return empty; }
     int failed() { return failed; }
     Throwable firstFailure() { return firstFailure; }
     long publishNanos() { return publishNanos; }

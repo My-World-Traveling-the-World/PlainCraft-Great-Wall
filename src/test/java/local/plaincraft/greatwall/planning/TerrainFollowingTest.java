@@ -193,11 +193,12 @@ class TerrainFollowingTest {
         var cell = resolve(solved, terrain, 16);
         var body = cell.components().stream().filter(c -> c.id().equals(gate.id())).findFirst().orElseThrow();
         var stairs = body.voxels().stream().filter(v -> v.part() == Part.STAIR && v.walkable()).toList();
-        assertEquals(6 * 3, stairs.size());
-        for (int row = 0; row < 6; row++) for (int lane = 0; lane < 3; lane++) {
-            var expected = new Point3i(976 - row, 63 - row, -11 + lane);
+        assertEquals(9 * 9, stairs.size());
+        for (int row = 0; row < 9; row++) for (int lane = 0; lane < 9; lane++) {
+            var expected = new Point3i(976 - row, 63 - row / 2, -14 + lane);
+            String material = row % 2 == 0 ? "minecraft:stone_bricks" : "minecraft:stone_brick_slab";
             assertTrue(stairs.stream().anyMatch(v -> v.pos().equals(expected)
-                    && v.state().properties().get("facing").equals("east")), expected.toString());
+                    && v.state().id().equals(material)), expected.toString());
         }
         assertEquals(58, terrain.at(970, -10).groundTopY());
     }

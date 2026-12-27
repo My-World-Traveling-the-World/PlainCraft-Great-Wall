@@ -3,6 +3,7 @@ package local.plaincraft.greatwall.terrain;
 import java.util.*;
 import java.util.function.Supplier;
 import local.plaincraft.greatwall.component.ImportedSiteGeometry;
+import local.plaincraft.greatwall.component.ImportedGateAccess;
 import local.plaincraft.greatwall.diagnostics.CompiledAllocation;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.planning.PlanningColumnView;
@@ -15,7 +16,7 @@ public final class ImportedBuildingMemo {
     // 实物楼按站点、证据和种子生成，缓存键只纳入实际影响楼体的输入。
     private record Key(String recipe, SiteRecord site, Source source, DimensionBounds bounds,
             List<ColumnSample> columns, List<Bounds> protection, Map<GateId,Integer> gates,
-            long gateRevision, String protectionHash) {}
+            long gateRevision, String protectionHash, List<ImportedGateAccess.Tread> treads) {}
     private record Entry(ComponentVoxels body, long bytes) {}
     public record Stats(long loads, long hits, int entries, long bytes, long peak) {}
     private final LinkedHashMap<Key,Entry> entries = new LinkedHashMap<>(16, .75f, true);
@@ -28,9 +29,14 @@ public final class ImportedBuildingMemo {
         this.limit = limit;
     }
 
-    synchronized ComponentVoxels get(ComponentInput candidate, RealizationPlanner.Input input,
+    ComponentVoxels get(ComponentInput candidate, RealizationPlanner.Input input,
             Supplier<ComponentVoxels> compiler) {
-        var key = key(candidate, input);
+        return get(candidate, input, List.of(), compiler);
+    }
+
+    synchronized ComponentVoxels get(ComponentInput candidate, RealizationPlanner.Input input,
+            List<ImportedGateAccess.Tread> treads, Supplier<ComponentVoxels> compiler) {
+        var key = key(candidate, input, treads);
         var cached = key == null ? null : entries.get(key);
         if (cached != null) {
             // 另一个分配作用域复用同一对象时，仍需登记其保留字节。
@@ -52,7 +58,7 @@ public final class ImportedBuildingMemo {
         return body;
     }
 
-    private static Key key(ComponentInput c, RealizationPlanner.Input input) {
+    private static Key key(ComponentInput c, RealizationPlanner.Input input, List<ImportedGateAccess.Tread> treads) {
         var box = ImportedSiteGeometry.bounds(c.site());
         var samples = new ArrayList<ColumnSample>();
         for (int z=box.minZ();z<box.maxZExclusive();z++) for(int x=box.minX();x<box.maxXExclusive();x++) {
@@ -61,14 +67,23 @@ public final class ImportedBuildingMemo {
             if (!(column instanceof PlanningColumnView frozen)) return null;
             samples.add(frozen.frozenSample());
         }
+        // 梯脚可延伸到模板以外。相同楼址的低侧地形改变时，旧踏面与旧地基均不得复用。
+        for (var tread : treads) {
+            var p = tread.floor();
+            if (p.x() >= box.minX() && p.x() < box.maxXExclusive()
+                    && p.z() >= box.minZ() && p.z() < box.maxZExclusive()) continue;
+            var column = input.columns().get(new Point3i(p.x(), 0, p.z()));
+            if (!(column instanceof PlanningColumnView frozen)) return null;
+            samples.add(frozen.frozenSample());
+        }
         return new Key(input.key().recipeHash(),c.site(),c.entranceEvidence().source(),
                 c.entranceEvidence().bounds(),List.copyOf(samples),input.protectedBounds(),
-                input.frozenGateY(),input.gateRevision(),input.protectionHash());
+                input.frozenGateY(),input.gateRevision(),input.protectionHash(),List.copyOf(treads));
     }
 
     private static long weight(Key c, ComponentVoxels body) {
         // 计入完整列样本和保护引用，缓存键仅保留楼体依赖的证据。
-        return Math.addExact(CompiledAllocation.bytes(body), 4096L + 128L*c.columns().size()
+        return Math.addExact(CompiledAllocation.bytes(body), 4096L + 128L*c.columns().size() + 80L*c.treads().size()
                 + 128L*c.protection().size()+256L*c.gates().size());
     }
 

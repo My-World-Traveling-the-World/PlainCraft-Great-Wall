@@ -25,7 +25,7 @@ public abstract class TreeFeatureMixin {
         var center = region.getCenter();
         var owner = new ChunkKey(region.getLevel().dimension().location().toString(), center.x, center.z);
         if (!owner.dimension().equals("minecraft:overworld") || services.bootstrap().mayPassBeforeRecipe(owner)) return;
-        // 先检查完整树木足迹是否可能进入已发布走廊；范围外直接放行，避免查询不存在的区块快照。
+        // 先以最大树冠粗筛真实施工列，再按当前树种复核。长城群系外围也可正常长树。
         if (!services.vegetation().mayAffect(owner, services.trees().maximumRadius() + 1)) return;
         var bounds = new DimensionBounds(region.getMinBuildHeight(), region.getMaxBuildHeight(), 29_999_000);
         if (services.vegetation().intersects(owner, services.trees().vanilla(context.origin(), context.config(), bounds))) {

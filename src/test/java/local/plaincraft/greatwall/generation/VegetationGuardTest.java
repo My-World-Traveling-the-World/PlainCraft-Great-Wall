@@ -8,6 +8,20 @@ import org.junit.jupiter.api.Test;
 
 final class VegetationGuardTest {
     private static final ChunkKey OWNER = new ChunkKey("minecraft:overworld", 62, 0);
+    @Test void productionOnlyGuardsCompiledColumnsWithClearanceEvenAcrossChunkBorders() {
+        var footprints = new StructurePlacementGuard();
+        var guard = new VegetationGuard(footprints);
+        guard.publish(OWNER, plans());
+        footprints.mark(62, 0, new long[] {1L << 8, 0, 0, 0});
+        assertFalse(guard.intersects(OWNER, new Bounds(998, 0, 3, 1002, 110, 12)),
+                "真墙列在 z=0，潜在端帽和道路避让带中的空地可长树");
+        var neighbor = new ChunkKey(OWNER.dimension(), 62, -1);
+        assertTrue(guard.mayAffect(neighbor, 5));
+        assertTrue(guard.intersects(neighbor, new Bounds(998, 60, -6, 1002, 110, -1)),
+                "跨到净空外两格以内的树冠整株放弃");
+        assertFalse(guard.mayAffect(new ChunkKey("minecraft:the_nether", 62, 0), 20));
+    }
+
     @Test void originOutsideStillSuppressesIntersectingCompleteCanopy() {
         var guard = new VegetationGuard();
         guard.publish(OWNER, plans());

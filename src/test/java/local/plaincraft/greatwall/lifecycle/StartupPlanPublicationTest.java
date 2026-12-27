@@ -30,6 +30,7 @@ class StartupPlanPublicationTest {
                 publication.queuedHashes());
         assertEquals(List.of(maskRejected.owner(), accepted.owner()), footprints);
         assertEquals(1, publication.published());
+        assertEquals(1, publication.empty(), "空计划只计成功安装并发布保护的区块");
         assertEquals(2, publication.failed());
         assertSame(failedCache, publication.firstFailure());
         assertEquals(publication.publishNanos(), publication.installNanos() + publication.footprintNanos(),

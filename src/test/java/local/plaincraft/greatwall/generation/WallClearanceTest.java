@@ -118,28 +118,30 @@ class WallClearanceTest {
         assertTrue(structures.intersects(tree));
     }
 
-    @Test void plantLocationsAreStableSparseAndKeepEveryCrownInItsOwnChunk() {
+    @Test void plantingLocationsAreStableAndEveryChunkTriesTwoToFourTrees() {
         var first = landscape(104);
         assertEquals(first, landscape(104));
         assertNotEquals(first, landscape(105));
         assertTrue(first.stream().anyMatch(p -> p.y() == 1));
         assertTrue(first.stream().anyMatch(p -> p.y() == 2));
-        assertTrue(first.stream().filter(p -> p.y() >= 3).count() < 64);
-        assertTrue(first.stream().anyMatch(p -> p.y() == 5));
+        for (int x = -32; x < 32; x++) {
+            int owner = x;
+            long count = first.stream().filter(p -> p.y() == 2 && (p.x() >> 4) == owner).count();
+            assertTrue(count >= 2 && count <= 4);
+        }
     }
 
     private static List<Point3i> landscape(long seed) {
         var points = new ArrayList<Point3i>();
         for (int cx = -32; cx < 32; cx++) {
             int chunk = cx;
-            WallLandscaping.plant((x, z, height, color) -> {
-                int radius = height > 1 ? 1 : 0;
+            WallLandscaping.plant((x, z, tree, color) -> {
+                int radius = tree ? 3 : 0;
                 assertEquals(chunk, (x - radius) >> 4);
                 assertEquals(chunk, (x + radius) >> 4);
                 assertEquals(-1, (z - radius) >> 4);
                 assertEquals(-1, (z + radius) >> 4);
-                assertTrue(height >= 1 && height <= 5);
-                points.add(new Point3i(x, height, z));
+                points.add(new Point3i(x, tree ? 2 : 1, z));
                 return true;
             }, seed, chunk, -1);
         }

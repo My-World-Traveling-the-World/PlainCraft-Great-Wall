@@ -595,6 +595,24 @@ public final class RealizationPlanner {
         return ImportedSiteGeometry.enabled(recipe) && WallRecipeRules.groundedApproaches(recipe.config());
     }
 
+    /** 预检只给启用贴地梯的配方补列；沿用正式世界的高度和边界。 */
+    public Optional<DimensionBounds> gateApproachBounds() {
+        return grounded() ? Optional.of(recipe.bounds()) : Optional.empty();
+    }
+
+    private List<ImportedGateAccess.Tread> gateTreads(ComponentInput candidate, Input input) {
+        if (candidate.site().id().kind() != SiteKind.GATE || !grounded()) return List.of();
+        var access = ImportedGateAccess.survey(candidate.site(), candidate.stations(), siteList(input.plans()),
+                recipe.bounds(), p -> {
+                    var column = input.columns().get(p);
+                    if (column == null || input.protectedBounds().isEmpty()) return column;
+                    return ProtectedColumnView.wrap(column, p, input.protectedBounds());
+                });
+        if (!access.missing().isEmpty())
+            throw new WallFailure(FailureCode.T0_MISSING, "登城梯缺列 " + access.missing().getFirst());
+        return access.treads();
+    }
+
     private boolean seaEdge(PlanWindow plans, long arc) {
         if (!grounded()) return false;
         var waters = waterList(plans);
@@ -752,9 +770,10 @@ public final class RealizationPlanner {
                 return ground==null?gate.compile(candidate):gate.compileAtGround(candidate,ground);
             }
             if(template instanceof ImportedBuildingTemplate building) {
+                var treads = gateTreads(candidate, input);
                 java.util.function.Supplier<ComponentVoxels> production = () ->
-                        ImportedConstructionGuard.validate(building.compile(candidate, grounded()),input,recipe.bounds());
-                return memos == null ? production.get() : memos.buildings.get(candidate,input,production);
+                        ImportedConstructionGuard.validate(building.compile(candidate, treads),input,recipe.bounds());
+                return memos == null ? production.get() : memos.buildings.get(candidate,input,treads,production);
             }
             // 水门继续走自身认证，不能拿实物楼体缓存或禁挖规则替代。
             return template.compile(candidate);

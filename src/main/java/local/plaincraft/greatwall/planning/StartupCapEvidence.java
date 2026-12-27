@@ -3,11 +3,14 @@ package local.plaincraft.greatwall.planning;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import local.plaincraft.greatwall.GreatWallMod;
+import local.plaincraft.greatwall.component.ImportedGateAccess;
 import local.plaincraft.greatwall.component.ImportedRibbonFootprint;
 import local.plaincraft.greatwall.diagnostics.CompileWindowMemory;
 import local.plaincraft.greatwall.generation.ChunkPlanCompiler;
 import local.plaincraft.greatwall.generation.CoveragePlanner;
+import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
+import local.plaincraft.greatwall.terrain.FineSampleCache;
 import local.plaincraft.greatwall.terrain.GroundExitResolver;
 import local.plaincraft.greatwall.terrain.RealizationPlanner;
 import local.plaincraft.greatwall.terrain.RealizationWindow;
@@ -84,7 +87,13 @@ public final class StartupCapEvidence {
         var work=new StartupCapEvidence(plans,structures,scheduler,realization.openWindow(),active,progress,executor,supplementalCache);
         // 预检由独立线程执行，保留规划推进器供后续补采使用。
         CompletableFuture<Prepared> result;
-        try { result=work.pass(terrain,Map.of()); }
+        try {
+            var bounds = realization.gateApproachBounds();
+            if (terrain.exact() && bounds.isPresent()) {
+                result = CompletableFuture.completedFuture(terrain).thenComposeAsync(
+                        index -> work.gateApproaches(index, bounds.get(), new LinkedHashMap<>()), executor);
+            } else result = work.pass(terrain, Map.of());
+        }
         catch (RuntimeException | Error failure) { work.realization.close(); throw failure; }
         result.whenComplete((value,error)->{
             if(error!=null) {
@@ -96,6 +105,48 @@ public final class StartupCapEvidence {
             }
         });
         return work.request;
+    }
+
+    /** 楼台已经定高。先沿低侧补到天然地面，再把真实外延交给取证和施工两个归属表。 */
+    private CompletableFuture<Prepared> gateApproaches(FineHeightIndex terrain, DimensionBounds limits,
+            Map<Long, WallFinePlanner.FineColumn> extra) {
+        checkActive();
+        var extensions = new HashMap<Long, List<ImportedSamplingFootprint.Attachment>>();
+        var missing = new ArrayList<Bounds>();
+        for (var plan : plans) {
+            var attachments = new ArrayList<ImportedSamplingFootprint.Attachment>();
+            for (var site : plan.sites()) {
+                if (site.state() != SiteState.PLANNED || site.id().kind() != SiteKind.GATE
+                        || site.globalSQ8() >= WallRecipeRules.activeEnd(plan)) continue;
+                checkActive();
+                var survey = ImportedGateAccess.survey(site, plan.stations().stations(), plan.sites(), limits, p -> {
+                    var sample = terrain.at(p.x(), p.z());
+                    if (sample == null) {
+                        var added = extra.get(FineSampleCache.pack(p.x(), p.z()));
+                        if (added == null) return null;
+                        sample = added.sample();
+                    }
+                    return new PlanningColumnView(p.x(), p.z(), sample);
+                });
+                missing.addAll(survey.missing());
+                for (var box : survey.extensions())
+                    attachments.add(new ImportedSamplingFootprint.Attachment(site.globalSQ8(), box));
+            }
+            if (!attachments.isEmpty()) extensions.put(plan.geometry().key().index(), List.copyOf(attachments));
+        }
+        if (missing.isEmpty()) {
+            // 分轮仅累加新列，全部命中后一次合并整窗，避免每轮复制数十万列。
+            if (!extensions.isEmpty()) GreatWallMod.LOGGER.info(
+                    "[GreatWall:门楼] WALL_GATE_ACCESS extensions={} addedColumns={} rounds={}",
+                    extensions.values().stream().mapToInt(List::size).sum(), extra.size(), rounds);
+            return pass(terrain.withSupplemental(List.copyOf(extra.values())), Map.copyOf(extensions));
+        }
+        var targets = SupplementalColumns.missing(missing,
+                (x, z) -> terrain.contains(x, z) || extra.containsKey(FineSampleCache.pack(x, z)));
+        return sample(targets).thenComposeAsync(columns -> {
+            for (var column : columns) extra.put(FineSampleCache.pack(column.x(), column.z()), column);
+            return gateApproaches(terrain, limits, extra);
+        }, executor);
     }
 
     private CompletableFuture<Prepared> pass(FineHeightIndex terrain,Map<Long,List<ImportedSamplingFootprint.Attachment>> extra) {

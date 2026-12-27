@@ -77,12 +77,12 @@ final class StartupWindowPublisher {
         int published = publication.published();
         int failed = report.failed() + publication.failed();
         GreatWallMod.LOGGER.info("[GreatWall:S1C] PLANNING_COMPILE_TRIGGERED segments={} owners={} chunks={} published={} "
-                        + "failed={} compileFailed={} publishFailed={} compileMs={} publishMs={} planInstallMs={} protectionPublishMs={} vegetationLeases={} guardMisses={} suppressed={}；整窗编译发布已结案",
+                        + "failed={} compileFailed={} publishFailed={} compileMs={} publishMs={} planInstallMs={} protectionPublishMs={} vegetationLeases={} guardMisses={} suppressed={} emptyPlans={} nonemptyPlans={}；整窗编译发布已结案",
                 plans.size(), report.owners(), report.emitted(), published, failed, report.failed(), publication.failed(),
                 compileMillis, TimeUnit.NANOSECONDS.toMillis(publishNanos),
                 TimeUnit.NANOSECONDS.toMillis(publication.installNanos()),
                 TimeUnit.NANOSECONDS.toMillis(publication.footprintNanos()),
-                access.leases(), access.misses(), access.suppressed());
+                access.leases(), access.misses(), access.suppressed(), publication.empty(), published - publication.empty());
         GreatWallMod.LOGGER.info("[GreatWall:预热] 施工凭证写入累计成本 scope=session_work costs={}",
                 local.plaincraft.greatwall.generation.WallBodyBackfill.planWriteCosts());
         if (published == 0) {

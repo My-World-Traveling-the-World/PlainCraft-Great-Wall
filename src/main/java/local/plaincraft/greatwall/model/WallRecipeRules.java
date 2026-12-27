@@ -12,7 +12,8 @@ public final class WallRecipeRules {
     // 横向找山口、按实物墙幅定高和山地变坡都会改变几何及施工凭据。
     private static final int FIRST_TERRAIN_FOLLOWING = 15;
     private static final int FIRST_GROUNDED_APPROACHES = 16;
-    public static final int LAND_FIRST_PLANNING = FIRST_GROUNDED_APPROACHES;
+    // 九列梯脚可越出模板，改变实际施工区块和计划摘要，旧施工凭据不能混入新窗。
+    public static final int LAND_FIRST_PLANNING = 17;
 
     private WallRecipeRules() {}
 

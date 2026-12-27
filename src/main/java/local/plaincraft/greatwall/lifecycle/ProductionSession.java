@@ -61,9 +61,9 @@ final class ProductionSession implements AutoCloseable {
     private final WorldServices services;
     private final Path root;
     private final StageTrace trace = new StageTrace(runtime);
-    private final VegetationGuard vegetation = new VegetationGuard();
     // 仅保存本世界已编译占地，禁止跨存档复用结构屏蔽范围。
     private final StructurePlacementGuard structures = new StructurePlacementGuard();
+    private final VegetationGuard vegetation = new VegetationGuard(structures);
     private volatile GreatWallBiomeRuntime biomeRuntime;
     // 一次会话只绑定一套群系注册表。
     private static final long BIOME_REGISTRY_EPOCH = 1L;

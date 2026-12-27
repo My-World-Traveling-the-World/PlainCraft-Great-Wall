@@ -31,7 +31,7 @@ public class WallFeature extends Feature<NoneFeatureConfiguration> {
         var plan = WallWorldgenPlanCache.get(server, key);
         if (plan == null || plan.voxels().isEmpty()) {
             WallClearance.clearEmptyNeighbor(server, world, key);
-            return WallLandscaping.decorate(server, world, key);
+            return WallLandscaping.decorate(server, world, key, ctx.chunkGenerator());
         }
 
         ChunkAccess chunk = world.getChunk(cx, cz);
@@ -90,7 +90,7 @@ public class WallFeature extends Feature<NoneFeatureConfiguration> {
         if(result.complete()) {
             local.plaincraft.greatwall.lifecycle.WorldServices.onWallChunkReady(server,chunk,plan,prepared);
             WallBodyBackfill.featureComplete(server, plan);
-            WallLandscaping.decorate(server, world, key);
+            WallLandscaping.decorate(server, world, key, ctx.chunkGenerator());
         } else {
             // 原版特征阶段不重跑，缺口交由加载事件与计划缓存补建。
             WallBodyBackfill.enqueueUnfinished(server, plan.owner());

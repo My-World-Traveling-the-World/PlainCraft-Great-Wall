@@ -1,20 +1,23 @@
 package local.plaincraft.greatwall.component;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.function.ToIntFunction;
 import local.plaincraft.greatwall.diagnostics.CompiledAllocation;
 import local.plaincraft.greatwall.generation.SurfaceProbe;
-import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
-import net.minecraft.core.Direction;
 
-/** 门楼两端九格宽的半砖梯从局部 x=9、103 进楼，梯前的两块空地可在模板范围内转折下地。 */
+/** 两端模板末级在局部 x=9、103，都是九格宽的下半砖。取证和施工沿相同的九条纵线接地。 */
 public final class ImportedGateAccess {
     private static final int FIRST = 9;
+    private static final int LEFT = 5;
+    private static final int RIGHT = 13;
     private static final int LAST_X = ImportedWallLayout.GATE_SIZE.x() - 1;
     private static final BlockSpec BRICK = new BlockSpec("minecraft:stone_bricks", Map.of());
+    private static final BlockSpec SLAB = new BlockSpec("minecraft:stone_brick_slab",
+            Map.of("type", "bottom", "waterlogged", "false"));
     private static final BlockSpec AIR = new BlockSpec("minecraft:air", Map.of());
 
     private ImportedGateAccess() {}
@@ -30,7 +33,7 @@ public final class ImportedGateAccess {
             base = Math.max(base, surface.applyAsInt(layout.place(new Point3i(x, 0, z))));
         for (int x = FIRST - 1; x <= 38; x++) {
             int rise = Math.max(0, x - FIRST) / 2;
-            for (int z = 5; z <= 13; z++) {
+            for (int z = LEFT; z <= RIGHT; z++) {
                 base = Math.max(base, surface.applyAsInt(layout.place(new Point3i(x, 0, z))) - rise);
                 base = Math.max(base, surface.applyAsInt(layout.place(new Point3i(LAST_X - x, 0, z))) - rise);
             }
@@ -38,61 +41,102 @@ public final class ImportedGateAccess {
         return base;
     }
 
-    static int append(List<VoxelIntent> output, SiteId id, ImportedWallLayout layout,
-            Function<Point3i, SurfaceProbe.ColumnView> columns) {
-        int west = descend(output, id, layout, columns, false);
-        int east = descend(output, id, layout, columns, true);
-        return Math.min(west, east);
+    public record Tread(Point3i floor, int surface, boolean slab) {}
+    public record Survey(List<Tread> treads, List<Bounds> extensions, List<Bounds> missing) {}
+
+    /** 每条纵线独立收口。缺证时只预取该线下一小段，已接地的高侧不再取样。 */
+    public static Survey survey(SiteRecord gate, List<Station> stations, List<SiteRecord> sites,
+            DimensionBounds limits, Function<Point3i, SurfaceProbe.ColumnView> columns) {
+        var layout = ImportedSiteGeometry.layout(gate);
+        var treads = new ArrayList<Tread>();
+        var extensions = new ArrayList<Bounds>();
+        var missing = new ArrayList<Bounds>();
+        ImportedRibbonProjection wall = null;
+        for (boolean east : new boolean[]{false, true}) {
+            int base = entrance(layout, east).y();
+            int rows = 2 * (base - limits.minY());
+            for (int lane = LEFT; lane <= RIGHT; lane++) {
+                Point3i last = null;
+                for (int row = 1; row <= rows; row++) {
+                    var p = position(layout, east, lane, row);
+                    if (!inside(p, limits)) break;
+                    // 出楼后直墙距梯沿一格，转弯处以实际墙幅和相邻模板为界，防止净空切入墙基。
+                    if (row > FIRST) {
+                        if (row > FIRST + ImportedSiteGeometry.STRAIGHT) {
+                            if (wall == null) wall = new ImportedRibbonProjection(stations, sites);
+                            var contract = wall.contract(p.x(), p.z());
+                            if (contract != null && Math.abs(contract.lateralCell()) <= 5) break;
+                        }
+                        if (insideBuilding(p, sites)) break;
+                        last = p;
+                    }
+                    var column = columns.apply(p);
+                    if (column == null) {
+                        int end = Math.min(rows, row + 15);
+                        while (end > row && !inside(position(layout, east, lane, end), limits)) end--;
+                        missing.add(span(p, position(layout, east, lane, end)));
+                        break;
+                    }
+                    // 末级顶面是 base + 0.5。奇数排补整砖，偶数排在同一方块层补下半砖。
+                    int floor = base - (row + 1) / 2;
+                    int surface = column.highestNonPlantFeet();
+                    boolean slab = (row & 1) == 0;
+                    if (surface > floor || surface <= limits.minY() || !SurfaceProbe.supportsFoundation(column, surface)
+                            || column.protectedBetween(surface, floor + 4) || (slab && column.water(floor))
+                            || !column.airOrReplaceablePlant(floor + 1) || !column.airOrReplaceablePlant(floor + 2)
+                            || !column.airOrReplaceablePlant(floor + 3)) break;
+                    treads.add(new Tread(new Point3i(p.x(), floor, p.z()), surface, slab));
+                }
+                // 最后一列也可能只是接地证据。它必须随中心单元一起读入，防止相邻块判断出不同梯长。
+                if (last != null) extensions.add(span(position(layout, east, lane, FIRST + 1), last));
+            }
+        }
+        return new Survey(List.copyOf(treads), List.copyOf(extensions), List.copyOf(missing));
     }
 
-    private static int descend(List<VoxelIntent> output, SiteId id, ImportedWallLayout layout,
-            Function<Point3i, SurfaceProbe.ColumnView> columns, boolean east) {
-        int feet = entrance(layout, east).y();
-        int bottom = feet;
-        // 先直下，再沿楼外空地折回。两个三格见方的平台可转向，整条路都在已精采的楼址内。
-        for (int row = 0; row < 48; row++) {
-            boolean landing = row >= 6 && row < 9 || row >= 13 && row < 16;
-            Direction up = row < 9 ? Direction.EAST : row < 16 ? Direction.SOUTH : Direction.WEST;
-            if (east && up.getAxis() == Direction.Axis.X) up = up.getOpposite();
-            var stair = new BlockSpec("minecraft:stone_brick_stairs", Map.of("facing",
-                    layout.rotation().rotate(up).getName(), "half", "bottom", "shape", "straight", "waterlogged", "false"));
-            var positions = new Point3i[3];
-            var surfaces = new int[3];
-            int highest = Integer.MIN_VALUE;
-            for (int lane = 0; lane < 3; lane++) {
-                int x = row < 9 ? 8 - row : row < 16 ? lane : row - 13;
-                int z = row < 9 ? 8 + lane : row < 16 ? 16 - row : 1 + lane;
-                var p = layout.place(new Point3i(east ? LAST_X - x : x, 0, z));
-                var column = columns.apply(new Point3i(p.x(), 0, p.z()));
-                if (column == null) throw new WallFailure(FailureCode.T0_MISSING, "登城梯缺列 " + p);
-                int surface = column.highestNonPlantFeet();
-                if (!SurfaceProbe.supportsFoundation(column, surface))
-                    throw new WallFailure(FailureCode.OWNERSHIP_CONFLICT, "登城梯缺少地基 " + p);
-                if (lane == 1 && surface >= feet && surface <= feet + 1
-                        && column.airOrReplaceablePlant(surface) && column.airOrReplaceablePlant(surface + 1)
-                        && !column.protectedBetween(surface - 1, surface + 2)) return bottom;
-                positions[lane] = p;
-                surfaces[lane] = surface;
-                highest = Math.max(highest, surface);
-            }
-            if (highest > feet) throw new WallFailure(FailureCode.OWNERSHIP_CONFLICT, "登城梯前方陡坎 " + id);
-            boolean flat = landing || highest == feet;
-            for (int lane = 0; lane < 3; lane++) {
-                var p = positions[lane];
-                int base = Math.min(surfaces[lane], feet - 1);
-                bottom = Math.min(bottom, base);
-                CompiledAllocation.charge((feet + 3L - base) * 256);
-                for (int y = base; y < feet + 3; y++) {
-                    var pos = new Point3i(p.x(), y, p.z());
-                    boolean floor = y == feet - 1, clear = y >= feet;
-                    var part = clear ? Part.AIR : !floor ? Part.FOUNDATION : flat ? Part.FLOOR : Part.STAIR;
-                    var block = clear ? AIR : !floor || flat ? BRICK : stair;
-                    output.add(new VoxelIntent(pos, clear ? IntentKind.OWNED_VOID : IntentKind.SOLID, part,
-                            block, id, clear ? 900 : ComponentAssembly.priority(id.kind()), true, floor));
-                }
-            }
-            if (!flat) feet--;
+    private static boolean insideBuilding(Point3i p, List<SiteRecord> sites) {
+        for (var site : sites) {
+            var b = site.bounds();
+            if (site.state() == SiteState.PLANNED && p.x() >= b.minX() && p.x() < b.maxXExclusive()
+                    && p.z() >= b.minZ() && p.z() < b.maxZExclusive()) return true;
         }
-        throw new WallFailure(FailureCode.OWNERSHIP_CONFLICT, "登城梯在楼址内无法接地 " + id);
+        return false;
+    }
+
+    private static boolean inside(Point3i p, DimensionBounds limits) {
+        return Math.abs((long) p.x()) <= limits.horizontalLimit() && Math.abs((long) p.z()) <= limits.horizontalLimit();
+    }
+
+    private static Point3i position(ImportedWallLayout layout, boolean east, int lane, int row) {
+        int x = FIRST - row;
+        var p = layout.place(new Point3i(east ? LAST_X - x : x, 0, lane));
+        return new Point3i(p.x(), 0, p.z());
+    }
+
+    private static Bounds span(Point3i a, Point3i b) {
+        return new Bounds(Math.min(a.x(), b.x()), 0, Math.min(a.z(), b.z()),
+                Math.max(a.x(), b.x()) + 1, 1, Math.max(a.z(), b.z()) + 1);
+    }
+
+    static Bounds append(List<VoxelIntent> output, SiteId id, Bounds body, List<Tread> treads) {
+        int x0 = body.minX(), x1 = body.maxXExclusive(), z0 = body.minZ(), z1 = body.maxZExclusive();
+        int bottom = body.minY();
+        for (var tread : treads) {
+            var p = tread.floor();
+            x0 = Math.min(x0, p.x());
+            x1 = Math.max(x1, p.x() + 1);
+            z0 = Math.min(z0, p.z());
+            z1 = Math.max(z1, p.z() + 1);
+            bottom = Math.min(bottom, tread.surface());
+            CompiledAllocation.charge((p.y() + 4L - tread.surface()) * 256);
+            for (int y = tread.surface(); y <= p.y() + 3; y++) {
+                boolean clear = y > p.y(), floor = y == p.y();
+                var part = clear ? Part.AIR : floor ? Part.STAIR : Part.FOUNDATION;
+                var block = clear ? AIR : floor && tread.slab() ? SLAB : BRICK;
+                output.add(new VoxelIntent(new Point3i(p.x(), y, p.z()), clear ? IntentKind.OWNED_VOID : IntentKind.SOLID,
+                        part, block, id, clear ? 900 : ComponentAssembly.priority(id.kind()), true, floor));
+            }
+        }
+        return new Bounds(x0, bottom, z0, x1, body.maxYExclusive(), z1);
     }
 }

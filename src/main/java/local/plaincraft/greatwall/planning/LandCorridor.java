@@ -17,6 +17,7 @@ final class LandCorridor {
     // 只改变候选顺序，不放宽转向上限和水体判定。
     private static final int BANK_PULL_WEIGHT = 128;
     private static final int WING = 8;
+    private static final int WALL_EDGE = 5;
     // 宽水绕行允许走出旧的 512 格侧向边界。这里只扩大可证据化的采样走廊，
     // 不改变水体判定，也不把缺证列直接当作可施工陆地。
     private static final int[] BANKS = {16, 24, 32, 48, 64, 96, 128, 160, 192, 224, 256, 320, 384, 448, 504,
@@ -32,11 +33,12 @@ final class LandCorridor {
     private final int[] candidates = new int[NEAR.length + 6];
     private Path[] previous = new Path[candidates.length], current = new Path[candidates.length];
     // 缓存键保留真实Q8横坐标，同一采样点才合并，不能把相邻小数列借作同一份地形。
-    private final int[] columns = new int[candidates.length * CROSS.length];
+    private final int[] columns = new int[candidates.length * (CROSS.length + 2)];
     private final Int2IntOpenHashMap columnIndexes = new Int2IntOpenHashMap();
     private final int[] heights = new int[columns.length];
     private final boolean[] obstacles = new boolean[columns.length], water = new boolean[columns.length];
     private int station, probe, side, bank, count, columnCount;
+    private int primaryColumns;
     private int maximumCertifiedShore;
     private boolean wetCenter, wetLeft, wetRight, routing;
     private int lowest = Integer.MAX_VALUE, highest = Integer.MIN_VALUE;
@@ -135,6 +137,14 @@ final class LandCorridor {
         obstacles[probe] = obstacle;
         water[probe] = wet;
         if (++probe < columnCount) return false;
+        if (crossSeam && probe == primaryColumns) {
+            // 分片和顺序评分使用完全相同的追加条件。两侧分别检查，平地沿用原有五点。
+            for (int i = 0; i < count; i++) {
+                addColumn(wingColumn(candidates[i], -1));
+                addColumn(wingColumn(candidates[i], 1));
+            }
+            if (probe < columnCount) return false;
+        }
         probe = 0;
         if (surveyOnly) {
             station += stationStride;
@@ -253,17 +263,29 @@ final class LandCorridor {
         }
         add(Math.clamp(-left[station] * 256, low, high));
         add(Math.clamp(right[station] * 256, low, high));
+        primaryColumns = columnCount;
     }
 
     private void add(int offset) {
         for (int i = 0; i < count; i++) if (candidates[i] == offset) return;
         candidates[count++] = offset;
-        for (int across : CROSS) {
-            int column = offset + across * 256;
-            if (columnIndexes.containsKey(column)) continue;
-            columnIndexes.put(column, columnCount);
-            columns[columnCount++] = column;
-        }
+        for (int across : CROSS) addColumn(offset + across * 256);
+    }
+
+    private void addColumn(int column) {
+        if (columnIndexes.containsKey(column)) return;
+        columnIndexes.put(column, columnCount);
+        columns[columnCount++] = column;
+    }
+
+    /** 四格处仍是干地，但八格处已见水或台地时，实测第五格墙缘，区分岸上与半幅压水。 */
+    private int wingColumn(int offset, int direction) {
+        int inner = columnIndexes.get(offset + direction * 4 * 256);
+        int outer = columnIndexes.get(offset + direction * WING * 256);
+        if (!water[inner] && (water[outer]
+                || Math.abs(heights[inner] - heights[outer]) > WallGrade.NORMAL_HEIGHT - WallGrade.BODY_HEIGHT))
+            return offset + direction * WALL_EDGE * 256;
+        return columns[outer];
     }
 
     private Path bestArrival(int offset) {
@@ -271,7 +293,9 @@ final class LandCorridor {
         int ground = heights[center];
         int wetWings = 0, high = ground, low = ground;
         for (int i = 1; i < CROSS.length; i++) {
-            int index = columnIndexes.get(offset + CROSS[i] * 256);
+            int column = crossSeam && Math.abs(CROSS[i]) == WING
+                    ? wingColumn(offset, Integer.signum(CROSS[i])) : offset + CROSS[i] * 256;
+            int index = columnIndexes.get(column);
             if (water[index]) wetWings++;
             high = Math.max(high, heights[index]);
             low = Math.min(low, heights[index]);

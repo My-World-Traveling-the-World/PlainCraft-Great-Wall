@@ -1,5 +1,7 @@
 package local.plaincraft.greatwall.component;
 
+import java.util.List;
+import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
 /** 正常世界只编译实物楼体；接引墙由冻结站表统一施工，不能再叠一份展台直墙。 */
@@ -20,10 +22,20 @@ public final class ImportedBuildingTemplate implements ExactFootprintTemplate {
     @Override public Bounds worldBounds(ComponentInput input) { return ImportedSiteGeometry.bounds(input.site()); }
 
     @Override public ComponentVoxels compile(ComponentInput input) {
-        return compile(input, false);
+        return compile(input, List.of());
     }
 
     public ComponentVoxels compile(ComponentInput input, boolean grounded) {
+        if (!grounded || input.site().id().kind() != SiteKind.GATE) return compile(input);
+        var evidence = input.entranceEvidence();
+        var stairs = ImportedGateAccess.survey(input.site(), input.stations(), List.of(input.site()),
+                evidence.bounds(), evidence.columns()::get);
+        if (!stairs.missing().isEmpty())
+            throw new WallFailure(FailureCode.T0_MISSING, "登城梯缺列 " + stairs.missing().getFirst());
+        return compile(input, stairs.treads());
+    }
+
+    public ComponentVoxels compile(ComponentInput input, List<ImportedGateAccess.Tread> treads) {
         var layout = ImportedSiteGeometry.layout(input.site());
         var evidence = input.entranceEvidence();
         if (evidence.source() != GroundEntranceContract.Source.DURABLE_T0) {
@@ -31,7 +43,7 @@ public final class ImportedBuildingTemplate implements ExactFootprintTemplate {
         }
         var body = layout.asset() == ImportedWallTemplate.Asset.GATE
                 ? ImportedGateBody.compileInternal(input.site().id(), layout.feet(), layout.rotation(), seed,
-                        evidence.bounds(), evidence.columns()::get, grounded)
+                        evidence.bounds(), evidence.columns()::get, treads)
                 : ImportedTowerBody.compile(layout.asset(), input.site().id(), layout.localAnchor(), layout.feet(),
                         layout.rotation(), seed, evidence.bounds(), evidence.columns()::get);
         return ImportedBuildingGameplay.attach(body);

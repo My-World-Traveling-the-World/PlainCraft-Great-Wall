@@ -7,10 +7,10 @@ import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
 /**
- * 从冻结计划计算植被保护与长城群系掩码共用的水平走廊。
+ * 从冻结计划计算长城群系与道路停铺共用的水平走廊。正式树冠避让另查施工列。
  *
  * <p>计算只读取 {@link PlanWindow}，可直接用于规划后的不可变索引。
- * {@code CorridorBoxesTest} 逐盒核对与植被保护边界的一致性。
+ * {@code RouteBiomeMaskTest} 逐盒核对原有群系边界。
  *
  * <p>保护盒覆盖完整高度范围，实际查询使用左闭右开的 XZ 矩形
  * {@code [minX, maxXExclusive) x [minZ, maxZExclusive)}。
@@ -28,7 +28,7 @@ public final class CorridorBoxes {
     private CorridorBoxes() {}
 
     /**
-     * 保护域 {@code H} 为全部禁树矩形的 XZ 并集。
+     * 群系核心域 {@code H} 为全部规划矩形的 XZ 并集。
      * 普通带状路段外扩 {@value #SEGMENT_MARGIN} 格，潜在出口额外纳入旋转端帽包络，
      * 未抑制楼址外扩 {@value #SITE_MARGIN} 格。
      */
