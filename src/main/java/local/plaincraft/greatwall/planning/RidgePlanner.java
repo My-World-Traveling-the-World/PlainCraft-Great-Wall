@@ -92,14 +92,36 @@ public final class RidgePlanner {
 
     record SurveyStart(SegmentKey key, StructureObstacleIndex obstacles, Boundary start, Boundary end,
             int startOffset, int endOffset, int searchColumns, int boundaryColumns,
-            Map<ColumnKey, ColumnSample> evidence) {}
+            Map<ColumnKey, ColumnSample> evidence, LandCorridor.Guides guides) {
+        SurveyStart withSurvey(List<Map<ColumnKey, ColumnSample>> stripes) {
+            var merged = new HashMap<>(evidence);
+            for (var stripe : stripes) merged.putAll(stripe);
+            return new SurveyStart(key, obstacles, start, end, startOffset, endOffset, searchColumns,
+                    boundaryColumns, java.util.Collections.unmodifiableMap(merged), guides);
+        }
+    }
 
     boolean advanceBoundary(Cursor c, int limit) { return advance(c, limit, 1) == WorkState.DONE; }
     boolean advanceSurvey(Cursor c, int limit) { return advance(c, limit, 3) == WorkState.DONE; }
 
     SurveyStart boundary(Cursor c) {
         return new SurveyStart(c.key, c.obstacles, c.start, c.end, c.startOffset, c.seamOffset,
-                c.searchColumns, c.boundaryColumns, Map.copyOf(c.ownerCache));
+                c.searchColumns, c.boundaryColumns, Map.copyOf(c.ownerCache), null);
+    }
+
+    /** 复用首轮实测列推导整段岸线，只有中线起伏明显时需要低成本山口粗网。 */
+    boolean advanceGuides(Cursor c, int limit) {
+        c.claimOwner();
+        for (int i = 0; i < limit && !c.corridor.routing(); i++) {
+            if (Thread.currentThread().isInterrupted()) throw new WallFailure(FailureCode.CLOSED, "route interrupted");
+            landStep(c);
+        }
+        return c.corridor.routing();
+    }
+
+    SurveyStart guides(SurveyStart start, Cursor c) {
+        return new SurveyStart(c.key, c.obstacles, c.start, c.end, start.startOffset, start.endOffset,
+                c.searchColumns, c.boundaryColumns, start.evidence, c.corridor.guides());
     }
 
     /** 分片只查确定会用到的列。合并后再从站零逐步评分，保留原接缝、逻辑列计数和相同的选线顺序。 */
@@ -109,6 +131,7 @@ public final class RidgePlanner {
         c.start = start.start;
         c.end = start.end;
         c.corridor = new LandCorridor(parameters, start.startOffset, start.endOffset, firstStation, stride, grounded);
+        if (start.guides != null) c.corridor.resumeRouting(start.guides);
         c.searchColumns = start.searchColumns;
         c.boundaryColumns = start.boundaryColumns;
         c.logicalColumns = c.searchColumns + c.boundaryColumns;

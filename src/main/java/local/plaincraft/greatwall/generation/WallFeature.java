@@ -29,7 +29,10 @@ public class WallFeature extends Feature<NoneFeatureConfiguration> {
         int cz = ctx.origin().getZ() >> 4;
         var key = new ChunkKey("minecraft:overworld", cx, cz);
         var plan = WallWorldgenPlanCache.get(server, key);
-        if (plan == null || plan.voxels().isEmpty()) return WallLandscaping.decorate(server, world, key);
+        if (plan == null || plan.voxels().isEmpty()) {
+            WallClearance.clearEmptyNeighbor(server, world, key);
+            return WallLandscaping.decorate(server, world, key);
+        }
 
         ChunkAccess chunk = world.getChunk(cx, cz);
         var marker = chunk.getAttached(TerrainMarkers.PRODUCTION);
@@ -69,7 +72,7 @@ public class WallFeature extends Feature<NoneFeatureConfiguration> {
                 public void finish(java.util.Set<Point3i> satisfied,boolean complete) {
                     if (complete && (marker == null || !marker.complete())
                             && !WholeStructureRemoval.intersectsSanctuary(server, cx * 16, cz * 16)) {
-                        prepared.clearance(chunk).advance(chunk, () -> false);
+                        prepared.clearance(chunk, WallClearance.published(server)).advance(chunk, () -> false);
                     }
                     Heightmap.primeHeightmaps(chunk,EnumSet.of(Heightmap.Types.WORLD_SURFACE_WG,
                             Heightmap.Types.OCEAN_FLOOR_WG,Heightmap.Types.MOTION_BLOCKING_NO_LEAVES));

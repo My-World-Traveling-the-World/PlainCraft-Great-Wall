@@ -51,7 +51,7 @@ final class LandCorridor {
         this(parameters, start, end, 0, 1);
     }
 
-    /** 分片按截面交错取证。岸线向相邻截面延伸、引导候选和到达代价仍由整段顺序计算。 */
+    /** 分片按截面交错取证，首轮确认岸线，次轮复核已确定的绕山和绕水候选。 */
     LandCorridor(GreatWallConfig.Semantic parameters, int start, int end, int firstStation, int stationStride) {
         this(parameters, start, end, firstStation, stationStride, false);
     }
@@ -74,6 +74,35 @@ final class LandCorridor {
         // 按Q8分摊1664格横差约为每站6.605格，整格向上取7会误越过正式40度航向门。
         this.turnQ8 = Math.max(TURN * 256, Math.ceilDiv(Math.abs(endQ8 - startQ8), LAST - 4));
         columnIndexes.defaultReturnValue(-1);
+    }
+
+    /** 岸线和山口一经确定就只读。分片各自保存游标，不能带走上一站的路径状态。 */
+    static final class Guides {
+        private final int[] left, right, bypass;
+        private final int maximumCertifiedShore;
+
+        private Guides(LandCorridor corridor) {
+            left = corridor.left.clone();
+            right = corridor.right.clone();
+            maximumCertifiedShore = corridor.maximumCertifiedShore;
+            bypass = corridor.bypass == null ? null : new int[LAST + 1];
+            if (bypass != null) {
+                for (int i = 0; i <= LAST; i++) bypass[i] = corridor.bypass.guideQ8(i * STEP);
+            }
+        }
+    }
+
+    private Guides guides;
+
+    boolean routing() { return routing; }
+    Guides guides() { return new Guides(this); }
+
+    void resumeRouting(Guides guides) {
+        this.guides = guides;
+        System.arraycopy(guides.left, 0, left, 0, left.length);
+        System.arraycopy(guides.right, 0, right, 0, right.length);
+        maximumCertifiedShore = guides.maximumCertifiedShore;
+        beginRouting();
     }
 
     boolean coarse() { return !routing && bypass != null; }
@@ -100,7 +129,7 @@ final class LandCorridor {
                 highFill |= upperSlope - lowerSlope > 8;
             }
             survey(obstacle || wet);
-            return false;
+            return surveyOnly && station > LAST;
         }
         heights[probe] = height;
         obstacles[probe] = obstacle;
@@ -168,14 +197,13 @@ final class LandCorridor {
         }
         station += stationStride;
         if (station <= LAST) return;
-        if (!surveyOnly) {
-            spread(left);
-            spread(right);
-            // 平原复用已有中线取证。只有存在明显起伏时才沿两侧找山口，远岸另走岸线包络。
-            if ((highFill || (long) highest - lowest > 64) && Math.max(Math.abs(startQ8), Math.abs(endQ8)) <= 512 * 256) {
-                bypass = new TerrainBypass(startQ8 / 256, endQ8 / 256);
-                return;
-            }
+        if (surveyOnly) return;
+        spread(left);
+        spread(right);
+        // 平原复用已有中线取证。只有存在明显起伏时才沿两侧找山口，远岸另走岸线包络。
+        if ((highFill || (long) highest - lowest > 64) && Math.max(Math.abs(startQ8), Math.abs(endQ8)) <= 512 * 256) {
+            bypass = new TerrainBypass(startQ8 / 256, endQ8 / 256);
+            return;
         }
         beginRouting();
     }
@@ -212,11 +240,11 @@ final class LandCorridor {
             if (remaining > 0 && Math.abs(offset) <= 512 * 256)
                 add(Math.clamp(Integer.signum(offset) * remaining, low, high));
         }
-        // 接缝已冻结，以上候选一定会用到。其余列依赖整段岸线或上一站的最优路径。
-        if (surveyOnly) return;
         if (bypass != null) add(Math.clamp(bypass.guideQ8(along()), low, high));
-        Path guide = guidingPath();
-        if (maximumCertifiedShore > 512 && guide != null) {
+        if (guides != null && guides.bypass != null) add(Math.clamp(guides.bypass[station], low, high));
+        // 只有宽水引导依赖上一站的到达代价，保留到顺序评分时再精采。
+        Path guide = !surveyOnly && maximumCertifiedShore > 512 ? guidingPath() : null;
+        if (guide != null) {
             int target = preferredDryOffset(guide.offsetQ8);
             if (target != 0) {
                 int delta = Math.clamp(target - guide.offsetQ8, -turnQ8, turnQ8);

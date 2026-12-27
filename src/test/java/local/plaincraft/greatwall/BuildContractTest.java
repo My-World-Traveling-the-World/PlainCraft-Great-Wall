@@ -315,7 +315,8 @@ class BuildContractTest {
         assertTrue(backfill.contains("new WallSettlementCursor<>(plan,"));
         assertTrue(backfill.contains("return createSettlementWorld(level,chunk,key,plan,prepared,initial);"));
         assertTrue(backfill.contains("!clearance.advance(chunk, shouldYield)"));
-        assertTrue(feature.contains("prepared.clearance(chunk).advance("));
+        assertTrue(feature.contains("prepared.clearance(chunk, WallClearance.published(server)).advance("));
+        assertTrue(feature.contains("WallClearance.clearEmptyNeighbor(server, world, key)"));
         for(String code:java.util.List.of(backfill,feature)) {
             assertFalse(code.contains("beforeStates"));
             assertFalse(code.contains("canReplace(current)"));

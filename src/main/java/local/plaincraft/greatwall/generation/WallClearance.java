@@ -2,6 +2,7 @@ package local.plaincraft.greatwall.generation;
 
 import java.util.Arrays;
 import java.util.function.BooleanSupplier;
+import local.plaincraft.greatwall.lifecycle.WorldServices;
 import local.plaincraft.greatwall.model.WallTypes.ChunkKey;
 import local.plaincraft.greatwall.model.WallTypes.IntentKind;
 import local.plaincraft.greatwall.model.WallTypes.Part;
@@ -9,6 +10,8 @@ import local.plaincraft.greatwall.model.WallTypes.Point3i;
 import local.plaincraft.greatwall.model.WallTypes.VoxelIntent;
 import local.plaincraft.greatwall.terrain.BlockCatalog;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -23,6 +26,7 @@ final class WallClearance {
         private final int[] tops = new int[256];
         private final int[] reserved = new int[256];
         private final boolean[] occupied = new boolean[256];
+        private int[][] borders;
 
         Outline() {
             Arrays.fill(tops, EMPTY);
@@ -38,23 +42,67 @@ final class WallClearance {
                 tops[index] = Math.max(tops[index], voxel.pos().y());
         }
 
+        /** 只发布邻块两格内能用到的实体顶面。地基、保留列和水门下层不作为收坡依据。 */
+        int[] edgeHeights() {
+            int[] edge = null;
+            for (int i = 0; i < tops.length; i++) {
+                int x = i & 15, z = i >> 4;
+                if (x >= 2 && x < 14 && z >= 2 && z < 14 || tops[i] <= reserved[i]) continue;
+                if (edge == null) {
+                    edge = new int[256];
+                    Arrays.fill(edge, EMPTY);
+                }
+                edge[i] = tops[i];
+            }
+            return edge;
+        }
+
+        void neighbors(int[][] borders) { this.borders = borders; }
+
+        private int neighborTop(int x, int z) {
+            int index = (z & 15) * 16 + (x & 15);
+            if (x >= 0 && x < 16 && z >= 0 && z < 16)
+                return tops[index] > reserved[index] ? tops[index] : EMPTY;
+            if (borders == null) return EMPTY;
+            int[] edge = borders[4 + (z >> 4) * 3 + (x >> 4)];
+            return edge == null ? EMPTY : edge[index];
+        }
+
         int floor(int index) {
             // 水门下层有水，水门屋顶上方仍需要净空。
             if (occupied[index]) return reserved[index] >= tops[index] ? EMPTY : tops[index];
             int x = index & 15, z = index >> 4;
             int floor = Integer.MAX_VALUE;
-            // 仅在实际墙边两格放坡，避开门洞、踏步、地基及邻块。
+            // 邻块只提供已发布的轮廓，每次施工只写当前区块的地表。
             for (int dz = -2; dz <= 2; dz++) {
                 for (int dx = -2; dx <= 2; dx++) {
                     int distance = Math.abs(dx) + Math.abs(dz);
-                    if (distance > 2 || x + dx < 0 || x + dx > 15 || z + dz < 0 || z + dz > 15) continue;
-                    int neighbor = index + dz * 16 + dx;
-                    if (tops[neighbor] > reserved[neighbor])
-                        floor = Math.min(floor, tops[neighbor] + distance);
+                    if (distance > 2) continue;
+                    int neighbor = neighborTop(x + dx, z + dz);
+                    if (neighbor != EMPTY) floor = Math.min(floor, neighbor + distance);
                 }
             }
             return floor == Integer.MAX_VALUE ? EMPTY : floor;
         }
+    }
+
+    static StructurePlacementGuard published(ServerLevel level) {
+        var services = WorldServices.find(level.getServer());
+        return services != null && services.productionFixture() && !services.recipeRejected()
+                ? services.structures() : null;
+    }
+
+    /** 墙边恰落在区块线时，邻侧可能没有任何实体计划。只在首次地形装饰时收坡。 */
+    static void clearEmptyNeighbor(ServerLevel level, WorldGenLevel world, ChunkKey key) {
+        var published = published(level);
+        if (published == null || published.hasFootprint(key.x(), key.z())) return;
+        var borders = published.bordersAround(key.x(), key.z());
+        if (borders == null || WholeStructureRemoval.intersectsSanctuary(level, key.x() * 16, key.z() * 16)) return;
+        var chunk = world.getChunk(key.x(), key.z());
+        if (chunk instanceof LevelChunk || chunk.getAttached(TerrainMarkers.PRODUCTION) != null) return;
+        var outline = new Outline();
+        outline.neighbors(borders);
+        new WallClearance(outline, key, chunk.getMaxBuildHeight()).advance(chunk, () -> false);
     }
 
     enum Material { AIR, NATURAL, PROTECTED }

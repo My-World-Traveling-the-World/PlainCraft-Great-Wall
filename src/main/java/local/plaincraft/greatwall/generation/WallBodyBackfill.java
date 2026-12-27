@@ -583,7 +583,7 @@ public final class WallBodyBackfill {
         return new PublishedPlanPainter.World<BlockState>() {
             private int nextEntity;
             private final WallClearance clearance = initial && !WholeStructureRemoval.intersectsSanctuary(
-                    level, key.x() * 16, key.z() * 16) ? prepared.clearance(chunk) : null;
+                    level, key.x() * 16, key.z() * 16) ? prepared.clearance(chunk, WallClearance.published(level)) : null;
             public boolean validHeight(int y) { return !level.isOutsideBuildHeight(y); }
             public BlockState resolve(local.plaincraft.greatwall.model.WallTypes.BlockSpec spec) {
                 return BlockCatalog.resolveState(spec);

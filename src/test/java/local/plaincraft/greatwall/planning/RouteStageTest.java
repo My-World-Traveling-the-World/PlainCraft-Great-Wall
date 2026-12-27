@@ -8,6 +8,8 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiFunction;
+import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
 import org.junit.jupiter.api.Test;
@@ -17,7 +19,10 @@ class RouteStageTest {
     private final Set<RidgePlanner.ColumnKey> sampled = new HashSet<>();
 
     private CompletableFuture<RouteShape> start(int stripes) {
-        var recipe = AdaptiveSiteSearchTest.recipe();
+        return start(AdaptiveSiteSearchTest.recipe(), stripes);
+    }
+
+    private CompletableFuture<RouteShape> start(WorldRecipe recipe, int stripes) {
         var planner = new RidgePlanner(recipe, new AnchorField(recipe));
         var key = new SegmentKey(recipe.recipeHash(), recipe.dimension(), 0);
         var stage = new RouteStage(key, Priority.PLAYER, planner, Runnable::run, queue::add, new AtomicLong()::getAndIncrement);
@@ -62,5 +67,80 @@ class RouteStageTest {
         assertSame(failure, assertThrows(CompletionException.class, result::join).getCause());
         assertEquals(3, queue.size());
         for (var pending : queue) assertTrue(pending.result.isCancelled());
+    }
+
+    @Test void mountainAndBankWingsAreSampledBeforeOrderedScoring() {
+        var recipe = productionRecipe();
+        int startX = recipe.axis().origin().x();
+        var water = AnalyticTerrainOracle.water(63, 45);
+        BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) -> {
+            int station = x - startX;
+            if (station >= 550 && station <= 890 && Math.abs(z) <= 96) return water;
+            int hill = 180 - Math.abs(station - 1350) - Math.abs(z);
+            return AnalyticTerrainOracle.dry(66 + Math.max(hill, 0));
+        };
+        var serial = start(recipe, 1);
+        int serialCalls = sampleLast(terrain);
+        for (int stripes : new int[]{2, 4, 16}) {
+            int calls = 0, candidateJobs = 0, guideCalls = 0;
+            var result = start(recipe, stripes);
+            while (!queue.isEmpty()) {
+                String phase = queue.getLast().phase;
+                int count = sampleLast(terrain);
+                calls += count;
+                if (phase.equals("ROUTE_GUIDES")) guideCalls += count;
+                if (phase.equals("ROUTE_CANDIDATES") && count > 0) candidateJobs++;
+                if (phase.equals("ROUTE")) assertEquals(0, count, "非远岸地形的顺序评分必须复用全部精采列");
+            }
+            assertTrue(guideCalls > 0, "山峰应触发山口粗网");
+            assertEquals(stripes, candidateJobs);
+            assertEquals(serialCalls, calls, "分片不得引入额外地形请求");
+            assertEquals(serial.join(), result.join(), "逐站曲线、接缝、逻辑列计数和摘要必须完全一致");
+        }
+    }
+
+    @Test void farBankKeepsPreviousStationGuidance() {
+        var recipe = productionRecipe();
+        int startX = recipe.axis().origin().x();
+        var water = AnalyticTerrainOracle.water(63, 40);
+        var land = AnalyticTerrainOracle.dry(68);
+        BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) ->
+                x - startX >= 830 && x - startX < 1160 && z < 620 ? water : land;
+        var serial = start(recipe, 1);
+        int serialCalls = sampleLast(terrain);
+        var parallel = start(recipe, 16);
+        int calls = 0;
+        while (!queue.isEmpty()) calls += sampleLast(terrain);
+        assertEquals(serialCalls, calls);
+        assertEquals(serial.join(), parallel.join());
+    }
+
+    @Test void cancellingSecondSurveyReleasesAllCandidateJobs() {
+        var route = start(4);
+        while (!queue.isEmpty() && !queue.getLast().phase.equals("ROUTE_CANDIDATES")) finishLast();
+        assertEquals(4, queue.size());
+        finishLast();
+        route.cancel(false);
+        assertEquals(3, queue.size());
+        for (var job : queue) assertTrue(job.result.isCancelled());
+    }
+
+    private int sampleLast(BiFunction<Integer, Integer, ColumnSample> terrain) {
+        var job = queue.removeLast();
+        try (var oracle = new AnalyticTerrainOracle(terrain, false)) {
+            while (!job.advance(oracle, 7)) { }
+            job.complete(job.value());
+            return oracle.begun();
+        }
+    }
+
+    private static WorldRecipe productionRecipe() {
+        var r = AdaptiveSiteSearchTest.recipe();
+        var c = r.config();
+        var config = new GenerationConfig(WallRecipeRules.LAND_FIRST_PLANNING, c.templateVersion(),
+                c.segmentBlocks(), c.stationBlocks(), c.columnBudget(), c.carrierAmplitude(),
+                c.corridorHalfWidth(), c.segmentBytes(), c.terrainBytes(), c.compiledBytes(), c.parametersHash());
+        return new WorldRecipe(r.instance(), r.wallId(), r.seed(), r.dimension(), r.frozenSpawn(), r.axis(),
+                r.bounds(), config, r.terrainHash(), r.paletteHash(), r.templatesHash(), r.recipeHash());
     }
 }

@@ -7,6 +7,30 @@ import local.plaincraft.greatwall.model.WallTypes.Bounds;
 public final class StructurePlacementGuard {
     public static final int MARGIN = 16;
     private final ConcurrentHashMap<Long, Columns> columns = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, int[]> clearanceBorders = new ConcurrentHashMap<>();
+
+    boolean hasFootprint(int x, int z) { return columns.containsKey(key(x, z)); }
+
+    void publishBorder(int x, int z, WallClearance.Outline outline) {
+        var heights = outline.edgeHeights();
+        if (heights == null) clearanceBorders.remove(key(x, z));
+        else clearanceBorders.put(key(x, z), heights);
+    }
+
+    /** 只读本世界冻结的施工计划，包含斜对角的一格收坡，邻块无需加载。 */
+    int[][] bordersAround(int x, int z) {
+        int[][] result = null;
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                if (dx == 0 && dz == 0) continue;
+                var edge = clearanceBorders.get(key(x + dx, z + dz));
+                if (edge == null) continue;
+                if (result == null) result = new int[9][];
+                result[4 + dz * 3 + dx] = edge;
+            }
+        }
+        return result;
+    }
 
     /** 只有平面占地的调用方保留整列语义，正式施工计划应传入已有高度数组。 */
     public void mark(int chunkX, int chunkZ, long[] mask) {

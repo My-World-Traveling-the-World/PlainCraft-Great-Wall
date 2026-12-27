@@ -43,7 +43,8 @@ public final class WallPlanSupport {
         }
 
         TerrainMarkers.Ownership ownership() { return ownership; }
-        WallClearance clearance(ChunkAccess chunk) {
+        WallClearance clearance(ChunkAccess chunk, StructurePlacementGuard structures) {
+            if (structures != null) outline.neighbors(structures.bordersAround(plan.owner().x(), plan.owner().z()));
             return new WallClearance(outline, plan.owner(), chunk.getMaxBuildHeight());
         }
         Set<Point3i> entityPositions() { return entityStates.keySet(); }
@@ -94,13 +95,19 @@ public final class WallPlanSupport {
     public static int publishPlannedColumns(ChunkWritePlan plan, StructurePlacementGuard structures) {
         if (plan == null) return 0;
         var columns = new Footprint(plan);
-        for (var voxel : plan.voxels()) columns.include(voxel.pos());
+        var outline = structures == null ? null : new WallClearance.Outline();
+        for (var voxel : plan.voxels()) {
+            columns.include(voxel.pos());
+            if (outline != null && owns(plan, voxel.pos())) outline.include(voxel);
+        }
+        if (structures != null) structures.publishBorder(plan.owner().x(), plan.owner().z(), outline);
         return columns.publish(structures);
     }
 
     /** 补建结案复用准备阶段的占地，避免发布时再次扫描所有高度层。 */
     public static int publishPlannedColumns(ChunkWritePlan plan, StructurePlacementGuard structures, Prepared prepared) {
         prepared.require(plan);
+        if (structures != null) structures.publishBorder(plan.owner().x(), plan.owner().z(), prepared.outline);
         return prepared.columns.publish(structures);
     }
 

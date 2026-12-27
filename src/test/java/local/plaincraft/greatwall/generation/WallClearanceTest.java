@@ -14,6 +14,46 @@ import static org.junit.jupiter.api.Assertions.*;
 class WallClearanceTest {
     private static final ChunkKey OWNER = new ChunkKey("minecraft:overworld", -95, -26);
 
+    @Test void publishedEdgeCutsOnlyTwoNaturalColumnsAcrossTheSeamInEitherOrder() {
+        int x = OWNER.x() * 16, z = OWNER.z() * 16 + 7;
+        for (boolean neighborFirst : new boolean[]{true, false}) {
+            var published = new StructurePlacementGuard();
+            var west = new WallClearance.Outline();
+            west.include(voxel(x - 1, 80, z, Part.ROOF));
+            var local = new WallClearance.Outline();
+            local.include(voxel(x, 74, z + 1, Part.FOUNDATION));
+            if (neighborFirst) published.publishBorder(OWNER.x() - 1, OWNER.z(), west);
+            published.publishBorder(OWNER.x(), OWNER.z(), local);
+            if (!neighborFirst) published.publishBorder(OWNER.x() - 1, OWNER.z(), west);
+            local.neighbors(published.bordersAround(OWNER.x(), OWNER.z()));
+            var terrain = new Terrain();
+            for (int dx = 0; dx < 3; dx++) terrain.fill(x + dx, z, 80, 87);
+            terrain.fill(x, z + 1, 82, 88);
+            assertTrue(new WallClearance(local, OWNER, 640).advance(terrain, () -> false));
+            assertEquals(AIR, terrain.material(x, 82, z));
+            assertEquals(NATURAL, terrain.material(x, 81, z));
+            assertEquals(AIR, terrain.material(x + 1, 83, z));
+            assertEquals(NATURAL, terrain.material(x + 1, 82, z));
+            assertEquals(NATURAL, terrain.material(x + 2, 84, z));
+            assertEquals(NATURAL, terrain.material(x, 84, z + 1));
+        }
+    }
+
+    @Test void emptyCornerUsesDiagonalRoofButNeverTheFoundationOrASupersededPlan() {
+        var published = new StructurePlacementGuard();
+        var corner = new WallClearance.Outline();
+        var local = new WallClearance.Outline();
+        corner.include(voxel(16, 80, 16, Part.ROOF));
+        published.publishBorder(1, 1, corner);
+        local.neighbors(published.bordersAround(0, 0));
+        assertEquals(82, local.floor(255));
+        assertEquals(Integer.MIN_VALUE, local.floor(254));
+        var foundation = new WallClearance.Outline();
+        foundation.include(voxel(16, 80, 16, Part.FOUNDATION));
+        published.publishBorder(1, 1, foundation);
+        assertNull(published.bordersAround(0, 0));
+    }
+
     @Test void clearsTheHillsideOverTheWalkwayAndStopsAtTheTemplateRoof() {
         var outline = new WallClearance.Outline();
         var blocks = new Terrain();

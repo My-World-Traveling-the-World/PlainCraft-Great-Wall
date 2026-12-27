@@ -190,8 +190,8 @@ public final class PlannerScheduler implements AutoCloseable {
         return admissions.acquire(new PlannerAdmissions.Key("route", segment), MIB, RouteShape.class, () -> {
             var result = flight(routeFlights, key);
             afterStructurePreparation(segment, result, () -> {
-                int stripes = landFirstPlanning() && !state.containsKey("startup-handoff")
-                        ? Math.toIntExact(Math.ceilDiv(lanes.size(), Math.max(1, startupRange.segments()))) : 1;
+                // 给余下的一段也预留足够分片。实际同时执行的任务数由现有共享通道和预算决定。
+                int stripes = landFirstPlanning() && !state.containsKey("startup-handoff") ? lanes.size() : 1;
                 timeStartup(segment, "route", result);
                 new RouteStage(key, priority, ridge, pump, this::enqueue, () -> sequence++).start(stripes, result);
             });
