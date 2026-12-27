@@ -32,6 +32,7 @@ import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.persistence.ChunkEvidenceStore;
 import local.plaincraft.greatwall.persistence.HistoryJournal;
 import local.plaincraft.greatwall.persistence.HistoryTypes.Recovery;
+import local.plaincraft.greatwall.persistence.PreparedPlan;
 import local.plaincraft.greatwall.persistence.SegmentCacheStore;
 import local.plaincraft.greatwall.persistence.WorldManifest;
 import local.plaincraft.greatwall.planning.FineHeightIndex;
@@ -577,8 +578,8 @@ final class ProductionSession implements AutoCloseable {
                 active();
                 PrewarmProgress.setCompileStep(PrewarmProgress.CompileStep.CAP_EVIDENCE);
                 StartupCapEvidence.prepare(raised, terrain, List.of(), snapshot.realization(), snapshot.planner(),
-                        this::active, (done, total) -> PrewarmProgress.setSubProgress(PrewarmProgress.Stage.COMPILE, done, total),
-                        startupWork)
+                        this::active, value -> PrewarmProgress.ifCurrent(progressEpoch, () -> PrewarmProgress.recordCap(value)),
+                        startupWork, null)
                         .whenComplete((prepared, prepareError) -> {
                             if (prepareError != null) {
                                 failCompile(snapshot, "cap-evidence", prepareError);
@@ -618,7 +619,7 @@ final class ProductionSession implements AutoCloseable {
     private void publishPlanningWindow(Installed snapshot, ServerLevel level,
             PlanningChunkCompiler compiler, List<SegmentPlan> plans) {
         new StartupWindowPublisher(snapshot.recipe(), snapshot.planner()::releasePrewarmLeases,
-                (window, progress, sink) -> compiler.compileIntoReport(window, snapshot.recipe().recipeHash(),
+                (window, progress, sink) -> compiler.compileStartup(window, snapshot.recipe().recipeHash(),
                         snapshot.recipe().dimension(), progress, sink, ProductionSession.this::active),
                 publicationAccess(level)).publish(plans);
     }
@@ -632,15 +633,19 @@ final class ProductionSession implements AutoCloseable {
         return new StartupWindowPublisher.Access() {
             @Override public void active() { ProductionSession.this.active(); }
 
-            @Override public void install(ChunkWritePlan plan) {
+            @Override public void install(PreparedPlan proof) {
                 synchronized (publicationLock) {
                     active();
+                    var plan = proof.plan();
+                    if (!level.dimension().location().toString().equals(plan.owner().dimension())
+                            || !installedSnapshot.recipe().recipeHash().equals(plan.recipeHash()))
+                        throw new IllegalStateException("禁止跨世界发布长城计划");
                     java.util.function.Consumer<ChunkWritePlan> cache = persisted -> {
                         active();
                         WallWorldgenPlanCache.put(level, persisted);
                     };
                     if (revision) DurablePlanInstall.revise(plan, cache);
-                    else DurablePlanInstall.accept(plan, cache);
+                    else DurablePlanInstall.accept(proof, cache);
                 }
             }
 
@@ -703,7 +708,8 @@ final class ProductionSession implements AutoCloseable {
                             RemoteWindowPublisher.publish(snapshot.recipe(), window.plans(),
                                     (plans, progress, sink) -> compiler.compileRemote(plans,
                                             snapshot.recipe().recipeHash(), snapshot.recipe().dimension(),
-                                            window.firstUpdated(), sink, () -> { request.active(); active(); }),
+                                            window.firstUpdated(), planOutput -> sink.accept(PreparedPlan.streaming(planOutput)),
+                                            () -> { request.active(); active(); }),
                                     publicationAccess(snapshot.level(), true));
                         }, startupWork).whenComplete((ignored, error) -> prepared.close()));
                 })).thenRun(() -> remoteRetryStarts.remove(segment));

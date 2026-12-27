@@ -28,6 +28,12 @@ public final class RealizationWindow implements AutoCloseable {
     public List<BreakInterval> inspectBreaks(RealizationPlanner.Input input){return planner.inspectBreaks(input);}
     /** 只有补采预检按整段运行，正式施工仍按原单元逐个结案。 */
     public List<BreakInterval> inspectPlanBreaks(RealizationPlanner.Input input,ArcInterval range){return planner.inspectPlanBreaks(input,range);}
+    public List<SiteRecord> capCandidates(SegmentPlan plan, long edge, boolean reverse) {
+        return planner.capCandidates(plan, edge, reverse);
+    }
+    public boolean acceptsCap(RealizationPlanner.Input input, SiteRecord attempt) {
+        return planner.acceptsCap(input, attempt);
+    }
     public int templateVersion(){return planner.templateVersion();}
     public ImportedBuildingMemo.Stats buildingMemoStats(){return buildings.stats();}
     public ImportedProjectionMemo.Stats projectionMemoStats(){return projections.stats();}

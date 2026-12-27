@@ -335,6 +335,14 @@ public final class PlannerScheduler implements AutoCloseable {
         return requireSupplementalColumns(targets,priority,cache,-1L);
     }
 
+    CompletableFuture<List<WallFinePlanner.FineColumn>> requireSupplementalColumns(
+            List<WallFinePlanner.Target> targets, Priority priority,
+            local.plaincraft.greatwall.terrain.FineSampleCache cache,
+            java.util.function.BiConsumer<Integer, Integer> progress) {
+        return SupplementalColumnStage.sample(this, pump, targets, cache == null ? fineSamples.cache() : cache,
+                priority, laneState.size(), -1L, progress);
+    }
+
     private CompletableFuture<List<WallFinePlanner.FineColumn>> requireSupplementalColumns(
             List<WallFinePlanner.Target> targets,Priority priority,
             local.plaincraft.greatwall.terrain.FineSampleCache cache,long segment) {

@@ -2,6 +2,7 @@ package local.plaincraft.greatwall.lifecycle;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import local.plaincraft.greatwall.planning.StartupCapEvidence;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
@@ -95,7 +96,7 @@ class StartupProgressUiTest {
         var s = PrewarmProgress.snapshot();
         assertFalse(s.active()); assertTrue(s.failed());
         assertEquals(5, s.completed());
-        assertEquals(94, s.overallPercent());
+        assertEquals(66, s.overallPercent());
         assertEquals(PrewarmProgress.CompileStep.CAP_EVIDENCE, s.compileStep());
         assertTrue(PrewarmUiModel.failed(COMPILE, s));
         assertFalse(PrewarmUiModel.failed(PREWARM, s));
@@ -112,7 +113,7 @@ class StartupProgressUiTest {
         assertEquals("macro", PrewarmUiModel.rootStep(macro.rootPhase()));
         assertEquals(105, macro.rootCandidate());
         assertEquals(50, macro.stagePercent());
-        assertEquals(2, macro.overallPercent());
+        assertEquals(1, macro.overallPercent());
         PrewarmProgress.setRootDisplay(0, 27, 324);
         var candidates = PrewarmProgress.snapshot();
         assertEquals("candidates", PrewarmUiModel.rootStep(candidates.rootPhase()));
@@ -139,6 +140,7 @@ class StartupProgressUiTest {
         PrewarmProgress.setStage(COMPILE);
         PrewarmProgress.setCompileStep(PrewarmProgress.CompileStep.PUBLISH_CHUNKS);
         PrewarmProgress.setSubProgress(COMPILE, 236, 236);
+        PrewarmProgress.recordCompiled(236, 236);
         assertEquals(98, PrewarmProgress.snapshot().overallPercent());
         PrewarmProgress.setStage(DONE);
         PrewarmProgress.setSubProgress(DONE, 150, 200);
@@ -153,6 +155,47 @@ class StartupProgressUiTest {
         assertEquals(fineOnly, overlap.overallPercent());
         PrewarmProgress.beginRootSearch(2);
         assertEquals(0, PrewarmProgress.snapshot().overallPercent());
+    }
+
+    @Test void lateReceiptsCannotMixSupplementRoundsCompilationOrPublication() {
+        PrewarmProgress.clear();
+        PrewarmProgress.begin(4, 8);
+        PrewarmProgress.beginParallelPlanning();
+        assertEquals(8, PrewarmProgress.snapshot().overallPercent());
+        PrewarmProgress.setCompleted(4);
+        PrewarmProgress.fineSliceScheduled();
+        PrewarmProgress.setSubProgress(FINE_SAMPLE, 257557, 257557);
+        assertEquals(64, PrewarmProgress.snapshot().overallPercent());
+        PrewarmProgress.setStage(COMPILE);
+        PrewarmProgress.setCompileStep(PrewarmProgress.CompileStep.CAP_EVIDENCE);
+        var first = new StartupCapEvidence.Progress(1, 0, 0, 1, 5, 5, 0);
+        PrewarmProgress.recordCap(first);
+        var previous = PrewarmProgress.snapshot();
+        var second = new StartupCapEvidence.Progress(2, 0, 0, 2, 5, 177562, 5);
+        PrewarmProgress.recordCap(second);
+        PrewarmProgress.recordCap(first);
+        PrewarmProgress.recordCap(new StartupCapEvidence.Progress(2, 0, 0, 2, 0, 177562, 0));
+        var sample = PrewarmProgress.snapshot();
+        assertEquals(second, sample.cap());
+        assertNotEquals(previous.workSignature(), sample.workSignature());
+        assertTrue(sample.overallPercent() >= previous.overallPercent());
+        assertEquals(-1, sample.etaMillis());
+        PrewarmProgress.setCompileStep(PrewarmProgress.CompileStep.PUBLISH_CHUNKS);
+        PrewarmProgress.setSubProgress(COMPILE, 1630, 2729);
+        PrewarmProgress.recordCompiled(1680, 2729);
+        PrewarmProgress.recordCompiled(1610, 2729);
+        PrewarmProgress.recordCap(second);
+        var publishing = PrewarmProgress.snapshot();
+        assertEquals(1680, publishing.compiled());
+        assertEquals(1630, publishing.subDone());
+        assertEquals(2729, publishing.subTotal());
+        PrewarmProgress.finish(false);
+        PrewarmProgress.recordCompiled(2729, 2729);
+        assertEquals(1680, PrewarmProgress.snapshot().compiled());
+        assertTrue(PrewarmProgress.snapshot().overallPercent() < 100);
+        PrewarmProgress.clear();
+        assertEquals(StartupCapEvidence.Progress.EMPTY, PrewarmProgress.snapshot().cap());
+        assertEquals(0, PrewarmProgress.snapshot().compiled());
     }
 
     @Test void rateClockBelongsToItsStageAndResetClearsPreviousWorld() throws Exception {

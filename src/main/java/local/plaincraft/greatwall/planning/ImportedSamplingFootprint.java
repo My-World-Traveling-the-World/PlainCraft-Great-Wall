@@ -92,10 +92,15 @@ public record ImportedSamplingFootprint(Map<Integer, List<Bounds>> byStation) {
             var frame = frameAt(stations, s);
             if(frame==null)continue;
             var box=Rasterizer.worldBounds(frame,EndCap.potentialLocalBounds());
-            if(apron)box=new Bounds(box.minX()-1,box.minY(),box.minZ()-1,box.maxXExclusive()+1,box.maxYExclusive(),box.maxZExclusive()+1);
+            if(apron)box=withApron(box);
             entries.add(new Attachment(cap.edge(),s,box));
         }
         return List.copyOf(entries);
+    }
+
+    static Bounds withApron(Bounds box) {
+        return new Bounds(box.minX() - 1, box.minY(), box.minZ() - 1,
+                box.maxXExclusive() + 1, box.maxYExclusive(), box.maxZExclusive() + 1);
     }
 
     private record CapCandidate(long edge, long station) {}

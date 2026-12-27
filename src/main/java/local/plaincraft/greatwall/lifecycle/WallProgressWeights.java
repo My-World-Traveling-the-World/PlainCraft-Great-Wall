@@ -11,19 +11,19 @@ final class WallProgressWeights {
     static double root(int phase, int done, int total, int structures, int structureTotal) {
         double step = fraction(done, total);
         return switch (phase) {
-            case PrewarmProgress.ROOT_MACRO_SURVEY -> 5 * step;
-            case 0 -> (total == 0 ? 0 : 5) + 10 * step;
-            case PrewarmProgress.ROOT_ENDPOINT_GROUND -> 15 + 12 * step;
-            case PrewarmProgress.ROOT_ENDPOINT_STRUCTURES -> 27;
-            case 4 -> 15 + 5 * fraction(structures, structureTotal);
-            case 1, 2, 5 -> 20 + 10 * step;
-            case 3 -> 30;
+            case PrewarmProgress.ROOT_MACRO_SURVEY -> 2 * step;
+            case 0 -> (total == 0 ? 0 : 2) + 2 * step;
+            case PrewarmProgress.ROOT_ENDPOINT_GROUND -> 4 + 2 * step;
+            case PrewarmProgress.ROOT_ENDPOINT_STRUCTURES -> 6;
+            case 4 -> 4 + 2 * fraction(structures, structureTotal);
+            case 1, 2, 5 -> 6 + step;
+            case 3 -> 7;
             default -> 0;
         };
     }
 
     static int overall(PrewarmProgress.Snapshot s) {
-        // 分段与精采并行，共享原来的 37 分；任一方先到终点都不会替另一方计分。
+        // 按开局墙钟分配工序份额，分段和精采分别推进，收口至发布保留约三分之一。
         double score = switch (s.stage()) {
             case ROOT_SEARCH -> root(s.rootPhase(), s.rootCandidate(), s.rootTotal(),
                     s.structureCandidate(), s.structureTotal());
@@ -35,14 +35,19 @@ final class WallProgressWeights {
                 double sampled = fine[1] <= 1 && fine[0] > 1 ? 0 : fraction(fine[0], fine[1]);
                 // 其他段未定线时无法知道有多少列；少量份额来自已完成切片，不拿局部分母推算整窗。
                 double sliceCredit = 6 * fraction(s.fineSlicesDone(), s.fineSliceLimit());
-                yield 30 + 25 * scanned + Math.max(31 * sampled, sliceCredit) + 6 * fraction(s.completed(), s.total());
+                yield 7 + scanned + Math.max(17 * sampled, sliceCredit) + 39 * fraction(s.completed(), s.total());
             }
             case COMPILE -> switch (s.compileStep()) {
-                case ASSEMBLE_WINDOW -> 92;
-                case HEIGHT_ENVELOPE -> 93;
-                case CAP_EVIDENCE -> 93 + 2 * fraction(s.subDone(), s.subTotal());
-                case FREEZE_PLANS -> 95;
-                case PUBLISH_CHUNKS -> 96 + 2 * fraction(s.subDone(), s.subTotal());
+                case ASSEMBLE_WINDOW -> 64;
+                case HEIGHT_ENVELOPE -> 65;
+                case CAP_EVIDENCE -> {
+                    int round = s.cap().round();
+                    double part = fraction(s.subDone(), s.subTotal());
+                    // 断点可能继续退让，当前轮完成后仍须复核。总轮数未知时预留下一轮。
+                    yield round == 0 ? 65 + 2 * part : 67 + 7 * (round - 1 + part) / (round + 1.0);
+                }
+                case FREEZE_PLANS -> 74;
+                case PUBLISH_CHUNKS -> 75 + 18 * fraction(s.compiled(), s.subTotal()) + 5 * fraction(s.subDone(), s.subTotal());
             };
             case DONE -> 98 + 2 * fraction(s.subDone(), s.subTotal());
             case BACKFILL -> 99;

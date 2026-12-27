@@ -7,17 +7,18 @@ import java.util.function.Consumer;
 import local.plaincraft.greatwall.GreatWallMod;
 import local.plaincraft.greatwall.generation.CorridorIndex;
 import local.plaincraft.greatwall.model.WallTypes.*;
+import local.plaincraft.greatwall.persistence.PreparedPlan;
 import local.plaincraft.greatwall.planning.PlanningChunkCompiler;
 
 /** 拥有整窗编译发布的结案规则；只有发布及足迹处理后才通知就绪，不能在采样完成时提前开门。 */
 final class StartupWindowPublisher {
     @FunctionalInterface interface Compile {
         PlanningChunkCompiler.CompileReport compile(
-                PlanWindow window, PlanningChunkCompiler.OwnerProgress progress, Consumer<ChunkWritePlan> sink);
+                PlanWindow window, PlanningChunkCompiler.OwnerProgress progress, Consumer<PreparedPlan> sink);
     }
     interface Access {
         void active();
-        void install(ChunkWritePlan plan);
+        void install(PreparedPlan proof);
         void footprint(ChunkWritePlan plan,CorridorIndex corridor);
         void enqueue(Map<ChunkKey,String> hashes);
         long leases();
@@ -47,15 +48,28 @@ final class StartupWindowPublisher {
         GreatWallMod.LOGGER.info("[GreatWall:预热] 走廊保护索引已建立 segments={} boxes={} elapsedMs={}",
                 plans.size(), corridor.boxes().size(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - corridorStarted));
         var publication = new StartupPlanPublication();
-        java.util.function.Consumer<ChunkWritePlan> install = access::install;
-        java.util.function.Consumer<ChunkWritePlan> footprint = plan -> access.footprint(plan,corridor);
+        Consumer<ChunkWritePlan> footprint = plan -> access.footprint(plan,corridor);
         long started = System.nanoTime();
         progress(() -> PrewarmProgress.setSubProgress(0, 0));
-        var report = compiler.compile(window,
-                (done, total) -> progress(() -> PrewarmProgress.setSubProgress(PrewarmProgress.Stage.COMPILE, done, total)),
-                plan -> {
+        var counts = new PlanningChunkCompiler.OwnerProgress() {
+            private int owners;
+            @Override public void accept(int done, int total) {
+                owners = total;
+                published();
+            }
+            @Override public void compiled(int done, int total) {
+                progress(() -> PrewarmProgress.recordCompiled(done, total));
+            }
+            void published() {
+                progress(() -> PrewarmProgress.setSubProgress(PrewarmProgress.Stage.COMPILE, publication.published(), owners));
+            }
+        };
+        var report = compiler.compile(window, counts,
+                proof -> {
                     access.active(); // 关闭或失败后的迟到批次不能再写施工数据。
-                    publication.accept(plan, install, footprint);
+                    publication.accept(proof.plan(), ignored -> access.install(proof), footprint);
+                    // 以写盘和保护都成功的区块计数。编译线程已算完的后项可能还在等待顺序提交。
+                    counts.published();
                 });
         access.active();
         long publishNanos = publication.publishNanos();
@@ -89,7 +103,7 @@ final class StartupWindowPublisher {
         }
         release.run();
         progress(() -> {
-            PrewarmProgress.setSubProgress(report.owners(), report.owners());
+            PrewarmProgress.setSubProgress(published, report.owners());
             PrewarmProgress.setStage(PrewarmProgress.Stage.DONE);
             PrewarmProgress.signalReady();
             PrewarmProgress.markPublished();

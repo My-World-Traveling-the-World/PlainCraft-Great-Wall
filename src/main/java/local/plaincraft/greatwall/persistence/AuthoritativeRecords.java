@@ -31,12 +31,21 @@ final class AuthoritativeRecords {
 
     static WriteCost persist(Path path, int magic, int limit, boolean compressed, CodecIO.Writer writer,
             String expectedHash, String previousHash) throws IOException {
+        return persist(path, magic, limit, compressed, writer, expectedHash, previousHash, null);
+    }
+
+    static WriteCost persistPrepared(Path path, int magic, int limit, PreparedPlan proof) throws IOException {
+        return persist(path, magic, limit, true, null, proof.plan().hash(), null, proof);
+    }
+
+    private static WriteCost persist(Path path, int magic, int limit, boolean compressed, CodecIO.Writer writer,
+            String expectedHash, String previousHash, PreparedPlan proof) throws IOException {
         synchronized (fileLock(path)) {
             try (var memory = CodecMemory.open()) {
                 if (Files.exists(path)) {
                     var existing = inspect(path, magic, limit, compressed);
                     if (previousHash == null) {
-                        requireSame(existing, CodecIO.summarize(limit, writer));
+                        requireSame(existing, proof == null ? CodecIO.summarize(limit, writer) : proof.compression().summary());
                         requireHash(existing, expectedHash);
                         return WriteCost.REUSED;
                     }
@@ -46,13 +55,32 @@ final class AuthoritativeRecords {
                 } else if (previousHash != null) {
                     throw new IOException("authoritative evidence revision missing");
                 }
-                return write(path, magic, limit, compressed, writer, expectedHash);
+                return write(path, magic, limit, compressed, writer, expectedHash, proof);
             }
         }
     }
 
+    record Compression(CodecIO.Summary summary, long encodeNanos, long compressionNanos) {}
+
+    /** 流式落盘和并行预编码共用压缩参数，独立复算完整计划的长度、校验码和摘要。 */
+    static Compression compress(OutputStream output, int limit, CodecIO.Writer writer, String expectedHash) throws IOException {
+        var deflater = new Deflater(Deflater.BEST_SPEED);
+        try {
+            var stream = new DeflaterOutputStream(output, deflater, 8192);
+            var zipped = new TimedOutput(stream);
+            long started = System.nanoTime();
+            var summary = CodecIO.writeAndSummarize(zipped, limit, writer);
+            long encodeNanos = Math.max(0, System.nanoTime() - started - zipped.nanos);
+            started = System.nanoTime();
+            stream.finish();
+            long compressionNanos = zipped.nanos + System.nanoTime() - started;
+            requireHash(summary, expectedHash);
+            return new Compression(summary, encodeNanos, compressionNanos);
+        } finally { deflater.end(); }
+    }
+
     private static WriteCost write(Path path, int magic, int limit, boolean compressed, CodecIO.Writer writer,
-            String expectedHash) throws IOException {
+            String expectedHash, PreparedPlan proof) throws IOException {
         Files.createDirectories(path.getParent());
         Path temporary = Files.createTempFile(path.getParent(), "proof-", ".tmp");
         try (var scratch = CodecMemory.scratch(24576)) {
@@ -63,17 +91,11 @@ final class AuthoritativeRecords {
                 var payload = new TimedOutput(Channels.newOutputStream(channel));
                 var output = new BufferedOutputStream(payload, 8192);
                 if (compressed) {
-                    var deflater = new Deflater(Deflater.BEST_SPEED);
-                    try {
-                        var zipped = new TimedOutput(new DeflaterOutputStream(output, deflater, 8192));
-                        long started = System.nanoTime();
-                        summary = CodecIO.writeAndSummarize(zipped, limit, writer);
-                        encodeNanos = Math.max(0, System.nanoTime() - started - zipped.nanos);
-                        started = System.nanoTime();
-                        ((DeflaterOutputStream) zipped.delegate).finish();
-                        compressionNanos = Math.max(0,
-                                zipped.nanos + System.nanoTime() - started - payload.nanos);
-                    } finally { deflater.end(); }
+                    var result = proof == null ? compress(output, limit, writer, expectedHash) : proof.compression();
+                    summary = result.summary();
+                    encodeNanos = result.encodeNanos();
+                    compressionNanos = Math.max(0, result.compressionNanos() - payload.nanos);
+                    if (proof != null) proof.writeTo(output);
                 } else {
                     long started = System.nanoTime();
                     summary = CodecIO.writeAndSummarize(output, limit, writer);

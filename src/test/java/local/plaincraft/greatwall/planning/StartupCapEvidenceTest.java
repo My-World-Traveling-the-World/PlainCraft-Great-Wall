@@ -6,6 +6,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import local.plaincraft.greatwall.diagnostics.CompileWindowMemory;
 import local.plaincraft.greatwall.generation.ChunkPlanCompiler;
+import local.plaincraft.greatwall.generation.CoveragePlanner;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.persistence.SegmentCacheStore;
 import local.plaincraft.greatwall.terrain.*;
@@ -85,6 +86,93 @@ class StartupCapEvidenceTest {
                         ImportedProductionPlanTest.planner(f.recipe()),scheduler,()->{}).get(30,TimeUnit.SECONDS)) {
             assertSame(f.index(),prepared.terrain());assertEquals(0,opens.get());
             assertEquals(0,prepared.supplementalColumns());assertEquals(1,prepared.passes());
+        }
+    }
+
+    @Test void capDemandSkipsBothApproachesThatWouldCutThroughAnAuthoredGate() {
+        var gate = ImportedProductionPlanTest.fixture(local.plaincraft.greatwall.component.ImportedWallTemplate.Asset.GATE, 0, 3);
+        try (var window = ImportedProductionPlanTest.planner(gate.recipe()).openWindow()) {
+            long center = gate.site().globalSQ8();
+            assertTrue(window.capCandidates(gate.plan(), center, false).isEmpty());
+            assertTrue(window.capCandidates(gate.plan(), center, true).isEmpty());
+            assertFalse(window.capCandidates(gate.plan(), center + 220 * 256L, false).isEmpty());
+        }
+    }
+
+    @Test void mergedDemandMatchesFullCandidatePlansIncludingEmptyOwnersAndPartialCache() throws Exception {
+        var f = RealizedCapSamplingTest.fixture(8);
+        var planner = ImportedProductionPlanTest.planner(f.recipe());
+        var inputs = RealizedCapSamplingTest.inputs(f, f.index(), new CoveragePlanner(3, true));
+        var gaps = GroundExitResolver.merge(inputs.values().stream().flatMap(i -> planner.inspectBreaks(i).stream()).toList());
+        var attachments = ImportedSamplingFootprint.realizedCaps(f.plan(), gaps);
+        var targets = SupplementalColumns.missing(attachments.stream().map(ImportedSamplingFootprint.Attachment::bounds).toList(), f.index());
+        var full = f.index().withSupplemental(targets.stream().map(t -> t.resolve(AnalyticTerrainOracle.dry(64))).toList());
+        var window = new PlanWindow(List.of(f.plan()));
+        var baseline = new LinkedHashMap<ChunkKey, String>();
+        try (var all = new StartupCapEvidence.Prepared(full, new CoveragePlanner(3, true, Map.of(0L, attachments)),
+                planner.openWindow(), 1, 1, targets.size())) {
+            var report = all.compiler(new ChunkPlanCompiler(), f.protection(), new CompileWindowMemory())
+                    .compileIntoReport(window, f.recipe().recipeHash(), f.recipe().dimension(), null,
+                            plan -> baseline.put(plan.owner(), plan.hash()), () -> {});
+            assertEquals(0, report.failed());
+        }
+        var file = directory.resolve("partial.bin");
+        FineSampleCache.load(file, "partial").store(targets.stream().filter(t -> t.x() % 2 == 0)
+                .map(t -> new FineSampleCache.Entry(t.x(), t.z(), AnalyticTerrainOracle.dry(64))).toList());
+        var reads = ConcurrentHashMap.<Long>newKeySet();
+        var progress = new ConcurrentLinkedQueue<StartupCapEvidence.Progress>();
+        try (var io = Executors.newSingleThreadExecutor(); var scheduler = new PlannerScheduler(f.recipe(),
+                () -> new AnalyticTerrainOracle((x,z) -> {
+                    assertNotEquals(0, x % 2, "缓存命中不可重新取证");
+                    assertTrue(reads.add(FineSampleCache.pack(x,z)), "同一坐标重复探测");
+                    return AnalyticTerrainOracle.dry(64);
+                }, false), new SegmentCacheStore(directory.resolve("partial"), f.recipe()), io)) {
+            scheduler.setFineSampleCache(FineSampleCache.load(file, "partial"));
+            try (var prepared = StartupCapEvidence.prepare(List.of(f.plan()), f.index(), f.protection(), planner,
+                    scheduler, () -> {}, progress::add, io, null).get(30, TimeUnit.SECONDS)) {
+                var receipt = progress.stream().filter(p -> p.round() > 0 && p.completed() == p.requested()).findFirst().orElseThrow();
+                assertTrue(receipt.reused() > 0 && receipt.reused() < receipt.requested());
+                assertEquals(receipt.requested(), reads.size() + receipt.reused());
+                assertEquals(receipt.requested(), prepared.supplementalColumns());
+                assertTrue(prepared.supplementalColumns() < targets.size() / 2, "能在首个位置收口时须跳过多余退让列");
+                var actual = new LinkedHashMap<ChunkKey, String>();
+                var empty = new AtomicInteger();
+                var caller = Thread.currentThread();
+                var report = prepared.compiler(new ChunkPlanCompiler(), f.protection(), new CompileWindowMemory())
+                        .compileStartup(window, f.recipe().recipeHash(), f.recipe().dimension(), null, proof -> {
+                            assertSame(caller, Thread.currentThread());
+                            assertTrue(proof.buffered());
+                            if (proof.plan().voxels().isEmpty()) empty.incrementAndGet();
+                            actual.put(proof.plan().owner(), proof.plan().hash());
+                        }, () -> {});
+                assertEquals(0, report.failed());
+                assertTrue(empty.get() > 0);
+                assertEquals(List.copyOf(baseline.entrySet()), List.copyOf(actual.entrySet()), "计划字节摘要及归属顺序必须一致");
+                System.out.printf("CAP_DEMAND full=%d selected=%d reused=%d reads=%d owners=%d empty=%d%n",
+                        targets.size(), prepared.supplementalColumns(), receipt.reused(), reads.size(), actual.size(), empty.get());
+            }
+        }
+    }
+
+    @Test void rejectedCurrentCandidateRetreatsAndOnlyNewColumnsAreRequested() throws Exception {
+        var f = RealizedCapSamplingTest.fixture(8);
+        var reads = ConcurrentHashMap.<Long>newKeySet();
+        var progress = new ConcurrentLinkedQueue<StartupCapEvidence.Progress>();
+        try (var io = Executors.newSingleThreadExecutor(); var scheduler = new PlannerScheduler(f.recipe(),
+                () -> new AnalyticTerrainOracle((x,z) -> {
+                    assertTrue(reads.add(FineSampleCache.pack(x,z)), "退让重叠列须复用");
+                    return x >= 210 && x <= 274 ? AnalyticTerrainOracle.water(65, 58) : AnalyticTerrainOracle.dry(64);
+                }, false), new SegmentCacheStore(directory.resolve("retreat"), f.recipe()), io);
+             var prepared = StartupCapEvidence.prepare(List.of(f.plan()), f.index(), f.protection(),
+                     ImportedProductionPlanTest.planner(f.recipe()), scheduler, () -> {}, progress::add, io, null)
+                     .get(30, TimeUnit.SECONDS)) {
+            var rounds = progress.stream().filter(p -> p.round() > 0 && p.completed() == p.requested()).toList();
+            assertTrue(rounds.size() > 1, "首个候选的四个朝向均应因入口临水退让");
+            assertEquals(reads.size(), rounds.stream().mapToInt(StartupCapEvidence.Progress::requested).sum());
+            assertTrue(rounds.get(1).requested() < rounds.getFirst().requested());
+            var inputs = RealizedCapSamplingTest.inputs(f, prepared.terrain(), prepared.coverage());
+            assertTrue(prepared.realization().resolve(inputs.get(3L)).components().stream()
+                    .anyMatch(c -> c.id().kind() == SiteKind.END_CAP && !c.voxels().isEmpty()), "后退后仍能生成实物收口");
         }
     }
 

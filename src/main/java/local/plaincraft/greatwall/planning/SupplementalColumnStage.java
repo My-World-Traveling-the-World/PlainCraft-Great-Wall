@@ -14,6 +14,12 @@ final class SupplementalColumnStage {
 
     static CompletableFuture<List<WallFinePlanner.FineColumn>> sample(PlannerScheduler scheduler,PlannerPump pump,
             List<WallFinePlanner.Target> targets,FineSampleCache cache,Priority priority,int lanes,long segment) {
+        return sample(scheduler, pump, targets, cache, priority, lanes, segment, (done, hits) -> {});
+    }
+
+    static CompletableFuture<List<WallFinePlanner.FineColumn>> sample(PlannerScheduler scheduler,PlannerPump pump,
+            List<WallFinePlanner.Target> targets,FineSampleCache cache,Priority priority,int lanes,long segment,
+            java.util.function.BiConsumer<Integer, Integer> progress) {
         if(targets.isEmpty())return CompletableFuture.completedFuture(List.of());
         var frozen=List.copyOf(targets);
         var result=new CompletableFuture<List<WallFinePlanner.FineColumn>>();
@@ -42,7 +48,9 @@ final class SupplementalColumnStage {
                         if (sample == null) missing.add(target);
                         else memo.putIfAbsent(key, sample);
                     }
-                    scheduler.recordSupplementalColumns(frozen.size(), samples.size() - missing.size(), missing.size());
+                    int hits = samples.size() - missing.size();
+                    scheduler.recordSupplementalColumns(frozen.size(), hits, missing.size());
+                    progress.accept(hits, hits);
                     if (missing.isEmpty()) {
                         complete(scheduler, frozen, samples, result);
                         return;
@@ -55,6 +63,8 @@ final class SupplementalColumnStage {
                     // 取消可能早于驱动句柄发布，补查终态以免留下空转定时任务。
                     if(result.isDone())driver.cancel(false);
                     int size=(missing.size()+lanes-1)/lanes;
+                    var completed = new java.util.concurrent.atomic.AtomicInteger(hits);
+                    var receipts = new ArrayList<CompletableFuture<Void>>();
                     for(int from=0;from<missing.size()&&!result.isDone();from+=size) {
                         var slice=scheduler.enqueueSupplemental(missing.subList(
                                 from,Math.min(missing.size(),from+size)),priority,segment);
@@ -63,9 +73,13 @@ final class SupplementalColumnStage {
                         slice.whenComplete((columns,error)->{
                             if(error!=null)result.completeExceptionally(error);
                         });
+                        // 只在整片列实际返回后计数，缓存命中无需等慢通道。整轮交付先等计数回调退出。
+                        receipts.add(slice.thenAccept(columns -> {
+                            if (!result.isDone()) progress.accept(completed.addAndGet(columns.size()), hits);
+                        }));
                         if(result.isDone())slice.cancel(false);
                     }
-                    CompletableFuture.allOf(slices.toArray(CompletableFuture[]::new)).whenComplete((ignored,error)->{
+                    CompletableFuture.allOf(receipts.toArray(CompletableFuture[]::new)).whenComplete((ignored,error)->{
                         if(error!=null){result.completeExceptionally(error);return;}
                         slices.forEach(slice -> slice.join().forEach(column -> samples.put(
                                 FineSampleCache.pack(column.x(), column.z()), column.sample())));

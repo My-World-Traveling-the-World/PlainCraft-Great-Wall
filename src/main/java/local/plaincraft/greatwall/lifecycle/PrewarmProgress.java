@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import local.plaincraft.greatwall.GreatWallMod;
+import local.plaincraft.greatwall.planning.StartupCapEvidence;
 
 /**
  * 分段采样结束后，启动线程可以推进编译。整窗计划发布并恢复道路保护后，才允许道路开始施工。
@@ -70,9 +71,40 @@ public final class PrewarmProgress {
         ASSEMBLE_WINDOW, HEIGHT_ENVELOPE, CAP_EVIDENCE, FREEZE_PLANS, PUBLISH_CHUNKS
     }
     private static final AtomicReference<CompileStep> COMPILE_STEP = new AtomicReference<>(CompileStep.ASSEMBLE_WINDOW);
+    private static StartupCapEvidence.Progress cap = StartupCapEvidence.Progress.EMPTY;
+    private static int compiled;
+    private static long compileStepSince;
 
     public static synchronized void setCompileStep(CompileStep step) {
-        if (!FINISHED.get() && COMPILE_STEP.getAndSet(step) != step) SUB_BY_STAGE.remove(Stage.COMPILE);
+        if (FINISHED.get()) return;
+        if (COMPILE_STEP.getAndSet(step) != step || compileStepSince == 0) {
+            SUB_BY_STAGE.remove(Stage.COMPILE);
+            compileStepSince = System.nanoTime();
+            if (step == CompileStep.CAP_EVIDENCE) cap = StartupCapEvidence.Progress.EMPTY;
+            if (step == CompileStep.PUBLISH_CHUNKS) compiled = 0;
+        }
+    }
+
+    /** 补采轮次和预检轮次都有独立分母，迟到的切片不能回写已经结案的轮次。 */
+    public static synchronized void recordCap(StartupCapEvidence.Progress update) {
+        if (FINISHED.get() || COMPILE_STEP.get() != CompileStep.CAP_EVIDENCE) return;
+        if (update.pass() < cap.pass()) return;
+        if (update.pass() == cap.pass()) {
+            if (update.round() < cap.round()) return;
+            if (update.round() == cap.round() && (update.completed() < cap.completed()
+                    || update.inspected() < cap.inspected())) return;
+        }
+        if (update.pass() != cap.pass() || update.round() != cap.round()) compileStepSince = System.nanoTime();
+        cap = update;
+        if (update.round() > 0) setSubProgress(Stage.COMPILE, update.completed(), update.requested());
+        else setSubProgress(Stage.COMPILE, update.inspected(), update.segments());
+    }
+
+    /** 独立记录编译成功数，保护发布量在有序提交侧更新。 */
+    public static synchronized void recordCompiled(int done, int total) {
+        if (FINISHED.get() || COMPILE_STEP.get() != CompileStep.PUBLISH_CHUNKS) return;
+        if (total != subTotalFor(Stage.COMPILE)) return;
+        compiled = Math.max(compiled, Math.min(done, total));
     }
     /** 已显示的总进度峰值，开始新一轮选址或清理会话时归零。 */
     private static final java.util.concurrent.atomic.AtomicInteger PEAK_OVERALL_PERCENT =
@@ -394,6 +426,9 @@ public final class PrewarmProgress {
         PUBLISHED.set(false);
         STAGE.set(Stage.ROOT_SEARCH);
         COMPILE_STEP.set(CompileStep.ASSEMBLE_WINDOW);
+        cap = StartupCapEvidence.Progress.EMPTY;
+        compiled = 0;
+        compileStepSince = 0L;
         endedAtNanos = 0L;
         WORK_CLOCK.clear();
         laneActivity = null;
@@ -487,7 +522,9 @@ public final class PrewarmProgress {
                 stage, current == null ? 0 : current[0], current == null ? 0 : current[1],
                 counts, java.util.Map.copyOf(elapsedByStage), COMPILE_STEP.get(), PEAK_OVERALL_PERCENT.get(), FINISHED.get(),
                 fineSlicesDone, fineSliceLimit, WORK_CLOCK.snapshot(now),
-                FINISHED.get() ? 0 : laneActivity == null ? -1 : Math.clamp(laneActivity.getAsInt(), 0, LANES.get()));
+                FINISHED.get() ? 0 : laneActivity == null ? -1 : Math.clamp(laneActivity.getAsInt(), 0, LANES.get()),
+                cap, compiled, compileStepSince == 0L || stage != Stage.COMPILE ? 0L
+                        : Math.max(0, now - compileStepSince) / 1_000_000L);
         // 峰值属于生成这份快照的会话。旧界面晚一帧读取旧快照时不能写回新世界。
         if (result.active() || result.failed()) PEAK_OVERALL_PERCENT.set(result.overallPercent());
         return result;
@@ -500,7 +537,8 @@ public final class PrewarmProgress {
                            Stage stage, int subDone, int subTotal,
                             java.util.Map<Stage, int[]> subByStage,
                             java.util.Map<Stage, Long> elapsedByStage, CompileStep compileStep, int previousPeak, boolean finished,
-                           int fineSlicesDone, int fineSliceLimit, Map<Stage, Long> workElapsedByStage, int activeLanes) {
+                           int fineSlicesDone, int fineSliceLimit, Map<Stage, Long> workElapsedByStage, int activeLanes,
+                           StartupCapEvidence.Progress cap, int compiled, long compileStepElapsedMillis) {
         /** 无阶段时钟的测试数据保持速率未知。 */
         public Snapshot(boolean active, int total, int completed, int lanes, long elapsedMillis,
                         boolean rootSearch, boolean failed, int rootCandidate, int rootTotal,
@@ -508,7 +546,8 @@ public final class PrewarmProgress {
                         Stage stage, int subDone, int subTotal, java.util.Map<Stage, int[]> subByStage) {
             this(active, total, completed, lanes, elapsedMillis, rootSearch, failed, rootCandidate, rootTotal,
                     rootPhase, structureCandidate, structureTotal, stage, subDone, subTotal, subByStage,
-                    java.util.Map.of(), CompileStep.ASSEMBLE_WINDOW, 0, false, 0, 0, Map.of(), -1);
+                    java.util.Map.of(), CompileStep.ASSEMBLE_WINDOW, 0, false, 0, 0, Map.of(), -1,
+                    StartupCapEvidence.Progress.EMPTY, 0, 0L);
         }
 
         public long stageElapsedMillis(Stage stage) {
@@ -522,9 +561,15 @@ public final class PrewarmProgress {
 
         /** 同一套工作计数供长城与道路判断停滞，耗时和采样预估的波动不算施工进展。 */
         public String workSignature() {
-            return active + "|" + failed + "|" + stage + "|" + completed + "|" + rootSearch + "|" + rootCandidate
+            String base = active + "|" + failed + "|" + stage + "|" + completed + "|" + rootSearch + "|" + rootCandidate
                     + "|" + rootPhase + "|" + structureCandidate + "|" + subDone + "|" + fineSlicesDone + "|" + compileStep
                     + "|" + (stage == Stage.STRUCTURE_SCAN ? subFor(Stage.FINE_SAMPLE)[0] : 0);
+            if (stage != Stage.COMPILE) return base;
+            return switch (compileStep) {
+                case CAP_EVIDENCE -> base + "|" + cap.pass() + "|" + cap.round();
+                case PUBLISH_CHUNKS -> base + "|" + compiled;
+                default -> base;
+            };
         }
 
         /** 依次返回指定阶段的完成量和总量，未上报时均为零。 */
@@ -570,12 +615,9 @@ public final class PrewarmProgress {
             return Math.max(previousPeak, WallProgressWeights.overall(this));
         }
 
-        /** 仅在总进度超过 20% 且仍在运行时估算剩余毫秒数，无估值时返回 -1。 */
+        /** 兼容旧调用方。工序权重不能推算剩余秒数，总耗时始终由会话时钟给出。 */
         public long etaMillis() {
-            if (!active || elapsedMillis <= 0L) return -1L;
-            int overall = overallPercent();
-            if (overall <= 20 || overall >= 100) return -1L;
-            return Math.round(elapsedMillis * (100.0D - overall) / overall);
+            return -1L;
         }
 
         /** 加载界面以秒显示经过时间，保留一位小数。 */

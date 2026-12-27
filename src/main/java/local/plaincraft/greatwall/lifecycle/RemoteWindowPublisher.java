@@ -13,9 +13,9 @@ final class RemoteWindowPublisher {
         access.active();
         var corridor = CorridorIndex.prepareStartupWindow(new PlanWindow(plans), recipe.dimension());
         var publication = new StartupPlanPublication();
-        var report = compiler.compile(new PlanWindow(plans), (done, total) -> {}, plan -> {
+        var report = compiler.compile(new PlanWindow(plans), (done, total) -> {}, proof -> {
             access.active();
-            publication.accept(plan, access::install, installed -> access.footprint(installed, corridor));
+            publication.accept(proof.plan(), ignored -> access.install(proof), installed -> access.footprint(installed, corridor));
         });
         access.active();
         access.enqueue(publication.queuedHashes());

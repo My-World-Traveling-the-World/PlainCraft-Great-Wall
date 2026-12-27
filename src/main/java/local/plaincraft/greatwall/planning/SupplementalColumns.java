@@ -6,9 +6,14 @@ import local.plaincraft.greatwall.model.WallTypes.Bounds;
 /** 把收口矩形按行合并，只为尚未取证的真实列建立任务，避免33个候选反复展开重叠区域。 */
 final class SupplementalColumns {
     private record Span(int from,int to) {}
+    @FunctionalInterface interface Captured { boolean contains(int x, int z); }
     private SupplementalColumns() {}
 
     static List<WallFinePlanner.Target> missing(List<Bounds> boxes,FineHeightIndex existing) {
+        return missing(boxes, existing::contains);
+    }
+
+    static List<WallFinePlanner.Target> missing(List<Bounds> boxes, Captured existing) {
         var rows=new TreeMap<Integer,List<Span>>();
         for(var box:boxes)for(int z=box.minZ();z<box.maxZExclusive();z++)
             rows.computeIfAbsent(z,ignored->new ArrayList<>()).add(new Span(box.minX(),box.maxXExclusive()));
@@ -26,7 +31,7 @@ final class SupplementalColumns {
         return List.copyOf(result);
     }
 
-    private static void append(List<WallFinePlanner.Target> output,FineHeightIndex index,int z,int from,int to) {
+    private static void append(List<WallFinePlanner.Target> output,Captured index,int z,int from,int to) {
         for(int x=from;x<to;x++)if(!index.contains(x,z))output.add(new WallFinePlanner.Target(x,z,0));
     }
 }

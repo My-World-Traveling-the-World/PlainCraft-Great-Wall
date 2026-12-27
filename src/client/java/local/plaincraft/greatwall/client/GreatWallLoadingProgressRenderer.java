@@ -73,8 +73,8 @@ public final class GreatWallLoadingProgressRenderer {
         drawDot(graphics, x + 3, y + 4, 3, accent);
         Component title = Component.translatable("plaincraft.great_wall.loading_progress.title");
         graphics.drawString(font, title, x + 10, y, TEXT_PRIMARY, false);
-        String pct = snapshot.overallPercent() + "%";
-        graphics.drawString(font, pct, right - PADDING - font.width(pct), y, accent, false);
+        String pct = "≈" + snapshot.overallPercent() + "%";
+        graphics.drawString(font, pct, right - PADDING - font.width(pct), y, TEXT_MUTED, false);
         Component stageName = workName(snapshot);
         // 主阶段文案可能较长，限定在标题与百分比之间，避免小屏文字相互覆盖。
         int stageX = x + 10 + font.width(title) + 8;
@@ -90,7 +90,7 @@ public final class GreatWallLoadingProgressRenderer {
 
         y += LINE + 4;
         Component status = statusLine(snapshot);
-        drawFitted(graphics, font, status, x, y, innerWidth, snapshot.failed() ? STEP_FAILED : TEXT_SECONDARY);
+        drawFitted(graphics, font, status, x, y, innerWidth, snapshot.failed() ? STEP_FAILED : TEXT_PRIMARY);
 
         y += LINE;
         Component eta = etaLine(snapshot);
@@ -204,7 +204,9 @@ public final class GreatWallLoadingProgressRenderer {
     private static Component workName(PrewarmProgress.Snapshot snapshot) {
         return switch (snapshot.stage()) {
             case ROOT_SEARCH -> Component.translatable(LANG + "root." + PrewarmUiModel.rootStep(snapshot.rootPhase()));
-            case COMPILE -> Component.translatable(LANG + "compile." + snapshot.compileStep().name().toLowerCase(java.util.Locale.ROOT));
+            case COMPILE -> snapshot.compileStep() == PrewarmProgress.CompileStep.CAP_EVIDENCE && snapshot.cap().round() > 0
+                    ? Component.translatable(LANG + "compile.supplement")
+                    : Component.translatable(LANG + "compile." + snapshot.compileStep().name().toLowerCase(java.util.Locale.ROOT));
             case DONE -> Component.translatable(LANG + "status_done");
             default -> stageLabel(snapshot.stage());
         };
@@ -233,41 +235,36 @@ public final class GreatWallLoadingProgressRenderer {
                     ? Component.translatable("plaincraft.great_wall.loading_progress.status_scan",
                             snapshot.subDone(), snapshot.subTotal())
                     : Component.translatable("plaincraft.great_wall.loading_progress.status_scan_unknown");
-            case FINE_SAMPLE -> {
-                int sampleDone = snapshot.subDone();
-                int sampleTotal = snapshot.subTotal();
-                // 精采样总量随切片入队增长，缓存全命中时可能仍为初始值 1。
-                // 总量尚未形成且已有完成量时，仅显示已处理列数。
-
-                if (sampleDone > sampleTotal && sampleTotal <= 1) {
-                    yield Component.translatable(
-                            "plaincraft.great_wall.loading_progress.status_sample_indeterminate",
-                            sampleDone);
-                }
-                yield sampleTotal > 0
-                        ? Component.translatable("plaincraft.great_wall.loading_progress.status_sample",
-                                sampleDone, sampleTotal)
-                        : Component.translatable("plaincraft.great_wall.loading_progress.status_sample_unknown");
-            }
+            case FINE_SAMPLE -> Component.translatable(LANG + "status_segments_sample",
+                    snapshot.completed(), snapshot.total(), snapshot.subDone());
             case PREWARM -> snapshot.total() > 0
                     ? Component.translatable("plaincraft.great_wall.loading_progress.status_prewarm",
                             snapshot.completed(), snapshot.total())
                     : Component.translatable("plaincraft.great_wall.loading_progress.status_prewarm_unknown");
-            case COMPILE -> {
-                if (snapshot.subTotal() <= 0) yield workName(snapshot);
-                yield switch (snapshot.compileStep()) {
-                    case CAP_EVIDENCE -> Component.translatable(LANG + "status_cap", snapshot.subDone(), snapshot.subTotal());
-                    case PUBLISH_CHUNKS -> Component.translatable(LANG + "status_compile", snapshot.subDone(), snapshot.subTotal());
-                    default -> workName(snapshot);
-                };
-            }
+            case COMPILE -> compileLine(snapshot);
             case DONE -> snapshot.subTotal() > 0 ? Component.translatable(LANG + "status_guard",
                     snapshot.subDone(), snapshot.subTotal()) : workName(snapshot);
             case BACKFILL -> workName(snapshot);
         };
     }
 
+    private static Component compileLine(PrewarmProgress.Snapshot snapshot) {
+        if (snapshot.subTotal() <= 0) return workName(snapshot);
+        var cap = snapshot.cap();
+        return switch (snapshot.compileStep()) {
+            case CAP_EVIDENCE -> cap.round() > 0
+                    ? Component.translatable(LANG + "status_supplement", cap.round(), cap.completed(), cap.requested(), cap.reused())
+                    : Component.translatable(LANG + "status_cap", cap.pass(), snapshot.subDone(), snapshot.subTotal());
+            case PUBLISH_CHUNKS -> Component.translatable(LANG + "status_compile", snapshot.compiled(), snapshot.subTotal(),
+                    snapshot.subDone(), snapshot.subTotal());
+            default -> workName(snapshot);
+        };
+    }
+
     private static Component etaLine(PrewarmProgress.Snapshot snapshot) {
+        if (snapshot.stage() == PrewarmProgress.Stage.COMPILE)
+            return Component.translatable(LANG + "elapsed_step", formatDuration(snapshot.compileStepElapsedMillis()),
+                    formatDuration(snapshot.elapsedMillis()));
         // 只显示已用时间：早期阶段没有可靠的剩余估算，显示 "--" 或跳动的时间反而让人以为卡了。
         // 走 formatDuration 而不是裸秒数：elapsedSeconds() 带小数，直接打印会得到「已用 4.1」这种缺单位读数。
         return Component.translatable("plaincraft.great_wall.loading_progress.elapsed_only",
@@ -296,7 +293,7 @@ public final class GreatWallLoadingProgressRenderer {
         drawFitted(graphics, font, terrain, x, y, width, TEXT_MUTED);
         y += LINE;
         Component lanes = Component.translatable("plaincraft.great_wall.loading_progress.detail_lanes",
-                snapshot.activeLanes() < 0 ? "?" : snapshot.activeLanes(), snapshot.lanes(), snapshot.overallPercent());
+                snapshot.activeLanes() < 0 ? "?" : snapshot.activeLanes(), snapshot.lanes());
         drawFitted(graphics, font, lanes, x, y, width, TEXT_MUTED);
         return y + LINE;
     }
@@ -305,7 +302,7 @@ public final class GreatWallLoadingProgressRenderer {
     private static Component progressLine(PrewarmProgress.Stage stage, String key,
                                           PrewarmProgress.Snapshot snapshot, int done, int total) {
         // 先显示实际完成列数。其他段仍在选楼址时，总占地尚未确定，不能算剩余时间。
-        if (stage == PrewarmProgress.Stage.FINE_SAMPLE && done > total && total <= 1)
+        if (stage == PrewarmProgress.Stage.FINE_SAMPLE && done > total)
             return Component.translatable(key + "_indeterminate", done);
         if (total <= 0) return Component.translatable(key + "_unknown");
         long elapsedMs = snapshot.workElapsedMillis(stage);
@@ -331,7 +328,8 @@ public final class GreatWallLoadingProgressRenderer {
 
     private static Component detailLine(PrewarmProgress.Stage stage, PrewarmProgress.Snapshot snapshot) {
         // 保留已完成工序的计数，进行中与等待中则各自显示真实的工序名。
-        if (PrewarmUiModel.failed(stage, snapshot)) return statusLine(snapshot);
+        if (PrewarmUiModel.failed(stage, snapshot)) return stage == PrewarmProgress.Stage.COMPILE
+                ? compileLine(snapshot) : statusLine(snapshot);
         if (!PrewarmUiModel.complete(stage, snapshot) && !PrewarmUiModel.running(stage, snapshot)) {
             return Component.translatable(LANG + "waiting_stage", stageLabel(stage));
         }

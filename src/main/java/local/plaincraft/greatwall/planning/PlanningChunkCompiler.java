@@ -10,6 +10,7 @@ import local.plaincraft.greatwall.generation.ChunkPlanCompiler;
 import local.plaincraft.greatwall.generation.CoveragePlanner;
 import local.plaincraft.greatwall.generation.SurfaceProbe;
 import local.plaincraft.greatwall.model.WallTypes.*;
+import local.plaincraft.greatwall.persistence.PreparedPlan;
 import local.plaincraft.greatwall.terrain.RealizationPlanner;
 import local.plaincraft.greatwall.terrain.RealizationWindow;
 import local.plaincraft.greatwall.diagnostics.CompileWindowMemory;
@@ -21,6 +22,7 @@ import local.plaincraft.greatwall.diagnostics.CompileWindowMemory;
 public final class PlanningChunkCompiler {
     // 限制同时保留的区块取证快照；区块的完整输入仍从整个窗口确定。
     private static final int OWNER_BATCH_SIZE = 64;
+    private static final long PROOF_BUFFER_BYTES = 16L * 1024 * 1024;
     private final CellResolver realization;
     private final ChunkPlanCompiler compiler;
     private CoveragePlanner coverage = new CoveragePlanner();
@@ -83,6 +85,8 @@ public final class PlanningChunkCompiler {
     @FunctionalInterface
     public interface OwnerProgress {
         void accept(int done, int total);
+        /** 启动编译的成功结果可乱序完成，调用方按累计值取大。 */
+        default void compiled(int done, int total) {}
     }
 
     /** 空覆盖可以正常结案；只能用明确的失败计数，不能拿区块总数减产出推断失败。 */
@@ -115,7 +119,7 @@ public final class PlanningChunkCompiler {
 
     int compileInto(PlanWindow plans, String recipeHash, String dimension, OwnerProgress progress,
             int batchSize, int workers, Consumer<ChunkWritePlan> output) {
-        return compileInto(plans,recipeHash,dimension,progress,batchSize,workers,output,new CompileCancellation()).emitted();
+        return compileInto(plans,recipeHash,dimension,progress,batchSize,workers,Output.plain(output),new CompileCancellation()).emitted();
     }
 
     /** 正式会话关闭检查贯穿枚举、实现和工作项认领，不只停在发布边界。 */
@@ -127,8 +131,37 @@ public final class PlanningChunkCompiler {
     /** 启动放行使用结案报告；只传产出数会吞掉正式编译失败。 */
     public CompileReport compileIntoReport(PlanWindow plans,String recipeHash,String dimension,OwnerProgress progress,
             Consumer<ChunkWritePlan> output,Runnable active) {
-        return compileInto(plans,recipeHash,dimension,progress,OWNER_BATCH_SIZE,compileWorkers(),output,
+        return compileInto(plans,recipeHash,dimension,progress,OWNER_BATCH_SIZE,compileWorkers(),Output.plain(output),
                 new CompileCancellation(active));
+    }
+
+    /** 仅在启动发布时预编码。普通快照和需要比较旧版的远段继续交付计划本身。 */
+    public CompileReport compileStartup(PlanWindow plans, String recipeHash, String dimension, OwnerProgress progress,
+            Consumer<PreparedPlan> output, Runnable active) {
+        var proofs = new PreparedPlan.Batch(PROOF_BUFFER_BYTES);
+        try (proofs) {
+            return compileInto(plans, recipeHash, dimension, progress, OWNER_BATCH_SIZE, compileWorkers(),
+                    new Output(output, proofs), new CompileCancellation(active));
+        } finally {
+            local.plaincraft.greatwall.GreatWallMod.LOGGER.info(
+                    "[GreatWall:编译] WALL_PLAN_ENCODING encoded={} streamed={} peakBytes={} limitBytes={} retainedBytes={}",
+                    proofs.encoded(), proofs.streamed(), proofs.peakBytes(), PROOF_BUFFER_BYTES, proofs.usedBytes());
+        }
+    }
+
+    private record Output(Consumer<PreparedPlan> sink, PreparedPlan.Batch proofs) {
+        static Output plain(Consumer<ChunkWritePlan> sink) {
+            Objects.requireNonNull(sink, "output");
+            return new Output(proof -> sink.accept(proof.plan()), null);
+        }
+
+        PreparedPlan prepare(ChunkWritePlan plan, CompileCancellation cancellation) throws java.io.IOException {
+            return proofs == null ? PreparedPlan.streaming(plan) : proofs.prepare(plan, cancellation::check);
+        }
+
+        void publish(PreparedPlan proof) {
+            try (proof) { sink.accept(proof); }
+        }
     }
 
     /** 先按完整相邻窗口装配区块，再筛选受更新段影响的区块，保留接缝两侧的全部施工输入。 */
@@ -140,14 +173,14 @@ public final class PlanningChunkCompiler {
                     .filter(owner -> owner.cells().stream().anyMatch(cell ->
                             cell.plan().geometry().key().index() >= firstUpdated)).toList();
             return compileOwners(owners, recipeHash, (done, total) -> {}, OWNER_BATCH_SIZE,
-                    compileWorkers(), output, cancellation);
+                    compileWorkers(), Output.plain(output), cancellation);
         } finally {
             if (realizationWindow != null) realizationWindow.close();
         }
     }
 
     private CompileReport compileInto(PlanWindow plans,String recipeHash,String dimension,OwnerProgress progress,
-            int batchSize,int workers,Consumer<ChunkWritePlan> output,CompileCancellation cancellation) {
+            int batchSize,int workers,Output output,CompileCancellation cancellation) {
         List<PlanningOwnerIndex.OwnerWork> owners;
         try{owners=PlanningOwnerIndex.prepare(plans,recipeHash,dimension,coverage,cancellation);}
         catch(RuntimeException|Error failure){
@@ -161,11 +194,11 @@ public final class PlanningChunkCompiler {
     // 只切分已冻结的区块工作项；不能先按段过滤再重算接缝归属。
     int compileOwners(List<PlanningOwnerIndex.OwnerWork> owners, String recipeHash, OwnerProgress progress,
             int batchSize, int workers, Consumer<ChunkWritePlan> output) {
-        return compileOwners(owners,recipeHash,progress,batchSize,workers,output,new CompileCancellation()).emitted();
+        return compileOwners(owners,recipeHash,progress,batchSize,workers,Output.plain(output),new CompileCancellation()).emitted();
     }
 
     private CompileReport compileOwners(List<PlanningOwnerIndex.OwnerWork> owners,String recipeHash,OwnerProgress progress,
-            int batchSize,int workers,Consumer<ChunkWritePlan> output,CompileCancellation cancellation) {
+            int batchSize,int workers,Output output,CompileCancellation cancellation) {
         try(var retained=memory.open()) {
             try {
                 sampleMemory(retained);
@@ -193,7 +226,7 @@ public final class PlanningChunkCompiler {
 
     // 大楼体仅在当前窗口循环中保留，发布回调抛错时也由外层清理归还。
     private CompileReport compileOwnersWindow(List<PlanningOwnerIndex.OwnerWork> owners, String recipeHash, OwnerProgress progress,
-            int batchSize, int workers, Consumer<ChunkWritePlan> output, CompileWindowMemory.Window retained, CompileCancellation cancellation) {
+            int batchSize, int workers, Output output, CompileWindowMemory.Window retained, CompileCancellation cancellation) {
         Objects.requireNonNull(output, "output");
         // PlanningOwnerIndex 已按区块合并同一窗口内的全部构件，每个归属区块只编译一次。
         int ownerCount = owners.size();
@@ -219,6 +252,7 @@ public final class PlanningChunkCompiler {
         var tally = new FailureTally(FAILURE_DETAIL_LIMIT);
         var failedCounter = new java.util.concurrent.atomic.AtomicInteger();
         var doneCounter = new java.util.concurrent.atomic.AtomicInteger();
+        var preparedCounter = new java.util.concurrent.atomic.AtomicInteger();
         int ownerJobs = 0;
         int emitted;
         long outputNanos;
@@ -230,7 +264,7 @@ public final class PlanningChunkCompiler {
         int reported = 0;
         long started = System.nanoTime();
         ordinal = 0;
-        try (var pending = new OwnerCompileBatch<>(batchSize, workers, cancellation, output)) {
+        try (var pending = new OwnerCompileBatch<PreparedPlan>(batchSize, workers, cancellation, output::publish)) {
             for (var entry : owners) {
                 cancellation.check();
                 var owner = entry.owner();
@@ -299,8 +333,16 @@ public final class PlanningChunkCompiler {
                     ownerJobs++;
                     pending.add(() -> {
                         try {
-                            return windowCompiler.compileWithCoverage(owner, recipeHash, cells, before,
+                            var plan = windowCompiler.compileWithCoverage(owner, recipeHash, cells, before,
                                     () -> coverage.forChunk(owner, new PlanWindow(ownerPlans), windowBounds).hash());
+                            if (!owner.equals(plan.owner()) || !recipeHash.equals(plan.recipeHash()))
+                                throw new IllegalStateException("区块施工计划归属或配方不匹配");
+                            var proof = output.prepare(plan, cancellation);
+                            if (progress != null && output.proofs() != null) {
+                                try { progress.compiled(preparedCounter.incrementAndGet(), ownerCount); }
+                                catch (RuntimeException ignored) { /* 显示故障不影响凭据交付。 */ }
+                            }
+                            return proof;
                         } catch (Throwable failure) {
                             cancellation.rethrowCancellation(failure);
                             recordFailure(owner, failure, tally, failedCounter);

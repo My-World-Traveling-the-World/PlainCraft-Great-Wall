@@ -530,6 +530,51 @@ public final class RealizationPlanner {
         var f=value.frame();return new SiteRecord(value.id(),s,new Frame(f.center(),-f.txQ30(),-f.tzQ30(),f.walkY(),!f.mirror()),
                 value.bounds(),value.state(),value.absorbedBy(),value.reason());
     }
+
+    /** 预检和正式构件按同一方向、退让次序及楼址接引范围选候选。 */
+    List<SiteRecord> capCandidates(SegmentPlan plan, long edge, boolean reverse) {
+        var stations = plan.stations().stations();
+        if (edge <= 0 || stations.size() < 2 || edge < stations.getFirst().globalSQ8()
+                || edge > stations.getLast().globalSQ8()) return List.of();
+        return capCandidates(recipe.wallId(), edge, reverse, stations, plan.sites());
+    }
+
+    private List<SiteRecord> capCandidates(String wall, long edge, boolean reverse, List<Station> stations,
+            List<SiteRecord> sites) {
+        var candidates = EndCap.candidates(capSite(wall, edge, reverse, stations), stations);
+        if (!ImportedSiteGeometry.enabled(recipe) || sites.isEmpty()) return candidates;
+        var planned = sites.stream().filter(v -> v.state() == SiteState.PLANNED).toList();
+        return candidates.stream().filter(attempt -> {
+            long from = reverse ? edge : Math.max(0, attempt.globalSQ8() - 30L * 256);
+            long to = reverse ? attempt.globalSQ8() + 30L * 256 : edge;
+            return planned.stream().noneMatch(site -> {
+                long reach = ImportedSiteGeometry.reach(site.id()) * 256L;
+                return from < site.globalSQ8() + reach + 256 && to > Math.max(0, site.globalSQ8() - reach);
+            });
+        }).toList();
+    }
+
+    /** 已取得当前候选整幅证据后，用正式四朝向、保护和地面出口裁决决定是否还需退让。 */
+    boolean acceptsCap(Input input, SiteRecord attempt) {
+        return ProtectedColumnView.indexed(input.protectedBounds(), input.columns().keySet(), () -> {
+            if (memos.capSupports.unsupported(attempt.frame(), p -> capSupport(input, p, recipe.bounds(), Map.of())) != null)
+                return false;
+            try {
+                var cap = compileCap((EndCap) templates.get(SiteKind.END_CAP), input, attempt,
+                        stationList(input.plans()), recipe.bounds(), Map.of());
+                return !cap.voxels().isEmpty();
+            } catch (WallFailure failure) {
+                if (failure.code() == FailureCode.OWNERSHIP_CONFLICT) return false;
+                throw failure;
+            }
+        });
+    }
+
+    private ComponentVoxels compileCap(EndCap template, Input input, SiteRecord attempt, List<Station> stations,
+            DimensionBounds bounds, Map<Point3i, ProbeResult> known) {
+        return CompiledAllocation.component(() -> template.compileAt(componentInput(input, attempt, stations,
+                new DecaySample(DecayState.INTACT, 0, 20), List.of(), bounds, known)));
+    }
     private static Optional<BreakInterval> terminal(PlanWindow plans) {
         return plans.plans().stream().filter(p->p.geometry().terminal().isPresent()).map(p->{
             var t=p.geometry().terminal().orElseThrow();return new BreakInterval(new ArcInterval(p.prefix().lengthBeforeQ8()+t.localSQ8(),Long.MAX_VALUE),
@@ -600,27 +645,13 @@ public final class RealizationPlanner {
             DecayField field,List<Long> maintained,DimensionBounds bounds,Map<Point3i,ProbeResult> known,List<ComponentVoxels> components,
             List<ArcInterval> exclusions,List<CapPlacement> caps){
         if(s<=0||s<Math.max(0,from-160L*256)||s>to+160L*256||s>stations.getLast().globalSQ8())return;
-        var site=site(wall,SiteKind.END_CAP,Math.addExact(Math.multiplyExact(s,2),reverse?1:0),s,stations);
-        if(reverse){var f=site.frame();site=new SiteRecord(site.id(),s,new Frame(f.center(),-f.txQ30(),-f.tzQ30(),f.walkY(),!f.mirror()),
-                site.bounds(),site.state(),site.absorbedBy(),site.reason());}
         if(!(templates.get(SiteKind.END_CAP) instanceof EndCap template))throw new IllegalArgumentException("missing EndCap");
-        var candidates=EndCap.candidates(site,stations);
+        var candidates=capCandidates(wall,s,reverse,stations,siteList(input.plans()));
         // 编译拒绝与空体素分别计数，每类只记录首个候选的细节，避免多候选重复刷屏。
         int capFailed=0,capEmpty=0;
         var capSupports = memos == null ? new CapSupportMemo() : memos.capSupports;
-        var planned = ImportedSiteGeometry.enabled(recipe)
-                ? siteList(input.plans()).stream().filter(v -> v.state() == SiteState.PLANNED).toList() : List.<SiteRecord>of();
         FailureCode capFirstFailure=null;
         for(var attempt:candidates){
-            if(ImportedSiteGeometry.enabled(recipe)) {
-                long a=reverse?s:Math.max(0,attempt.globalSQ8()-30L*256);
-                long b=reverse?attempt.globalSQ8()+30L*256:s;
-                boolean conflicts=planned.stream().anyMatch(v->{
-                    long reach=ImportedSiteGeometry.reach(v.id())*256L;
-                    return a<v.globalSQ8()+reach+256&&b>Math.max(0,v.globalSQ8()-reach);
-                });
-                if(conflicts)continue;
-            }
             var unsupported = capSupports.unsupported(attempt.frame(), p -> capSupport(input, p, bounds, known));
             if (unsupported != null) {
                 if (capEmpty++ == 0) local.plaincraft.greatwall.GreatWallMod.LOGGER.debug(
@@ -629,8 +660,7 @@ public final class RealizationPlanner {
                 continue;
             }
             ComponentVoxels cap;
-            try{cap=CompiledAllocation.component(()->template.compileAt(componentInput(input,attempt,stations,
-                    new DecaySample(DecayState.INTACT,0,20),List.of(),bounds,known)));}
+            try{cap=compileCap(template,input,attempt,stations,bounds,known);}
             catch(WallFailure failure){
                 // 归属冲突或缺列时继续尝试更靠内的候选，其余失败交回调用方。
                 if(failure.code()!=FailureCode.OWNERSHIP_CONFLICT&&failure.code()!=FailureCode.T0_MISSING)throw failure;

@@ -246,6 +246,18 @@ public final class ChunkEvidenceStore {
                     out -> CanonicalCodec.writePlanTo(out, plan), plan.hash()));
         }
     }
+
+    /** 路径只从已校验的同一份不可变计划取得，重试继续使用原压缩块。 */
+    public void persistPrepared(PreparedPlan proof) throws IOException {
+        if (!proof.buffered()) {
+            persistPlan(proof.plan());
+            return;
+        }
+        try (var memory = CodecMemory.open()) {
+            recordPlanWrite(AuthoritativeRecords.persistPrepared(directory(proof.plan().owner()).resolve("build-proof.bin"),
+                    PLAN_MAGIC, recordLimit(PLAN_MAGIC), proof));
+        }
+    }
     /** 远段包络只允许在同一配方内显式替换已知版本，普通持久化仍拒绝不同内容覆盖。 */
     public void revisePlan(ChunkWritePlan plan, String previousHash) throws IOException {
         try (var memory = CodecMemory.open()) {

@@ -10,6 +10,7 @@ import local.plaincraft.greatwall.GreatWallMod;
 import local.plaincraft.greatwall.model.WallTypes.ChunkKey;
 import local.plaincraft.greatwall.model.WallTypes.ChunkWritePlan;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
+import local.plaincraft.greatwall.persistence.PreparedPlan;
 import local.plaincraft.greatwall.terrain.BlockCatalog;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -37,6 +38,7 @@ public final class WallBodyBackfill {
         java.util.Optional<ChunkWritePlan> read(ChunkKey owner) throws java.io.IOException;
 
         void write(ChunkWritePlan plan) throws java.io.IOException;
+        default void writePrepared(PreparedPlan proof) throws java.io.IOException { write(proof.plan()); }
         default Map<String, Long> writeCosts() { return Map.of(); }
 
         /** 只有显式远段重编译可以提交修订，存储必须比较旧摘要后原子替换。 */
@@ -61,6 +63,9 @@ public final class WallBodyBackfill {
             }
             @Override public void write(ChunkWritePlan plan) throws java.io.IOException {
                 evidence.persistPlan(plan);
+            }
+            @Override public void writePrepared(PreparedPlan proof) throws java.io.IOException {
+                evidence.persistPrepared(proof);
             }
             @Override public void revise(ChunkWritePlan plan, String previousHash) throws java.io.IOException {
                 evidence.revisePlan(plan, previousHash);
@@ -225,16 +230,20 @@ public final class WallBodyBackfill {
 
     /** 先取得持久确认再发布；临时 IO 只重试三次，避免无限卡住整个编译窗口。 */
     public static void persist(ChunkWritePlan plan) {
-        persist(plan, false);
+        persist(PreparedPlan.streaming(plan), false);
+    }
+
+    public static void persistPrepared(PreparedPlan proof) {
+        persist(proof, false);
     }
 
     /** 远段串行定高后允许替换同配方旧计划，其余持久化入口继续拒绝覆盖。 */
     public static void persistRevision(ChunkWritePlan plan) {
-        persist(plan, true);
+        persist(PreparedPlan.streaming(plan), true);
     }
 
-    private static void persist(ChunkWritePlan plan, boolean revision) {
-        java.util.Objects.requireNonNull(plan, "施工计划不能为空");
+    private static void persist(PreparedPlan proof, boolean revision) {
+        var plan = proof.plan();
         PlanStore store = planStore;
         if (store == null) throw new IllegalStateException("长城计划存储未安装，禁止发布未落盘计划");
         final String previousHash;
@@ -252,7 +261,7 @@ public final class WallBodyBackfill {
                 throw new java.util.concurrent.CancellationException("长城计划持久化已取消");
             }
             try {
-                if (previousHash == null) store.write(plan);
+                if (previousHash == null) store.writePrepared(proof);
                 else store.revise(plan, previousHash);
                 PERSISTED.incrementAndGet();
                 return;

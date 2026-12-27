@@ -224,18 +224,14 @@ final class FineSampleStage {
                     if (routesPending.get() > 0) return;
                     if (scheduler.landFirstPlanning()) {
                         publishArea.run();
-                        local.plaincraft.greatwall.lifecycle.PrewarmProgress.setSubProgress(
-                                local.plaincraft.greatwall.lifecycle.PrewarmProgress.Stage.FINE_SAMPLE,
-                                sampledColumns.get(), expectedColumns.get());
+                        reportColumns(sampledColumns.get(), expectedColumns.get());
                     }
                     if (slicesPending.get() > 0) return;
                 }
                 if (aggregate.isDone() || !published.compareAndSet(false, true)) return;
                 if (scheduler.landFirstPlanning()) publishArea.run();
                 int done = sampledColumns.get();
-                // 新版分母是完整占地并集；旧版维持其估计口径。
-                local.plaincraft.greatwall.lifecycle.PrewarmProgress.setSubProgress(
-                        local.plaincraft.greatwall.lifecycle.PrewarmProgress.Stage.FINE_SAMPLE, Math.min(done, Math.max(1, expectedColumns.get())), expectedColumns.get());
+                reportColumns(done, expectedColumns.get());
                 // 拆开地形步进、构建和缓存成本，便于定位耗时。
                 var costs = sampleDiagnostics();
                 local.plaincraft.greatwall.lifecycle.PrewarmProgress.ifCurrent(progressEpoch, () ->
@@ -419,7 +415,8 @@ final class FineSampleStage {
                             });
                             if (firstSlice.compareAndSet(false, true)) {
                                 fineSampleSamplingStartNanos = System.nanoTime();
-                                local.plaincraft.greatwall.lifecycle.PrewarmProgress.fineSliceScheduled();
+                                local.plaincraft.greatwall.lifecycle.PrewarmProgress.ifCurrent(progressEpoch,
+                                        local.plaincraft.greatwall.lifecycle.PrewarmProgress::fineSliceScheduled);
                             }
                             slicesPending.incrementAndGet();
                             segmentLease.retainSlice();
@@ -430,15 +427,14 @@ final class FineSampleStage {
                                     if (evidence.accept(WallFinePlanner.sampleOrder(sampled, from, to),
                                             columns, job.probed())) {
                                         sampledColumns.addAndGet(columns.size());
-                                        local.plaincraft.greatwall.lifecycle.PrewarmProgress.fineSliceAccepted(
-                                                acceptedSlices.incrementAndGet(), sliceLimit);
+                                        int accepted = acceptedSlices.incrementAndGet();
+                                        local.plaincraft.greatwall.lifecycle.PrewarmProgress.ifCurrent(progressEpoch, () ->
+                                                local.plaincraft.greatwall.lifecycle.PrewarmProgress.fineSliceAccepted(accepted, sliceLimit));
                                         rawColumns.addAndGet(job.emittedRaw());
                                         walkedSections.addAndGet(job.sections());
                                         wideSections.addAndGet(job.wideSections());
                                         probedColumns.addAndGet(job.probedColumns());
-                                        local.plaincraft.greatwall.lifecycle.PrewarmProgress.setSubProgress(
-                                                local.plaincraft.greatwall.lifecycle.PrewarmProgress.Stage.FINE_SAMPLE,
-                                                sampledColumns.get(), expectedColumns.get());
+                                        reportColumns(sampledColumns.get(), expectedColumns.get());
                                     }
                                 } catch (Throwable t) { aggregate.completeExceptionally(t); }
                                 finally {
@@ -607,6 +603,14 @@ final class FineSampleStage {
                 sections == 0 ? 0 : Math.round(100f * wideSections / sections),
                 sections == 0 ? 0 : rawColumns / sections,
                 sections == 0 ? 0 : probes / sections);
+    }
+
+    /** 整窗并集形成前仅展示已验收列数，旧横截面的估值留给诊断。 */
+    private void reportColumns(int done, int expected) {
+        int total = scheduler.landFirstPlanning() ? expected : 0;
+        local.plaincraft.greatwall.lifecycle.PrewarmProgress.ifCurrent(progressEpoch, () ->
+                local.plaincraft.greatwall.lifecycle.PrewarmProgress.setSubProgress(
+                        local.plaincraft.greatwall.lifecycle.PrewarmProgress.Stage.FINE_SAMPLE, done, total));
     }
 
     /** 差分包含这段时间内的并发通道工作，不能称为精采独占 CPU 时间。 */

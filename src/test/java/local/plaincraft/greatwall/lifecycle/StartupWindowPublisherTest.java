@@ -5,6 +5,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeUnit;
 import local.plaincraft.greatwall.generation.CorridorIndex;
 import local.plaincraft.greatwall.model.WallTypes.*;
+import local.plaincraft.greatwall.persistence.PreparedPlan;
 import local.plaincraft.greatwall.planning.PlanningFixtures;
 import local.plaincraft.greatwall.planning.PlanningChunkCompiler.CompileReport;
 import local.plaincraft.greatwall.planning.PrefixSummaryIndex;
@@ -48,6 +49,30 @@ class StartupWindowPublisherTest {
             s.accept(plan(0));s.accept(plan(1));return new CompileReport(2, 2, 0);
         },access).publish(List.of(segment()));
         assertFalse(PrewarmProgress.isPublished());assertEquals(1,release[0]);assertTrue(access.queued.isEmpty());
+    }
+
+    @Test void compiledResultsWaitingForTheirTurnAndFailedInstallsAreNotPublished() {
+        PrewarmProgress.setStage(PrewarmProgress.Stage.COMPILE);
+        PrewarmProgress.setCompileStep(PrewarmProgress.CompileStep.PUBLISH_CHUNKS);
+        var access = new Access();
+        access.rejected = 1;
+        new StartupWindowPublisher(PlanningFixtures.recipe(0), () -> {}, (window, progress, sink) -> {
+            progress.accept(0, 3);
+            progress.compiled(3, 3);
+            assertEquals(3, PrewarmProgress.snapshot().compiled());
+            assertEquals(0, PrewarmProgress.snapshot().subDone());
+            sink.accept(plan(0));
+            assertEquals(0, PrewarmProgress.snapshot().subDone());
+            sink.accept(plan(1));
+            assertEquals(1, PrewarmProgress.snapshot().subDone());
+            sink.accept(plan(2));
+            progress.accept(3, 3);
+            return new CompileReport(3, 3, 0);
+        }, access).publish(List.of(segment()));
+        assertEquals(2, PrewarmProgress.snapshot().subDone());
+        assertEquals(3, PrewarmProgress.snapshot().subTotal());
+        assertTrue(PrewarmProgress.isFailed());
+        assertFalse(PrewarmProgress.isPublished());
     }
 
     @Test void evenOneUnprotectedOwnerBlocksRoadsAndKeepsAcceptedJobs() {
@@ -126,15 +151,15 @@ class StartupWindowPublisherTest {
                 new Station(0,g.points().getFirst(),84,0),new Station(g.localSQ8().getLast(),g.points().getLast(),84,0)),
                 List.of(),H),List.of(),H);
     }
-    private static ChunkWritePlan plan(int x) {
-        return new ChunkWritePlan(new ChunkKey("minecraft:overworld",x,0),H,H,List.of(),List.of(),List.of(),
-                List.of(),List.of(),List.of(),H);
+    private static PreparedPlan plan(int x) {
+        return PreparedPlan.streaming(new ChunkWritePlan(new ChunkKey("minecraft:overworld",x,0),H,H,List.of(),List.of(),List.of(),
+                List.of(),List.of(),List.of(),H));
     }
     private static final class Access implements StartupWindowPublisher.Access {
         final List<String> events=new ArrayList<>();
         Map<ChunkKey,String> queued=Map.of();boolean closed,rejectAll;int rejected;
         public void active(){events.add("active");if(closed)throw new CancellationException("测试会话关闭");}
-        public void install(ChunkWritePlan plan){events.add("install:"+plan.owner().x());
+        public void install(PreparedPlan proof){var plan = proof.plan();events.add("install:"+plan.owner().x());
             if(rejectAll||plan.owner().x()<rejected)throw new IllegalStateException("测试发布拒绝");}
         public void footprint(ChunkWritePlan plan,CorridorIndex corridor){
             assertFalse(corridor.boxes().isEmpty());events.add("footprint:"+plan.owner().x());}
