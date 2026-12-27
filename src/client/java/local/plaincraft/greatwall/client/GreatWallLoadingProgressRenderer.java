@@ -145,11 +145,6 @@ public final class GreatWallLoadingProgressRenderer {
         graphics.fill(x, lineY, x + width, lineY + 1, STEP_PENDING);
         int current = stages.indexOf(snapshot.stage());
         if (current > 0) graphics.fill(x, lineY, x + width * current / (count - 1), lineY + 1, THEME);
-        // 节点标工序，下面的细条与顶部百分比共用总进度，分段规划和保护确认也能推动它。
-        int barY = lineY + 7;
-        graphics.fill(x, barY, x + width, barY + 1, STEP_PENDING);
-        int filled = Math.round(width * snapshot.overallPercent() / 100F);
-        if (filled > 0) graphics.fill(x, barY, x + filled, barY + 1, snapshot.failed() ? STEP_FAILED : THEME);
         for (int i = 0; i < count; i++) {
             int cx = x + width * i / (count - 1);
             var stage = stages.get(i);

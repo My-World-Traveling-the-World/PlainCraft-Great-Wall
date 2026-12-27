@@ -34,40 +34,20 @@ public final class WindowHeightEnvelope {
         var sorted = plans.stream().sorted(Comparator.comparingLong(p -> p.geometry().key().index())).toList();
         var nodes = new TreeMap<Long, Node>();
         var sites = sorted.stream().flatMap(p -> p.sites().stream()).filter(s -> s.state() == SiteState.PLANNED).toList();
-        for (var plan : sorted) for (var station : plan.stations().stations()) {
-            active.run();
-            int x = FixedMath.floorBlock(station.point().xQ8()), z = FixedMath.floorBlock(station.point().zQ8());
-            int target = station.walkY();
-            long local = station.globalSQ8() - plan.prefix().lengthBeforeQ8();
-            boolean sampled = plan.geometry().terminal().map(t -> local <= t.localSQ8() + 32L * 256).orElse(true);
-            // 读已有精采的实际墙宽，山体侧面也必须在马道下；不再向世界额外采样。
-            // 站距约四格，额外两格覆盖站间窄峰；半径8的逐格精采已包含这些列。
-            for (int dz = -8; sampled && dz <= 8; dz++) for (int dx = -8; dx <= 8; dx++) {
-                var column = terrain.at(x + dx, z + dz);
-                if (column == null) throw new WallFailure(FailureCode.T0_MISSING, "缓坡求解缺少墙宽精采列");
-                // 只把水面当作马道净空的下界，避免在水面上再多抬一层墙高。
-                target = Math.max(target, Math.max(column.groundTopY() + 20, column.waterTopY().orElse(Integer.MIN_VALUE)));
+        boolean follow = WallRecipeRules.terrainFollowing(recipe.config());
+        for (var plan : sorted) {
+            int[] targets = follow ? WallTerrainProfile.targets(plan, terrain, recipe.bounds().minY(), active)
+                    : legacyTargets(plan, terrain, active);
+            int index = 0;
+            for (var station : plan.stations().stations()) {
+                nodes.merge(station.globalSQ8(), new Node(station, targets[index++]),
+                        (a, b) -> new Node(a.station(), Math.max(a.height(), b.height())));
             }
-            final int height = target;
-            nodes.merge(station.globalSQ8(), new Node(station, height),
-                    (a, b) -> new Node(a.station(), Math.max(a.height(), b.height())));
         }
         var list = new ArrayList<>(nodes.values());
-        int[] heights = new int[list.size()];
-        long[] limits = new long[list.size()];
-        for (int i = 0; i < list.size(); i++) {
-            heights[i] = list.get(i).height();
-            if (i == 0) continue;
-            long a = list.get(i - 1).station().globalSQ8(), b = list.get(i).station().globalSQ8();
-            // 短于四格的楼口接缝保持同高，不能借全局相位在一两格内提前跳一级。
-            limits[i] = (b - a) / 1024;
-            for (var site : sites) if (ImportedSiteGeometry.levelAt(site, a) && ImportedSiteGeometry.levelAt(site, b)) {
-                limits[i] = 0; break;
-            }
-        }
-        // 两次最大值传播是线性的；零预算边让整个平台同时抬升，既不压低高点也不产生陡接缝。
-        for (int i = 1; i < heights.length; i++) heights[i] = Math.toIntExact(Math.max(heights[i], heights[i - 1] - limits[i]));
-        for (int i = heights.length - 2; i >= 0; i--) heights[i] = Math.toIntExact(Math.max(heights[i], heights[i + 1] - limits[i + 1]));
+        int[] heights = list.stream().mapToInt(Node::height).toArray();
+        if (follow) WallGrade.solve(list.stream().map(Node::station).toList(), sites, heights);
+        else legacyGrade(list, sites, heights);
         var solved = new TreeMap<Long, Integer>();
         for (int i = 0; i < list.size(); i++) {
             // 马道最高实体是 W+2，W=maxYExclusive-3 仍完整落在世界内。
@@ -107,5 +87,38 @@ public final class WindowHeightEnvelope {
                     DeterministicHash.sha256(CanonicalCodec.plan(rawPlan))));
         }
         return List.copyOf(result);
+    }
+
+    /** 历史配方以原站高和十七格方形采样上界定高。 */
+    private static int[] legacyTargets(SegmentPlan plan, FineHeightIndex terrain, Runnable active) {
+        int[] targets = new int[plan.stations().stations().size()];
+        int index = 0;
+        for (var station : plan.stations().stations()) {
+            active.run();
+            int x = FixedMath.floorBlock(station.point().xQ8()), z = FixedMath.floorBlock(station.point().zQ8());
+            int target = station.walkY();
+            long local = station.globalSQ8() - plan.prefix().lengthBeforeQ8();
+            boolean sampled = plan.geometry().terminal().map(t -> local <= t.localSQ8() + 32L * 256).orElse(true);
+            for (int dz = -8; sampled && dz <= 8; dz++) for (int dx = -8; dx <= 8; dx++) {
+                var column = terrain.at(x + dx, z + dz);
+                if (column == null) throw new WallFailure(FailureCode.T0_MISSING, "缓坡求解缺少墙宽精采列");
+                target = Math.max(target, Math.max(column.groundTopY() + 20, column.waterTopY().orElse(Integer.MIN_VALUE)));
+            }
+            targets[index++] = target;
+        }
+        return targets;
+    }
+
+    private static void legacyGrade(List<Node> list, List<SiteRecord> sites, int[] heights) {
+        long[] limits = new long[list.size()];
+        for (int i = 1; i < list.size(); i++) {
+            long a = list.get(i - 1).station().globalSQ8(), b = list.get(i).station().globalSQ8();
+            limits[i] = (b - a) / 1024;
+            for (var site : sites) if (ImportedSiteGeometry.levelAt(site, a) && ImportedSiteGeometry.levelAt(site, b)) {
+                limits[i] = 0; break;
+            }
+        }
+        for (int i = 1; i < heights.length; i++) heights[i] = Math.toIntExact(Math.max(heights[i], heights[i - 1] - limits[i]));
+        for (int i = heights.length - 2; i >= 0; i--) heights[i] = Math.toIntExact(Math.max(heights[i], heights[i + 1] - limits[i + 1]));
     }
 }

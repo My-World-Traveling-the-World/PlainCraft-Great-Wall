@@ -1,0 +1,73 @@
+package local.plaincraft.greatwall.planning;
+
+import java.util.Arrays;
+import local.plaincraft.greatwall.component.ImportedRibbonFootprint;
+import local.plaincraft.greatwall.component.ImportedSiteGeometry;
+import local.plaincraft.greatwall.geometry.FixedMath;
+import local.plaincraft.greatwall.model.WallFailure;
+import local.plaincraft.greatwall.model.WallRecipeRules;
+import local.plaincraft.greatwall.model.WallTypes.*;
+
+/** 按施工所用的墙带和实际楼脚重新取高。精采裙边及已传播的预排高度不充当地面。 */
+final class WallTerrainProfile {
+    private WallTerrainProfile() {}
+
+    static int[] targets(SegmentPlan plan, FineHeightIndex terrain, int minimum, Runnable active) {
+        var stations = plan.stations().stations();
+        long[] arc = new long[stations.size()];
+        int[] targets = new int[stations.size()];
+        long end = WallRecipeRules.activeEnd(plan);
+        for (int i = 0; i < stations.size(); i++) {
+            active.run();
+            var station = stations.get(i);
+            arc[i] = station.globalSQ8();
+            if (arc[i] > end) {
+                // 收口后的插值余段无墙身，不能把远端山体传播回真实墙段。
+                targets[i] = minimum;
+                continue;
+            }
+            int x = FixedMath.floorBlock(station.point().xQ8()), z = FixedMath.floorBlock(station.point().zQ8());
+            targets[i] = WallGrade.center(required(terrain, x, z));
+        }
+        if (stations.size() < 2) return targets;
+        var ribbon = new ImportedRibbonFootprint(stations, plan.sites());
+        long last = Math.min(end, arc[arc.length - 1]);
+        long cell = 64L * 256;
+        for (long from = Math.floorDiv(arc[0], cell) * cell; from < last; from += cell) {
+            active.run();
+            ribbon.forEach(Math.max(arc[0], from), Math.min(last, from + cell), (x, z, contract) -> {
+                var column = terrain.at(x, z);
+                // 极少数锐角的外沿落在初始窄带之外，仍由施工前的补采和净空检查裁决。
+                if (column == null) return;
+                int height = Math.max(column.groundTopY() + WallGrade.BODY_HEIGHT,
+                        column.waterTopY().orElse(Integer.MIN_VALUE));
+                int index = Arrays.binarySearch(arc, contract.globalSQ8());
+                if (index >= 0) {
+                    targets[index] = Math.max(targets[index], height);
+                } else {
+                    // 在两站之间的窄峰必须约束插值两端，保证整幅墙身及水面净空。
+                    int next = -index - 1;
+                    targets[next - 1] = Math.max(targets[next - 1], height);
+                    targets[next] = Math.max(targets[next], height);
+                }
+            });
+        }
+        for (var site : plan.sites()) {
+            if (site.state() != SiteState.PLANNED || site.globalSQ8() > end) continue;
+            var bounds = ImportedSiteGeometry.bounds(site);
+            int platform = minimum;
+            for (int z = bounds.minZ(); z < bounds.maxZExclusive(); z++)
+                for (int x = bounds.minX(); x < bounds.maxXExclusive(); x++)
+                    platform = Math.max(platform, required(terrain, x, z).groundTopY() + WallGrade.BODY_HEIGHT);
+            for (int i = 0; i < arc.length; i++)
+                if (ImportedSiteGeometry.levelAt(site, arc[i])) targets[i] = Math.max(targets[i], platform);
+        }
+        return targets;
+    }
+
+    private static ColumnSample required(FineHeightIndex terrain, int x, int z) {
+        var column = terrain.at(x, z);
+        if (column == null) throw new WallFailure(FailureCode.T0_MISSING, "定高缺少墙心或楼脚精采列 " + x + "," + z);
+        return column;
+    }
+}

@@ -303,6 +303,12 @@ class StartupProgressUiTest {
         assertFalse(production.substring(gate, bulk).contains("Stage.PREWARM"));
         var renderer = Files.readString(Path.of("src/client/java/local/plaincraft/greatwall/client/GreatWallLoadingProgressRenderer.java"));
         assertTrue(renderer.contains("PrewarmUiModel.stages()"));
+        assertTrue(renderer.contains("WallLoadingPanel.summary(snapshot)"));
+        assertTrue(renderer.contains("band.draw(litWidth"));
+        var stepper = renderer.substring(renderer.indexOf("private static void drawStepper("),
+                renderer.indexOf("private static void drawCheck("));
+        assertTrue(stepper.contains("drawPulse("));
+        assertFalse(stepper.contains("overallPercent()"), "阶段节点下方不能再画第二条总进度");
         assertTrue(renderer.contains("WallLoadingPanel.from(snapshot)"));
         assertTrue(renderer.contains("LoadingCardLayout.fit("));
         assertTrue(renderer.contains("graphics.pose().scale(layout.scale(), layout.scale(), 1F)"));

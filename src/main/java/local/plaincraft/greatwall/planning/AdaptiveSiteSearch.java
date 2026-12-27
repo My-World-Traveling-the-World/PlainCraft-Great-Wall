@@ -2,6 +2,7 @@ package local.plaincraft.greatwall.planning;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -33,6 +34,7 @@ final class AdaptiveSiteSearch {
     private int bestRelief = Integer.MAX_VALUE;
     private BreakReason rejection = BreakReason.SLOPE;
     private List<Point2q> points;
+    private Point2q requested;
     private NaturalTerrainOracle.ColumnCursor column;
 
     /** 楼址任务失败时归还正在探测的原生列。 */
@@ -68,13 +70,31 @@ final class AdaptiveSiteSearch {
             copyFootprint(site.bounds(), confirmed, output);
     }
 
+    /** 运行期按原有单通道预算推进，启动并行取证也使用同一个裁决游标。 */
     void advance(NaturalTerrainOracle oracle) {
+        if (requested == null) advance();
+        if (requested == null) return;
+        if (column == null) {
+            int x = FixedMath.floorBlock(requested.xQ8()), z = FixedMath.floorBlock(requested.zQ8());
+            column = exact == null ? oracle.beginRoute(x, z) : oracle.begin(x, z, SampleKind.REFERENCE);
+        } else if (!column.done()) {
+            oracle.advance(column, 1);
+        } else {
+            probes.put(requested, oracle.finish(column));
+            column = null;
+            requested = null;
+            advance();
+        }
+    }
+
+    /** 每步只消费原序中的一个结果。缺列时停在原位，由调度器归还通道后再分派。 */
+    void advance() {
         var site = nominal.get(siteIndex);
         // 澄海楼是起点唯一端口，移动它会在路线头部留下没有接口的墙。
         if (site.globalSQ8() == 0) { finish(site); return; }
         // 同一座楼的逐列游标无需反复查询名义里程属于哪一段。
         if (owner == null) owner = owners.stream().filter(o -> o.contains(site.globalSQ8())).findFirst().orElseThrow();
-        if (exact != null) { advanceExact(oracle); return; }
+        if (exact != null) { advanceExact(); return; }
         if (candidate == null) {
             if (attempt > 2 * RADIUS / STEP) {
                 // 粗网起伏是真实起伏的下界，已经不可能胜出的备选不用再做整面精采。
@@ -107,8 +127,8 @@ final class AdaptiveSiteSearch {
             probeIndex = 0; low = Integer.MAX_VALUE; high = Integer.MIN_VALUE;
         }
         var point = points.get(probeIndex);
-        var sample = read(oracle, point);
-        if (sample == null) return;
+        var sample = probes.get(point);
+        if (sample == null) { requested = point; return; }
         if (unusable(sample)) {
             rejection = BreakReason.NO_SUPPORT; candidate = null; return;
         }
@@ -135,19 +155,37 @@ final class AdaptiveSiteSearch {
         exactLow = Integer.MAX_VALUE; exactHigh = Integer.MIN_VALUE;
     }
 
-    /** 复用同一次搜索已走过的格子；每次只推一列的一步，不能让大楼整面探测霸占通道。 */
-    private ColumnSample read(NaturalTerrainOracle oracle, Point2q point) {
-        var sample = probes.get(point);
-        if (sample != null) return sample;
-        if (column == null) {
-            int x = FixedMath.floorBlock(point.xQ8()), z = FixedMath.floorBlock(point.zQ8());
-            // 间距 12 格的筛选点只取所在列。楼脚复核逐格相邻，沿用整噪声单元复用。
-            column = exact == null ? oracle.beginRoute(x, z) : oracle.begin(x, z, SampleKind.REFERENCE);
-            return null;
+    boolean needsColumns() { return requested != null; }
+
+    /** 疏点只派发当前候选的下一组，楼脚最多取一排噪声单元，未知结果不能越过候选边界。 */
+    SiteProbeBatch batch(int width, int lanes) {
+        var missing = new LinkedHashSet<Point2q>();
+        if (exact == null) {
+            // 深水候选往往在第一排就失格，先取四个疏点，合格后再扩到空闲通道数。
+            int limit = probeIndex == 0 ? 4 : Math.max(4, lanes);
+            for (int i = probeIndex; i < points.size() && missing.size() < limit; i++) {
+                var point = points.get(i);
+                var known = probes.get(point);
+                if (known == null) missing.add(point);
+                else if (unusable(known)) break;
+            }
+        } else {
+            var box = exact.site().bounds();
+            int endZ = Math.min(box.maxZExclusive(), exactZ + width - Math.floorMod(exactZ, width));
+            for (int z = exactZ; z < endZ; z++) {
+                for (int x = z == exactZ ? exactX : box.minX(); x < box.maxXExclusive(); x++) {
+                    var point = center(x, z);
+                    if (!probes.containsKey(point)) missing.add(point);
+                }
+            }
         }
-        if (!column.done()) { oracle.advance(column, 1); return null; }
-        sample = oracle.finish(column); column = null; probes.put(point, sample);
-        return sample;
+        return new SiteProbeBatch(missing, exact != null, width, lanes);
+    }
+
+    void provide(SiteProbeBatch batch) {
+        batch.copyInto(probes);
+        if (!probes.containsKey(requested)) throw new IllegalStateException("楼址批次缺少当前列");
+        requested = null;
     }
 
     private static Point2q center(int x, int z) { return new Point2q(x * 256L + 128, z * 256L + 128); }
@@ -156,10 +194,11 @@ final class AdaptiveSiteSearch {
         return !ImportedSiteHeightPolicy.usableColumn(sample);
     }
 
-    private void advanceExact(NaturalTerrainOracle oracle) {
+    private void advanceExact() {
         var box = exact.site().bounds();
-        var sample = read(oracle, center(exactX, exactZ));
-        if (sample == null) return;
+        var point = center(exactX, exactZ);
+        var sample = probes.get(point);
+        if (sample == null) { requested = point; return; }
         if (unusable(sample)) { rejection = BreakReason.NO_SUPPORT; exact = null; return; }
         exactLow = Math.min(exactLow, sample.groundTopY());
         exactHigh = Math.max(exactHigh, sample.groundTopY());

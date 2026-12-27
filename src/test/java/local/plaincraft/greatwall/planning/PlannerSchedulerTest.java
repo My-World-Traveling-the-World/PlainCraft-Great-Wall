@@ -14,9 +14,12 @@ import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.persistence.SegmentCacheStore;
 import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
 import local.plaincraft.greatwall.terrain.LanePolicy;
+import local.plaincraft.greatwall.terrain.NaturalTerrainOracle;
 import local.plaincraft.greatwall.terrain.OracleLane;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class PlannerSchedulerTest {
     @TempDir Path directory;
@@ -60,12 +63,79 @@ class PlannerSchedulerTest {
         }
     }
 
-    @Test void playerPromotionReachesAPlanStageEnqueuedAfterItsOriginalBackgroundRequest() throws Exception {
+    private static WorldRecipe siteRecipe() {
         var candidate = AdaptiveSiteSearchTest.recipe();
         String hash = local.plaincraft.greatwall.geometry.DeterministicHash.sha256(CanonicalCodec.recipe(candidate));
-        var recipe = new WorldRecipe(candidate.instance(), hash, candidate.seed(), candidate.dimension(),
+        return new WorldRecipe(candidate.instance(), hash, candidate.seed(), candidate.dimension(),
                 candidate.frozenSpawn(), candidate.axis(), candidate.bounds(), candidate.config(),
                 candidate.terrainHash(), candidate.paletteHash(), candidate.templatesHash(), hash);
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void oneSegmentSharesIdleLanesAndReleasesAllCursorsOnFirstError(boolean fail) throws Exception {
+        var recipe = siteRecipe();
+        var cache = new SegmentCacheStore(directory.resolve("sites/cache"), recipe);
+        cache.writeGeometry(PlanningFixtures.geometry(recipe, 0, java.util.Optional.empty()));
+        cache.writeGeometry(PlanningFixtures.geometry(recipe, 1, java.util.Optional.empty()));
+        var sparse = new CountDownLatch(4);
+        var exact = new CountDownLatch(4);
+        var abandoned = new CountDownLatch(4);
+        var attempts = new AtomicInteger();
+        var lanes = new ArrayList<OracleLane>();
+        for (int i = 0; i < 4; i++) {
+            lanes.add(new OracleLane(recipe.instance(), i, recipe.terrainHash(), () -> new NaturalTerrainOracle() {
+                final AnalyticTerrainOracle delegate = new AnalyticTerrainOracle((x, z) -> AnalyticTerrainOracle.dry(64), true);
+                @Override public int cellWidth() { return 4; }
+                @Override public ColumnCursor beginRoute(int x, int z) {
+                    meet(sparse);
+                    return delegate.beginRoute(x, z);
+                }
+                @Override public ColumnCursor begin(int x, int z, SampleKind kind) {
+                    meet(exact);
+                    return delegate.begin(x, z, kind);
+                }
+                private void meet(CountDownLatch latch) {
+                    if (latch.getCount() == 0) return;
+                    latch.countDown();
+                    try {
+                        assertTrue(latch.await(5, TimeUnit.SECONDS), "同一段的独立列应同时交给四个通道");
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw new AssertionError(interrupted);
+                    }
+                }
+                @Override public WorkState advance(ColumnCursor cursor, int limit) {
+                    if (!fail) return delegate.advance(cursor, limit);
+                    if (attempts.getAndIncrement() == 0) throw new IllegalStateException("楼址取证中断");
+                    return WorkState.MORE;
+                }
+                @Override public void abandon(ColumnCursor cursor) { abandoned.countDown(); }
+                @Override public ColumnSample finish(ColumnCursor cursor) { return delegate.finish(cursor); }
+                @Override public String fingerprint() { return delegate.fingerprint(); }
+                @Override public void close() { delegate.close(); }
+            }));
+        }
+        try (var io = Executors.newSingleThreadExecutor();
+             var scheduler = new PlannerScheduler(recipe, lanes, cache, io);
+             var lease = scheduler.requirePlan(0, Priority.PLAYER_PREFETCH)) {
+            scheduler.startupPump();
+            if (fail) {
+                var error = assertThrows(ExecutionException.class, () -> lease.future().get(10, TimeUnit.SECONDS));
+                assertEquals("楼址取证中断", error.getCause().getMessage());
+                assertTrue(abandoned.await(5, TimeUnit.SECONDS), "首错和仍在途的其他列均须原通道归还");
+                assertEquals("SITE_SURVEY", scheduler.failures().get("first").phase());
+                return;
+            }
+            var plan = lease.future().get(20, TimeUnit.SECONDS);
+            assertEquals(0, sparse.getCount());
+            assertEquals(0, exact.getCount());
+            assertTrue(plan.sites().stream().anyMatch(s -> s.globalSQ8() != 0 && s.state() == SiteState.PLANNED));
+            assertTrue(scheduler.diagnostics().getOrDefault("SITE_SURVEY-batch-count", 0L) > 4);
+        }
+    }
+
+    @Test void playerPromotionReachesAPlanStageEnqueuedAfterItsOriginalBackgroundRequest() throws Exception {
+        var recipe = siteRecipe();
         var cache = new SegmentCacheStore(directory.resolve("priority/cache"), recipe);
         cache.writeGeometry(PlanningFixtures.geometry(recipe, 0, java.util.Optional.empty()));
         cache.writeGeometry(PlanningFixtures.geometry(recipe, 1, java.util.Optional.empty()));

@@ -1,12 +1,13 @@
 package local.plaincraft.greatwall.planning;
 
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
+import local.plaincraft.greatwall.component.ImportedSiteGeometry;
 import local.plaincraft.greatwall.config.GreatWallConfig;
 import local.plaincraft.greatwall.geometry.FixedMath;
 
 /**
- * 每八格复查中线和两翼，有水才向外找岸。把两侧岸线各向前后展开成可达的坡道，
- * 再沿主轴附近和两条岸线逐截面择路。每个截面至多十一个候选，无需扫满千格宽的走廊。
+ * 每八格复查中线和两翼。根据岸线及山口粗网提前横移，再用逐列实测的五点截面
+ * 比较坡长、完整墙幅的填高和水域，沿可达路径回溯到两段共用的接缝。
  */
 final class LandCorridor {
     private static final int STEP = 8;
@@ -28,7 +29,7 @@ final class LandCorridor {
     private final int startQ8, endQ8, turnQ8;
     private final int[] left = new int[LAST + 1], right = new int[LAST + 1];
     private final int[] offsetsQ8 = new int[LAST + 1], ground = new int[LAST + 1];
-    private final int[] candidates = new int[NEAR.length + 4];
+    private final int[] candidates = new int[NEAR.length + 5];
     private Path[] previous = new Path[candidates.length], current = new Path[candidates.length];
     // 缓存键保留真实Q8横坐标，同一采样点才合并，不能把相邻小数列借作同一份地形。
     private final int[] columns = new int[candidates.length * CROSS.length];
@@ -38,6 +39,10 @@ final class LandCorridor {
     private int station, probe, side, bank, count, columnCount;
     private int maximumCertifiedShore;
     private boolean wetCenter, wetLeft, wetRight, routing;
+    private int lowest = Integer.MAX_VALUE, highest = Integer.MIN_VALUE;
+    private int lowerSlope = Integer.MAX_VALUE, upperSlope = Integer.MIN_VALUE;
+    private boolean highFill;
+    private TerrainBypass bypass;
     private final int firstStation, stationStride;
     private final boolean surveyOnly;
 
@@ -64,8 +69,10 @@ final class LandCorridor {
         columnIndexes.defaultReturnValue(-1);
     }
 
-    int along() { return station * STEP; }
+    boolean coarse() { return !routing && bypass != null; }
+    int along() { return coarse() ? bypass.along() : station * STEP; }
     int across() {
+        if (coarse()) return bypass.across();
         if (routing) return Math.floorDiv(columns[probe], 256);
         return side == 0 ? SURVEY[probe] : side * BANKS[bank];
     }
@@ -73,7 +80,18 @@ final class LandCorridor {
     long acrossQ8() { return routing ? columns[probe] : across() * 256L; }
 
     boolean accept(int height, boolean obstacle, boolean wet) {
+        if (coarse()) {
+            if (bypass.accept(height, obstacle, wet)) beginRouting();
+            return false;
+        }
         if (!routing) {
+            if (!obstacle && !wet && side == 0) {
+                lowest = Math.min(lowest, height);
+                highest = Math.max(highest, height);
+                lowerSlope = Math.min(lowerSlope, height);
+                upperSlope = Math.max(upperSlope, height);
+                highFill |= upperSlope - lowerSlope > 8;
+            }
             survey(obstacle || wet);
             return false;
         }
@@ -136,12 +154,26 @@ final class LandCorridor {
             side = side < 0 && wetRight ? 1 : 0;
         }
         if (side != 0) return;
+        // 每站扣除缓坡本可消化的两格高差，平缓起伏不会触发整段横向扩搜。
+        if (lowest <= highest) {
+            lowerSlope += STEP / 4;
+            upperSlope -= STEP / 4;
+        }
         station += stationStride;
         if (station <= LAST) return;
         if (!surveyOnly) {
             spread(left);
             spread(right);
+            // 平原复用已有中线取证。只有存在明显起伏时才沿两侧找山口，远岸另走岸线包络。
+            if ((highFill || (long) highest - lowest > 64) && Math.max(Math.abs(startQ8), Math.abs(endQ8)) <= 512 * 256) {
+                bypass = new TerrainBypass(startQ8 / 256, endQ8 / 256);
+                return;
+            }
         }
+        beginRouting();
+    }
+
+    private void beginRouting() {
         routing = true;
         station = firstStation;
         prepareCandidates();
@@ -167,6 +199,7 @@ final class LandCorridor {
         for (int near : NEAR) add(Math.clamp(near * 256, low, high));
         // 接缝已冻结，以上候选一定会用到。其余列依赖整段岸线或上一站的最优路径。
         if (surveyOnly) return;
+        if (bypass != null) add(Math.clamp(bypass.guideQ8(along()), low, high));
         Path guide = guidingPath();
         if (maximumCertifiedShore > 512 && guide != null) {
             int target = preferredDryOffset(guide.offsetQ8);
@@ -193,21 +226,69 @@ final class LandCorridor {
     private Path bestArrival(int offset) {
         int center = columnIndexes.get(offset);
         int ground = heights[center];
-        if (station == 0) return new Path(null, startQ8, ground, 0, 0, 0, 0, 0, 0);
-        int wetWings = 0;
-        for (int i = 1; i < CROSS.length; i++) if (water[columnIndexes.get(offset + CROSS[i] * 256)]) wetWings++;
+        int wetWings = 0, high = ground, low = ground;
+        for (int i = 1; i < CROSS.length; i++) {
+            int index = columnIndexes.get(offset + CROSS[i] * 256);
+            if (water[index]) wetWings++;
+            high = Math.max(high, heights[index]);
+            low = Math.min(low, heights[index]);
+        }
+        int target = Math.max(ground, high - (WallGrade.NORMAL_HEIGHT - WallGrade.BODY_HEIGHT));
+        if (station == 0) return new Path(null, startQ8, ground, 0, 0, 0, 0, 0, 0, target, 0);
         Path best = null;
         for (var prior : previous) {
             if (prior == null || Math.abs(prior.offsetQ8 - offset) > turnQ8) continue;
             int run = water[center] ? prior.run + 1 : 0;
             int bankTarget = maximumCertifiedShore > 512 ? preferredDryOffset(prior.offsetQ8) : 0;
             long bankPull = bankTarget == 0 ? 0 : -Math.abs((long) offset - bankTarget) * BANK_PULL_WEIGHT / 256;
+            int reach = Math.toIntExact(FixedMath.hypotQ8(STEP * 256L, offset - prior.offsetQ8) / (2 * 256));
+            int raised = Math.max(target, prior.raised - reach);
+            long fill = fillCost(prior, raised, ground, reach) + platformCost(prior, target)
+                    + (long) (high - low) * 96;
             var path = new Path(prior, offset, ground, prior.conflicts + (obstacles[center] ? 1 : 0),
                     prior.wet + (water[center] ? 1 : 0), run, Math.max(prior.longest, run),
-                    prior.wings + wetWings, prior.score + terrainScore(prior, offset, ground) + bankPull);
+                    prior.wings + wetWings, prior.score + terrainScore(prior, offset, ground) + bankPull - fill,
+                    raised, reach);
             if (best == null || path.betterThan(best)) best = path;
         }
         return best;
+    }
+
+    /** 楼址尚未冻结，逐窗估算两侧直墙压到同高所需的额外填高，优先保留可平接的缓坡。 */
+    private static long platformCost(Path prior, int target) {
+        int high = target, low = target;
+        for (int length = STEP; prior != null && length <= 2 * ImportedSiteGeometry.STRAIGHT; length += STEP) {
+            high = Math.max(high, prior.ground);
+            low = Math.min(low, prior.ground);
+            prior = prior.previous;
+        }
+        long extra = Math.max(0, high - low - (WallGrade.NORMAL_HEIGHT - WallGrade.BODY_HEIGHT));
+        return 4 * extra * extra;
+    }
+
+    /** 新山峰会回抬谷地，除填方外逐段计入新连成的高墙，直到与原有包络相交。 */
+    private static long fillCost(Path prior, int raised, int ground, int reach) {
+        long cost = fillPenalty(raised - ground);
+        int before = prior.raised;
+        int after = raised - reach;
+        boolean nextWasHigh = false, nextHigh = raised - ground > WallGrade.NORMAL_HEIGHT;
+        for (Path p = prior; p != null; p = p.previous) {
+            boolean wasHigh = before - p.ground > WallGrade.NORMAL_HEIGHT;
+            boolean high = wasHigh || after - p.ground > WallGrade.NORMAL_HEIGHT;
+            if (nextHigh && high && !(nextWasHigh && wasHigh)) cost += 4096;
+            if (after <= before) break;
+            cost += fillPenalty(after - p.ground) - fillPenalty(before - p.ground);
+            if (p.previous == null) break;
+            nextWasHigh = wasHigh;
+            nextHigh = high;
+            before = Math.max(before - p.reach, p.previous.raised);
+            after -= p.reach;
+        }
+        return cost;
+    }
+
+    private static long fillPenalty(long excess) {
+        return 256 * excess + 16 * excess * excess;
     }
 
     private int preferredDryOffset(int priorOffset) {
@@ -238,13 +319,15 @@ final class LandCorridor {
     }
 
     private record Path(Path previous, int offsetQ8, int ground, int conflicts, int wet,
-                        int run, int longest, int wings, long score) {
+                        int run, int longest, int wings, long score, int raised, int reach) {
         boolean betterThan(Path other) {
             if (conflicts != other.conflicts) return conflicts < other.conflicts;
-            if (wet != other.wet) return wet < other.wet;
-            if (longest != other.longest) return longest < other.longest;
-            if (wings != other.wings) return wings < other.wings;
-            return score > other.score;
+            return quality() > other.quality();
+        }
+
+        private long quality() {
+            // 短水可直跨；连续湿段越长，绕岸收益越大，防止低洼湖床变成优先路线。
+            return score - 24_000L * wet - 8_000L * longest * longest - 1_500L * wings;
         }
     }
 

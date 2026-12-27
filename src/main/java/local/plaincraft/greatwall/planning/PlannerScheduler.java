@@ -11,6 +11,7 @@ import java.util.Optional;
 import java.util.PriorityQueue;
 import java.util.UUID;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import java.util.function.LongFunction;
 import local.plaincraft.greatwall.GreatWallMod;
@@ -638,7 +639,9 @@ public final class PlannerScheduler implements AutoCloseable {
                 long from = inputs.prefix.lengthBeforeQ8(), to = from + inputs.geometry.localSQ8().getLast();
                 if (landFirstPlanning()) {
                     // 楼址依赖冻结水文，在地形通道上分批抽查，不能卡住调度线程。
-                    var selected = new CompletableFuture<SelectedSites>();
+                    var selection = new SiteSelection(inputs, new AdaptiveSiteSearch(recipe, sites, siteObstacles,
+                            w, from, to), priority);
+                    var selected = selection.result;
                     timeStartup(inputs.geometry.key().index(), "sites", selected);
                     result.whenComplete((value, failure) -> { if (!selected.isDone()) selected.cancel(false); });
                     selected.whenCompleteAsync((choice, failure) -> {
@@ -646,8 +649,7 @@ public final class PlannerScheduler implements AutoCloseable {
                         if (failure != null) result.completeExceptionally(failure);
                         else prepareHeightContract(inputs, choice, priority, result);
                     }, pump);
-                    enqueue(new SiteSelectionJob(inputs,
-                            new AdaptiveSiteSearch(recipe, sites, siteObstacles, w, from, to), priority, selected));
+                    selection.next();
                     return;
                 }
                 prepareHeightContract(inputs, new SelectedSites(sites.schedule(w, from, to), Map.of()), priority, result);
@@ -955,7 +957,7 @@ public final class PlannerScheduler implements AutoCloseable {
         return switch (job) {
             case RouteStage.Step<?> route -> route.segment();
             case PlannerScheduler.HydroJob hydro -> hydro.routes.center().key().index();
-            case PlannerScheduler.SiteSelectionJob selection -> selection.inputs.geometry.key().index();
+            case PlannerScheduler.SiteSelection.Step step -> step.segment();
             case PlannerScheduler.SupplementalJob supplemental -> supplemental.segment;
             case FineSampleJob fine -> fine.segment();
             // 未知任务只影响日志标签，不能影响推进器生存。
@@ -1127,29 +1129,128 @@ public final class PlannerScheduler implements AutoCloseable {
 
     private record SelectedSites(List<SiteRecord> sites, Map<Point2q, ColumnSample> columns) {}
 
-    /** 自适应楼址仍逐步决定下一次查询，完成后才释放通道并批采独立的站表列。 */
-    private final class SiteSelectionJob extends PlannerJob<SelectedSites> {
+    /** 裁决与取证交替入队，任何通道都不持有游标等待其他通道。 */
+    private final class SiteSelection {
         private final Pair inputs;
         private final AdaptiveSiteSearch search;
-        private final Map<Point2q, ColumnSample> columns = new HashMap<>();
-        private SiteSelectionJob(Pair inputs, AdaptiveSiteSearch search, Priority priority,
-                CompletableFuture<SelectedSites> result) {
-            super(PlannerScheduler.this.sequence++, priority, "SITE_SELECTION", result);
+        private final Priority priority;
+        private final PlanningRequest<SelectedSites> result = new PlanningRequest<>();
+        private final AtomicInteger active = new AtomicInteger();
+        private final AtomicInteger peak = new AtomicInteger();
+        private long sampled, reused;
+
+        SiteSelection(Pair inputs, AdaptiveSiteSearch search, Priority priority) {
             this.inputs = inputs;
             this.search = search;
+            this.priority = priority;
         }
-        @Override boolean advance(NaturalTerrainOracle oracle, int limit) {
-            for (int i = 0; i < limit && !search.done(); i++) { search.advance(oracle); operations++; }
-            return search.done();
+
+        void next() {
+            if (result.isDone()) return;
+            var decision = new Decision();
+            submit(decision).thenAcceptAsync(choice -> {
+                if (result.isDone()) return;
+                if (decision.batch != null) {
+                    sample(decision.batch);
+                    return;
+                }
+                if (!state.containsKey("startup-handoff")) {
+                    GreatWallMod.LOGGER.info("[GreatWall:楼址] WALL_SITE_SURVEY segment={} sampled={} reused={} peakLanes={}",
+                            decision.segment(), sampled, reused, peak.get());
+                }
+                result.complete(choice);
+            }, pump).whenComplete(this::failOnError);
         }
-        @Override SelectedSites value() {
-            long from = inputs.prefix.lengthBeforeQ8();
-            var selected = sites.select(search.result(), from, from + inputs.geometry.localSQ8().getLast());
-            search.reuseVerified(selected, columns);
-            if (inputs.geometry.key().index() < startupRange.segments()) fineSamples.rememberSiteColumns(columns);
-            return new SelectedSites(selected, Map.copyOf(columns));
+
+        private void sample(SiteProbeBatch batch) {
+            var workers = new ArrayList<CompletableFuture<Void>>();
+            for (var slice : batch.slices()) workers.add(submit(new Survey(slice)));
+            CompletableFuture.allOf(workers.toArray(CompletableFuture[]::new)).thenRunAsync(() -> {
+                if (result.isDone()) return;
+                for (var slice : batch.slices()) {
+                    sampled += slice.sampled();
+                    reused += slice.reused();
+                }
+                search.provide(batch);
+                next();
+            }, pump).whenComplete(this::failOnError);
         }
-        @Override void abandon(NaturalTerrainOracle oracle) { search.abandon(oracle); }
+
+        private <T> CompletableFuture<T> submit(Step<T> step) {
+            // 首错立即取消同批任务，已开始的游标由调度器在原通道归还。
+            result.track(step.result).whenComplete(this::failOnError);
+            enqueue(step);
+            return step.result;
+        }
+
+        private void failOnError(Object ignored, Throwable failure) {
+            if (failure != null) result.completeExceptionally(failure);
+        }
+
+        private abstract class Step<T> extends PlannerJob<T> {
+            Step(String phase) {
+                super(PlannerScheduler.this.sequence++, SiteSelection.this.priority, phase, new CompletableFuture<>());
+            }
+            long segment() { return inputs.geometry.key().index(); }
+        }
+
+        private final class Decision extends Step<SelectedSites> {
+            private final int available;
+            private SiteProbeBatch batch;
+
+            Decision() {
+                super("SITE_SELECTION");
+                // 只在推进线程观察调度槽。当前段至少能用归还裁决游标的那个槽位。
+                available = Math.max(1, (int) laneState.stream().filter(lane -> lane.job == null).count());
+            }
+
+            @Override boolean advance(NaturalTerrainOracle oracle, int limit) {
+                for (int i = 0; i < limit && !search.done(); i++) {
+                    operations++;
+                    if (state.containsKey("startup-handoff")) search.advance(oracle);
+                    else {
+                        search.advance();
+                        if (search.needsColumns()) {
+                            batch = search.batch(oracle.cellWidth(), available);
+                            return true;
+                        }
+                    }
+                }
+                return search.done();
+            }
+
+            @Override SelectedSites value() {
+                if (batch != null) return null;
+                long from = inputs.prefix.lengthBeforeQ8();
+                var selected = sites.select(search.result(), from, from + inputs.geometry.localSQ8().getLast());
+                var columns = new HashMap<Point2q, ColumnSample>();
+                search.reuseVerified(selected, columns);
+                if (segment() < startupRange.segments()) fineSamples.rememberSiteColumns(columns);
+                return new SelectedSites(selected, Map.copyOf(columns));
+            }
+            @Override void abandon(NaturalTerrainOracle oracle) { search.abandon(oracle); }
+        }
+
+        private final class Survey extends Step<Void> {
+            private final SiteProbeBatch.Cursor slice;
+
+            Survey(SiteProbeBatch.Cursor slice) {
+                super("SITE_SURVEY");
+                this.slice = slice;
+            }
+
+            @Override boolean advance(NaturalTerrainOracle oracle, int limit) {
+                operations += limit;
+                peak.accumulateAndGet(active.incrementAndGet(), Math::max);
+                try {
+                    return slice.advance(oracle, limit, referenceColumns, fineSamples.cache());
+                } finally {
+                    active.decrementAndGet();
+                }
+            }
+            @Override Void value() { return null; }
+            @Override void abandon(NaturalTerrainOracle oracle) { slice.abandon(oracle); }
+        }
     }
 
 }

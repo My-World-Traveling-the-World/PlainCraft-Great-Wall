@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class ProductionRecipeVersionsTest {
     @Test void newWorldUsesRealTemplatesAndLegacyDigestRemainsIdentical() throws Exception {
         // 独立钉住正式入口，否则新算法可能只在手工构造的夹具中运行。
-        assertEquals(14, ProductionRecipeVersions.newWorld().algorithmVersion());
+        assertEquals(15, ProductionRecipeVersions.newWorld().algorithmVersion());
         assertEquals(3, ProductionRecipeVersions.newWorld().templateVersion());
         assertEquals(1, WorldBootstrap.defaultConfig().templateVersion());
         assertEquals(WorldRecipeGuard.fingerprint(Map.of("templateVersion", new JsonPrimitive(1))),
@@ -47,9 +47,14 @@ class ProductionRecipeVersionsTest {
                 "新配方不混用旧接缝，也不删除旧证据");
     }
 
-    @Test void certifiedNaturalTopCannotReuseShortSweepGeometryOrFineColumns(@TempDir Path directory) throws Exception {
-        var oldRecipe = recipe(ProductionRecipeVersions.config(12, 3, PlanningFixtures.HASH));
-        var currentRecipe = recipe(ProductionRecipeVersions.config(13, 3, PlanningFixtures.HASH));
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"12,13", "14,15"})
+    void axisGeometryAndFineColumnsAreIsolatedByAlgorithm(int prior, int current, @TempDir Path directory) throws Exception {
+        var oldRecipe = recipe(ProductionRecipeVersions.config(prior, 3, PlanningFixtures.HASH));
+        var currentRecipe = recipe(ProductionRecipeVersions.config(current, 3, PlanningFixtures.HASH));
+        var window = RootAxisWindow.of(0, 8192);
+        assertNotEquals(ProductionRecipeVersions.rootAxisParameters(oldRecipe.config(), window),
+                ProductionRecipeVersions.rootAxisParameters(currentRecipe.config(), window));
         var oldCache = new SegmentCacheStore(directory.resolve("segments"), oldRecipe);
         var geometry = PlanningFixtures.geometry(oldRecipe, 4, Optional.empty());
         oldCache.writeGeometry(geometry);

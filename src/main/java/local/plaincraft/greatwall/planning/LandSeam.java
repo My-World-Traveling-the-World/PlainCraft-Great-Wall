@@ -1,6 +1,6 @@
 package local.plaincraft.greatwall.planning;
 
-/** 相邻段按绝对坐标定缝。宽水两侧都可走时，再比较岸线相对中线的高程变化。 */
+/** 相邻段按绝对坐标定缝。提前看两侧谷底和岸线，不能让共享端点钉在孤峰顶上。 */
 final class LandSeam {
     static final int MAX_OFFSET = 1512;
     private static final int[] ACROSS = {0, -8, 8};
@@ -17,6 +17,9 @@ final class LandSeam {
     private int lookAhead = -24;
     private int candidate, probe, cost, bestCost = Integer.MAX_VALUE, best;
     private long heightCost, bestTerrainCost = Long.MAX_VALUE;
+    private int valley = Integer.MAX_VALUE;
+    private int low = Integer.MAX_VALUE, high = Integer.MIN_VALUE;
+    private int highAhead = Integer.MIN_VALUE, highAt;
     private int centerGround;
     private boolean wetAhead;
 
@@ -33,9 +36,16 @@ final class LandSeam {
         if (lookAhead != 0) {
             // 每侧只记最近的一处。候选再多也不用把整条远端中线重复采样。
             wetAhead |= wet;
-            if (blocked || wet) stations[stationCount++] = lookAhead;
-            if (blocked || wet || Math.abs(lookAhead) >= LOOK_AHEAD_BLOCKS) lookAhead = lookAhead < 0 ? 24 : 0;
-            else lookAhead += lookAhead < 0 ? -8 : 8;
+            if (!blocked && !wet) {
+                valley = Math.min(valley, ground);
+                if (ground > highAhead) { highAhead = ground; highAt = lookAhead; }
+            }
+            if (blocked || wet || Math.abs(lookAhead) >= LOOK_AHEAD_BLOCKS) {
+                if (blocked || wet) stations[stationCount++] = lookAhead;
+                else if (highAhead - valley > 20) stations[stationCount++] = highAt;
+                highAhead = Integer.MIN_VALUE;
+                lookAhead = lookAhead < 0 ? 24 : 0;
+            } else lookAhead += lookAhead < 0 ? -8 : 8;
             return false;
         }
         // 一处建筑优先级高于整条湿带，一处中线入水高于全部侧列。
@@ -44,11 +54,17 @@ final class LandSeam {
         // 两侧岸线都干燥时，以同一绝对锚点的中心地形为基准，保证邻段方向选择一致。
         if (candidate == 0 && probe == 0) centerGround = ground;
         if (wetAhead && probe % ACROSS.length == 0) heightCost += Math.abs((long) ground - centerGround);
+        if (!blocked && !wet) {
+            low = Math.min(low, ground);
+            high = Math.max(high, ground);
+        }
         probe++;
         // 同分候选也要完成全部取样，不能用首列累计高度与上一候选的整组高度比较。
         if (cost <= bestCost && probe < ACROSS.length * stationCount) return false;
         // 水体和障碍仍先比较。干岸之间把高差与侧移一起计价，避免为几格高程收益绕出千格。
-        long terrainCost = heightCost * 8 + Math.abs(offset());
+        long relief = high < low ? 0 : Math.max(0, (long) high - low - 8);
+        long summit = high < low || wetAhead ? 0 : Math.max(0, (long) high - valley - 20);
+        long terrainCost = heightCost * 8 + Math.abs(offset()) + 16 * relief + 8 * summit;
         if (cost < bestCost) {
             bestCost = cost;
             bestTerrainCost = terrainCost;
@@ -59,7 +75,10 @@ final class LandSeam {
         }
         probe = cost = 0;
         heightCost = 0;
-        return bestCost == 0 && (!wetAhead || bestTerrainCost == 0)
-                || ++candidate == DISTANCES.length * 2 - 1;
+        low = Integer.MAX_VALUE;
+        high = Integer.MIN_VALUE;
+        // 陆上找山口限定在已保护的侧向走廊内。绕水与避障沿用更宽的岸线取证范围。
+        if (bestCost == 0 && (bestTerrainCost == 0 || !wetAhead && offset() >= 496)) return true;
+        return ++candidate == DISTANCES.length * 2 - 1;
     }
 }

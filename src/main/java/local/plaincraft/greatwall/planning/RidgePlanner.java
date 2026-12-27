@@ -15,6 +15,7 @@ import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.NaturalTerrainOracle;
+import local.plaincraft.greatwall.terrain.WaterBiome;
 
 /** 沿冻结主轴与相邻岸线证据确定可达接缝，各段的采样分片只控制让出执行权的时机。 */
 public final class RidgePlanner {
@@ -153,7 +154,10 @@ public final class RidgePlanner {
         if (sample == null) return;
         if (offset == 0) {
             c.seamGround = sample.groundTopY();
-            c.seamWalkY = Math.addExact(c.seamGround, 20);
+            c.seamWalkY = WallRecipeRules.terrainFollowing(recipe.config())
+                    ? WallGrade.center(sample) : Math.addExact(c.seamGround, 20);
+        } else if (WallRecipeRules.terrainFollowing(recipe.config())) {
+            c.seamWalkY = Math.max(c.seamWalkY, WallGrade.center(sample) - Math.abs(offset) / 2);
         } else {
             // 接缝和段内使用同一缓坡，避免边界预留的抬升距离只有实际所需的一半。
             c.seamWalkY = Math.max(c.seamWalkY, sample.groundTopY() + 20 - Math.abs(offset) / 4);
@@ -203,7 +207,7 @@ public final class RidgePlanner {
         if (!blocked) {
             var sample = c.column == null ? beginSample(c, point, false) : continueSample(c);
             if (sample == null) return;
-            ground = sample.groundTopY();
+            ground = sample.waterTopY().orElse(sample.groundTopY());
             blocked = blocked(c, point, sample.groundTopY());
             wet = wet(sample);
         }
@@ -227,10 +231,28 @@ public final class RidgePlanner {
             if (c.corridor.accept(0, true, true)) c.phase = 3;
             return;
         }
+        if (c.corridor.coarse()) {
+            // 密度网只用于提出一条山口候选，不能混入后续墙幅复核和并行分片的实测列缓存。
+            if (c.column == null) {
+                c.searchColumns++;
+                c.logicalColumns++;
+                c.column = c.oracle.begin(FixedMath.floorBlock(point.xQ8()), FixedMath.floorBlock(point.zQ8()),
+                        SampleKind.COARSE);
+                return;
+            }
+            if (!c.column.done()) { c.oracle.advance(c.column, 1); return; }
+            var sample = c.oracle.finish(c.column);
+            c.column = null;
+            int ground = sample.groundTopY();
+            c.corridor.accept(ground, sample.upperCensored() || blocked(c, point, ground),
+                    sample.waterTopY().isPresent() || WaterBiome.from(sample.biomeKey()) != WaterBiome.LAND);
+            return;
+        }
         var sample = c.column == null ? beginSample(c, point, false) : continueSample(c);
         if (sample == null) return;
         int height = sample.groundTopY();
-        if (c.corridor.accept(height, blocked(c, point, height), wet(sample))) {
+        if (c.corridor.accept(sample.waterTopY().orElse(height), sample.upperCensored()
+                || sample.quality() != Quality.REFERENCE || blocked(c, point, height), wet(sample))) {
             c.phase = 3;
         }
     }

@@ -9,14 +9,19 @@ public final class WallRecipeRules {
     public static final int AUTHORED = 2;
     public static final int INTACT = 3;
     private static final int FIRST_LAND_FIRST_PLANNING = 2;
-    // 原始连续三层支撑与水下楼基填方参与正式裁决，避免混用旧几何、成品和高度缓存。
-    public static final int LAND_FIRST_PLANNING = 14;
+    // 横向找山口、按实物墙幅定高和山地变坡都会改变几何及施工凭据。
+    private static final int FIRST_TERRAIN_FOLLOWING = 15;
+    public static final int LAND_FIRST_PLANNING = FIRST_TERRAIN_FOLLOWING;
 
     private WallRecipeRules() {}
 
     /** 新规划与历史夹具共享模板；算法号单独标记走线规则。 */
     public static boolean landFirst(WallTypes.GenerationConfig config) {
         return config.algorithmVersion() >= FIRST_LAND_FIRST_PLANNING;
+    }
+
+    public static boolean terrainFollowing(WallTypes.GenerationConfig config) {
+        return config.algorithmVersion() >= FIRST_TERRAIN_FOLLOWING;
     }
 
     public static boolean usesAuthoredTemplates(int version) {

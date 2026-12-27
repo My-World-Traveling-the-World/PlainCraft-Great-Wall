@@ -26,7 +26,7 @@ final class StartupRoadProtection {
             PrewarmProgress.finish(false);
             return;
         }
-        GreatWallMod.LOGGER.info("[GreatWall:S1C] WALL_PAINT_DEFERRED_TO_WORLD 保护已发布，墙体由进世界后的补建落块");
+        GreatWallMod.LOGGER.info("[GreatWall:S1C] WALL_PAINT_DEFERRED_TO_WORLD 保护已发布，墙体随区块生成施工，已加载区块按需补建");
         PrewarmProgress.finish(true);
     }
 }

@@ -193,6 +193,8 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
                 level.getSeed(), fingerprint, level.getChunkSource().getGeneratorState().randomState(), blocks);
     }
 
+    @Override public int cellWidth() { return noise.getCellWidth(); }
+
     @Override public ColumnCursor begin(int x, int z, SampleKind kind) {
         return begin(x, z, kind, false);
     }

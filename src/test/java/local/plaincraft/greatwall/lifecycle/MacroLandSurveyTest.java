@@ -9,6 +9,18 @@ import static org.junit.jupiter.api.Assertions.*;
 /** 用近处相同、远处一半是海的地形，证明宏观选线没有退化为只看入口。 */
 class MacroLandSurveyTest {
     private static final DimensionBounds BOUNDS = new DimensionBounds(-64, 320, 30_000_000);
+
+    @Test void equalReliefFavorsOneGentleClimbOverRepeatedRidges() {
+        var survey = new MacroLandSurvey(new Point3i(0, 64, 0), BOUNDS, 8192);
+        try (var oracle = new AnalyticTerrainOracle((x, z) -> {
+            boolean raised = x == 0 ? z > 512 : Math.floorMod(x, 512) >= 256;
+            return AnalyticTerrainOracle.dry(raised ? 96 : 64);
+        }, true)) {
+            while (!survey.done()) survey.advance(oracle);
+            assertTrue(survey.score(axis(0, 1 << 30)) > survey.score(axis(1 << 30, 0)));
+        }
+    }
+
     @Test void outOfOrderPrefetchKeepsTheSameAxisScoresAndUsesOnlyCoarseEvidence() {
         var serial = new MacroLandSurvey(new Point3i(-321, 64, 987), BOUNDS, 8192);
         var parallel = new MacroLandSurvey(new Point3i(-321, 64, 987), BOUNDS, 8192);

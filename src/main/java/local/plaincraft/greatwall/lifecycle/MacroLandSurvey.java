@@ -99,20 +99,31 @@ final class MacroLandSurvey {
     long score(Axis axis) {
         if (!done()) throw new IllegalStateException("宏观选线尚未完成");
         // 每个方向在入围时评分一次，排序直接读候选中保存的分数。
-        int wet = 0, total = 0, min = Integer.MAX_VALUE, max = Integer.MIN_VALUE;
-        // 网格外或未取证的区域按湿地计入代价。
+        int previousDistance = firstDistance, wetRun = 0;
+        Cell previous = null;
+        long cost = 0;
+        // 同一网格同时比较累积起伏与陡坡。零星过水有代价，不能为躲一处浅水而跨过连续山峰。
         for (int d = firstDistance; ; d = Math.min(lastDistance, d + step)) {
             long x = axis.origin().x() + FixedMath.mulDiv(d, axis.exQ30(), 1L << 30) - center.x();
             long z = axis.origin().z() + FixedMath.mulDiv(d, axis.ezQ30(), 1L << 30) - center.z();
             var sample = sample(Math.toIntExact(FixedMath.roundDiv(x, step)),
                     Math.toIntExact(FixedMath.roundDiv(z, step)));
-            total++;
-            if (sample == null || sample.wet()) wet++;
-            if (sample != null) { min = Math.min(min, sample.height()); max = Math.max(max, sample.height()); }
+            if (sample == null) cost += 1_000_000;
+            if (sample == null || sample.wet()) {
+                cost += 128L * ++wetRun;
+            } else {
+                wetRun = 0;
+                if (previous != null && !previous.wet()) {
+                    long rise = Math.abs((long) sample.height() - previous.height());
+                    long excess = Math.max(0, rise - (d - previousDistance) / 4);
+                    cost += rise + 4 * excess;
+                }
+            }
+            previous = sample;
+            previousDistance = d;
             if (d == lastDistance) break;
         }
-        long relief = min == Integer.MAX_VALUE ? 0 : (long) max - min;
-        return -(wet * 1_000_000L / total) * 1_000_000L - relief;
+        return -cost;
     }
     private Cell sample(int gx, int gz) {
         if (gx < -cells || gx > cells || gz < -cells || gz > cells) return null;

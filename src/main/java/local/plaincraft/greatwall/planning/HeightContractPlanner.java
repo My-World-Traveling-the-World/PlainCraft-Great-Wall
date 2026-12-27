@@ -63,10 +63,12 @@ public final class HeightContractPlanner {
         }
         var positions = stationPositions(geometry, prefix, sites);
         var nodes = new ArrayList<Node>();
+        boolean follow = WallRecipeRules.terrainFollowing(recipe.config());
         for (var entry : positions.entrySet()) {
             long s = entry.getKey();
             var point = pointAt(geometry, prefix, sites, s);
             int target = s == start ? geometry.start().walkY() : s == end ? geometry.end().walkY()
+                    : follow ? WallGrade.center(required(columns, point))
                     : Math.addExact(required(columns, point).groundTopY(), 20);
             nodes.add(new Node(s, point, target, entry.getValue(), s == start || s == end));
         }
@@ -75,7 +77,7 @@ public final class HeightContractPlanner {
             if (ImportedSiteGeometry.enabled(recipe)) {
                 // 按整个实物占地取最高地表；不可拿九点中位数让门楼底层埋进山里。
                 int platformY = Math.addExact(platformSamples(site).stream()
-                        .mapToInt(p -> required(columns, p).groundTopY()).max().orElseThrow(), 15);
+                        .mapToInt(p -> required(columns, p).groundTopY()).max().orElseThrow(), WallGrade.BODY_HEIGHT);
                 for (var node : nodes) if (ImportedSiteGeometry.levelAt(site, node.s)) {
                     node.hard = true; node.target = platformY; node.flags |= 1;
                 }
@@ -101,6 +103,39 @@ public final class HeightContractPlanner {
                 node.hard = true; node.target = platformY; node.flags |= 1;
             }
         }
+        int n = nodes.size();
+        List<Station> stations;
+        if (follow) {
+            // 端点和平台在全窗精采后还可一起接坡。预排阶段先排通马道，避免误报断口而提前撤楼。
+            var points = nodes.stream().map(v -> new Station(v.s, v.point, v.target, v.flags)).toList();
+            var targets = nodes.stream().mapToInt(v -> v.target).toArray();
+            WallGrade.solve(points, sites, targets);
+            stations = new ArrayList<>(n);
+            for (int i = 0; i < n; i++) {
+                var node = nodes.get(i);
+                stations.add(new Station(node.s, node.point, targets[i], node.flags));
+            }
+        } else {
+            stations = fixedBoundaries(nodes, breaks);
+        }
+        // 边界站没有独立采样列，群系取最近内部站。
+        var biomeKeys = new java.util.LinkedHashMap<Long, String>();
+        for (int i = 0; i < n; i++) {
+            var node = nodes.get(i);
+            ColumnSample sample;
+            if (node.s == start) sample = required(columns, nodes.get(i + 1).point);
+            else if (node.s == end) sample = required(columns, nodes.get(i - 1).point);
+            else sample = required(columns, node.point);
+            biomeKeys.put(node.s, sample.biomeKey());
+        }
+        var merged = mergeBreaks(breaks);
+        var table = new StationTable(stations, merged, "0".repeat(64), biomeKeys);
+        return new Solution(new StationTable(stations, merged,
+                DeterministicHash.sha256(CanonicalCodec.stations(table)), biomeKeys), List.copyOf(sites));
+    }
+
+    /** 历史配方的段缝和平台为固定高度，坡长不足时沿用原有断口。 */
+    private List<Station> fixedBoundaries(List<Node> nodes, List<BreakInterval> breaks) {
         int min = Math.addExact(recipe.bounds().minY(), ImportedSiteGeometry.enabled(recipe) ? 15 : 20);
         // 楼体已按真实高度预检；普通墙最高为 W+2，不能拿最高楼的43格统一限制所有墙站。
         int max = Math.subtractExact(recipe.bounds().maxYExclusive(), ImportedSiteGeometry.enabled(recipe) ? 3 : 16);
@@ -161,20 +196,7 @@ public final class HeightContractPlanner {
             int flags = node.flags | (cuts[i] || i + 1 < n && cuts[i + 1] ? 16 : 0);
             stations.add(new Station(node.s, node.point, y, flags));
         }
-        // 边界站没有独立采样列，群系取最近内部站；其步道高度仍由分段几何锚定。
-        var biomeKeys = new java.util.LinkedHashMap<Long, String>();
-        for (int i = 0; i < n; i++) {
-            var node = nodes.get(i);
-            ColumnSample sample;
-            if (node.s == start) sample = required(columns, nodes.get(i + 1).point);
-            else if (node.s == end) sample = required(columns, nodes.get(i - 1).point);
-            else sample = required(columns, node.point);
-            biomeKeys.put(node.s, sample.biomeKey());
-        }
-        var merged = mergeBreaks(breaks);
-        var table = new StationTable(stations, merged, "0".repeat(64), biomeKeys);
-        return new Solution(new StationTable(stations, merged,
-                DeterministicHash.sha256(CanonicalCodec.stations(table)), biomeKeys), List.copyOf(sites));
+        return stations;
     }
 
     public int walkY(StationTable table, long globalSQ8) {

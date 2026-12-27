@@ -21,6 +21,20 @@ class RootCorridorSurveyTest {
     private static final Point3i SPAWN = new Point3i(0, 64, 0);
     private static final List<ChunkKey> EARLY = List.of(new ChunkKey("minecraft:overworld", 0, 0));
 
+    @Test void shortWaterCrossingBeatsAnOtherwiseDryAxisWithAHighMountainOnOneWing() {
+        var mountain = new RootEndpointSite(new Axis(SPAWN, 1 << 30, 0), 0, 0, 0, 0, 0);
+        var plain = new RootEndpointSite(new Axis(new Point3i(0, 64, 512), 1 << 30, 0), 0, 0, 1, 0, 0);
+        var trials = new java.util.ArrayList<>(List.of(mountain, plain));
+        var survey = new RootCorridorSurvey(trials, RootAxisWindow.of(0, 8192), SPAWN, WORLD, MacroRiverWater.NONE);
+        while (!survey.done()) {
+            var key = survey.next();
+            var sample = key.z() == 512 && key.x() == 512 ? AnalyticTerrainOracle.water(63, 60)
+                    : AnalyticTerrainOracle.dry(key.z() == 16 && key.x() == 512 ? 260 : 64);
+            assertEquals(survey.accept(key, sample), survey.done(), "第一条干轴有高填风险，必须继续比较平原");
+        }
+        assertSame(plain, trials.getFirst());
+    }
+
     @ParameterizedTest
     @CsvSource({"0,8192,0", "0,2040,0", "0,6144,16", "8193,8193,0", "8193,2056,-16", "8193,129,0"})
     void referenceWaterChangesThePreferredDirection(long length, int along, int across) {

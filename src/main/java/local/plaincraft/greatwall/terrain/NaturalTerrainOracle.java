@@ -9,6 +9,8 @@ public interface NaturalTerrainOracle extends AutoCloseable {
     /** 返回该列群系键，不能回答时返回 null，由调用方使用已有水文证据继续判断。 */
     default String biomeKeyAt(int x, int z) { return null; }
     interface ColumnCursor { boolean done(); }
+    /** 同一横向噪声单元内的精采列共用扫描结果。独立逐列实现按一格分组。 */
+    default int cellWidth() { return 1; }
     ColumnCursor begin(int x, int z, SampleKind kind);
     /** 选线按单列索取完整天然证据；不区分稀疏请求的实现沿用正式采样。 */
     default ColumnCursor beginRoute(int x, int z) { return begin(x, z, SampleKind.REFERENCE); }

@@ -1,7 +1,6 @@
 package local.plaincraft.greatwall.lifecycle;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.TreeSet;
 import local.plaincraft.greatwall.geometry.FixedMath;
@@ -17,12 +16,8 @@ import local.plaincraft.greatwall.planning.AnchorField;
 final class RootCorridorSurvey {
     private static final int DIRECTIONS = 8;
     private static final int[] ACROSS = {0, -16, 16};
-    private record Cost(int wet, int longest, int wings) {}
-    private static final Comparator<Cost> BY_WATER = Comparator.comparingInt(Cost::wet)
-            .thenComparingInt(Cost::longest).thenComparingInt(Cost::wings);
-
     private final List<RootEndpointSite> trials;
-    private final List<Cost> costs = new ArrayList<>(DIRECTIONS);
+    private final List<Long> costs = new ArrayList<>(DIRECTIONS);
     private final Point3i spawn;
     private final MacroRiverWater rivers;
     private final int limit;
@@ -30,7 +25,9 @@ final class RootCorridorSurvey {
     private final int[] along;
     private final int directions;
     private Axis start;
-    private int column, wet, run, longest, wings;
+    private final int[] center, upper;
+    private int column, run;
+    private long penalty;
 
     RootCorridorSurvey(List<RootEndpointSite> trials, RootAxisWindow window, Point3i spawn,
                        DimensionBounds bounds, MacroRiverWater rivers) {
@@ -52,6 +49,8 @@ final class RootCorridorSurvey {
         }
         positions.add(reach);
         along = positions.stream().mapToInt(Integer::intValue).toArray();
+        center = new int[along.length];
+        upper = new int[along.length];
         selectAxis();
     }
 
@@ -83,23 +82,49 @@ final class RootCorridorSurvey {
 
     boolean accept(RootSearch.ColumnKey key, ColumnSample sample) {
         // 越界或截断列都没有干地证据。原生平原上的模组水网依然要按冻结查询半径取证。
-        boolean unsafe = key == null || sample.quality() != Quality.REFERENCE || sample.upperCensored()
-                || sample.waterTopY().isPresent() || rivers.wet(spawn, key.x(), key.z());
+        boolean unknown = key == null || sample.quality() != Quality.REFERENCE || sample.upperCensored();
+        boolean unsafe = unknown || sample.waterTopY().isPresent() || rivers.wet(spawn, key.x(), key.z());
+        int station = column / ACROSS.length;
+        if (unknown) penalty += 1_000_000;
+        int surface = unknown ? spawn.y() : sample.waterTopY().orElse(sample.groundTopY());
         if (column % ACROSS.length == 0) {
             run = unsafe ? run + 1 : 0;
-            longest = Math.max(longest, run);
-            if (unsafe) wet++;
-        } else if (unsafe) wings++;
+            penalty += 128L * run;
+            center[station] = upper[station] = surface;
+        } else {
+            if (unsafe) penalty += 24;
+            upper[station] = Math.max(upper[station], surface);
+            penalty += Math.abs((long) surface - center[station]);
+        }
         if (++column < size()) return false;
-        // 只重排已复查的前缀。同分保持粗采排序，已被端楼淘汰的全干轴始终留在最前面。
-        var cost = new Cost(wet, longest, wings);
+        long cost = penalty + terrainCost();
         int rank = costs.size();
-        while (rank > 0 && BY_WATER.compare(cost, costs.get(rank - 1)) < 0) rank--;
+        while (rank > 0 && cost < costs.get(rank - 1)) rank--;
         if (rank < costs.size()) trials.add(rank, trials.remove(costs.size()));
         costs.add(rank, cost);
-        boolean tryEndpoint = wet == 0 && wings == 0 || done();
-        column = wet = run = longest = wings = 0;
+        // 只有零代价的平原才能提前试楼。同分保留粗筛次序，已拒的端楼不会因重排被重试。
+        boolean tryEndpoint = cost == 0 || done();
+        column = run = 0;
+        penalty = 0;
         if (!done()) selectAxis();
         return tryEndpoint;
+    }
+
+    /** 双向估算两翼高地抬升后的谷地填高。接缝旁的加密站只按实际距离计算坡长。 */
+    private long terrainCost() {
+        long cost = 0;
+        for (int i = 1; i < along.length; i++) {
+            cost += Math.abs((long) center[i] - center[i - 1]);
+            upper[i] = Math.max(upper[i], upper[i - 1] - (along[i] - along[i - 1]) / 4);
+        }
+        int highRun = 0;
+        for (int i = along.length - 1; i >= 0; i--) {
+            if (i + 1 < along.length)
+                upper[i] = Math.max(upper[i], upper[i + 1] - (along[i + 1] - along[i]) / 4);
+            long extra = (long) upper[i] - center[i];
+            highRun = extra > 20 ? highRun + 1 : 0;
+            cost += extra * (2 + highRun);
+        }
+        return cost;
     }
 }

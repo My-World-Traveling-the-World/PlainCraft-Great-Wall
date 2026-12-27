@@ -6,6 +6,7 @@ import java.util.Optional;
 import local.plaincraft.greatwall.component.ImportedSiteGeometry;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
+import local.plaincraft.greatwall.terrain.FineSampleCache;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -13,6 +14,64 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class AdaptiveSiteSearchTest {
     private static final String H = PlanningFixtures.HASH;
+
+    @ParameterizedTest @ValueSource(ints = {4, 8, 12, 16})
+    void reverseBatchCompletionKeepsSerialSitesAndEveryFootprintColumn(int width) {
+        var recipe = recipe();
+        var scheduler = new SiteScheduler(recipe);
+        var segment = straight(recipe);
+        var window = new GeometryWindow(List.of(segment), List.of(PrefixSummaryIndex.origin()));
+        var serial = new AdaptiveSiteSearch(recipe, scheduler, StructureObstacleIndex.empty(0), window, 0, 1000L * 256);
+        var parallel = new AdaptiveSiteSearch(recipe, scheduler, StructureObstacleIndex.empty(0), window, 0, 1000L * 256);
+        var tower = scheduler.at(new SiteId(recipe.wallId(), SiteKind.ENEMY_TOWER, 1), 300L * 256, segment, 300L * 256);
+        var wet = AnalyticTerrainOracle.water(63, 55);
+        try (var terrain = new AnalyticTerrainOracle((x, z) -> {
+            if (x == tower.bounds().minX() + 1 && z == tower.bounds().minZ() + 1) return wet;
+            if (x >= 760 && z == -50) return wet;
+            return AnalyticTerrainOracle.dry(x < 480 ? 64 : 80 + Math.floorMod(x + z, 21));
+        }, true); var memo = new ReferenceColumnMemo(512)) {
+            for (int i = 0; i < 500_000 && !serial.done(); i++) serial.advance(terrain);
+            assertTrue(serial.done());
+            int peak = 0;
+            for (int i = 0; i < 500_000 && !parallel.done(); i++) {
+                parallel.advance();
+                if (!parallel.needsColumns()) continue;
+                var batch = parallel.batch(width, 16);
+                peak = Math.max(peak, batch.slices().size());
+                for (var slice : batch.slices().reversed()) {
+                    while (!slice.advance(terrain, 1, memo, FineSampleCache.none())) { }
+                }
+                parallel.provide(batch);
+            }
+            assertTrue(peak > 1);
+            assertTrue(parallel.done());
+            assertEquals(serial.result(), parallel.result());
+            var verified = new HashMap<Point2q, ColumnSample>();
+            var actual = new HashMap<Point2q, ColumnSample>();
+            serial.reuseVerified(serial.result(), verified);
+            parallel.reuseVerified(parallel.result(), actual);
+            assertFalse(verified.isEmpty());
+            assertEquals(verified, actual);
+        }
+    }
+
+    @Test void negativeCellsStayTogetherAndAnEarlyRejectionStopsLaterColumns() {
+        var points = List.of(-13, -12, -1, 0, 12).stream()
+                .map(x -> new Point2q(x * 256L + 128, -50L * 256 + 128)).toList();
+        var batch = new SiteProbeBatch(points, true, 12, 16);
+        assertEquals(4, batch.slices().size(), "负坐标按实际单元宽度向下取整");
+        try (var terrain = new AnalyticTerrainOracle((x, z) -> AnalyticTerrainOracle.water(63, 55), false);
+             var memo = new ReferenceColumnMemo(4)) {
+            memo.putIfAbsent(FineSampleCache.pack(-13, -50), AnalyticTerrainOracle.dry(64));
+            for (var slice : batch.slices()) {
+                while (!slice.advance(terrain, 1, memo, FineSampleCache.none())) { }
+            }
+            assertEquals(1, terrain.begun(), "第一列命中缓存，第二列不合格后其余列停止发起");
+            var output = new HashMap<Point2q, ColumnSample>();
+            batch.copyInto(output);
+            assertEquals(java.util.Set.copyOf(points.subList(0, 2)), output.keySet());
+        }
+    }
 
     @Test void oneLayerOfShallowWaterKeepsTheNominalTowerAndItsCapturedBed() {
         var recipe = recipe(); var segment = straight(recipe);
