@@ -26,12 +26,14 @@ public final class WallPlanSupport {
         private final ChunkWritePlan plan;
         private final Footprint columns;
         private final TerrainMarkers.Ownership ownership;
+        private final WallClearance.Outline outline;
         private final Map<Point3i, local.plaincraft.greatwall.model.WallTypes.BlockSpec> entityStates;
 
-        private Prepared(ChunkWritePlan plan, Footprint columns, TerrainMarkers.Ownership ownership,
+        private Prepared(ChunkWritePlan plan, Footprint columns, WallClearance.Outline outline, TerrainMarkers.Ownership ownership,
                 Map<Point3i, local.plaincraft.greatwall.model.WallTypes.BlockSpec> entityStates) {
             this.plan = plan;
             this.columns = columns;
+            this.outline = outline;
             this.ownership = ownership;
             this.entityStates = Map.copyOf(entityStates);
         }
@@ -41,12 +43,16 @@ public final class WallPlanSupport {
         }
 
         TerrainMarkers.Ownership ownership() { return ownership; }
+        WallClearance clearance(ChunkAccess chunk) {
+            return new WallClearance(outline, plan.owner(), chunk.getMaxBuildHeight());
+        }
         Set<Point3i> entityPositions() { return entityStates.keySet(); }
     }
 
     /** 只读不可变计划，无世界读写。取消检查使过期大计划不继续构造归属集合。 */
     static Prepared prepare(ChunkWritePlan plan, Runnable active) {
         var columns = new Footprint(plan);
+        var outline = new WallClearance.Outline();
         var owned = new HashSet<Point3i>();
         var firepits = new HashSet<Point3i>();
         var entityPositions = new HashSet<Point3i>();
@@ -61,12 +67,14 @@ public final class WallPlanSupport {
         for (var voxel : plan.voxels()) {
             if ((visited++ & 511) == 0) active.run();
             columns.include(voxel.pos());
-            if (owns(plan, voxel.pos()) && voxel.kind() != local.plaincraft.greatwall.model.WallTypes.IntentKind.KEEP)
-                owned.add(voxel.pos());
+            if (owns(plan, voxel.pos())) {
+                outline.include(voxel);
+                if (voxel.kind() != local.plaincraft.greatwall.model.WallTypes.IntentKind.KEEP) owned.add(voxel.pos());
+            }
             if (entityPositions.contains(voxel.pos())) entityStates.putIfAbsent(voxel.pos(), voxel.state());
         }
         active.run();
-        var prepared = new Prepared(plan, columns,
+        var prepared = new Prepared(plan, columns, outline,
                 new TerrainMarkers.Ownership(plan.metadata().gateRevision(), owned, firepits), entityStates);
         active.run();
         return prepared;

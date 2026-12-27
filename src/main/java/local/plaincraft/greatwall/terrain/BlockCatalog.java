@@ -30,6 +30,14 @@ public final class BlockCatalog {
     private static final TagKey<Block> PROTECTED=tag("protected");
     private static final TagKey<Block> NATURAL_REPLACEABLE=tag("natural_replaceable");
     public record Flags(boolean support,boolean replaceablePlant,boolean water,boolean gravity,boolean blockEntity,boolean protectedBlock) {}
+
+    /** 墙顶开天只处理天然覆土和植被，含水方块、方块实体与显式保护始终保留。 */
+    public static boolean removableOverburden(BlockState state) {
+        if (state.hasBlockEntity() || !state.getFluidState().isEmpty() || state.is(PROTECTED)) return false;
+        return state.is(SUPPORT) || state.is(NATURAL_REPLACEABLE) || state.is(VEGETATION)
+                || state.is(BlockTags.SAND) || state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS)
+                || state.is(Blocks.SNOW) || state.is(Blocks.SNOW_BLOCK) || state.is(Blocks.VINE);
+    }
     private final Map<String,Flags> flags;
     private final String hash;
     public BlockCatalog(RegistryAccess registries) {

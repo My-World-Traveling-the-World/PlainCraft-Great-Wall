@@ -89,6 +89,13 @@ public final class WholeStructureRemoval {
         if (state != null) state.dirty.set(true);
     }
 
+    /** 外围修坡和景观沿用选线时已冻结的圣域，生成线程不读取外部存档。 */
+    static boolean intersectsSanctuary(ServerLevel level, int x, int z) {
+        var state = STATES.get(level);
+        return state != null && state.sanctuary.active() && state.sanctuary.intersects(
+                new local.plaincraft.greatwall.model.WallTypes.Bounds(x, 0, z, x + 16, 1, z + 16));
+    }
+
     /** 在任何构件落块前决定整座去留，四边跨区块的切片使用同一个结构身份。 */
     public static boolean suppress(WorldGenLevel world, StructureStart start, ChunkPos owner) {
         var state = STATES.get(world.getLevel());

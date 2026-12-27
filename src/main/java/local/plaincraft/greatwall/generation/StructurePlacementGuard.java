@@ -41,10 +41,15 @@ public final class StructurePlacementGuard {
     }
 
     public boolean intersects(Bounds structure) {
+        return intersects(structure, MARGIN);
+    }
+
+    /** 小型景观按自身冠幅和路边留空查询，不套用整座建筑的缓冲带。 */
+    boolean intersects(Bounds structure, int margin) {
         if (columns.isEmpty()) return false;
         // 将查询盒外扩等价于将每个占地列外扩；无需为16格边距存九倍重复列。
-        int x0 = structure.minX() - MARGIN, z0 = structure.minZ() - MARGIN;
-        int x1 = structure.maxXExclusive() - 1 + MARGIN, z1 = structure.maxZExclusive() - 1 + MARGIN;
+        int x0 = structure.minX() - margin, z0 = structure.minZ() - margin;
+        int x1 = structure.maxXExclusive() - 1 + margin, z1 = structure.maxZExclusive() - 1 + margin;
         for (int cx = x0 >> 4; cx <= x1 >> 4; cx++) {
             int left = Math.max(0, x0 - cx * 16), right = Math.min(15, x1 - cx * 16);
             long row = ((1L << (right - left + 1)) - 1) << left;

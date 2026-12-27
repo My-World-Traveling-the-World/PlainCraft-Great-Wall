@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class ProductionRecipeVersionsTest {
     @Test void newWorldUsesRealTemplatesAndLegacyDigestRemainsIdentical() throws Exception {
         // 独立钉住正式入口，否则新算法可能只在手工构造的夹具中运行。
-        assertEquals(15, ProductionRecipeVersions.newWorld().algorithmVersion());
+        assertEquals(16, ProductionRecipeVersions.newWorld().algorithmVersion());
         assertEquals(3, ProductionRecipeVersions.newWorld().templateVersion());
         assertEquals(1, WorldBootstrap.defaultConfig().templateVersion());
         assertEquals(WorldRecipeGuard.fingerprint(Map.of("templateVersion", new JsonPrimitive(1))),
@@ -48,7 +48,7 @@ class ProductionRecipeVersionsTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({"12,13", "14,15"})
+    @org.junit.jupiter.params.provider.CsvSource({"12,13", "14,15", "15,16"})
     void axisGeometryAndFineColumnsAreIsolatedByAlgorithm(int prior, int current, @TempDir Path directory) throws Exception {
         var oldRecipe = recipe(ProductionRecipeVersions.config(prior, 3, PlanningFixtures.HASH));
         var currentRecipe = recipe(ProductionRecipeVersions.config(current, 3, PlanningFixtures.HASH));

@@ -12,8 +12,11 @@ final class LandSeam {
     private static final int[] DISTANCES = {0, 16, 32, 48, 64, 96, 128, 160, 192, 256, 320, 384, 448, 496,
             544, 592, 640, 696, 704, 768, 832, 896, 960, 1024, 1152, 1280, MAX_OFFSET};
 
-    private final int[] stations = {0, -8, 8, -16, 16, 0, 0};
-    private int stationCount = stations.length - 2;
+    private final int[] stations = {0, -8, 8, -16, 16, 0, 0, 0, 0, 0, 0, 0, 0};
+    private int stationCount = 5;
+    private final boolean crossSeam;
+    private int crest = Integer.MIN_VALUE;
+    private boolean mountain;
     private int lookAhead = -24;
     private int candidate, probe, cost, bestCost = Integer.MAX_VALUE, best;
     private long heightCost, bestTerrainCost = Long.MAX_VALUE;
@@ -22,6 +25,10 @@ final class LandSeam {
     private int highAhead = Integer.MIN_VALUE, highAt;
     private int centerGround;
     private boolean wetAhead;
+
+    LandSeam() { this(false); }
+
+    LandSeam(boolean crossSeam) { this.crossSeam = crossSeam; }
 
     int along() { return lookAhead != 0 ? lookAhead : stations[probe / ACROSS.length]; }
     int across() { return lookAhead != 0 ? 0 : offset() + ACROSS[probe % ACROSS.length]; }
@@ -38,6 +45,7 @@ final class LandSeam {
             wetAhead |= wet;
             if (!blocked && !wet) {
                 valley = Math.min(valley, ground);
+                crest = Math.max(crest, ground);
                 if (ground > highAhead) { highAhead = ground; highAt = lookAhead; }
             }
             if (blocked || wet || Math.abs(lookAhead) >= LOOK_AHEAD_BLOCKS) {
@@ -45,15 +53,26 @@ final class LandSeam {
                 else if (highAhead - valley > 20) stations[stationCount++] = highAt;
                 highAhead = Integer.MIN_VALUE;
                 lookAhead = lookAhead < 0 ? 24 : 0;
+                if (lookAhead == 0 && crossSeam && (long) crest - valley > 20) {
+                    // 水线可能紧贴峰后。即使两侧都先遇水，也要量到横跨接缝的坡脚、半山和肩部。
+                    mountain = true;
+                    for (int d = 32; d <= 96; d += 32) {
+                        stations[stationCount++] = -d;
+                        stations[stationCount++] = d;
+                    }
+                }
             } else lookAhead += lookAhead < 0 ? -8 : 8;
             return false;
         }
         // 一处建筑优先级高于整条湿带，一处中线入水高于全部侧列。
         if (blocked) cost += OBSTACLE_COST;
-        if (wet) cost += probe % ACROSS.length == 0 ? CENTER_COST : 1;
+        if (wet) {
+            if (mountain && probe >= 5 * ACROSS.length) heightCost += probe % ACROSS.length == 0 ? 6 : 1;
+            else cost += probe % ACROSS.length == 0 ? CENTER_COST : 1;
+        }
         // 两侧岸线都干燥时，以同一绝对锚点的中心地形为基准，保证邻段方向选择一致。
         if (candidate == 0 && probe == 0) centerGround = ground;
-        if (wetAhead && probe % ACROSS.length == 0) heightCost += Math.abs((long) ground - centerGround);
+        if (wetAhead && !mountain && probe % ACROSS.length == 0) heightCost += Math.abs((long) ground - centerGround);
         if (!blocked && !wet) {
             low = Math.min(low, ground);
             high = Math.max(high, ground);
@@ -63,7 +82,7 @@ final class LandSeam {
         if (cost <= bestCost && probe < ACROSS.length * stationCount) return false;
         // 水体和障碍仍先比较。干岸之间把高差与侧移一起计价，避免为几格高程收益绕出千格。
         long relief = high < low ? 0 : Math.max(0, (long) high - low - 8);
-        long summit = high < low || wetAhead ? 0 : Math.max(0, (long) high - valley - 20);
+        long summit = high < low || wetAhead && !mountain ? 0 : Math.max(0, (long) high - valley - 20);
         long terrainCost = heightCost * 8 + Math.abs(offset()) + 16 * relief + 8 * summit;
         if (cost < bestCost) {
             bestCost = cost;
@@ -78,7 +97,7 @@ final class LandSeam {
         low = Integer.MAX_VALUE;
         high = Integer.MIN_VALUE;
         // 陆上找山口限定在已保护的侧向走廊内。绕水与避障沿用更宽的岸线取证范围。
-        if (bestCost == 0 && (bestTerrainCost == 0 || !wetAhead && offset() >= 496)) return true;
+        if (bestCost == 0 && (bestTerrainCost == 0 || (!wetAhead || mountain) && offset() >= 496)) return true;
         return ++candidate == DISTANCES.length * 2 - 1;
     }
 }

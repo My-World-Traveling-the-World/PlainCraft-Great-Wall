@@ -25,17 +25,17 @@ public final class ImportedGateBody {
 
     public static ComponentVoxels compile(SiteId site, Point3i wallFeet, Rotation rotation, long worldSeed) {
         // 离线核对模板本体时没有地形，不假造平地证据把它当作施工结果。
-        return compileInternal(site, wallFeet, rotation, worldSeed, null, null);
+        return compileInternal(site, wallFeet, rotation, worldSeed, null, null, false);
     }
 
     public static ComponentVoxels compileOnTerrain(SiteId site, Point3i wallFeet, Rotation rotation, long worldSeed,
             DimensionBounds limits, Function<Point3i, SurfaceProbe.ColumnView> columns) {
         return compileInternal(site, wallFeet, rotation, worldSeed,
-                java.util.Objects.requireNonNull(limits), java.util.Objects.requireNonNull(columns));
+                java.util.Objects.requireNonNull(limits), java.util.Objects.requireNonNull(columns), false);
     }
 
-    private static ComponentVoxels compileInternal(SiteId site, Point3i wallFeet, Rotation rotation, long worldSeed,
-            DimensionBounds limits, Function<Point3i, SurfaceProbe.ColumnView> columns) {
+    static ComponentVoxels compileInternal(SiteId site, Point3i wallFeet, Rotation rotation, long worldSeed,
+            DimensionBounds limits, Function<Point3i, SurfaceProbe.ColumnView> columns, boolean grounded) {
         if (site.kind() != SiteKind.GATE) throw new IllegalArgumentException("门楼本体只接受 GATE 站点");
         var geometry = ImportedGateGeometry.gate();
         var template = ImportedWallTemplate.Asset.GATE.template();
@@ -84,6 +84,10 @@ public final class ImportedGateBody {
             // 只延长真底板的列；把地下的实际落块也纳入构件包络及后续区块证明。
             base = Math.min(base, Foundation.PROFILE.append(voxels, site, p -> geometry.place(p, wallFeet, rotation),
                     rotation, limits, columns));
+            if (grounded) {
+                var layout = new ImportedWallLayout(ImportedWallTemplate.Asset.GATE, wallFeet, rotation);
+                base = Math.min(base, ImportedGateAccess.append(voxels, site, layout, columns));
+            }
         }
         var bounds = new Bounds(Math.min(a.x(), b.x()), base, Math.min(a.z(), b.z()),
                 Math.max(a.x(), b.x()) + 1, b.y() + 1, Math.max(a.z(), b.z()) + 1);

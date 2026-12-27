@@ -313,7 +313,9 @@ class BuildContractTest {
         // 分别核对特征入口与补建事务入口的正式接线。
         assertTrue(feature.contains("PublishedPlanPainter.paint(plan,"));
         assertTrue(backfill.contains("new WallSettlementCursor<>(plan,"));
-        assertTrue(backfill.contains("return createSettlementWorld(level,chunk,key,plan,prepared);"));
+        assertTrue(backfill.contains("return createSettlementWorld(level,chunk,key,plan,prepared,initial);"));
+        assertTrue(backfill.contains("!clearance.advance(chunk, shouldYield)"));
+        assertTrue(feature.contains("prepared.clearance(chunk).advance("));
         for(String code:java.util.List.of(backfill,feature)) {
             assertFalse(code.contains("beforeStates"));
             assertFalse(code.contains("canReplace(current)"));
@@ -321,8 +323,7 @@ class BuildContractTest {
             assertTrue(code.contains("existingMarker.complete()")||code.contains("marker.complete()"));
             assertTrue(code.contains("PublishedPlanPainter.preserveCompleted("));
             assertTrue(code.contains("planHash(),plan.hash())"));
-            assertTrue(code.contains(code == backfill ? "WallPlanSupport.writeMarkers(chunk,plan,complete,prepared)"
-                    : "WallPlanSupport.writeMarkers(chunk,plan,complete)"));
+            assertTrue(code.contains("WallPlanSupport.writeMarkers(chunk,plan,complete,prepared)"));
         }
         assertTrue(backfill.contains("if (result.complete()) {"));
         assertTrue(backfill.contains("state.work.finish(key, active.hash(),"));

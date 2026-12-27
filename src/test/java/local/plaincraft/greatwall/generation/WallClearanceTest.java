@@ -1,0 +1,129 @@
+package local.plaincraft.greatwall.generation;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import local.plaincraft.greatwall.model.WallTypes.*;
+import local.plaincraft.greatwall.model.WallTypes.BlockSpec;
+import org.junit.jupiter.api.Test;
+import static local.plaincraft.greatwall.generation.WallClearance.Material.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class WallClearanceTest {
+    private static final ChunkKey OWNER = new ChunkKey("minecraft:overworld", -95, -26);
+
+    @Test void clearsTheHillsideOverTheWalkwayAndStopsAtTheTemplateRoof() {
+        var outline = new WallClearance.Outline();
+        var blocks = new Terrain();
+        int x = -1512, z = -405;
+        outline.include(voxel(x, 90, z, Part.FLOOR));
+        outline.include(voxel(x + 1, 103, z, Part.ROOF));
+        outline.include(voxel(x + 1, 90, z, Part.FLOOR));
+        blocks.fill(x, z, 93, 111);
+        blocks.fill(x + 1, z, 102, 108);
+        blocks.fill(x - 1, z, 89, 93);
+        blocks.fill(x - 3, z, 89, 94);
+        blocks.fill(x, z, 120, 125);
+        var cursor = new WallClearance(outline, OWNER, 640);
+        var ticks = new AtomicInteger();
+        while (!cursor.advance(blocks, () -> ticks.incrementAndGet() % 7 == 0))
+            assertTrue(ticks.get() < 2_000);
+        for (int y = 93; y <= 111; y++) assertEquals(AIR, blocks.material(x, y, z));
+        assertEquals(NATURAL, blocks.material(x, 120, z));
+        assertEquals(AIR, blocks.material(x + 1, 104, z));
+        assertEquals(NATURAL, blocks.material(x + 1, 103, z));
+        assertEquals(NATURAL, blocks.material(x + 1, 102, z));
+        assertEquals(NATURAL, blocks.material(x - 1, 91, z));
+        assertEquals(AIR, blocks.material(x - 1, 92, z));
+        assertEquals(NATURAL, blocks.material(x - 3, 93, z));
+    }
+
+    @Test void respectsProtectedBlocksReservedColumnsAndTheChunkEdge() {
+        var outline = new WallClearance.Outline();
+        int x = OWNER.x() * 16, z = OWNER.z() * 16;
+        var blocks = new Terrain();
+        outline.include(voxel(x, 82, z, Part.ROOF));
+        outline.include(voxel(x + 1, 80, z, Part.FOUNDATION));
+        blocks.fill(x, z, 83, 103);
+        blocks.fill(x + 1, z, 81, 90);
+        blocks.map.put(new Point3i(x, 87, z), PROTECTED);
+        var cursor = new WallClearance(outline, OWNER, 640);
+        assertTrue(cursor.advance(blocks, () -> false));
+        assertEquals(AIR, blocks.material(x, 86, z));
+        assertEquals(PROTECTED, blocks.material(x, 87, z));
+        assertEquals(NATURAL, blocks.material(x, 88, z));
+        assertEquals(NATURAL, blocks.material(x + 1, 85, z));
+    }
+
+    @Test void waterUnderTheGateDoesNotExemptItsRoofFromClearance() {
+        var outline = new WallClearance.Outline();
+        for (int x = 0; x <= 1; x++) {
+            outline.include(new VoxelIntent(new Point3i(x, 63, 0), IntentKind.FLUID, Part.WATER,
+                    new BlockSpec("minecraft:water", Map.of()), new SiteId("water", SiteKind.WATER_GATE, 1),
+                    400, true, true));
+            outline.include(voxel(x, x == 0 ? 85 : 60, 0, Part.ROOF));
+        }
+        assertEquals(85, outline.floor(0));
+        assertEquals(Integer.MIN_VALUE, outline.floor(1));
+    }
+
+    @Test void flowerAndCanopyFootprintsUseRealColumnsIncludingThoseAcrossTheBoundary() {
+        var structures = new StructurePlacementGuard();
+        structures.mark(1, 0, new long[]{1, 0, 0, 0});
+        var tree = new Bounds(7, -64, 0, 10, 512, 3);
+        assertTrue(structures.intersects(tree, 7));
+        assertFalse(structures.intersects(tree, 2));
+        assertTrue(structures.intersects(tree));
+    }
+
+    @Test void plantLocationsAreStableSparseAndKeepEveryCrownInItsOwnChunk() {
+        var first = landscape(104);
+        assertEquals(first, landscape(104));
+        assertNotEquals(first, landscape(105));
+        assertTrue(first.stream().anyMatch(p -> p.y() == 1));
+        assertTrue(first.stream().anyMatch(p -> p.y() == 2));
+        assertTrue(first.stream().filter(p -> p.y() >= 3).count() < 64);
+        assertTrue(first.stream().anyMatch(p -> p.y() == 5));
+    }
+
+    private static List<Point3i> landscape(long seed) {
+        var points = new ArrayList<Point3i>();
+        for (int cx = -32; cx < 32; cx++) {
+            int chunk = cx;
+            WallLandscaping.plant((x, z, height, color) -> {
+                int radius = height > 1 ? 1 : 0;
+                assertEquals(chunk, (x - radius) >> 4);
+                assertEquals(chunk, (x + radius) >> 4);
+                assertEquals(-1, (z - radius) >> 4);
+                assertEquals(-1, (z + radius) >> 4);
+                assertTrue(height >= 1 && height <= 5);
+                points.add(new Point3i(x, height, z));
+                return true;
+            }, seed, chunk, -1);
+        }
+        return points;
+    }
+
+    private static VoxelIntent voxel(int x, int y, int z, Part part) {
+        return new VoxelIntent(new Point3i(x, y, z), IntentKind.SOLID, part,
+                new BlockSpec("minecraft:stone_bricks", Map.of()), new SiteId("wall", SiteKind.WALL, 1),
+                400, true, true);
+    }
+
+    private static final class Terrain implements WallClearance.Column {
+        final Map<Point3i, WallClearance.Material> map = new HashMap<>();
+        void fill(int x, int z, int start, int end) {
+            for (int y = start; y <= end; y++) map.put(new Point3i(x, y, z), NATURAL);
+        }
+        public WallClearance.Material material(int x, int y, int z) {
+            assertEquals(OWNER.x(), x >> 4);
+            assertEquals(OWNER.z(), z >> 4);
+            return map.getOrDefault(new Point3i(x, y, z), AIR);
+        }
+        public void clear(int x, int y, int z) {
+            assertEquals(NATURAL, map.remove(new Point3i(x, y, z)));
+        }
+    }
+}

@@ -14,13 +14,66 @@ final class WallGrade {
 
     private WallGrade() {}
 
-    static int center(ColumnSample column) {
+    static int center(ColumnSample column, boolean grounded) {
+        if (grounded) return surface(column) + NORMAL_HEIGHT;
         return Math.max(column.groundTopY() + (column.waterTopY().isPresent() ? BODY_HEIGHT : NORMAL_HEIGHT),
                 column.waterTopY().orElse(Integer.MIN_VALUE));
     }
 
+    static int surface(ColumnSample column) {
+        return Math.max(column.groundTopY(), column.waterTopY().orElse(Integer.MIN_VALUE));
+    }
+
+    /** 楼口直墙先用完整十五层墙身，离开端面后每四格恢复一层填基。水墙始终以水面为底。 */
+    static int target(ColumnSample column, boolean grounded, List<SiteRecord> sites, long arc) {
+        int height = center(column, grounded);
+        if (!grounded || column.waterTopY().isPresent()) return height;
+        for (var site : sites) {
+            if (site.state() != SiteState.PLANNED) continue;
+            long outside = Math.max(0, Math.abs(arc - site.globalSQ8()) - levelRadius(site, true));
+            height = Math.min(height, column.groundTopY() + BODY_HEIGHT + (int) (outside / (4 * 256)));
+        }
+        return height;
+    }
+
+    /** 门楼外的正交直墙仍长二十四格，端面外四格后即可沿直线接坡。 */
+    private static long levelRadius(SiteRecord site, boolean grounded) {
+        int flat = grounded && site.id().kind() == SiteKind.GATE ? 4 : ImportedSiteGeometry.STRAIGHT;
+        return (ImportedSiteGeometry.extent(site.id()) + flat) * 256L;
+    }
+
+    static boolean levelAt(SiteRecord site, long arc, boolean grounded) {
+        return Math.abs(arc - site.globalSQ8()) <= levelRadius(site, grounded);
+    }
+
+    /** 两岸等高的短跨平接。岸上有高崖时仅借用正常墙高的五层填基余量，其余交由纵坡求解。 */
+    static void alignBanks(List<Station> stations, FineHeightIndex terrain, int[] targets) {
+        int left = -1;
+        int leftY = 0;
+        for (int i = 0; i < stations.size(); i++) {
+            var point = stations.get(i).point();
+            var column = terrain.at(FixedMath.floorBlock(point.xQ8()), FixedMath.floorBlock(point.zQ8()));
+            if (column == null) { left = -1; continue; }
+            if (column.waterTopY().isPresent()) continue;
+            int rightY = column.groundTopY() + NORMAL_HEIGHT;
+            if (left >= 0 && i - left > 1) {
+                long from = stations.get(left).globalSQ8();
+                long span = stations.get(i).globalSQ8() - from;
+                for (int j = left + 1; j < i; j++) {
+                    long along = stations.get(j).globalSQ8() - from;
+                    int y = leftY + (int) FixedMath.roundDiv((long) (rightY - leftY) * along, span);
+                    // 岸线通常比水面高一格，保持正常水墙净高，避免整条河被滩头抬高。
+                    if (y > targets[j] + 1) targets[j] = Math.min(y, targets[j] + NORMAL_HEIGHT - BODY_HEIGHT);
+                }
+            }
+            left = i;
+            leftY = rightY;
+        }
+    }
+
     /** 原地求解。楼体和两侧直墙不分配坡长，接引曲线被压短时同时限制实际水平距离。 */
-    static void solve(List<Station> stations, List<SiteRecord> sites, int[] targets) {
+    static void solve(List<Station> stations, List<SiteRecord> sites, int[] targets, boolean grounded,
+            List<ArcInterval> levelArms) {
         var limits = new int[stations.size()];
         for (int i = 1; i < limits.length; i++) {
             var a = stations.get(i - 1);
@@ -29,9 +82,13 @@ final class WallGrade {
             long chord = FixedMath.hypotQ8(b.point().xQ8() - a.point().xQ8(), b.point().zQ8() - a.point().zQ8());
             // 曲线按格重采时允许累计的定点舍入差，里程本身不足两格的短边始终保持同高。
             limits[i] = Math.toIntExact(Math.min(arc, chord + 8) / (2 * 256));
+            for (var arm : levelArms) if (a.globalSQ8() < arm.toQ8() && b.globalSQ8() > arm.fromQ8()) {
+                limits[i] = 0;
+                break;
+            }
             for (var site : sites) if (site.state() == SiteState.PLANNED
-                    && ImportedSiteGeometry.levelAt(site, a.globalSQ8())
-                    && ImportedSiteGeometry.levelAt(site, b.globalSQ8())) {
+                    && levelAt(site, a.globalSQ8(), grounded)
+                    && levelAt(site, b.globalSQ8(), grounded)) {
                 limits[i] = 0;
                 break;
             }
@@ -41,7 +98,23 @@ final class WallGrade {
         int[] gentle = targets.clone();
         raise(gentle, limits, 2);
         raise(targets, limits, 1);
-        for (int i = 0; i < targets.length; i++) targets[i] = Math.min(gentle[i], targets[i] + SHOULDER);
+        for (int i = 0; i < targets.length; i++) {
+            int allowance = SHOULDER;
+            if (grounded) for (var site : sites) {
+                if (site.state() == SiteState.PLANNED && levelAt(site, stations.get(i).globalSQ8(), true)) {
+                    allowance = 0;
+                    break;
+                }
+            }
+            targets[i] = Math.min(gentle[i], targets[i] + allowance);
+        }
+        if (grounded && !sites.isEmpty()) {
+            // 楼外可多垫的两格不能反过来抬高入口。仅收低超出接坡上限的余量，最低山地包络仍满足。
+            for (int i = 1; i < targets.length; i++)
+                targets[i] = Math.min(targets[i], targets[i - 1] + limits[i]);
+            for (int i = targets.length - 2; i >= 0; i--)
+                targets[i] = Math.min(targets[i], targets[i + 1] + limits[i + 1]);
+        }
     }
 
     private static void raise(int[] heights, int[] limits, int divisor) {

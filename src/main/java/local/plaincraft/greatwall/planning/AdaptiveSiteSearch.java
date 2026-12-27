@@ -6,9 +6,11 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import local.plaincraft.greatwall.component.ImportedGateAccess;
 import local.plaincraft.greatwall.component.ImportedSiteGeometry;
 import local.plaincraft.greatwall.geometry.ArcLength;
 import local.plaincraft.greatwall.geometry.FixedMath;
+import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.NaturalTerrainOracle;
 
@@ -25,7 +27,12 @@ final class AdaptiveSiteSearch {
     private int siteIndex, attempt, probeIndex, low, high;
     private SiteRecord candidate;
     // 同一楼址的备选范围有限；没有平地时，按真实地形起伏和原偏移顺序择优。
-    private record Choice(SiteRecord site, int order, int relief) {}
+    private record Choice(SiteRecord site, int order, int relief, int foot, int approach) {
+        int score(int actualRelief, int base) {
+            if (foot == Integer.MAX_VALUE) return actualRelief;
+            return actualRelief + 8 * Math.max(0, Math.max(approach, base) - foot);
+        }
+    }
     private final List<Choice> roughSlopes = new ArrayList<>();
     private final Map<Point2q, ColumnSample> confirmed = new HashMap<>();
     private Choice exact, best;
@@ -34,6 +41,8 @@ final class AdaptiveSiteSearch {
     private int bestRelief = Integer.MAX_VALUE;
     private BreakReason rejection = BreakReason.SLOPE;
     private List<Point2q> points;
+    private int footprintCount;
+    private final boolean grounded;
     private Point2q requested;
     private NaturalTerrainOracle.ColumnCursor column;
 
@@ -48,6 +57,7 @@ final class AdaptiveSiteSearch {
     AdaptiveSiteSearch(WorldRecipe recipe, SiteScheduler scheduler, StructureObstacleIndex obstacles,
             GeometryWindow window, long from, long to) {
         this.recipe = recipe;
+        this.grounded = WallRecipeRules.groundedApproaches(recipe.config());
         this.scheduler = scheduler;
         this.obstacles = obstacles;
         this.nominal = scheduler.candidates(window, from, to);
@@ -123,7 +133,7 @@ final class AdaptiveSiteSearch {
                     || box.maxXExclusive() > recipe.bounds().horizontalLimit()
                     || box.maxZExclusive() > recipe.bounds().horizontalLimit()) { rejection = BreakReason.WORLD_LIMIT; return; }
             candidate = placed;
-            points = samplePoints(box, owner, s, reach);
+            points = samplePoints(placed, owner, s, reach);
             probeIndex = 0; low = Integer.MAX_VALUE; high = Integer.MIN_VALUE;
         }
         var point = points.get(probeIndex);
@@ -132,11 +142,11 @@ final class AdaptiveSiteSearch {
         if (unusable(sample)) {
             rejection = BreakReason.NO_SUPPORT; candidate = null; return;
         }
-        if (probeIndex < points.size() - 2) {
+        if (probeIndex < footprintCount) {
             low = Math.min(low, sample.groundTopY()); high = Math.max(high, sample.groundTopY());
         }
         if (++probeIndex < points.size()) return;
-        var option = new Choice(candidate, attempt, high - low);
+        var option = rank(candidate, high - low);
         candidate = null;
         if (option.relief() <= FLAT_RELIEF) startExact(option);
         else if (improves(option.relief(), option.order())) {
@@ -144,6 +154,23 @@ final class AdaptiveSiteSearch {
             roughSlopes.sort(java.util.Comparator.comparingInt(Choice::relief).thenComparingInt(Choice::order));
         }
     }
+
+    /** 两端梯脚较低的一侧决定需要续多少级。先比较梯口与接墙高差，再为入围楼址做整面复查。 */
+    private Choice rank(SiteRecord site, int relief) {
+        if (!grounded || site.id().kind() != SiteKind.GATE)
+            return new Choice(site, attempt, relief, Integer.MAX_VALUE, Integer.MIN_VALUE);
+        int west = height(footprintCount), east = height(footprintCount + 1);
+        int foot = Math.min(west, east);
+        int base = Math.max(west, east);
+        for (int i = footprintCount + 2; i < points.size() - 2; i += 3) {
+            base = Math.max(base, height(i));
+            base = Math.max(base, height(i + 1) - 3);
+            base = Math.max(base, height(i + 2) - 5);
+        }
+        return new Choice(site, attempt, relief + 8 * (base - foot), foot, base);
+    }
+
+    private int height(int index) { return WallGrade.surface(probes.get(points.get(index))); }
 
     private boolean improves(int relief, int order) {
         return best == null || relief < bestRelief || relief == bestRelief && order < best.order();
@@ -208,19 +235,20 @@ final class AdaptiveSiteSearch {
         exactX = box.minX();
         if (++exactZ < box.maxZExclusive()) return;
 
-        // 最高列即使在粗网之间也决定整楼平台；此时只检查屋顶和所在高度的结构。
-        // 段缝和接引仍可被全窗上包络一起抬升，坡度由正式定高结果统一验收。
+        // 与预排和全窗定稿共用门洞、梯脚及楼体约束；接坡终态仍由真实墙幅复核。
         var option = exact; exact = null;
         var site = option.site();
-        int walk = exactHigh + 15, shift = walk - site.frame().walkY();
+        int walk = ImportedSiteHeightPolicy.platform(site, exactHigh, grounded, probes);
+        int shift = walk - site.frame().walkY();
         if (box.minY() + shift < recipe.bounds().minY() || box.maxYExclusive() + shift > recipe.bounds().maxYExclusive()) {
             rejection = BreakReason.WORLD_LIMIT; return;
         }
         if (obstacles.intersects(box, box.minY() + shift, box.maxYExclusive() + shift)) {
             rejection = BreakReason.STRUCTURE_CONFLICT; return;
         }
-        if (relief <= FLAT_RELIEF) { finish(site); return; }
-        if (improves(relief, option.order())) { best = option; bestRelief = relief; }
+        int score = option.score(relief, walk - WallGrade.BODY_HEIGHT);
+        if (score <= FLAT_RELIEF) { finish(site); return; }
+        if (improves(score, option.order())) { best = option; bestRelief = score; }
     }
 
     private static void copyFootprint(Bounds b, Map<Point2q, ColumnSample> source, Map<Point2q, ColumnSample> output) {
@@ -237,7 +265,8 @@ final class AdaptiveSiteSearch {
         owner = null; probes.clear(); roughSlopes.clear();
     }
 
-    private static List<Point2q> samplePoints(Bounds box, Owner owner, long s, long reach) {
+    private List<Point2q> samplePoints(SiteRecord site, Owner owner, long s, long reach) {
+        var box = site.bounds();
         var result = new ArrayList<Point2q>();
         // 实际正交包围盒按 12 格网格抽样，两侧接引仍检查水体和缺证。
         for (int z = box.minZ(); ; z = Math.min(z + PROBE_STEP, box.maxZExclusive() - 1)) {
@@ -246,6 +275,18 @@ final class AdaptiveSiteSearch {
                 if (x == box.maxXExclusive() - 1) break;
             }
             if (z == box.maxZExclusive() - 1) break;
+        }
+        footprintCount = result.size();
+        if (grounded && site.id().kind() == SiteKind.GATE) {
+            var layout = ImportedSiteGeometry.layout(site);
+            for (boolean east : new boolean[]{false, true}) {
+                var foot = ImportedGateAccess.entrance(layout, east);
+                result.add(center(foot.x(), foot.z()));
+            }
+            for (var port : layout.ports()) for (int step : new int[]{4, 16, 24}) {
+                var p = port.cell(step, 0, 0);
+                result.add(center(p.x(), p.z()));
+            }
         }
         for (long edge : new long[] {s - reach, s + reach}) {
             var p = ArcLength.pointAt(owner.geometry, edge - owner.from);

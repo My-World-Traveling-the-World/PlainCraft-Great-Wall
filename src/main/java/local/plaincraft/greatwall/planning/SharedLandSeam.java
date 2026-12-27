@@ -13,13 +13,15 @@ final class SharedLandSeam {
     private final long boundary;
     private final Map<Long, Integer> evidence;
     private final LongPredicate inside;
+    private final boolean crossSeam;
     private long sampling;
     private LandSeam seam;
 
-    SharedLandSeam(long boundary, Map<Long, Integer> evidence, LongPredicate inside) {
+    SharedLandSeam(long boundary, Map<Long, Integer> evidence, LongPredicate inside, boolean crossSeam) {
         this.boundary = boundary;
         this.evidence = evidence;
         this.inside = inside;
+        this.crossSeam = crossSeam;
         evidence.putIfAbsent(0L, 0);
         next();
     }
@@ -39,7 +41,7 @@ final class SharedLandSeam {
     private void next() {
         if (!evidence.containsKey(boundary)) {
             sampling = boundary;
-            seam = new LandSeam();
+            seam = new LandSeam(crossSeam);
             return;
         }
         // 中轴附近已能接入任意最远岸线，平原和全湿海域不必多扫相邻锚点。
@@ -50,7 +52,7 @@ final class SharedLandSeam {
         for (long index = Math.max(0, boundary - 1); index <= boundary + 1; index++) {
             if (!inside.test(index) || evidence.containsKey(index)) continue;
             sampling = index;
-            seam = new LandSeam();
+            seam = new LandSeam(crossSeam);
             return;
         }
         seam = null;

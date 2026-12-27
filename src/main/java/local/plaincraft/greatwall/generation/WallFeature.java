@@ -29,7 +29,7 @@ public class WallFeature extends Feature<NoneFeatureConfiguration> {
         int cz = ctx.origin().getZ() >> 4;
         var key = new ChunkKey("minecraft:overworld", cx, cz);
         var plan = WallWorldgenPlanCache.get(server, key);
-        if (plan == null || plan.voxels().isEmpty()) return false;
+        if (plan == null || plan.voxels().isEmpty()) return WallLandscaping.decorate(server, world, key);
 
         ChunkAccess chunk = world.getChunk(cx, cz);
         var marker = chunk.getAttached(TerrainMarkers.PRODUCTION);
@@ -42,8 +42,9 @@ public class WallFeature extends Feature<NoneFeatureConfiguration> {
             return true;
         }
 
-        WallPlanSupport.markPlannedColumns(plan);
-        WallPlanSupport.writeMarkers(chunk,plan,false);
+        var prepared = WallPlanSupport.prepare(plan, () -> {});
+        WallPlanSupport.publishPlannedColumns(plan, null, prepared);
+        WallPlanSupport.writeMarkers(chunk,plan,false,prepared);
         int[] failures={0};
         PublishedPlanPainter.Result result;
         // 原型区块尚无玩家修改；已加载区块上的重画须使用本版所有权授权。
@@ -64,12 +65,17 @@ public class WallFeature extends Feature<NoneFeatureConfiguration> {
                 }
                 // 高度图和标记按计划处理，只有实体安装需要逐点满足记录。
                 public boolean trackOnlyEntityPositions() { return true; }
+                public java.util.Set<Point3i> trackedEntityPositions() { return prepared.entityPositions(); }
                 public void finish(java.util.Set<Point3i> satisfied,boolean complete) {
+                    if (complete && (marker == null || !marker.complete())
+                            && !WholeStructureRemoval.intersectsSanctuary(server, cx * 16, cz * 16)) {
+                        prepared.clearance(chunk).advance(chunk, () -> false);
+                    }
                     Heightmap.primeHeightmaps(chunk,EnumSet.of(Heightmap.Types.WORLD_SURFACE_WG,
                             Heightmap.Types.OCEAN_FLOOR_WG,Heightmap.Types.MOTION_BLOCKING_NO_LEAVES));
                     for(var p:plan.postprocess())chunk.markPosForPostprocessing(new BlockPos(p.x(),p.y(),p.z()));
                     WallPlanSupport.writeBlockEntities(chunk,plan,satisfied);
-                    WallPlanSupport.writeMarkers(chunk,plan,complete);
+                    WallPlanSupport.writeMarkers(chunk,plan,complete,prepared);
                 }
                 public void failure(Point3i p,RuntimeException failure) {
                     // 坏材料会影响整片体素，每块仅记首个原因，避免异常日志反而拖住生成线程。
@@ -79,8 +85,9 @@ public class WallFeature extends Feature<NoneFeatureConfiguration> {
             });
         }
         if(result.complete()) {
-            local.plaincraft.greatwall.lifecycle.WorldServices.onWallChunkReady(server,chunk,plan);
+            local.plaincraft.greatwall.lifecycle.WorldServices.onWallChunkReady(server,chunk,plan,prepared);
             WallBodyBackfill.featureComplete(server, plan);
+            WallLandscaping.decorate(server, world, key);
         } else {
             // 原版特征阶段不重跑，缺口交由加载事件与计划缓存补建。
             WallBodyBackfill.enqueueUnfinished(server, plan.owner());

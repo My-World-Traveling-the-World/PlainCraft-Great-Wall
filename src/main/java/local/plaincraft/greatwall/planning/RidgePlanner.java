@@ -30,6 +30,7 @@ public final class RidgePlanner {
     private final AnchorField anchors;
     private final boolean gentle;
     private final boolean landFirst;
+    private final boolean grounded;
     private volatile StructureObstacleIndex obstacles;
 
     public RidgePlanner(WorldRecipe recipe, AnchorField anchors) {
@@ -43,6 +44,7 @@ public final class RidgePlanner {
         this.anchors = Objects.requireNonNull(anchors, "anchors");
         this.gentle = recipe.config().templateVersion() >= WallRecipeRules.INTACT;
         this.landFirst = WallRecipeRules.landFirst(recipe.config());
+        this.grounded = WallRecipeRules.groundedApproaches(recipe.config());
         if (recipe.config().columnBudget() != 150000 || recipe.config().corridorHalfWidth() != 512) {
             throw new IllegalArgumentException("requires frozen 150000/512 budget and corridor");
         }
@@ -106,7 +108,7 @@ public final class RidgePlanner {
         c.phase = 1;
         c.start = start.start;
         c.end = start.end;
-        c.corridor = new LandCorridor(parameters, start.startOffset, start.endOffset, firstStation, stride);
+        c.corridor = new LandCorridor(parameters, start.startOffset, start.endOffset, firstStation, stride, grounded);
         c.searchColumns = start.searchColumns;
         c.boundaryColumns = start.boundaryColumns;
         c.logicalColumns = c.searchColumns + c.boundaryColumns;
@@ -155,9 +157,9 @@ public final class RidgePlanner {
         if (offset == 0) {
             c.seamGround = sample.groundTopY();
             c.seamWalkY = WallRecipeRules.terrainFollowing(recipe.config())
-                    ? WallGrade.center(sample) : Math.addExact(c.seamGround, 20);
+                    ? WallGrade.center(sample, grounded) : Math.addExact(c.seamGround, 20);
         } else if (WallRecipeRules.terrainFollowing(recipe.config())) {
-            c.seamWalkY = Math.max(c.seamWalkY, WallGrade.center(sample) - Math.abs(offset) / 2);
+            c.seamWalkY = Math.max(c.seamWalkY, WallGrade.center(sample, grounded) - Math.abs(offset) / 2);
         } else {
             // 接缝和段内使用同一缓坡，避免边界预留的抬升距离只有实际所需的一半。
             c.seamWalkY = Math.max(c.seamWalkY, sample.groundTopY() + 20 - Math.abs(offset) / 4);
@@ -179,7 +181,7 @@ public final class RidgePlanner {
             c.seamChosen = false;
         } else {
             c.end = boundary;
-            if (landFirst) c.corridor = new LandCorridor(parameters, c.startOffset, c.seamOffset);
+            if (landFirst) c.corridor = new LandCorridor(parameters, c.startOffset, c.seamOffset, 0, 1, grounded);
             c.phase = 1;
             c.step = 1;
         }
@@ -194,7 +196,7 @@ public final class RidgePlanner {
                 if (outside.code() != FailureCode.OUT_OF_BOUNDS) throw outside;
                 return false;
             }
-        });
+        }, grounded);
         if (c.seam.done()) {
             finishSeam(c, anchor);
             return;

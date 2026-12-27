@@ -9,6 +9,7 @@ import local.plaincraft.greatwall.geometry.FixedMath;
 import local.plaincraft.greatwall.geometry.DeterministicHash;
 import local.plaincraft.greatwall.geometry.Rasterizer;
 import local.plaincraft.greatwall.model.WallFailure;
+import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.diagnostics.CompiledAllocation;
 
@@ -232,8 +233,10 @@ public final class RealizationPlanner {
         if(!field.weathers()) {
             // 宽水只收口这一段；两岸陆地都留给原施工链，不得沿段号把对岸整段作废。
             for(var w:waters) {
-                if(w.classification()==WaterClass.WIDE)
-                    breaks.add(new BreakInterval(w.crossing(),BreakReason.RIVER_WIDE,BreakScope.PLANNED));
+                if(w.classification()==WaterClass.WIDE) {
+                    var gap = grounded() ? SeaShore.gap(w, waters) : w.crossing();
+                    breaks.add(new BreakInterval(gap,BreakReason.RIVER_WIDE,BreakScope.PLANNED));
+                }
                 else if(w.classification()==WaterClass.SUPPORT_GAP)
                     breaks.add(new BreakInterval(w.crossing(),BreakReason.NO_SUPPORT,BreakScope.PLANNED));
             }
@@ -536,19 +539,24 @@ public final class RealizationPlanner {
         var stations = plan.stations().stations();
         if (edge <= 0 || stations.size() < 2 || edge < stations.getFirst().globalSQ8()
                 || edge > stations.getLast().globalSQ8()) return List.of();
-        return capCandidates(recipe.wallId(), edge, reverse, stations, plan.sites());
+        return capCandidates(recipe.wallId(), edge, reverse, stations, plan.sites(),
+                seaEdge(new PlanWindow(List.of(plan)), edge));
     }
 
     private List<SiteRecord> capCandidates(String wall, long edge, boolean reverse, List<Station> stations,
-            List<SiteRecord> sites) {
+            List<SiteRecord> sites, boolean shore) {
         var candidates = EndCap.candidates(capSite(wall, edge, reverse, stations), stations);
-        if (!ImportedSiteGeometry.enabled(recipe) || sites.isEmpty()) return candidates;
+        if (!ImportedSiteGeometry.enabled(recipe)) return candidates;
         var planned = sites.stream().filter(v -> v.state() == SiteState.PLANNED).toList();
         return candidates.stream().filter(attempt -> {
-            long from = reverse ? edge : Math.max(0, attempt.globalSQ8() - 30L * 256);
-            long to = reverse ? attempt.globalSQ8() + 30L * 256 : edge;
+            if (shore && Math.abs(edge - attempt.globalSQ8()) < EndCap.SHORE_LANDING * 256L) return false;
+            // 海端只在墙侧接梯，楼外接引曲线仍由配套墙施工。双向坡道都要避开楼口直段。
+            long behind = (shore ? EndCap.SHORE_BOUNDS.maxXExclusive() : 30L) * 256;
+            long from = reverse ? edge : Math.max(0, attempt.globalSQ8() - behind);
+            long to = reverse ? attempt.globalSQ8() + behind : edge;
             return planned.stream().noneMatch(site -> {
-                long reach = ImportedSiteGeometry.reach(site.id()) * 256L;
+                long reach = (shore ? ImportedSiteGeometry.extent(site.id()) + ImportedSiteGeometry.STRAIGHT
+                        : ImportedSiteGeometry.reach(site.id())) * 256L;
                 return from < site.globalSQ8() + reach + 256 && to > Math.max(0, site.globalSQ8() - reach);
             });
         }).toList();
@@ -557,7 +565,8 @@ public final class RealizationPlanner {
     /** 已取得当前候选整幅证据后，用正式四朝向、保护和地面出口裁决决定是否还需退让。 */
     boolean acceptsCap(Input input, SiteRecord attempt) {
         return ProtectedColumnView.indexed(input.protectedBounds(), input.columns().keySet(), () -> {
-            if (memos.capSupports.unsupported(attempt.frame(), p -> capSupport(input, p, recipe.bounds(), Map.of())) != null)
+            if (!seaEdge(input.plans(), attempt.id().ordinal() / 2)
+                    && memos.capSupports.unsupported(attempt.frame(), p -> capSupport(input, p, recipe.bounds(), Map.of())) != null)
                 return false;
             try {
                 var cap = compileCap((EndCap) templates.get(SiteKind.END_CAP), input, attempt,
@@ -572,8 +581,28 @@ public final class RealizationPlanner {
 
     private ComponentVoxels compileCap(EndCap template, Input input, SiteRecord attempt, List<Station> stations,
             DimensionBounds bounds, Map<Point3i, ProbeResult> known) {
-        return CompiledAllocation.component(() -> template.compileAt(componentInput(input, attempt, stations,
-                new DecaySample(DecayState.INTACT, 0, 20), List.of(), bounds, known)));
+        boolean shore = seaEdge(input.plans(), attempt.id().ordinal() / 2);
+        return CompiledAllocation.component(() -> {
+            var component = componentInput(input, attempt, stations,
+                    new DecaySample(DecayState.INTACT, 0, 20), List.of(), bounds, known);
+            if (!shore) return template.compileAt(component);
+            var access = template.shoreAccess(component);
+            return ImportedConstructionGuard.validate(access, input, bounds);
+        });
+    }
+
+    private boolean grounded() {
+        return ImportedSiteGeometry.enabled(recipe) && WallRecipeRules.groundedApproaches(recipe.config());
+    }
+
+    private boolean seaEdge(PlanWindow plans, long arc) {
+        if (!grounded()) return false;
+        var waters = waterList(plans);
+        for (var water : waters) if (SeaShore.measuredOcean(water)) {
+            var gap = SeaShore.gap(water, waters);
+            if (gap.fromQ8() == arc || gap.toQ8() == arc) return true;
+        }
+        return false;
     }
     private static Optional<BreakInterval> terminal(PlanWindow plans) {
         return plans.plans().stream().filter(p->p.geometry().terminal().isPresent()).map(p->{
@@ -646,13 +675,15 @@ public final class RealizationPlanner {
             List<ArcInterval> exclusions,List<CapPlacement> caps){
         if(s<=0||s<Math.max(0,from-160L*256)||s>to+160L*256||s>stations.getLast().globalSQ8())return;
         if(!(templates.get(SiteKind.END_CAP) instanceof EndCap template))throw new IllegalArgumentException("missing EndCap");
-        var candidates=capCandidates(wall,s,reverse,stations,siteList(input.plans()));
+        boolean shore = seaEdge(input.plans(), s);
+        if (shore && (s < from || s >= to && s != stations.getLast().globalSQ8())) return;
+        var candidates=capCandidates(wall,s,reverse,stations,siteList(input.plans()),shore);
         // 编译拒绝与空体素分别计数，每类只记录首个候选的细节，避免多候选重复刷屏。
         int capFailed=0,capEmpty=0;
         var capSupports = memos == null ? new CapSupportMemo() : memos.capSupports;
         String entranceReason = null;
         for(var attempt:candidates){
-            var unsupported = capSupports.unsupported(attempt.frame(), p -> capSupport(input, p, bounds, known));
+            var unsupported = shore ? null : capSupports.unsupported(attempt.frame(), p -> capSupport(input, p, bounds, known));
             if (unsupported != null) {
                 capEmpty++;
                 if (entranceReason == null) entranceReason = "unsupported_all_variants at " + unsupported;
@@ -674,6 +705,11 @@ public final class RealizationPlanner {
                 continue;
             }
             long actual=attempt.globalSQ8();
+            if (shore) {
+                // 海端沿冻结站线用配套墙整幅下填到床面。退让只移动登城梯，不裁掉已经认证的入海墙身。
+                components.add(cap);
+                return;
+            }
             var span=reverse?new ArcInterval(s,actual+30L*256):new ArcInterval(Math.max(0,actual-30L*256),s);
             // 两个收口的预留范围相交时同时撤销，并释放对应裁切区间供普通墙体使用。
             CapPlacement clash=null;
@@ -715,9 +751,9 @@ public final class RealizationPlanner {
                 Integer ground=input.frozenGateY().get(new GateId(candidate.site().id().wallId(),"planned",candidate.site().id().ordinal()));
                 return ground==null?gate.compile(candidate):gate.compileAtGround(candidate,ground);
             }
-            if(template instanceof ImportedBuildingTemplate) {
+            if(template instanceof ImportedBuildingTemplate building) {
                 java.util.function.Supplier<ComponentVoxels> production = () ->
-                        ImportedConstructionGuard.validate(template.compile(candidate),input,recipe.bounds());
+                        ImportedConstructionGuard.validate(building.compile(candidate, grounded()),input,recipe.bounds());
                 return memos == null ? production.get() : memos.buildings.get(candidate,input,production);
             }
             // 水门继续走自身认证，不能拿实物楼体缓存或禁挖规则替代。
@@ -776,8 +812,9 @@ public final class RealizationPlanner {
         var materials=materials(input,stations);
         var provisional=new ComponentInput(site,stations,Map.of(),decay,PaletteFamily.STONE,false,waters,materials);
         var template=templates.get(site.id().kind());if(template==null)throw new IllegalArgumentException("missing template "+site.id().kind());
+        boolean shore = template instanceof EndCap && seaEdge(input.plans(), site.id().ordinal() / 2);
         Bounds world=template instanceof ExactFootprintTemplate exact?exact.worldBounds(provisional)
-                :Rasterizer.worldBounds(site.frame(),template.localBounds(provisional));
+                :Rasterizer.worldBounds(site.frame(),shore ? EndCap.SHORE_BOUNDS : template.localBounds(provisional));
         long columns=Math.multiplyExact((long)world.maxXExclusive()-world.minX(),(long)world.maxZExclusive()-world.minZ());
         CompiledAllocation.charge(Math.addExact(1024,Math.multiplyExact(columns,256)));
         // 按构件完整授权占地建立支撑表，只复用相同坐标和行走高度的已有探测值。

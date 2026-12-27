@@ -16,6 +16,7 @@ import local.plaincraft.greatwall.geometry.Projection;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
+import local.plaincraft.greatwall.terrain.SeaShore;
 
 /** 根据给定采样列冻结步道高度 W，施工直接消费该高度。 */
 public final class HeightContractPlanner {
@@ -56,30 +57,34 @@ public final class HeightContractPlanner {
         }
         var breaks = new ArrayList<BreakInterval>();
         long start = prefix.lengthBeforeQ8(), end = Math.addExact(start, geometry.localSQ8().getLast());
+        Map<SiteId, Integer> platforms = Map.of();
         if (ImportedSiteGeometry.enabled(recipe)) {
             var decision = ImportedSiteHeightPolicy.apply(recipe, sites, columns, start, end);
             sites = decision.sites();
             breaks.addAll(decision.breaks());
+            platforms = decision.platforms();
         }
         var positions = stationPositions(geometry, prefix, sites);
         var nodes = new ArrayList<Node>();
         boolean follow = WallRecipeRules.terrainFollowing(recipe.config());
+        boolean grounded = WallRecipeRules.groundedApproaches(recipe.config());
         for (var entry : positions.entrySet()) {
             long s = entry.getKey();
             var point = pointAt(geometry, prefix, sites, s);
             int target = s == start ? geometry.start().walkY() : s == end ? geometry.end().walkY()
-                    : follow ? WallGrade.center(required(columns, point))
+                    : follow ? WallGrade.target(required(columns, point), grounded, sites, s)
                     : Math.addExact(required(columns, point).groundTopY(), 20);
             nodes.add(new Node(s, point, target, entry.getValue(), s == start || s == end));
         }
         for (var site : sites.stream().filter(s -> s.state() == SiteState.PLANNED)
                 .sorted(Comparator.comparingLong(SiteRecord::globalSQ8).thenComparing(s -> s.id().kind().name())).toList()) {
             if (ImportedSiteGeometry.enabled(recipe)) {
-                // 按整个实物占地取最高地表；不可拿九点中位数让门楼底层埋进山里。
-                int platformY = Math.addExact(platformSamples(site).stream()
-                        .mapToInt(p -> required(columns, p).groundTopY()).max().orElseThrow(), WallGrade.BODY_HEIGHT);
-                for (var node : nodes) if (ImportedSiteGeometry.levelAt(site, node.s)) {
-                    node.hard = true; node.target = platformY; node.flags |= 1;
+                int platformY = platforms.get(site.id());
+                for (var node : nodes) if (WallGrade.levelAt(site, node.s, grounded)) {
+                    boolean straight = Math.abs(node.s - site.globalSQ8()) > ImportedSiteGeometry.extent(site.id()) * 256L;
+                    node.hard = true;
+                    node.target = grounded && straight ? Math.max(node.target, platformY) : platformY;
+                    node.flags |= 1;
                 }
                 continue;
             }
@@ -109,7 +114,7 @@ public final class HeightContractPlanner {
             // 端点和平台在全窗精采后还可一起接坡。预排阶段先排通马道，避免误报断口而提前撤楼。
             var points = nodes.stream().map(v -> new Station(v.s, v.point, v.target, v.flags)).toList();
             var targets = nodes.stream().mapToInt(v -> v.target).toArray();
-            WallGrade.solve(points, sites, targets);
+            WallGrade.solve(points, sites, targets, grounded, grounded ? SeaShore.levelArms(geometry, start) : List.of());
             stations = new ArrayList<>(n);
             for (int i = 0; i < n; i++) {
                 var node = nodes.get(i);

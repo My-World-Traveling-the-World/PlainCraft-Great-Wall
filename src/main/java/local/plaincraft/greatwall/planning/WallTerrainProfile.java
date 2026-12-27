@@ -12,7 +12,7 @@ import local.plaincraft.greatwall.model.WallTypes.*;
 final class WallTerrainProfile {
     private WallTerrainProfile() {}
 
-    static int[] targets(SegmentPlan plan, FineHeightIndex terrain, int minimum, Runnable active) {
+    static int[] targets(SegmentPlan plan, FineHeightIndex terrain, int minimum, boolean grounded, Runnable active) {
         var stations = plan.stations().stations();
         long[] arc = new long[stations.size()];
         int[] targets = new int[stations.size()];
@@ -27,7 +27,7 @@ final class WallTerrainProfile {
                 continue;
             }
             int x = FixedMath.floorBlock(station.point().xQ8()), z = FixedMath.floorBlock(station.point().zQ8());
-            targets[i] = WallGrade.center(required(terrain, x, z));
+            targets[i] = WallGrade.target(required(terrain, x, z), grounded, plan.sites(), arc[i]);
         }
         if (stations.size() < 2) return targets;
         var ribbon = new ImportedRibbonFootprint(stations, plan.sites());
@@ -39,7 +39,8 @@ final class WallTerrainProfile {
                 var column = terrain.at(x, z);
                 // 极少数锐角的外沿落在初始窄带之外，仍由施工前的补采和净空检查裁决。
                 if (column == null) return;
-                int height = Math.max(column.groundTopY() + WallGrade.BODY_HEIGHT,
+                int height = grounded && column.waterTopY().isPresent() ? WallGrade.center(column, true)
+                        : Math.max(column.groundTopY() + WallGrade.BODY_HEIGHT,
                         column.waterTopY().orElse(Integer.MIN_VALUE));
                 int index = Arrays.binarySearch(arc, contract.globalSQ8());
                 if (index >= 0) {
@@ -55,12 +56,19 @@ final class WallTerrainProfile {
         for (var site : plan.sites()) {
             if (site.state() != SiteState.PLANNED || site.globalSQ8() > end) continue;
             var bounds = ImportedSiteGeometry.bounds(site);
-            int platform = minimum;
+            int highest = minimum;
             for (int z = bounds.minZ(); z < bounds.maxZExclusive(); z++)
                 for (int x = bounds.minX(); x < bounds.maxXExclusive(); x++)
-                    platform = Math.max(platform, required(terrain, x, z).groundTopY() + WallGrade.BODY_HEIGHT);
-            for (int i = 0; i < arc.length; i++)
-                if (ImportedSiteGeometry.levelAt(site, arc[i])) targets[i] = Math.max(targets[i], platform);
+                    highest = Math.max(highest, required(terrain, x, z).groundTopY());
+            int platform = ImportedSiteHeightPolicy.platform(site, highest, grounded,
+                    p -> WallGrade.surface(required(terrain, p.x(), p.z())));
+            long extent = ImportedSiteGeometry.extent(site.id()) * 256L;
+            for (int i = 0; i < arc.length; i++) {
+                if (!WallGrade.levelAt(site, arc[i], grounded)) continue;
+                // 楼内站线只供投影，楼外直墙仍须由真实墙幅复核。
+                boolean interior = Math.abs(arc[i] - site.globalSQ8()) < extent;
+                targets[i] = grounded && interior ? platform : Math.max(targets[i], platform);
+            }
         }
         return targets;
     }

@@ -29,7 +29,7 @@ final class LandCorridor {
     private final int startQ8, endQ8, turnQ8;
     private final int[] left = new int[LAST + 1], right = new int[LAST + 1];
     private final int[] offsetsQ8 = new int[LAST + 1], ground = new int[LAST + 1];
-    private final int[] candidates = new int[NEAR.length + 5];
+    private final int[] candidates = new int[NEAR.length + 6];
     private Path[] previous = new Path[candidates.length], current = new Path[candidates.length];
     // 缓存键保留真实Q8横坐标，同一采样点才合并，不能把相邻小数列借作同一份地形。
     private final int[] columns = new int[candidates.length * CROSS.length];
@@ -45,6 +45,7 @@ final class LandCorridor {
     private TerrainBypass bypass;
     private final int firstStation, stationStride;
     private final boolean surveyOnly;
+    private final boolean crossSeam;
 
     LandCorridor(GreatWallConfig.Semantic parameters, int start, int end) {
         this(parameters, start, end, 0, 1);
@@ -52,7 +53,13 @@ final class LandCorridor {
 
     /** 分片按截面交错取证。岸线向相邻截面延伸、引导候选和到达代价仍由整段顺序计算。 */
     LandCorridor(GreatWallConfig.Semantic parameters, int start, int end, int firstStation, int stationStride) {
+        this(parameters, start, end, firstStation, stationStride, false);
+    }
+
+    LandCorridor(GreatWallConfig.Semantic parameters, int start, int end, int firstStation, int stationStride,
+            boolean crossSeam) {
         this.parameters = parameters;
+        this.crossSeam = crossSeam;
         this.firstStation = firstStation;
         this.stationStride = stationStride;
         this.surveyOnly = stationStride > 1;
@@ -197,6 +204,14 @@ final class LandCorridor {
         columnIndexes.clear();
         add(Math.clamp(endQ8, low, high));
         for (int near : NEAR) add(Math.clamp(near * 256, low, high));
+        if (crossSeam) {
+            // 接缝两侧已核准的低地候选留到山肩之外。和原线同时打分，避免出缝十六格即被迫切回山体。
+            int offset = station <= LAST / 2 ? startQ8 : endQ8;
+            int distance = Math.min(station, LAST - station);
+            int remaining = Math.abs(offset) - Math.max(0, distance - 96 / STEP) * turnQ8;
+            if (remaining > 0 && Math.abs(offset) <= 512 * 256)
+                add(Math.clamp(Integer.signum(offset) * remaining, low, high));
+        }
         // 接缝已冻结，以上候选一定会用到。其余列依赖整段岸线或上一站的最优路径。
         if (surveyOnly) return;
         if (bypass != null) add(Math.clamp(bypass.guideQ8(along()), low, high));

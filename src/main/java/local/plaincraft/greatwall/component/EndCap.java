@@ -6,6 +6,7 @@ import java.util.function.Predicate;
 import local.plaincraft.greatwall.decay.DecayField;
 import local.plaincraft.greatwall.decay.PaletteBinding;
 import local.plaincraft.greatwall.geometry.FixedMath;
+import local.plaincraft.greatwall.geometry.Projection;
 import local.plaincraft.greatwall.geometry.Rasterizer;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
@@ -14,6 +15,10 @@ import local.plaincraft.greatwall.diagnostics.CompiledAllocation;
 /** 在断点一侧连接完整地面出口的渐缩收口构件。 */
 public final class EndCap implements ComponentTemplate {
     private static final Bounds ENVELOPE=new Bounds(-30,-33,-15,30,3,15);
+    /** 海端以陆侧平台为定位点；复合坡道的上平台在模板局部 x=-28。 */
+    public static final int SHORE_LANDING = 28;
+    /** 坡道连同入口邻列的两向占地，限制在原收口取证范围内。 */
+    public static final Bounds SHORE_BOUNDS = new Bounds(-23, -33, -14, 23, 3, 14);
     private final DecayField decay;
     private final PaletteBinding palette;
     public EndCap(DecayField decay,PaletteBinding palette) {this.decay=Objects.requireNonNull(decay);this.palette=Objects.requireNonNull(palette);}
@@ -87,6 +92,47 @@ public final class EndCap implements ComponentTemplate {
             CompiledAllocation.discard(CompiledAllocation.bytes(result));
         }catch(WallFailure e){if(e.code()!=FailureCode.OWNERSHIP_CONFLICT)throw e;}
         return ComponentAssembly.empty(current.site().id(),Rasterizer.worldBounds(current.site().frame(),ENVELOPE));
+    }
+
+    /** 入海部分由配套墙沿原曲线施工。收口只在陆侧接梯，允许左右换侧，梯脚永远朝岸。 */
+    public ComponentVoxels shoreAccess(ComponentInput input) {
+        var ribbon = new ImportedRibbonProjection(input.stations(), List.of());
+        var ramp = new Ramp(decay, palette);
+        for (int side = 0; side < 4; side++) {
+            var f = rampFrame(bodyFrame(input.site().frame(), side), side);
+            // 实物墙横断面为 [-5,5]。局部正向的平台从第四格开始，往外移一格恰好在垛口开门。
+            boolean reverse = ((input.site().id().ordinal() & 1L) != 0) ^ (side >= 2);
+            int outset = f.mirror() == reverse ? (f.mirror() ? -256 : 256) : 0;
+            var center = Projection.local(f, SHORE_LANDING * 256L, outset);
+            var frame = new Frame(center, f.txQ30(), f.tzQ30(), f.walkY(), f.mirror());
+            var candidate = ComponentComposer.frame(input, frame, input.site().globalSQ8());
+            try {
+                var access = CompiledAllocation.component(() -> ramp.compileInFrame(candidate));
+                if (joinsWalkway(access, ribbon)) return access;
+                CompiledAllocation.discard(CompiledAllocation.bytes(access));
+            } catch (WallFailure failure) {
+                if (failure.code() != FailureCode.OWNERSHIP_CONFLICT) throw failure;
+            }
+        }
+        return ComponentAssembly.empty(input.site().id(), input.site().bounds());
+    }
+
+    private static boolean joinsWalkway(ComponentVoxels access, ImportedRibbonProjection ribbon) {
+        boolean joined = false;
+        for (var voxel : access.voxels()) {
+            if (voxel.part() == Part.FOUNDATION) continue;
+            var p = voxel.pos();
+            var contract = ribbon.contract(p.x(), p.z());
+            if (contract == null || Math.abs(contract.lateralCell()) > PairedWallProfile.HALF) continue;
+            // 入口可以把外沿一列垛口改成接坡踏面；内侧九格马道不可切低。
+            int step = Math.abs(contract.lateralCell()) == PairedWallProfile.HALF ? 1 : 0;
+            if (voxel.kind() == IntentKind.OWNED_VOID && p.y() < contract.walkY() - step) return false;
+            if (voxel.walkable()) {
+                if (Math.abs(p.y() + 1 - contract.walkY()) > step) return false;
+                joined = true;
+            }
+        }
+        return joined;
     }
     static Frame bodyFrame(Frame f, int candidate) {
         return new Frame(f.center(), f.txQ30(), f.tzQ30(), f.walkY(), f.mirror() ^ (candidate % 2 == 1));

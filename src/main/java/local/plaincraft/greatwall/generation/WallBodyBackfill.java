@@ -549,7 +549,8 @@ public final class WallBodyBackfill {
                 return true;
             }
             public PublishedPlanPainter.World<BlockState> world() {
-                return createSettlementWorld(level,chunk,key,plan,prepared);
+                boolean initial = (existingMarker == null || !existingMarker.complete()) && !forcedRepair;
+                return createSettlementWorld(level,chunk,key,plan,prepared,initial);
             }
             public boolean paint(BooleanSupplier batch) {
                 try (var authorization = OwnershipMutations.beginOwnedWrite(key, plan.metadata().gateRevision())) {
@@ -575,12 +576,14 @@ public final class WallBodyBackfill {
     }
     /** 世界适配仅搬读写边界，随机、更新标志、抽样回读和元数据次序保持原样。 */
     private static PublishedPlanPainter.World<BlockState> createSettlementWorld(ServerLevel level, LevelChunk chunk,
-            ChunkKey key, ChunkWritePlan plan, WallPlanSupport.Prepared prepared) {
+            ChunkKey key, ChunkWritePlan plan, WallPlanSupport.Prepared prepared, boolean initial) {
         var services=local.plaincraft.greatwall.lifecycle.WorldServices.find(level.getServer());
         boolean authored=services!=null&&services.productionFixture()
                 &&local.plaincraft.greatwall.component.ImportedSiteGeometry.enabled(services.recipe());
         return new PublishedPlanPainter.World<BlockState>() {
             private int nextEntity;
+            private final WallClearance clearance = initial && !WholeStructureRemoval.intersectsSanctuary(
+                    level, key.x() * 16, key.z() * 16) ? prepared.clearance(chunk) : null;
             public boolean validHeight(int y) { return !level.isOutsideBuildHeight(y); }
             public BlockState resolve(local.plaincraft.greatwall.model.WallTypes.BlockSpec spec) {
                 return BlockCatalog.resolveState(spec);
@@ -611,6 +614,7 @@ public final class WallBodyBackfill {
                 WallPlanSupport.writeMarkers(chunk,plan,complete,prepared);
             }
             public boolean finish(java.util.Set<Point3i> satisfied, boolean complete, BooleanSupplier shouldYield) {
+                if (complete && clearance != null && !clearance.advance(chunk, shouldYield)) return false;
                 nextEntity = WallPlanSupport.writeBlockEntities(chunk, plan, satisfied, prepared, nextEntity,
                         16, shouldYield);
                 if (nextEntity < plan.blockEntities().size() || shouldYield.getAsBoolean()) return false;

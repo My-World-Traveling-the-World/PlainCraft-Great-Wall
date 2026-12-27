@@ -11,6 +11,7 @@ import local.plaincraft.greatwall.geometry.FixedMath;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
+import local.plaincraft.greatwall.terrain.SeaShore;
 
 /** 全窗精采结束后一次求最低缓坡上包络，段缝和楼台可以一起抬高，施工只照冻结结果落块。 */
 public final class WindowHeightEnvelope {
@@ -35,8 +36,9 @@ public final class WindowHeightEnvelope {
         var nodes = new TreeMap<Long, Node>();
         var sites = sorted.stream().flatMap(p -> p.sites().stream()).filter(s -> s.state() == SiteState.PLANNED).toList();
         boolean follow = WallRecipeRules.terrainFollowing(recipe.config());
+        boolean grounded = WallRecipeRules.groundedApproaches(recipe.config());
         for (var plan : sorted) {
-            int[] targets = follow ? WallTerrainProfile.targets(plan, terrain, recipe.bounds().minY(), active)
+            int[] targets = follow ? WallTerrainProfile.targets(plan, terrain, recipe.bounds().minY(), grounded, active)
                     : legacyTargets(plan, terrain, active);
             int index = 0;
             for (var station : plan.stations().stations()) {
@@ -46,8 +48,16 @@ public final class WindowHeightEnvelope {
         }
         var list = new ArrayList<>(nodes.values());
         int[] heights = list.stream().mapToInt(Node::height).toArray();
-        if (follow) WallGrade.solve(list.stream().map(Node::station).toList(), sites, heights);
-        else legacyGrade(list, sites, heights);
+        if (follow) {
+            var stations = list.stream().map(Node::station).toList();
+            var levelArms = new ArrayList<ArcInterval>();
+            if (grounded) {
+                WallGrade.alignBanks(stations, terrain, heights);
+                for (var plan : sorted)
+                    levelArms.addAll(SeaShore.levelArms(plan.geometry(), plan.prefix().lengthBeforeQ8()));
+            }
+            WallGrade.solve(stations, sites, heights, grounded, levelArms);
+        } else legacyGrade(list, sites, heights);
         var solved = new TreeMap<Long, Integer>();
         for (int i = 0; i < list.size(); i++) {
             // 马道最高实体是 W+2，W=maxYExclusive-3 仍完整落在世界内。

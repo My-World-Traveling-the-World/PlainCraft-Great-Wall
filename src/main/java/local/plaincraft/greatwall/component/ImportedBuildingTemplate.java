@@ -20,14 +20,18 @@ public final class ImportedBuildingTemplate implements ExactFootprintTemplate {
     @Override public Bounds worldBounds(ComponentInput input) { return ImportedSiteGeometry.bounds(input.site()); }
 
     @Override public ComponentVoxels compile(ComponentInput input) {
+        return compile(input, false);
+    }
+
+    public ComponentVoxels compile(ComponentInput input, boolean grounded) {
         var layout = ImportedSiteGeometry.layout(input.site());
         var evidence = input.entranceEvidence();
         if (evidence.source() != GroundEntranceContract.Source.DURABLE_T0) {
             throw new IllegalArgumentException("正式建筑必须使用已冻结的施工前地表");
         }
         var body = layout.asset() == ImportedWallTemplate.Asset.GATE
-                ? ImportedGateBody.compileOnTerrain(input.site().id(), layout.feet(), layout.rotation(), seed,
-                        evidence.bounds(), evidence.columns()::get)
+                ? ImportedGateBody.compileInternal(input.site().id(), layout.feet(), layout.rotation(), seed,
+                        evidence.bounds(), evidence.columns()::get, grounded)
                 : ImportedTowerBody.compile(layout.asset(), input.site().id(), layout.localAnchor(), layout.feet(),
                         layout.rotation(), seed, evidence.bounds(), evidence.columns()::get);
         return ImportedBuildingGameplay.attach(body);
