@@ -59,6 +59,7 @@ final class FineSampleStage {
     private java.util.Map<String, Long> fineSampleBaseline = java.util.Map.of();
     private final long progressEpoch = local.plaincraft.greatwall.lifecycle.PrewarmProgress.epoch();
     private volatile long fineSampleLastLogNanos;
+    private long lastUiNanos;
     /** 保存提前发布回调，让原停滞策略可以结束启动等待。 */
     private volatile Runnable fineSampleAbandon;
     /** 强制标志按调用重建，避免前一次结案影响本次样本。 */
@@ -185,6 +186,7 @@ final class FineSampleStage {
         fineSampleSamplingStartNanos = 0L;
         fineSampleBaseline = scheduler.laneDiagnostics();
         fineSampleLastLogNanos = 0L;
+        lastUiNanos = 0L;
         // 上次强制结案不能让本次在样本不足时提前发布。
         var forcedFlag = new java.util.concurrent.atomic.AtomicBoolean();
         fineSampleForced = forcedFlag;
@@ -234,10 +236,7 @@ final class FineSampleStage {
                 reportColumns(done, expectedColumns.get());
                 // 拆开地形步进、构建和缓存成本，便于定位耗时。
                 var costs = sampleDiagnostics();
-                local.plaincraft.greatwall.lifecycle.PrewarmProgress.ifCurrent(progressEpoch, () ->
-                        local.plaincraft.greatwall.lifecycle.PrewarmProgress.recordTerrainWork(
-                                Math.toIntExact(Math.min(Integer.MAX_VALUE, costs.getOrDefault("chunk-cache-misses", 0L))),
-                                Math.toIntExact(Math.min(Integer.MAX_VALUE, costs.getOrDefault("route-column-misses", 0L)))));
+                publishTerrainWork(costs);
                 long blockMs = costs.getOrDefault("block-ms", 0L);
                 long sliceMs = costs.getOrDefault("slice-ms", 0L);
                 long constructMs = costs.getOrDefault("construct-ms", 0L);
@@ -541,7 +540,16 @@ final class FineSampleStage {
         return true;
     }
 
-    /** 仅按日志周期记录吞吐和预计剩余时间，其他轮次尽快返回。 */
+    private void publishTerrainWork(java.util.Map<String, Long> costs) {
+        int cells = Math.toIntExact(Math.min(Integer.MAX_VALUE, costs.getOrDefault("chunk-cache-misses", 0L)));
+        int columns = Math.toIntExact(Math.min(Integer.MAX_VALUE, costs.getOrDefault("route-column-misses", 0L)));
+        var pending = fineSampleSlicesPending;
+        local.plaincraft.greatwall.lifecycle.PrewarmProgress.ifCurrent(progressEpoch, () ->
+                local.plaincraft.greatwall.lifecycle.PrewarmProgress.recordTerrainWork(
+                        cells, columns, costs.getOrDefault("route-column-hits", 0L), pending == null ? 0 : pending.get()));
+    }
+
+    /** 每秒读取通道已有统计。慢日志仍按原周期输出，渲染线程无需触碰采样器。 */
     private void reportFineSampleProgress() {
         if (checkFineSampleRunaway()) return;
         var done = fineSampleDone;
@@ -551,7 +559,12 @@ final class FineSampleStage {
         if (start == 0L) return;
         long now = System.nanoTime();
         long last = fineSampleLastLogNanos;
-        if (last != 0L && now - last < TimeUnit.MILLISECONDS.toNanos(FINE_SAMPLE_REPORT_MILLIS)) return;
+        boolean logDue = last == 0L || now - last >= TimeUnit.MILLISECONDS.toNanos(FINE_SAMPLE_REPORT_MILLIS);
+        if (!logDue && now - lastUiNanos < TimeUnit.SECONDS.toNanos(1)) return;
+        lastUiNanos = now;
+        var costs = sampleDiagnostics();
+        publishTerrainWork(costs);
+        if (!logDue) return;
         fineSampleLastLogNanos = now;
         int columns = done.get();
         int expected = total.get();
@@ -569,11 +582,8 @@ final class FineSampleStage {
         String eta = expected > columns && rate > 0.0
                 ? String.format(java.util.Locale.ROOT, "%.0f", (expected - columns) / rate)
                 : "?";
-        var costs = sampleDiagnostics();
-        int terrainCells = Math.toIntExact(Math.min(Integer.MAX_VALUE, costs.getOrDefault("chunk-cache-misses", 0L)));
-        int routeColumns = Math.toIntExact(Math.min(Integer.MAX_VALUE, costs.getOrDefault("route-column-misses", 0L)));
-        local.plaincraft.greatwall.lifecycle.PrewarmProgress.ifCurrent(progressEpoch, () ->
-                local.plaincraft.greatwall.lifecycle.PrewarmProgress.recordTerrainWork(terrainCells, routeColumns));
+        long terrainCells = costs.getOrDefault("chunk-cache-misses", 0L);
+        long routeColumns = costs.getOrDefault("route-column-misses", 0L);
         GreatWallMod.LOGGER.info("[GreatWall:预热工作量] WALL_TERRAIN_WORK waitingRoutes={} pendingSlices={} sampledColumns={} expectedColumns={} terrainCells={} routeColumns={} routeColumnHits={} scannedStates={} laneLimit={} samplingElapsedMs={}",
                 fineSampleRoutesPending == null ? 0 : fineSampleRoutesPending.get(),
                 fineSampleSlicesPending == null ? 0 : fineSampleSlicesPending.get(),

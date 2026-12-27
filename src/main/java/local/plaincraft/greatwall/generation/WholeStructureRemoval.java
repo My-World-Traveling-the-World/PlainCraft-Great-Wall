@@ -17,6 +17,7 @@ import local.plaincraft.greatwall.compat.road.WallRoadGuard;
 import local.plaincraft.greatwall.compat.biome.GreatWallBiomeWriter;
 import local.plaincraft.greatwall.lifecycle.WorldServices;
 import local.plaincraft.greatwall.model.StructureRemoval;
+import local.plaincraft.greatwall.model.WallTypes.Bounds;
 import local.plaincraft.greatwall.persistence.StructureRemovalStore;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentRegistry;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
@@ -93,9 +94,11 @@ public final class WholeStructureRemoval {
         var state = STATES.get(world.getLevel());
         if (state == null || !start.isValid()) return false;
         var removal = state.describe(start);
-        state.observe(removal);
-        if (!state.blocked(removal, world)) return false;
+        // 当前切片属于正在装饰的区块。生成区域内其他区块可能只允许读取结构起点。
         ChunkAccess chunk = world.getChunk(owner.x, owner.z);
+        boolean blocked = state.blocked(removal, chunk);
+        state.observe(removal, blocked);
+        if (!blocked) return false;
         // FEATURES 尚未开始写这座结构，此块可直接确认已取消，避免以后清理原生地形。
         if (!chunk.getPersistedStatus().isOrAfter(ChunkStatus.FEATURES)) markCleared(chunk, removal.id() + "@unplaced");
         return true;
@@ -124,17 +127,40 @@ public final class WholeStructureRemoval {
 
     private record Work(StructureRemoval removal, long chunk) {}
 
+    /** 生成线程已经看到的相交证据随整座结构移交，主线程接手时该区块可能尚未加载。 */
+    record Observation(StructureRemoval removal, boolean confirmed) {
+        Observation merge(Observation other) {
+            return new Observation(removal.merge(other.removal), confirmed || other.confirmed);
+        }
+    }
+
     /** 整座决定由任一真实构件触发，不能用跨空地或跨高度的总包围盒代替构件。 */
     static boolean intersectsProtectedPieces(StructureRemoval removal,
-            java.util.function.Predicate<local.plaincraft.greatwall.model.WallTypes.Bounds> protectedArea) {
+            java.util.function.Predicate<Bounds> protectedArea) {
         for (var piece : removal.pieces()) if (protectedArea.test(piece)) return true;
+        return false;
+    }
+
+    /** 生成时仅检查本块的四格群系列。服务端加载复查时由调用方提供已加载区块表。 */
+    static boolean intersectsBiome(StructureRemoval removal, ChunkPos owner, WallRoadGuard.BiomeColumn columns) {
+        for (var piece : removal.pieces()) {
+            if (owner != null) {
+                int x0 = Math.max(piece.minX(), owner.getMinBlockX());
+                int z0 = Math.max(piece.minZ(), owner.getMinBlockZ());
+                int x1 = Math.min(piece.maxXExclusive(), owner.getMaxBlockX() + 1);
+                int z1 = Math.min(piece.maxZExclusive(), owner.getMaxBlockZ() + 1);
+                if (x0 >= x1 || z0 >= z1) continue;
+                piece = new Bounds(x0, piece.minY(), z0, x1, piece.maxYExclusive(), z1);
+            }
+            if (WallRoadGuard.biomeExcludesStructure(piece, columns)) return true;
+        }
         return false;
     }
 
     private static final class State implements AutoCloseable {
         private final ServerLevel level;
         private final StructureRemovalStore store;
-        private final ConcurrentHashMap<String, StructureRemoval> observed = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<String, Observation> observed = new ConcurrentHashMap<>();
         private final AtomicBoolean dirty = new AtomicBoolean();
         private final Map<Long, LevelChunk> loaded = new HashMap<>();
         private final ArrayDeque<Work> pending = new ArrayDeque<>();
@@ -150,7 +176,7 @@ public final class WholeStructureRemoval {
         });
         private volatile SanctuaryAvoidance sanctuary = SanctuaryAvoidance.none();
         private volatile boolean configured;
-        private Iterator<StructureRemoval> checking = java.util.Collections.emptyIterator();
+        private Iterator<Observation> checking = java.util.Collections.emptyIterator();
         private Iterator<LevelChunk> scanning = java.util.Collections.emptyIterator();
         private Iterator<LevelChunk> schedulingChunks = java.util.Collections.emptyIterator();
         private StructureRemoval schedulingRemoval;
@@ -162,7 +188,6 @@ public final class WholeStructureRemoval {
         private State(ServerLevel level) {
             this.level = level;
             store = level.getDataStorage().computeIfAbsent(StructureRemovalStore.FACTORY, "greatwall_removed_structures");
-            for (var removal : store.snapshot()) observed.put(removal.id(), removal);
         }
 
         private StructureRemoval describe(StructureStart start) {
@@ -170,29 +195,29 @@ public final class WholeStructureRemoval {
         }
 
         private void observe(StructureRemoval removal) {
-            observed.merge(removal.id(), removal, StructureRemoval::merge);
+            observe(removal, false);
         }
 
-        private boolean blocked(StructureRemoval removal) {
-            return blocked(removal, level);
+        private void observe(StructureRemoval removal, boolean confirmed) {
+            observed.merge(removal.id(), new Observation(removal, confirmed), Observation::merge);
         }
 
-        private boolean blocked(StructureRemoval removal, WorldGenLevel world) {
+        private boolean blocked(StructureRemoval removal, ChunkAccess owner) {
             if (!configured || sanctuary.intersects(removal.bounds())) return false;
-            if (store.contains(removal.id())) return true;
+            var previous = observed.get(removal.id());
+            if ((previous != null && previous.confirmed()) || store.contains(removal.id())) return true;
             var services = WorldServices.find(level.getServer());
-            var runtime = services == null ? null : services.biomeRuntime();
-            var identity = runtime == null || runtime.closed() || !runtime.identityBound()
-                    ? null : runtime.requireIdentity();
-            return services != null && intersectsProtectedPieces(removal,
-                    piece -> services.structures().intersects(piece)
-                    || identity != null && WallRoadGuard.biomeExcludesStructure(piece, (x, z, minY, maxY) -> {
-                        // 只读当前生成区域或已加载区块。不得因结构粗筛同步加载远端地形。
-                        if (!world.hasChunk(x >> 4, z >> 4)) return false;
-                        var chunk = world.getChunk(x >> 4, z >> 4, ChunkStatus.BIOMES, false);
-                        return chunk != null && GreatWallBiomeWriter.intersectsPaintedBiome(
-                                chunk, x, z, minY, maxY, identity);
-                    }));
+            if (services == null) return false;
+            // 已发布的墙体三维占地覆盖整座建筑，无需逐块读取世界。
+            if (intersectsProtectedPieces(removal, services.structures()::intersects)) return true;
+            var runtime = services.biomeRuntime();
+            if (runtime == null || runtime.closed() || !runtime.identityBound()) return false;
+            var identity = runtime.requireIdentity();
+            return intersectsBiome(removal, owner == null ? null : owner.getPos(), (x, z, minY, maxY) -> {
+                var chunk = owner == null ? loaded.get(ChunkPos.asLong(x >> 4, z >> 4)) : owner;
+                return chunk != null && GreatWallBiomeWriter.intersectsPaintedBiome(
+                        chunk, x, z, minY, maxY, identity);
+            });
         }
 
         private void loaded(LevelChunk chunk) {
@@ -238,10 +263,11 @@ public final class WholeStructureRemoval {
                     }
                 } catch (RuntimeException error) {
                     // 失败可在下一次加载或发布时重试，不能伪装成无建筑，也不能挡住整条长城。
-                    requestedOrigins.remove(entry.getKey());
                     GreatWallMod.LOGGER.warn("[GreatWall] WALL_STRUCTURE_ORIGIN_READ_FAILED origin={}",
                             new ChunkPos(entry.getKey()), error);
                 }
+                // 只合并在途请求。后加载的远端构件可能首次提供群系相交证据。
+                requestedOrigins.remove(entry.getKey());
                 done.remove();
             }
             while (reads.size() < 4 && !origins.isEmpty()) {
@@ -268,15 +294,16 @@ public final class WholeStructureRemoval {
             while (System.nanoTime() < deadline && scanning.hasNext()) inspect(scanning.next());
             if (!checking.hasNext()) checking = observed.values().iterator();
             while (System.nanoTime() < deadline && checking.hasNext()) {
-                var removal = checking.next();
-                observed.remove(removal.id(), removal);
-                if (!blocked(removal)) continue;
-                if (store.add(removal)) {
+                var observation = checking.next();
+                var removal = observation.removal();
+                if (blocked(removal, null) && store.add(removal)) {
                     removal = store.get(removal.id());
                     GreatWallMod.LOGGER.info("[GreatWall] WALL_STRUCTURE_CANCELLED id={} bounds={} pieces={}",
                             removal.id(), removal.bounds(), removal.pieces().size());
                     scheduling.add(removal);
                 }
+                // 先发布整座决定，再移交登记。期间合并的新构件留到下一轮。
+                observed.remove(removal.id(), observation);
             }
             while (System.nanoTime() < deadline) {
                 if (!schedulingChunks.hasNext()) {

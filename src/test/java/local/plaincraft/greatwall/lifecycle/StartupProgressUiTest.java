@@ -17,6 +17,47 @@ class StartupProgressUiTest {
         assertFalse(PrewarmUiModel.complete(DONE, PrewarmProgress.snapshot()));
     }
 
+    @Test void displayedWorkKeepsRouteColumnsFineColumnsAndSegmentUnitsDistinct() {
+        PrewarmProgress.clear();
+        PrewarmProgress.beginRootSearch(16);
+        PrewarmProgress.setRootDisplay(2, 45, 800, 324, 212);
+        var root = WallLoadingPanel.from(PrewarmProgress.snapshot());
+        assertEquals(WallLoadingPanel.text("screened", "324"), root.primary());
+        PrewarmProgress.startStructureScan(new local.plaincraft.greatwall.model.WallTypes.Point3i(12, 92, -5), 4);
+        var scan = WallLoadingPanel.from(PrewarmProgress.snapshot());
+        assertEquals(WallLoadingPanel.text("point", 12, 92, -5), scan.first().value());
+        PrewarmProgress.begin(4, 16);
+        PrewarmProgress.beginParallelPlanning();
+        PrewarmProgress.recordTerrainWork(236, 23138, 2547, 23);
+        var routing = WallLoadingPanel.from(PrewarmProgress.snapshot());
+        assertEquals(WallLoadingPanel.text("inspected", "23,138"), routing.secondary());
+        assertEquals(WallLoadingPanel.text("reuseDetail", "2,547", "236"), routing.second().value());
+        PrewarmProgress.setCompleted(2);
+        PrewarmProgress.fineSliceScheduled();
+        PrewarmProgress.setSubProgress(FINE_SAMPLE, 93605, 93605);
+        var parallel = WallLoadingPanel.from(PrewarmProgress.snapshot());
+        assertEquals(WallLoadingPanel.text("sampled", "93,605"), parallel.secondary());
+        PrewarmProgress.setCompleted(4);
+        PrewarmProgress.setSubProgress(FINE_SAMPLE, 251273, 257557);
+        assertEquals(WallLoadingPanel.text("remainingColumns", "6,284"), WallLoadingPanel.from(PrewarmProgress.snapshot()).secondary());
+        PrewarmProgress.clear();
+        assertEquals(PrewarmProgress.PlanningDetails.EMPTY, PrewarmProgress.snapshot().details());
+    }
+
+    @Test void publishingUsesOwnCompletedCounterAndFailureKeepsTheFailedStep() {
+        PrewarmProgress.clear();
+        PrewarmProgress.begin(4, 16);
+        PrewarmProgress.setStage(COMPILE);
+        PrewarmProgress.setCompileStep(PrewarmProgress.CompileStep.PUBLISH_CHUNKS);
+        PrewarmProgress.setSubProgress(COMPILE, 11, 40);
+        PrewarmProgress.recordCompiled(33, 40);
+        assertEquals(WallLoadingPanel.text("remainingPlans", "7"), WallLoadingPanel.from(PrewarmProgress.snapshot()).secondary());
+        PrewarmProgress.recordCompiled(40, 40);
+        assertEquals(WallLoadingPanel.text("remainingPlans", "29"), WallLoadingPanel.from(PrewarmProgress.snapshot()).secondary());
+        PrewarmProgress.finish(false);
+        assertEquals(WallLoadingPanel.text("failed", WallLoadingPanel.text("publish")), WallLoadingPanel.from(PrewarmProgress.snapshot()).heading());
+    }
+
     @AfterEach void clear() { PrewarmProgress.clear(); }
 
     @Test void terrainWorkRemainsSeparateFromPlannedSegmentsAndCannotFinishTheStartupGate() {
@@ -177,6 +218,9 @@ class StartupProgressUiTest {
         PrewarmProgress.recordCap(new StartupCapEvidence.Progress(2, 0, 0, 2, 0, 177562, 0));
         var sample = PrewarmProgress.snapshot();
         assertEquals(second, sample.cap());
+        assertEquals(10, sample.details().supplementColumns());
+        assertEquals(2, sample.details().rounds());
+        assertEquals(WallLoadingPanel.text("refill"), WallLoadingPanel.from(sample).heading());
         assertNotEquals(previous.workSignature(), sample.workSignature());
         assertTrue(sample.overallPercent() >= previous.overallPercent());
         assertEquals(-1, sample.etaMillis());
@@ -259,7 +303,7 @@ class StartupProgressUiTest {
         assertFalse(production.substring(gate, bulk).contains("Stage.PREWARM"));
         var renderer = Files.readString(Path.of("src/client/java/local/plaincraft/greatwall/client/GreatWallLoadingProgressRenderer.java"));
         assertTrue(renderer.contains("PrewarmUiModel.stages()"));
-        assertTrue(renderer.contains("snapshot.workElapsedMillis(stage)"));
+        assertTrue(renderer.contains("WallLoadingPanel.from(snapshot)"));
         assertTrue(renderer.contains("LoadingCardLayout.fit("));
         assertTrue(renderer.contains("graphics.pose().scale(layout.scale(), layout.scale(), 1F)"));
         assertTrue(renderer.contains("if (!snapshot.active() && !snapshot.failed()) return;"));

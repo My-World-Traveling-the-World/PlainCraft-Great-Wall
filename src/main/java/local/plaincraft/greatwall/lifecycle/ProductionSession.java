@@ -256,8 +256,7 @@ final class ProductionSession implements AutoCloseable {
             GreatWallMod.LOGGER.info("[GreatWall:预热] 本次开局规划 {} 段（请求 {}，总段数 {}），结构扫描 {} 格",
                     range.segments(), range.requestedSegments(), range.configuredSegments(), lengthBlocks);
         }
-        PrewarmProgress.setStage(PrewarmProgress.Stage.STRUCTURE_SCAN);
-        PrewarmProgress.setSubProgress(0, 0);
+        PrewarmProgress.startStructureScan(recipe.axis().origin(), range.segments());
         GreatWallMod.LOGGER.info("[GreatWall:预热] WALL_ORDINARY_STRUCTURES_REPLACED 根选址及走廊允许覆盖普通建筑，无需加载结构候选");
         planner.resetRemoteStructurePrefixes().whenCompleteAsync(
                 (ignored, error) -> completeStructureScan(planner, List.of(), error), server);

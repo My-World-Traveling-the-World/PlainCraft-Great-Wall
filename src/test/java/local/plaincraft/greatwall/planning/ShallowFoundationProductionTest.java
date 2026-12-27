@@ -14,12 +14,47 @@ import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 通过正式取证、定高和实物模板，检查浅水楼基确实落到有三层承重证据的河床。 */
+/** 正式模板在干地落到岩面，在浅水中填至有三层承重证据的河床。 */
 class ShallowFoundationProductionTest {
     @BeforeAll static void bootstrap() { ImportedProductionPlanTest.bootstrap(); }
+
+    @ParameterizedTest @EnumSource(value = Asset.class, names = {"BEACON", "GATE"})
+    void dryRockAboveAnAirPocketSupportsTheTemplateWithoutRaisingIt(Asset asset) {
+        var source = ImportedProductionPlanTest.fixture(asset, 0, 3);
+        var site = source.site();
+        long arc = site.globalSQ8() / (64L * 256);
+        var planner = ImportedProductionPlanTest.planner(source.recipe());
+        var original = planner.resolve(ImportedProductionPlanTest.input(source, arc, List.of())).components().stream()
+                .filter(c -> c.id().equals(site.id())).findFirst().orElseThrow();
+        var bottom = original.voxels().stream().filter(v -> v.kind() == IntentKind.SOLID
+                        && !v.state().id().equals("minecraft:light"))
+                .min(java.util.Comparator.comparingInt(v -> v.pos().y())).orElseThrow().pos();
+        // 现场烽火台为石、石、空气，门楼为石、空气、空气。只缩短填筑高度。
+        var stone = new SupportLayer(new BlockSpec("minecraft:stone", Map.of()), true);
+        var air = new SupportLayer(new BlockSpec("minecraft:air", Map.of()), false);
+        int ground = bottom.y() - 5;
+        var sample = new ColumnSample(ground, OptionalInt.empty(), OptionalInt.empty(),
+                "regions_unexplored:spires", Quality.REFERENCE, false,
+                List.of(stone, asset == Asset.BEACON ? stone : air, air));
+        var columns = new HashMap<>(source.columns());
+        columns.put(new Point3i(bottom.x(), 0, bottom.z()), new PlanningColumnView(bottom.x(), bottom.z(), sample));
+        var adjusted = new ImportedProductionPlanTest.Fixture(source.recipe(), source.plan(), site, columns);
+        var actual = planner.resolve(ImportedProductionPlanTest.input(adjusted, arc, List.of())).components().stream()
+                .filter(c -> c.id().equals(site.id())).findFirst().orElseThrow();
+        assertEquals(original.requiredRoutes(), actual.requiredRoutes());
+        var fills = actual.voxels().stream().filter(v -> v.part() == Part.FOUNDATION
+                        && v.pos().x() == bottom.x() && v.pos().z() == bottom.z())
+                .map(v -> v.pos().y()).sorted().toList();
+        assertEquals(List.of(ground, ground + 1, ground + 2, ground + 3, ground + 4), fills);
+        var protectedColumn = new Bounds(bottom.x(), ground, bottom.z(),
+                bottom.x() + 1, ground + 1, bottom.z() + 1);
+        assertTrue(planner.resolve(ImportedProductionPlanTest.input(adjusted, arc, List.of(protectedColumn)))
+                .components().stream().noneMatch(c -> c.id().equals(site.id())));
+    }
 
     @ParameterizedTest @ValueSource(ints = {0, 1, 2, 3})
     void aSingleShallowColumnKeepsTheRealTowerAndIsFilledUnderTightSampling(int rotation) {

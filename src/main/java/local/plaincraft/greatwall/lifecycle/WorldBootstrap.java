@@ -416,7 +416,8 @@ public final class WorldBootstrap implements AutoCloseable {
             progress.put("root", batch.progress());
             var now = batch.progress();
             // 主进度和详情使用同一批次的单位；粗采按已判网格，复核按占地和轴向。
-            PrewarmProgress.setRootDisplay(now.phase(), now.workDone(), now.workTotal());
+            PrewarmProgress.ifCurrent(progressEpoch, () -> PrewarmProgress.setRootDisplay(
+                    now.phase(), now.workDone(), now.workTotal(), now.candidate(), now.shortlisted()));
             long lastCandidate = lastLoggedCandidate.get();
             boolean newPhase = now.phase() != lastLoggedPhase;
             if (newPhase || now.candidate() - lastCandidate >= 25) {

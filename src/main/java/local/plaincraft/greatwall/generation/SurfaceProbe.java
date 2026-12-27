@@ -24,10 +24,16 @@ public final class SurfaceProbe {
 
     public SurfaceProbe() {}
 
-    /** 规划列与真实快照都按同一承重面下连续三层验收。 */
+    /** 水底和收口坡道需要承重面下连续三层的实测支撑。 */
     public static boolean continuousSupport(ColumnView column, int surfaceY) {
         return column.solidSupport(surfaceY - 1) && column.solidSupport(surfaceY - 2)
                 && column.solidSupport(surfaceY - 3);
+    }
+
+    /** 实物墙和楼基在干地填至天然实心顶面，山脊下方的空腔不参与填筑。 */
+    public static boolean supportsFoundation(ColumnView column, int surfaceY) {
+        return column.water(surfaceY) ? continuousSupport(column, surfaceY)
+                : column.solidSupport(surfaceY - 1);
     }
 
     public ProbeResult probe(ColumnView column, int walkY, DimensionBounds bounds) {

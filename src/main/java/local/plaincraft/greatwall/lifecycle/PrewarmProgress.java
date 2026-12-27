@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import local.plaincraft.greatwall.GreatWallMod;
+import local.plaincraft.greatwall.model.WallTypes.Point3i;
 import local.plaincraft.greatwall.planning.StartupCapEvidence;
 
 /**
@@ -73,6 +74,23 @@ public final class PrewarmProgress {
     private static final AtomicReference<CompileStep> COMPILE_STEP = new AtomicReference<>(CompileStep.ASSEMBLE_WINDOW);
     private static StartupCapEvidence.Progress cap = StartupCapEvidence.Progress.EMPTY;
     private static int compiled;
+    private static int candidates, shortlisted, pendingSlices, supplementRounds;
+    private static long columnHits, supplementColumns, plannedSegments;
+    private static Point3i origin;
+
+    /** 选线及补采按各自的单位保存，切换到下一工序后仍可核对上一阶段的结果。 */
+    public record PlanningDetails(int candidates, int shortlisted, Point3i origin, long segments,
+            long columnHits, int pendingSlices, int rounds, long supplementColumns) {
+        static final PlanningDetails EMPTY = new PlanningDetails(0, 0, null, 0, 0L, 0, 0, 0L);
+    }
+
+    static synchronized void startStructureScan(Point3i selected, long segments) {
+        if (FINISHED.get()) return;
+        origin = selected;
+        plannedSegments = segments;
+        setStage(Stage.STRUCTURE_SCAN);
+        setSubProgress(0, 0);
+    }
     private static long compileStepSince;
 
     public static synchronized void setCompileStep(CompileStep step) {
@@ -95,6 +113,12 @@ public final class PrewarmProgress {
                     || update.inspected() < cap.inspected())) return;
         }
         if (update.pass() != cap.pass() || update.round() != cap.round()) compileStepSince = System.nanoTime();
+        if (update.round() > 0) {
+            // 轮内回调是累计值，只加相邻两次的差。轮号跨遍递增。
+            int before = cap.pass() == update.pass() && cap.round() == update.round() ? cap.completed() : 0;
+            supplementColumns += update.completed() - before;
+            supplementRounds = update.round();
+        }
         cap = update;
         if (update.round() > 0) setSubProgress(Stage.COMPILE, update.completed(), update.requested());
         else setSubProgress(Stage.COMPILE, update.inspected(), update.segments());
@@ -206,6 +230,13 @@ public final class PrewarmProgress {
     }
 
     /** 完整单元和选线单列分别计数，命中缓存不重复计入实际计算量。 */
+    public static synchronized void recordTerrainWork(int cells, int routeColumns, long hits, int pending) {
+        if (FINISHED.get()) return;
+        columnHits = Math.max(0L, hits);
+        pendingSlices = Math.max(0, pending);
+        recordTerrainWork(cells, routeColumns);
+    }
+
     public static synchronized void recordTerrainWork(int cells, int routeColumns) {
         if (!FINISHED.get()) SUB_BY_STAGE.put(Stage.PREWARM,
                 new int[] {Math.max(0, cells), Math.max(0, routeColumns)});
@@ -282,6 +313,13 @@ public final class PrewarmProgress {
     }
 
     /** 一起发布阶段和计数，避免客户端把粗采列数当成候选数。 */
+    static synchronized void setRootDisplay(int phase, int done, int total, int examined, int selected) {
+        if (FINISHED.get()) return;
+        candidates = examined;
+        shortlisted = selected;
+        setRootDisplay(phase, done, total);
+    }
+
     static synchronized void setRootDisplay(int phase, int done, int total) {
         setRootProgress(done, total);
         setRootPhase(phase);
@@ -428,6 +466,9 @@ public final class PrewarmProgress {
         COMPILE_STEP.set(CompileStep.ASSEMBLE_WINDOW);
         cap = StartupCapEvidence.Progress.EMPTY;
         compiled = 0;
+        candidates = shortlisted = pendingSlices = supplementRounds = 0;
+        columnHits = supplementColumns = plannedSegments = 0L;
+        origin = null;
         compileStepSince = 0L;
         endedAtNanos = 0L;
         WORK_CLOCK.clear();
@@ -524,7 +565,9 @@ public final class PrewarmProgress {
                 fineSlicesDone, fineSliceLimit, WORK_CLOCK.snapshot(now),
                 FINISHED.get() ? 0 : laneActivity == null ? -1 : Math.clamp(laneActivity.getAsInt(), 0, LANES.get()),
                 cap, compiled, compileStepSince == 0L || stage != Stage.COMPILE ? 0L
-                        : Math.max(0, now - compileStepSince) / 1_000_000L);
+                        : Math.max(0, now - compileStepSince) / 1_000_000L,
+                new PlanningDetails(candidates, shortlisted, origin, plannedSegments, columnHits, pendingSlices,
+                        supplementRounds, supplementColumns));
         // 峰值属于生成这份快照的会话。旧界面晚一帧读取旧快照时不能写回新世界。
         if (result.active() || result.failed()) PEAK_OVERALL_PERCENT.set(result.overallPercent());
         return result;
@@ -538,7 +581,7 @@ public final class PrewarmProgress {
                             java.util.Map<Stage, int[]> subByStage,
                             java.util.Map<Stage, Long> elapsedByStage, CompileStep compileStep, int previousPeak, boolean finished,
                            int fineSlicesDone, int fineSliceLimit, Map<Stage, Long> workElapsedByStage, int activeLanes,
-                           StartupCapEvidence.Progress cap, int compiled, long compileStepElapsedMillis) {
+                           StartupCapEvidence.Progress cap, int compiled, long compileStepElapsedMillis, PlanningDetails details) {
         /** 无阶段时钟的测试数据保持速率未知。 */
         public Snapshot(boolean active, int total, int completed, int lanes, long elapsedMillis,
                         boolean rootSearch, boolean failed, int rootCandidate, int rootTotal,
@@ -547,7 +590,7 @@ public final class PrewarmProgress {
             this(active, total, completed, lanes, elapsedMillis, rootSearch, failed, rootCandidate, rootTotal,
                     rootPhase, structureCandidate, structureTotal, stage, subDone, subTotal, subByStage,
                     java.util.Map.of(), CompileStep.ASSEMBLE_WINDOW, 0, false, 0, 0, Map.of(), -1,
-                    StartupCapEvidence.Progress.EMPTY, 0, 0L);
+                    StartupCapEvidence.Progress.EMPTY, 0, 0L, PlanningDetails.EMPTY);
         }
 
         public long stageElapsedMillis(Stage stage) {

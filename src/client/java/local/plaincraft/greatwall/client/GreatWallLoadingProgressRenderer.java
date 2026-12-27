@@ -1,6 +1,7 @@
 package local.plaincraft.greatwall.client;
 
 import local.plaincraft.greatwall.lifecycle.PrewarmProgress;
+import local.plaincraft.greatwall.lifecycle.WallLoadingPanel;
 import local.plaincraft.greatwall.lifecycle.PrewarmUiModel;
 import local.plaincraft.greatwall.lifecycle.LoadingCardLayout;
 import local.plaincraft.greatwall.lifecycle.WallLoadingBand;
@@ -11,7 +12,7 @@ import net.minecraft.network.chat.Component;
 
 /**
  * 在世界加载界面绘制长城预热进度卡片，统一展示阶段、计数和当前状态。
- * 详情始终展开，长阶段同时显示处理速率和剩余时间估计。
+ * 分段规划与精采同时进行时，分别显示已定线段数与已采列数。
  */
 public final class GreatWallLoadingProgressRenderer {
     private static final int PADDING = 10;
@@ -20,7 +21,8 @@ public final class GreatWallLoadingProgressRenderer {
     private static final int CARD_BORDER = 0xFF404B5A;
     private static final int TEXT_PRIMARY = 0xFFFFFFFF;
     private static final int TEXT_SECONDARY = 0xFFB7C0CC;
-    private static final int TEXT_MUTED = 0xFF8D97A6;
+    private static final int TEXT_MUTED = 0xFFA3B0C2;
+    private static final int ACCENT = 0xFFF0E6CC;
     private static final int THEME = 0xFFE8B84C;          // 金色
     private static final int STEP_DONE = 0xFF7FD07F;      // 完成状态的绿色
     private static final int STEP_PENDING = 0xFF5A6472;   // 等待状态的灰色
@@ -46,7 +48,7 @@ public final class GreatWallLoadingProgressRenderer {
         int screenWidth = minecraft.getWindow().getGuiScaledWidth();
         int screenHeight = minecraft.getWindow().getGuiScaledHeight();
         // 所有阶段详情保持可见；小屏先缩短装饰，不裁掉末行。
-        LoadingCardLayout layout = LoadingCardLayout.fit(screenWidth, screenHeight, 280, detailLineCount(snapshot));
+        LoadingCardLayout layout = LoadingCardLayout.fit(screenWidth, screenHeight, 360, 6);
         int width = layout.width();
         int innerWidth = width - PADDING * 2;
         int height = layout.height();
@@ -73,14 +75,16 @@ public final class GreatWallLoadingProgressRenderer {
         drawDot(graphics, x + 3, y + 4, 3, accent);
         Component title = Component.translatable("plaincraft.great_wall.loading_progress.title");
         graphics.drawString(font, title, x + 10, y, TEXT_PRIMARY, false);
-        String pct = "≈" + snapshot.overallPercent() + "%";
-        graphics.drawString(font, pct, right - PADDING - font.width(pct), y, TEXT_MUTED, false);
-        Component stageName = workName(snapshot);
+        Component pct = WallLoadingPanel.summary(snapshot);
+        int heading = snapshot.failed() ? STEP_FAILED : ACCENT;
+        graphics.drawString(font, pct, right - PADDING - font.width(pct), y, heading, false);
+        String key = snapshot.stage().name().toLowerCase(java.util.Locale.ROOT);
+        Component stageName = Component.translatable(LANG + "stage." + key);
         // 主阶段文案可能较长，限定在标题与百分比之间，避免小屏文字相互覆盖。
         int stageX = x + 10 + font.width(title) + 8;
         drawFitted(graphics, font, stageName, stageX, y,
                 Math.max(0, right - PADDING - font.width(pct) - 6 - stageX),
-                snapshot.failed() ? STEP_FAILED : TEXT_SECONDARY);
+                heading);
 
         y += LINE;
         drawBand(graphics, x, y, innerWidth, layout.bandHeight(), snapshot);
@@ -88,16 +92,7 @@ public final class GreatWallLoadingProgressRenderer {
         y += layout.bandHeight() + 6;
         drawStepper(graphics, x, y, innerWidth, snapshot);
 
-        y += LINE + 4;
-        Component status = statusLine(snapshot);
-        drawFitted(graphics, font, status, x, y, innerWidth, snapshot.failed() ? STEP_FAILED : TEXT_PRIMARY);
-
-        y += LINE;
-        Component eta = etaLine(snapshot);
-        drawFitted(graphics, font, eta, x, y, innerWidth, TEXT_MUTED);
-
-        y += LINE + 4;
-        drawDetail(graphics, font, snapshot, x, y, innerWidth);
+        drawDetails(graphics, font, x, y + LINE + 4, innerWidth, snapshot);
         graphics.flush();
         graphics.pose().popPose();
     }
@@ -193,167 +188,6 @@ public final class GreatWallLoadingProgressRenderer {
     }
 
     // ---------------------------------------------------------------------------------------------
-    // 状态文本。
-    // ---------------------------------------------------------------------------------------------
-
-    private static Component stageLabel(PrewarmProgress.Stage stage) {
-        return Component.translatable(LANG + "stage." + stage.name().toLowerCase(java.util.Locale.ROOT));
-    }
-
-    // 保留当前子步骤到失败画面，编译与发布前的工作都没有区块分母。
-    private static Component workName(PrewarmProgress.Snapshot snapshot) {
-        return switch (snapshot.stage()) {
-            case ROOT_SEARCH -> Component.translatable(LANG + "root." + PrewarmUiModel.rootStep(snapshot.rootPhase()));
-            case COMPILE -> snapshot.compileStep() == PrewarmProgress.CompileStep.CAP_EVIDENCE && snapshot.cap().round() > 0
-                    ? Component.translatable(LANG + "compile.supplement")
-                    : Component.translatable(LANG + "compile." + snapshot.compileStep().name().toLowerCase(java.util.Locale.ROOT));
-            case DONE -> Component.translatable(LANG + "status_done");
-            default -> stageLabel(snapshot.stage());
-        };
-    }
-
-    private static Component statusLine(PrewarmProgress.Snapshot snapshot) {
-        if (snapshot.failed()) return Component.translatable(LANG + "failed_at", workName(snapshot));
-        return switch (snapshot.stage()) {
-            case ROOT_SEARCH -> {
-                if (snapshot.rootPhase() == PrewarmProgress.ROOT_MACRO_SURVEY) {
-                    yield Component.translatable(LANG + "status_macro", snapshot.rootCandidate(), snapshot.rootTotal());
-                }
-                if (snapshot.rootPhase() == PrewarmProgress.ROOT_ENDPOINT_GROUND)
-                    yield Component.translatable(LANG + "status_endpoint_ground", snapshot.rootCandidate(), snapshot.rootTotal());
-                if (snapshot.rootPhase() == 4 && snapshot.structureTotal() > 0) {
-                    yield Component.translatable("plaincraft.great_wall.loading_progress.status_structure",
-                            snapshot.structureCandidate(), snapshot.structureTotal());
-                }
-                if (snapshot.rootPhase() == 0 && snapshot.rootTotal() > 0) {
-                    yield Component.translatable("plaincraft.great_wall.loading_progress.status_root",
-                            snapshot.rootCandidate(), snapshot.rootTotal());
-                }
-                yield workName(snapshot);
-            }
-            case STRUCTURE_SCAN -> snapshot.subTotal() > 0
-                    ? Component.translatable("plaincraft.great_wall.loading_progress.status_scan",
-                            snapshot.subDone(), snapshot.subTotal())
-                    : Component.translatable("plaincraft.great_wall.loading_progress.status_scan_unknown");
-            case FINE_SAMPLE -> Component.translatable(LANG + "status_segments_sample",
-                    snapshot.completed(), snapshot.total(), snapshot.subDone());
-            case PREWARM -> snapshot.total() > 0
-                    ? Component.translatable("plaincraft.great_wall.loading_progress.status_prewarm",
-                            snapshot.completed(), snapshot.total())
-                    : Component.translatable("plaincraft.great_wall.loading_progress.status_prewarm_unknown");
-            case COMPILE -> compileLine(snapshot);
-            case DONE -> snapshot.subTotal() > 0 ? Component.translatable(LANG + "status_guard",
-                    snapshot.subDone(), snapshot.subTotal()) : workName(snapshot);
-            case BACKFILL -> workName(snapshot);
-        };
-    }
-
-    private static Component compileLine(PrewarmProgress.Snapshot snapshot) {
-        if (snapshot.subTotal() <= 0) return workName(snapshot);
-        var cap = snapshot.cap();
-        return switch (snapshot.compileStep()) {
-            case CAP_EVIDENCE -> cap.round() > 0
-                    ? Component.translatable(LANG + "status_supplement", cap.round(), cap.completed(), cap.requested(), cap.reused())
-                    : Component.translatable(LANG + "status_cap", cap.pass(), snapshot.subDone(), snapshot.subTotal());
-            case PUBLISH_CHUNKS -> Component.translatable(LANG + "status_compile", snapshot.compiled(), snapshot.subTotal(),
-                    snapshot.subDone(), snapshot.subTotal());
-            default -> workName(snapshot);
-        };
-    }
-
-    private static Component etaLine(PrewarmProgress.Snapshot snapshot) {
-        if (snapshot.stage() == PrewarmProgress.Stage.COMPILE)
-            return Component.translatable(LANG + "elapsed_step", formatDuration(snapshot.compileStepElapsedMillis()),
-                    formatDuration(snapshot.elapsedMillis()));
-        // 只显示已用时间：早期阶段没有可靠的剩余估算，显示 "--" 或跳动的时间反而让人以为卡了。
-        // 走 formatDuration 而不是裸秒数：elapsedSeconds() 带小数，直接打印会得到「已用 4.1」这种缺单位读数。
-        return Component.translatable("plaincraft.great_wall.loading_progress.elapsed_only",
-                formatDuration(snapshot.elapsedMillis()));
-    }
-
-    private static int detailLineCount(PrewarmProgress.Snapshot snapshot) {
-        // 每阶段占一行，另加通道与汇总信息。
-        return PrewarmUiModel.stages().size() + 2;
-    }
-
-    private static int drawDetail(GuiGraphics graphics, Font font, PrewarmProgress.Snapshot snapshot,
-                                  int x, int y, int width) {
-        var stages = PrewarmUiModel.stages();
-        for (var stage : stages) {
-            Component line = detailLine(stage, snapshot);
-            int color = PrewarmUiModel.failed(stage, snapshot) ? STEP_FAILED
-                    : PrewarmUiModel.complete(stage, snapshot) ? STEP_DONE
-                    : PrewarmUiModel.running(stage, snapshot) ? TEXT_SECONDARY : TEXT_MUTED;
-            drawFitted(graphics, font, line, x, y, width, color);
-            y += LINE;
-        }
-        Component terrain = Component.translatable(LANG + "detail_terrain",
-                snapshot.subFor(PrewarmProgress.Stage.PREWARM)[0],
-                snapshot.subFor(PrewarmProgress.Stage.PREWARM)[1]);
-        drawFitted(graphics, font, terrain, x, y, width, TEXT_MUTED);
-        y += LINE;
-        Component lanes = Component.translatable("plaincraft.great_wall.loading_progress.detail_lanes",
-                snapshot.activeLanes() < 0 ? "?" : snapshot.activeLanes(), snapshot.lanes());
-        drawFitted(graphics, font, lanes, x, y, width, TEXT_MUTED);
-        return y + LINE;
-    }
-
-    /** 绘制当前阶段进度，精采样附带处理速率与剩余时间估计。 */
-    private static Component progressLine(PrewarmProgress.Stage stage, String key,
-                                          PrewarmProgress.Snapshot snapshot, int done, int total) {
-        // 先显示实际完成列数。其他段仍在选楼址时，总占地尚未确定，不能算剩余时间。
-        if (stage == PrewarmProgress.Stage.FINE_SAMPLE && done > total)
-            return Component.translatable(key + "_indeterminate", done);
-        if (total <= 0) return Component.translatable(key + "_unknown");
-        long elapsedMs = snapshot.workElapsedMillis(stage);
-        // 两个长阶段附带速率和剩余时间，其他阶段显示计数。
-
-        boolean rateWorthy = stage == PrewarmProgress.Stage.FINE_SAMPLE
-                || stage == PrewarmProgress.Stage.STRUCTURE_SCAN;
-        // 尾段易转为少数慢候选，全程均速已不代表剩余工作；只显示真实的完成数。
-        if (stage == PrewarmProgress.Stage.STRUCTURE_SCAN && done * 50L >= total * 49L) {
-            return Component.translatable(key, done, total);
-        }
-        if (!rateWorthy || done <= 0 || total <= done || elapsedMs < 1000L) {
-            return Component.translatable(key, done, total);
-        }
-        // 每秒不足一列也是有效速度，不能强行抬成一列/秒并缩短ETA。
-        double rate = done * 1000.0 / elapsedMs;
-        long etaMs = (long) Math.ceil((total - done) * 1000.0 / rate);
-        String rateKey = stage == PrewarmProgress.Stage.FINE_SAMPLE
-                ? "plaincraft.great_wall.loading_progress.detail.fine_sample_rate"
-                : "plaincraft.great_wall.loading_progress.detail.structure_scan_rate";
-        return Component.translatable(rateKey, done, total, String.format(java.util.Locale.ROOT, "%.1f", rate), formatDuration(etaMs));
-    }
-
-    private static Component detailLine(PrewarmProgress.Stage stage, PrewarmProgress.Snapshot snapshot) {
-        // 保留已完成工序的计数，进行中与等待中则各自显示真实的工序名。
-        if (PrewarmUiModel.failed(stage, snapshot)) return stage == PrewarmProgress.Stage.COMPILE
-                ? compileLine(snapshot) : statusLine(snapshot);
-        if (!PrewarmUiModel.complete(stage, snapshot) && !PrewarmUiModel.running(stage, snapshot)) {
-            return Component.translatable(LANG + "waiting_stage", stageLabel(stage));
-        }
-        String key = LANG + "detail." + stage.name().toLowerCase(java.util.Locale.ROOT);
-        return switch (stage) {
-            case ROOT_SEARCH -> PrewarmUiModel.complete(stage, snapshot)
-                    ? Component.translatable(LANG + "root.selected") : statusLine(snapshot);
-            case STRUCTURE_SCAN, FINE_SAMPLE, COMPILE -> {
-                int[] own = snapshot.subFor(stage);
-                if (stage == PrewarmProgress.Stage.COMPILE && PrewarmUiModel.running(stage, snapshot)) yield statusLine(snapshot);
-                if (own[0] > 0 || own[1] > 0) yield progressLine(stage, key, snapshot, own[0], own[1]);
-                if (PrewarmUiModel.complete(stage, snapshot)) yield Component.translatable(LANG + "stage_finished", stageLabel(stage));
-                yield PrewarmUiModel.running(stage, snapshot) && stage == PrewarmProgress.Stage.COMPILE
-                        ? workName(snapshot) : Component.translatable(key + "_unknown");
-            }
-            case PREWARM -> snapshot.total() > 0
-                    ? Component.translatable(key, snapshot.completed(), snapshot.total())
-                    : Component.translatable(key + "_unknown");
-            case BACKFILL -> stageLabel(stage);
-            case DONE -> PrewarmUiModel.complete(stage, snapshot) ? Component.translatable(key) : statusLine(snapshot);
-        };
-    }
-
-    // ---------------------------------------------------------------------------------------------
     // 基础绘制方法。
     // ---------------------------------------------------------------------------------------------
 
@@ -369,22 +203,49 @@ public final class GreatWallLoadingProgressRenderer {
         graphics.fill(cx - radius + 1, cy + radius - 1, cx + radius - 1, cy + radius, color);
     }
 
-    private static void drawFitted(GuiGraphics graphics, Font font, Component text,
-                                   int x, int y, int maxWidth, int color) {
-        String raw = text.getString();
-        if (font.width(raw) <= maxWidth) {
-            graphics.drawString(font, raw, x, y, color, false);
-            return;
-        }
-        String clipped = font.plainSubstrByWidth(raw, Math.max(0, maxWidth - font.width("...")));
-        graphics.drawString(font, clipped + "...", x, y, color, false);
+    /** 固定七行。缩小过长的单行时保留数字和单位，其他行及上方动画不受影响。 */
+    private static void drawDetails(GuiGraphics graphics, Font font, int x, int y, int width,
+                                    PrewarmProgress.Snapshot snapshot) {
+        var panel = WallLoadingPanel.from(snapshot);
+        int primary = width * 31 / 100;
+        int secondary = width * 71 / 100;
+        int label = 58;
+        int accent = snapshot.failed() ? STEP_FAILED : ACCENT;
+        drawFitted(graphics, font, panel.heading(), x, y, primary - 5, accent);
+        drawFitted(graphics, font, panel.primary(), x + primary, y, secondary - primary - 5, ACCENT);
+        drawFitted(graphics, font, panel.secondary(), x + secondary, y, width - secondary, ACCENT);
+        Component elapsed = WallLoadingPanel.text("time");
+        int timeWidth = Math.min(width / 2, font.width(elapsed));
+        drawFitted(graphics, font, elapsed, x, y + 14, timeWidth, TEXT_MUTED);
+        graphics.drawString(font, WallLoadingPanel.clock(snapshot.elapsedMillis()), x + timeWidth + 8, y + 14, 0xFFD8C9A0, false);
+        drawRow(graphics, font, x, y + 32, width, label, panel.first());
+        drawRow(graphics, font, x, y + 46, width, label, panel.second());
+        graphics.fill(x, y + 60, x + width, y + 61, CARD_BORDER);
+        drawRow(graphics, font, x, y + 67, width, label, WallLoadingPanel.sampling(snapshot));
+        drawRow(graphics, font, x, y + 80, width, label, WallLoadingPanel.workers(snapshot));
+        drawFitted(graphics, font, WallLoadingPanel.text("operation"), x, y + 93, label - 4, accent);
+        drawFitted(graphics, font, panel.operation(), x + label, y + 93, width - label, snapshot.failed() ? accent : TEXT_PRIMARY);
     }
 
-    private static String formatDuration(long millis) {
-        long seconds = Math.max(0L, millis / 1000L);
-        if (seconds >= 60L) {
-            return String.format(java.util.Locale.ROOT, "%d:%02d", seconds / 60L, seconds % 60L);
+    private static void drawRow(GuiGraphics graphics, Font font, int x, int y, int width, int label,
+                                WallLoadingPanel.Row row) {
+        drawFitted(graphics, font, row.label(), x, y, label - 4, TEXT_MUTED);
+        drawFitted(graphics, font, row.value(), x + label, y, width - label, TEXT_SECONDARY);
+    }
+
+    private static void drawFitted(GuiGraphics graphics, Font font, Component text,
+                                   int x, int y, int maxWidth, int color) {
+        if (maxWidth <= 0) return;
+        int measured = font.width(text);
+        if (measured <= maxWidth) {
+            graphics.drawString(font, text, x, y, color, false);
+            return;
         }
-        return seconds + "s";
+        float scale = (float) maxWidth / measured;
+        graphics.pose().pushPose();
+        graphics.pose().translate(x, y + (1 - scale) * font.lineHeight / 2, 0);
+        graphics.pose().scale(scale, scale, 1F);
+        graphics.drawString(font, text, 0, 0, color, false);
+        graphics.pose().popPose();
     }
 }

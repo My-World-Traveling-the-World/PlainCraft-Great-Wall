@@ -56,7 +56,7 @@ record ImportedTemplateFoundation(List<Point3i> bottom, BlockSpec fill) {
             var column = columns.apply(new Point3i(p.x(), 0, p.z()));
             if (column == null) throw new WallFailure(FailureCode.T0_MISSING, "模板地基缺少施工前地表: " + p);
             int surface = column.highestNonPlantFeet();
-            if (surface <= limits.minY() || !SurfaceProbe.continuousSupport(column, surface)) {
+            if (surface <= limits.minY() || !SurfaceProbe.supportsFoundation(column, surface)) {
                 throw new WallFailure(FailureCode.OWNERSHIP_CONFLICT, "模板地基没有有效承重面: " + p);
             }
             if (surface >= p.y()) continue;
