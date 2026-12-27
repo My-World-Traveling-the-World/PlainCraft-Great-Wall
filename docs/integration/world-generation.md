@@ -8,7 +8,7 @@
 - **只读预编译计划**：与传统在 `Feature.place()` 内现算地形的做法不同，`WallFeature.place()` **只在主世界执行**，且直接按区块坐标 `(cx, cz)` 从 `WallWorldgenPlanCache` 读取开局已编译发布的 `ChunkWritePlan`：
   - 不读取邻近区块、不创建阻塞 Future。
   - 若该区块已带有完整完成章（`TerrainMarkers.PRODUCTION.complete() == true` 且 `planHash` 一致），则**跳过写方块**（保护玩家修改），仅重新向 `WallRoadGuard` 补标记列并通知 `WorldServices.onWallChunkReady`。
-  - 若因维度边界或材料解析等原因未能完整落块，会将该区块加入 `WallBodyBackfill.enqueueUnfinished()` 队列，待后续在世界内按刻安全补建。
+  - 若材料解析等原因造成漏建，`enqueueUnfinished()` 登记区块归属，区块实际加载后按刻补建。普通主世界只在已加载区块中选取补建候选，卸载即退出候选，重入时按计划哈希和区块完成章复核。
 - **实体与光照**：落块时更新高度图（`WORLD_SURFACE_WG`、`OCEAN_FLOOR_WG`、`MOTION_BLOCKING_NO_LEAVES`），标记后处理方块（如悬挂灯笼、楼梯连接等），安装方块实体（箱子延迟战利品、篝火等）并写入永久 `TerrainMarkers.PRODUCTION` 与 `TerrainMarkers.OWNERSHIP` 附件。
 
 ## 2. 长城优先覆盖与后生成结构拦截

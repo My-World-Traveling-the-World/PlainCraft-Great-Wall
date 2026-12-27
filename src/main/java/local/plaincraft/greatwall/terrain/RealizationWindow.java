@@ -9,6 +9,9 @@ import local.plaincraft.greatwall.diagnostics.CompileWindowMemory;
 
 /** 独占窗口拥有缓存和实现器视图；同一源可开多窗，互不替换可变状态。 */
 public final class RealizationWindow implements AutoCloseable {
+    // 同一墙端会被相邻编译单元反复看到。只合并诊断，保留各单元独立的入口判定。
+    final Set<CapEdge> degradedEnds = new HashSet<>();
+    record CapEdge(String wall, long edge, boolean reverse) {}
     final CapSupportMemo capSupports = new CapSupportMemo();
     final ImportedBuildingMemo buildings=new ImportedBuildingMemo();
     final ImportedProjectionMemo projections=new ImportedProjectionMemo();
@@ -68,7 +71,7 @@ public final class RealizationWindow implements AutoCloseable {
     /** 成功/失败都释放全部计划引用；清理后可在下一次同步调用重新计算，产物不依赖缓存。 */
     public void clearCompiledBuildings(){close();}
     @Override public void close(){
-        capSupports.clear();buildings.clear();projections.clear();stations.clear();sites.clear();waters.clear();materials.clear();
+        degradedEnds.clear();capSupports.clear();buildings.clear();projections.clear();stations.clear();sites.clear();waters.clear();materials.clear();
         evidence.clear();contracts.clear();derivedBytes=0;
     }
 }

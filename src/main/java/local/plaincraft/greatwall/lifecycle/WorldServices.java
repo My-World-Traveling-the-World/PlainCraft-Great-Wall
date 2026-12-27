@@ -144,19 +144,26 @@ public final class WorldServices {
             var service = find(level.getServer());
             if (service != null && service.barrier(level) != null) service.barrier(level).verifyLoaded(chunk);
             if (service == null || service.recipeRejected()) return;
-            // 先于计划生成的区块在自然加载时补建，已经完工的区块直接登记玩法。
-            WallBodyBackfill.onChunkLoaded(level,
-                    new ChunkKey(level.dimension().location().toString(), chunk.getPos().x, chunk.getPos().z));
             if (service.production != null) {
+                // 先登记加载，再查计划。与后台先发布计划、再查加载表互补，避免漏掉同时到达的两端。
+                if (Level.OVERWORLD.equals(level.dimension())) {
+                    service.biomeChunks.loaded(chunk.getPos().toLong(), chunk);
+                    WallBodyBackfill.onChunkLoaded(level, chunk);
+                }
                 service.loadSiteChunk(chunk);
-                if (Level.OVERWORLD.equals(level.dimension())) service.biomeChunks.loaded(chunk.getPos().toLong(), chunk);
             }
         });
         ServerChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> {
             var service = find(level.getServer());
             if (service == null || service.production == null) return;
             service.siteChunks.unloaded(chunk, service.production.sitesIfReady());
-            if (Level.OVERWORLD.equals(level.dimension())) service.biomeChunks.unloaded(chunk.getPos().toLong(), chunk);
+            if (Level.OVERWORLD.equals(level.dimension())) {
+                service.biomeChunks.unloaded(chunk.getPos().toLong(), chunk);
+                if (!service.biomeChunks.isLoaded(chunk.getPos().toLong())) {
+                    WallBodyBackfill.onChunkUnloaded(level,
+                            new ChunkKey(level.dimension().location().toString(), chunk.getPos().x, chunk.getPos().z));
+                }
+            }
         });
         ServerEntityEvents.ENTITY_LOAD.register((entity, level) -> {
             var service = find(level.getServer());
@@ -434,6 +441,11 @@ public final class WorldServices {
 
     void activateSites(ServerLevel level, SiteRuntimeIndex sites, IgnitionService ignition, GarrisonController garrison) {
         siteChunks.activate(level, sites, ignition, garrison);
+    }
+
+    /** 施工发布只查自然加载的主世界区块，复用群系补刷已经维护的实例索引。 */
+    public boolean hasLoadedWallChunk(ChunkKey key) {
+        return biomeChunks.isLoaded(net.minecraft.world.level.ChunkPos.asLong(key.x(), key.z()));
     }
 
     private void loadSiteChunk(LevelChunk chunk) {

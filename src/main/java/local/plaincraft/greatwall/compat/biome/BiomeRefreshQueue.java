@@ -21,6 +21,9 @@ public final class BiomeRefreshQueue<T> {
     /** 成功核对次数包含无变化区块，失败不记为完成。 */
     public long completed() { return completed; }
 
+    /** 发布线程只读坐标索引，区块对象始终由世界线程取得。 */
+    public boolean isLoaded(long key) { return loaded.containsKey(key); }
+
     public void loaded(long key, T value) {
         var entry = new Entry<>(key, value);
         loaded.put(key, entry);

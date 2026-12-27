@@ -28,7 +28,7 @@ public final class WallBodyBackfill {
     // 单刻耗时只在刷新峰值时记录。
     private static final boolean PEAK_TIMINGS = "on".equalsIgnoreCase(
             System.getProperty("greatwall.backfillPeakTimings", "off"));
-    /** 没有可续建工作时节流，避免每刻 重扫候选队列。 */
+    /** 没有可续建工作时节流，避免每刻重扫候选队列。 */
     private static final int DRAIN_INTERVAL_TICKS = 10;
     /** 仅实际施工失败才占重试次数。 */
     private static final int MAX_ATTEMPTS = 3;
@@ -84,90 +84,37 @@ public final class WallBodyBackfill {
 
     /** 盘点磁盘计划，恢复在当前会话加载事件之前就已生成的区块。 */
     public static int seedFromDisk(ServerLevel level, java.nio.file.Path greatWallRoot) {
-        State state = STATES.computeIfAbsent(level, ignored -> new State());
+        if (level.dimension() != net.minecraft.world.level.Level.OVERWORLD) return 0;
+        var services = local.plaincraft.greatwall.lifecycle.WorldServices.find(level.getServer());
+        State state = STATES.computeIfAbsent(level, ignored -> new State(services::hasLoadedWallChunk));
         int added = 0;
         var evidence = greatWallRoot.resolve("evidence");
         String dimension = level.dimension().location().toString();
-        // 完工提示只由主世界长城写入，没有维度字段；即使计划目录丢了也保留已施工线索。
-        if (level.dimension().equals(net.minecraft.world.level.Level.OVERWORLD)) {
-            HINTS.seed(dimension, state.doneHint);
-        }
+        HINTS.seed(dimension, state.doneHint);
         try {
             var store = local.plaincraft.greatwall.persistence.ChunkEvidenceStore.production(evidence);
             for (ChunkKey key : store.planOwners(dimension)) {
-                state.knownOwners.add(key);
-                if (state.completed.contains(key) || state.doneHint.contains(key)) continue;
-                if (state.pending.add(key)) added++;
+                state.work.owners.add(key);
+                if (state.work.retry(key)) added++;
             }
             state.inventoryReady = true;
             state.inventoryFailed = false;
-            if (HINTS.readFailed()) HINTS.rebuildAfterInventory(state.knownOwners);
+            if (HINTS.readFailed()) HINTS.rebuildAfterInventory(state.work.owners);
         } catch (java.io.IOException | java.nio.file.DirectoryIteratorException unreadable) {
             state.inventoryReady = false;
             state.inventoryFailed = true;
             GreatWallMod.LOGGER.warn("[GreatWall:S1C] WALL_BACKFILL_SEED_FAILED 无法盘点长城计划 root={} reason={}",
                     evidence, unreadable.toString());
         }
-        state.total = Math.max(state.total, state.completed.size() + state.pending.size());
         GreatWallMod.LOGGER.info("[GreatWall:S1C] WALL_BACKFILL_SEEDED pending={} added={} settled={}",
-                state.pending.size(), added, state.completed.size());
+                state.work.pending.size(), added, state.work.completed.size());
         return added;
     }
 
-    /** 超时后释放区块票，待建任务留在队列。 */
-    private static final long REQUEST_GIVE_UP_NANOS = 90_000_000_000L;
     /** 施工共用软预算；单次原版更新或单个实体安装仍不可从中间打断。 */
     private static final long DRAIN_BUDGET_NANOS = 4_000_000L;
-    /** 同时持有的区块票上限。 */
-    private static final int MAX_DRAIN_REQUESTS = 8;
-    /** 每轮最多检查的区块数。 */
+    /** 每轮只检查已加载的待补区块。 */
     private static final int MAX_DRAIN_CHECKS = 64;
-    /** 持有至施工结案，避免区块在请求与落块之间卸载。 */
-    private static final net.minecraft.server.level.TicketType<String> BACKFILL_TICKET =
-            net.minecraft.server.level.TicketType.create("greatwall_s1c_backfill",
-                    java.util.Comparator.<String>naturalOrder());
-
-    private record StartupRequest(net.minecraft.world.level.ChunkPos pos, String ticketId, long requestedAt) {}
-
-    /** 仅发出请求，后续轮询已加载区块。服务端线程等待区块会阻塞生成所需的回调。 */
-    private static StartupRequest requestChunk(ServerLevel level, ChunkKey key, String ticketId) {
-        var access = (local.plaincraft.greatwall.mixin.TerrainChunkAccess) level.getChunkSource();
-        var pos = new net.minecraft.world.level.ChunkPos(key.x(), key.z());
-        int fullTicketLevel = net.minecraft.server.level.ChunkLevel.byStatus(
-                net.minecraft.world.level.chunk.status.ChunkStatus.FULL);
-        try {
-            access.greatwall$distanceManager().addTicket(BACKFILL_TICKET, pos, fullTicketLevel, ticketId);
-        } catch (RuntimeException cannotTicket) {
-            return null;
-        }
-        try {
-            access.greatwall$request(key.x(), key.z(),
-                    net.minecraft.world.level.chunk.status.ChunkStatus.FULL, true);
-            return new StartupRequest(pos, ticketId, System.nanoTime());
-        } catch (RuntimeException cannotRequest) {
-            releaseTicket(level, pos, ticketId);
-            return null;
-        }
-    }
-
-    /** 请求失败和正常结案都走同一释放路径。 */
-    private static void releaseTicket(ServerLevel level, net.minecraft.world.level.ChunkPos pos,
-            String ticketId) {
-        try {
-            ((local.plaincraft.greatwall.mixin.TerrainChunkAccess) level.getChunkSource())
-                    .greatwall$distanceManager()
-                    .removeTicket(BACKFILL_TICKET, pos,
-                            net.minecraft.server.level.ChunkLevel.byStatus(
-                                    net.minecraft.world.level.chunk.status.ChunkStatus.FULL), ticketId);
-        } catch (RuntimeException alreadyGone) {
-            // 世界关闭时距离管理器可能已清理票据。
-        }
-    }
-
-    private static void releaseDrainRequest(ServerLevel level, State state, ChunkKey key) {
-        StartupRequest done = state.requests.remove(key);
-        if (done != null) releaseTicket(level, done.pos(), done.ticketId());
-    }
 
     /** 去重覆盖从提交到主线程接收的整个窗口，避免同一计划重复读盘。 */
     private static void requestPlanRead(ServerLevel level, State state, ChunkKey key) {
@@ -185,9 +132,7 @@ public final class WallBodyBackfill {
                         boolean current = STATES.get(level) == state && planStore == store
                                 && WallWorldgenPlanCache.isReadSessionCurrent(level, session);
                         if (session.finishRead(key, ticket, current ? loaded : null)) {
-                            state.knownOwners.add(key);
-                            state.pending.add(key);
-                            state.candidates.ready(key);
+                            state.work.published(key, loaded.hash());
                         }
                     });
                 } catch (java.util.concurrent.RejectedExecutionException closing) {
@@ -212,7 +157,7 @@ public final class WallBodyBackfill {
     /** 多人时按玩家平均位置排序，无人时按队列顺序检查自然加载的区块。 */
     private static List<ChunkKey> nearestFirst(ServerLevel level, State state, int limit, BooleanSupplier expired) {
         var players = level.players();
-        if (players.isEmpty()) return state.candidates.next(state.pending, limit, false, 0, 0, expired);
+        if (players.isEmpty()) return state.work.candidates.next(state.work.pending, limit, false, 0, 0, expired);
         double cx = 0.0D;
         double cz = 0.0D;
         for (var player : players) {
@@ -221,7 +166,7 @@ public final class WallBodyBackfill {
         }
         cx /= players.size();
         cz /= players.size();
-        return state.candidates.next(state.pending, limit, true, cx, cz, expired);
+        return state.work.candidates.next(state.work.pending, limit, true, cx, cz, expired);
     }
 
     public static void install(PlanStore store) {
@@ -291,16 +236,13 @@ public final class WallBodyBackfill {
     /** 仅显式重绘命令可以绕过区块的持久完成章。 */
     private static final Set<ChunkKey> FORCE_REPAIR = ConcurrentHashMap.newKeySet();
 
-    /** 先撤销在途读盘和新施工的资格，游标和区块票据归服务端线程释放。 */
+    /** 先撤销在途读盘和新施工的资格，游标归服务端线程释放。 */
     public static void retire(ServerLevel level) {
         WallWorldgenPlanCache.invalidate(level);
         State state = STATES.remove(level);
         if (state == null) return;
         level.getServer().execute(() -> {
             if (state.active != null) state.active.cursor().cancel();
-            for (StartupRequest request : state.requests.values()) {
-                releaseTicket(level, request.pos(), request.ticketId());
-            }
         });
     }
 
@@ -327,34 +269,34 @@ public final class WallBodyBackfill {
         if (state == null) return;
         int added = 0;
         for (var entry : hashes.entrySet()) {
-            ChunkKey key = entry.getKey();
-            state.knownOwners.add(key);
-            if (state.completed.matches(key, entry.getValue())) continue;
-            boolean replaced = state.completed.forget(key);
-            if (!replaced && HINTS.contains(key)
-                    && level.getChunkSource().getChunkNow(key.x(), key.z()) == null) {
-                // 未加载的旧完工区块等自然加载验证，不为重新核对强拉整条旧走廊。
-                state.doneHint.add(key);
-            } else {
-                state.doneHint.remove(key);
-                if (state.pending.add(key)) added++;
-                state.candidates.ready(key);
-            }
+            if (state.work.published(entry.getKey(), entry.getValue())) added++;
         }
-        state.total = Math.max(state.total, state.completed.size() + state.pending.size());
-        GreatWallMod.LOGGER.info("[GreatWall:施工] 新计划入队 added={} pending={} 同会话完工={} 待加载复核={}",
-                added, state.pending.size(), state.completed.size(), state.doneHint.size());
+        GreatWallMod.LOGGER.info("[GreatWall:施工] 计划发布 plans={} loadedRepairs={} pending={} settled={}",
+                hashes.size(), added, state.work.pending.size(), state.work.completed.size());
     }
 
-    /** 世界生成阶段报告未完工，直接入队。 */
+    /** 原型区块也能在特征阶段完成施工。区块实际加载时仍要核对落盘的完成章。 */
+    static void featureComplete(ServerLevel level, ChunkWritePlan plan) {
+        State state = STATES.get(level);
+        if (state == null) return;
+        ChunkKey key = plan.owner();
+        if (state.work.finish(key, plan.hash(), () -> !FORCE_REPAIR.contains(key)
+                && !state.work.completed.matches(key, plan.hash())
+                && WallWorldgenPlanCache.peek(level, key) == plan)) {
+            int count = state.generated.incrementAndGet();
+            if (count == 1 || count % 128 == 0) {
+                GreatWallMod.LOGGER.info("[GreatWall:施工] 随生成落墙 generated={} loadedRepairs={}",
+                        count, state.work.pending.size());
+            }
+        }
+    }
+
+    /** 生成阶段未写完时记住归属，待本块自然加载后续建。 */
     public static void enqueueUnfinished(ServerLevel level, ChunkKey key) {
         State state = STATES.get(level);
         if (state == null) return;
-        state.knownOwners.add(key);
-        state.completed.forget(key);
-        state.doneHint.remove(key);
-        state.pending.add(key);
-        state.candidates.ready(key);
+        state.work.owners.add(key);
+        state.work.retry(key);
     }
 
     /** 独立读盘线程池，避免玩家沿墙移动时主线程串行读取施工计划。 */
@@ -377,30 +319,45 @@ public final class WallBodyBackfill {
     private static final java.util.concurrent.atomic.AtomicLong ALREADY_BUILT =
             new java.util.concurrent.atomic.AtomicLong();
 
-    /** 加载事件只排队；区块完成章必须在实际施工入口按当前计划哈希验证。 */
-    public static void onChunkLoaded(ServerLevel level, ChunkKey key) {
-        if (level == null || key == null) return;
+    /** 只凭当前区块的真实完成章复用，缺计划时在已加载窗口内异步读取。 */
+    public static void onChunkLoaded(ServerLevel level, LevelChunk chunk) {
         State state = STATES.get(level);
-        if (state == null || state.settling.contains(key)) return;
-        ChunkWritePlan plan = WallWorldgenPlanCache.get(level, key);
-        if (plan != null && state.completed.matches(key, plan.hash())) return;
-        if (state.doneHint.remove(key) || plan != null) state.pending.add(key);
-        if (plan != null) state.candidates.ready(key);
-        // 完整盘点后普通地形区块无需查盘；真实墙块即使耗尽过本轮施工重试，下次加载仍可再试。
-        boolean mayHavePlan = !state.inventoryReady || state.knownOwners.contains(key) || state.pending.contains(key);
-        if (plan == null && mayHavePlan && (!state.completed.contains(key) || state.pending.contains(key))) {
-            requestPlanRead(level, state, key);
+        if (state == null) return;
+        var key = new ChunkKey(level.dimension().location().toString(), chunk.getPos().x, chunk.getPos().z);
+        ChunkWritePlan plan = WallWorldgenPlanCache.peek(level, key);
+        if (plan == null) {
+            if (!state.inventoryReady || state.work.owners.contains(key) || state.doneHint.contains(key)) {
+                if (state.work.owners.contains(key)) state.work.retry(key);
+                requestPlanRead(level, state, key);
+            }
+            return;
         }
+        var marker = chunk.getAttached(TerrainMarkers.PRODUCTION);
+        if (marker != null && PublishedPlanPainter.preserveCompleted(FORCE_REPAIR.contains(key),
+                marker.complete(), marker.planHash(), plan.hash())
+                && state.work.finish(key, plan.hash(), () -> WallWorldgenPlanCache.peek(level, key) == plan)) {
+            HINTS.record(key);
+            return;
+        }
+        state.work.retry(key);
     }
 
-    /** 续建时不重排候选；缺区块仍由异步请求负责，不能在单刻内等待。 */
+    /** 卸载仅移出本轮候选。下一次加载会核实真实进度，跨刻游标自行核对区块实例。 */
+    public static void onChunkUnloaded(ServerLevel level, ChunkKey key) {
+        State state = STATES.get(level);
+        if (state == null) return;
+        state.work.unload(key);
+        state.attempts.remove(key);
+    }
+
+    /** 只处理当前已加载的漏建块，不向区块管理器发起生成请求。 */
     public static void drain(ServerLevel level) {
         if (level == null) return;
         State state = STATES.get(level);
-        if (state == null) return;
+        if (state == null || (state.active == null && state.work.pending.isEmpty())) return;
         // 空闲节流不取时钟；实际有工作才计完整回调，包含排队、落块、结案和放行。
         boolean measure = PEAK_TIMINGS && (state.active != null
-                || state.tick + 1 >= DRAIN_INTERVAL_TICKS && (!state.pending.isEmpty() || !state.requests.isEmpty()));
+                || state.tick + 1 >= DRAIN_INTERVAL_TICKS && !state.work.pending.isEmpty());
         ChunkKey resumedOwner = measure && state.active != null ? state.active.key() : null;
         long tickStarted = measure ? System.nanoTime() : 0L;
         try {
@@ -411,34 +368,22 @@ public final class WallBodyBackfill {
             if (++state.tick < DRAIN_INTERVAL_TICKS) return;
             state.tick = 0;
             long startedAt = System.nanoTime();
-            pollDrainRequests(level, state);
-            if (state.pending.isEmpty()) {
-                return;
-            }
-
-            // 票据、候选排序、查块和落块共用本刻额度，扫描到期时保留迭代位置与最近候选。
+            // 候选排序、查块和落块共用本刻额度，扫描到期时保留迭代位置。
             BooleanSupplier expired = () -> System.nanoTime() - startedAt >= DRAIN_BUDGET_NANOS;
             List<ChunkKey> candidates = nearestFirst(level, state, MAX_DRAIN_CHECKS, expired);
             long selectionNanos = BACKFILL_TIMINGS ? System.nanoTime() - startedAt : 0L;
-            boolean mayLoadChunks = FORCE_LOAD.get() && !level.players().isEmpty();
-            var requests = new WallBackfillSlice.Requests();
-            int inspected = state.candidates.inspect(candidates, expired,
-                    key -> tryStart(level, state, key, mayLoadChunks, requests));
-            // 尚未请求的候选仍需尽快轮询，不能因每刻请求额度而长时间停建。
-            if (requests.claimed() && state.requests.size() < MAX_DRAIN_REQUESTS) {
-                state.tick = DRAIN_INTERVAL_TICKS - 1;
-            }
-            if (state.candidates.hasContinuation()) state.tick = DRAIN_INTERVAL_TICKS - 1;
+            int inspected = state.work.candidates.inspect(candidates, expired, key -> tryStart(level, state, key));
+            if (state.work.candidates.hasContinuation()) state.tick = DRAIN_INTERVAL_TICKS - 1;
             if (state.active != null) advanceActive(level, state, startedAt);
-            if (!state.pending.isEmpty() && ++drainsSinceLog >= 200) {
+            if (!state.work.pending.isEmpty() && ++drainsSinceLog >= 200) {
                 drainsSinceLog = 0;
                 GreatWallMod.LOGGER.info("[GreatWall:施工] 长城补建进度 pending={} settled={} totalWritten={} alreadyBuilt={}",
-                        state.pending.size(), state.completed.size(), TOTAL_BLOCKS.get(), ALREADY_BUILT.get());
+                        state.work.pending.size(), state.work.completed.size(), TOTAL_BLOCKS.get(), ALREADY_BUILT.get());
             }
             if (BACKFILL_TIMINGS) {
                 GreatWallMod.LOGGER.info("[GreatWall:耗时] WALL_BACKFILL_TIMING selectionUs={} totalUs={} candidates={} inspected={} pending={}",
                         selectionNanos / 1000, (System.nanoTime() - startedAt) / 1000,
-                        candidates.size(), inspected, state.pending.size());
+                        candidates.size(), inspected, state.work.pending.size());
             }
         } finally {
             if (measure) recordDrainPeak(state, resumedOwner, System.nanoTime() - tickStarted);
@@ -446,17 +391,10 @@ public final class WallBodyBackfill {
     }
 
     /** 区块和计划都已就绪才占用施工游标。缺项暂缓到下一轮，加载或发布后可提前唤醒。 */
-    private static boolean tryStart(ServerLevel level, State state, ChunkKey key, boolean mayLoadChunks,
-            WallBackfillSlice.Requests requests) {
+    private static boolean tryStart(ServerLevel level, State state, ChunkKey key) {
+        if (!state.work.pending.contains(key)) return false;
         LevelChunk chunk = level.getChunkSource().getChunkNow(key.x(), key.z());
-        if (chunk == null) {
-            if (mayLoadChunks && state.requests.size() < MAX_DRAIN_REQUESTS
-                    && !state.requests.containsKey(key) && requests.claim()) {
-                StartupRequest request = requestChunk(level, key, "drain");
-                if (request != null) state.requests.put(key, request);
-            }
-            return false;
-        }
+        if (chunk == null) return false;
         var session = WallWorldgenPlanCache.readSession(level);
         ChunkWritePlan plan = session.get(key);
         if (plan == null) {
@@ -467,7 +405,6 @@ public final class WallBodyBackfill {
                 () -> WallWorldgenPlanCache.isReadSessionCurrent(level, session)
                         && level.getChunkSource().getChunkNow(key.x(), key.z()) == chunk
                         && session.get(key) == plan);
-        state.settling.add(key);
         state.active = new ActiveBackfill(key, plan.hash(), cursor);
         return true;
     }
@@ -478,7 +415,7 @@ public final class WallBodyBackfill {
         state.maxDrainNanos = elapsed;
         GreatWallMod.LOGGER.info(
                 "【长城单次 tick 补建耗时峰值】 WALL_BACKFILL_TICK_PEAK maxUs={} measuredTicks={} pending={} resumedOwner={}",
-                elapsed / 1000, samples, state.pending.size(), resumedOwner);
+                elapsed / 1000, samples, state.work.pending.size(), resumedOwner);
     }
 
     /** 只有施工终态失败才消耗重试次数；区块卸载或换计划只撤销临时游标。 */
@@ -495,15 +432,18 @@ public final class WallBodyBackfill {
                 written = result.written();
                 TOTAL_BLOCKS.addAndGet(written);
                 if (result.complete()) {
-                    state.completed.record(key, active.hash());
-                    state.pending.remove(key);
+                    if (!state.work.finish(key, active.hash(), () -> {
+                        var plan = WallWorldgenPlanCache.peek(level, key);
+                        return plan != null && active.hash().equals(plan.hash());
+                    })) return;
                     state.attempts.remove(key);
                     FORCE_REPAIR.remove(key);
                     HINTS.record(key);
-                    // 已有进展时下一刻 可选新块；只有等区块或读盘时才节流。
+                    // 已有进展时下一刻可选新块；只有等区块或读盘时才节流。
                     state.tick = DRAIN_INTERVAL_TICKS - 1;
-                    if (state.pending.isEmpty()) {
-                        GreatWallMod.LOGGER.info("[GreatWall:施工] 长城补建队列已处理完，本会话完工区块={}", state.completed.size());
+                    if (++state.repairs == 1 || state.repairs % 64 == 0) {
+                        GreatWallMod.LOGGER.info("[GreatWall:施工] 已加载区块补建结案 repairs={} pending={} settled={}",
+                                state.repairs, state.work.pending.size(), state.work.completed.size());
                     }
                 } else {
                     recordBackfillFailure(state, key);
@@ -515,9 +455,6 @@ public final class WallBodyBackfill {
         } finally {
             if (cursor.terminal()) {
                 state.active = null;
-                state.settling.remove(key);
-                // 请求来的区块保留票据直到结案；自然加载的区块在续建时复核身份。
-                releaseDrainRequest(level, state, key);
             }
             if (BACKFILL_TIMINGS) {
                 GreatWallMod.LOGGER.info("[GreatWall:耗时] WALL_BACKFILL_SLICE owner={},{} stage={}->{} writtenAtClose={} sliceUs={}",
@@ -528,30 +465,19 @@ public final class WallBodyBackfill {
 
     private static void recordBackfillFailure(State state, ChunkKey key) {
         if (state.attempts.merge(key, 1, Integer::sum) < MAX_ATTEMPTS) return;
-        state.pending.remove(key);
+        state.work.pending.remove(key);
         state.attempts.remove(key);
         GreatWallMod.LOGGER.warn("[GreatWall:施工] 补建重试耗尽，未记录完成 owner={},{} attempts={}",
                 key.x(), key.z(), MAX_ATTEMPTS);
-    }
-
-    /** 释放超时请求持有的区块票。 */
-    private static void pollDrainRequests(ServerLevel level, State state) {
-        if (state.requests.isEmpty()) return;
-        for (var iterator = state.requests.entrySet().iterator(); iterator.hasNext(); ) {
-            var entry = iterator.next();
-            if (System.nanoTime() - entry.getValue().requestedAt() < REQUEST_GIVE_UP_NANOS) continue;
-            releaseTicket(level, entry.getValue().pos(), entry.getValue().ticketId());
-            iterator.remove();
-        }
     }
 
     /** 预热阶段先按计划登记墙体占地，使道路在实际落块前就能避让。 */
     public static WallRoadRecovery.Report seedRoadGuardFromPlans(ServerLevel level) {
         State state = level == null ? null : STATES.get(level);
         if (state == null) return new WallRoadRecovery.Report(0, 0, 0, 0, 0, 0, HINTS.readFailed());
-        java.util.Set<ChunkKey> keys = new java.util.LinkedHashSet<>(state.pending);
-        keys.addAll(state.knownOwners);
-        keys.addAll(state.completed.keys());
+        java.util.Set<ChunkKey> keys = new java.util.LinkedHashSet<>(state.work.pending);
+        keys.addAll(state.work.owners);
+        keys.addAll(state.work.completed.keys());
         keys.addAll(state.doneHint);
         // 已完工区块也需恢复保护；否则旧档漏墙列却能通过只看待办的检查。
         PlanStore store = planStore;
@@ -675,11 +601,11 @@ public final class WallBodyBackfill {
                     throw new IllegalStateException("长城方块回读不一致: "+p);
                 }
             }
-            // 跨刻 只保留需复核的实体坐标；普通墙体仍逐格校验写入结果。
+            // 跨刻只保留需复核的实体坐标；普通墙体仍逐格校验写入结果。
             public boolean trackOnlyEntityPositions() { return true; }
             public Set<Point3i> trackedEntityPositions() { return prepared.entityPositions(); }
             public void finish(java.util.Set<Point3i> satisfied,boolean complete) {
-                // 跨刻 时实体位置可能已变；重试该块，不能把模板数据装到别的方块上。
+                // 跨刻时实体位置可能已变；重试该块，不能把模板数据装到别的方块上。
                 WallPlanSupport.requireCurrentEntityBlocks(chunk, plan, satisfied, prepared);
                 WallPlanSupport.writeBlockEntities(chunk,plan,satisfied);
                 WallPlanSupport.writeMarkers(chunk,plan,complete,prepared);
@@ -708,10 +634,6 @@ public final class WallBodyBackfill {
 
     /** 距上次进度日志的扫描轮数。 */
     private static long drainsSinceLog;
-    /** 是否允许为已进入主世界的玩家主动请求施工区块。 */
-    private static final java.util.concurrent.atomic.AtomicBoolean FORCE_LOAD =
-            new java.util.concurrent.atomic.AtomicBoolean(Boolean.parseBoolean(
-                    System.getProperty("greatwall.backfillForceLoad", "true")));
     private static final BackfillHints HINTS = new BackfillHints(IO);
     /** 安装读取器时采用的存档目录。 */
     private static volatile java.nio.file.Path installedRoot;
@@ -720,21 +642,21 @@ public final class WallBodyBackfill {
     private record ActiveBackfill(ChunkKey key, String hash, WallSettlementCursor<BlockState> cursor) {}
 
     private static final class State {
-        final Set<ChunkKey> pending = ConcurrentHashMap.newKeySet();
-        final BackfillCandidateSelection candidates = new BackfillCandidateSelection();
-        final Set<ChunkKey> knownOwners = ConcurrentHashMap.newKeySet();
+        final LoadedWallRepairs work;
+        final java.util.concurrent.atomic.AtomicInteger generated = new java.util.concurrent.atomic.AtomicInteger();
+
+        State(java.util.function.Predicate<ChunkKey> loaded) {
+            work = new LoadedWallRepairs(loaded);
+        }
+
         final WallRoadRecovery.Published published = new WallRoadRecovery.Published();
         volatile boolean inventoryReady;
         /** 从完工提示恢复、等待区块加载后核验的记录。 */
         final Set<ChunkKey> doneHint = ConcurrentHashMap.newKeySet();
-        final BackfillCompletions completed = new BackfillCompletions();
-        final Set<ChunkKey> settling = ConcurrentHashMap.newKeySet();
         final Map<ChunkKey, Integer> attempts = new ConcurrentHashMap<>();
-        /** 主动申请的区块票据。 */
-        final Map<ChunkKey, StartupRequest> requests = new ConcurrentHashMap<>();
         ActiveBackfill active;
         int tick;
-        int total;
+        int repairs;
         long measuredDrainTicks;
         long maxDrainNanos;
         boolean inventoryFailed;
@@ -745,17 +667,15 @@ public final class WallBodyBackfill {
         State state = level == null ? null : STATES.get(level);
         if (state == null) return 0;
         java.util.List<ChunkKey> back = new java.util.ArrayList<>();
-        for (ChunkKey k : state.completed.keys()) {
+        for (ChunkKey k : state.work.completed.keys()) {
             if (Math.abs(k.x() - centerChunkX) <= radiusChunks && Math.abs(k.z() - centerChunkZ) <= radiusChunks) {
                 back.add(k);
             }
         }
         for (ChunkKey k : back) {
-            state.completed.forget(k);
-            state.doneHint.remove(k);
-            state.pending.add(k);
-            state.candidates.ready(k);
             FORCE_REPAIR.add(k);
+            state.doneHint.remove(k);
+            state.work.retry(k);
         }
         HINTS.forget(back);
         GreatWallMod.LOGGER.info("[GreatWall:S1C] WALL_REPAINT_REQUEUED chunks={} center={},{} radius={}",

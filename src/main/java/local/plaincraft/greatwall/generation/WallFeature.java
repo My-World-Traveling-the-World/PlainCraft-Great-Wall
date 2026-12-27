@@ -38,6 +38,7 @@ public class WallFeature extends Feature<NoneFeatureConfiguration> {
             // 已写完区块仍需恢复道路保护与玩法索引。
             WallPlanSupport.markPlannedColumns(plan);
             local.plaincraft.greatwall.lifecycle.WorldServices.onWallChunkReady(server, chunk, plan);
+            WallBodyBackfill.featureComplete(server, plan);
             return true;
         }
 
@@ -79,6 +80,7 @@ public class WallFeature extends Feature<NoneFeatureConfiguration> {
         }
         if(result.complete()) {
             local.plaincraft.greatwall.lifecycle.WorldServices.onWallChunkReady(server,chunk,plan);
+            WallBodyBackfill.featureComplete(server, plan);
         } else {
             // 原版特征阶段不重跑，缺口交由加载事件与计划缓存补建。
             WallBodyBackfill.enqueueUnfinished(server, plan.owner());

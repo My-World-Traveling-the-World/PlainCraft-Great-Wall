@@ -174,6 +174,15 @@ public final class PlannerScheduler implements AutoCloseable {
         return List.copyOf(built);
     }
 
+    /** 分段阶段相互交叠，时长从本阶段可调度算起，包含队列等待。 */
+    private void timeStartup(long segment, String stage, CompletableFuture<?> completion) {
+        if (state.containsKey("startup-handoff")) return;
+        long started = System.nanoTime();
+        completion.thenRun(() -> GreatWallMod.LOGGER.info(
+                "[GreatWall:分段] WALL_SEGMENT_STAGE segment={} stage={} elapsedMs={}",
+                segment, stage, (System.nanoTime() - started) / 1_000_000L));
+    }
+
     public PlanLease<RouteShape> requireRoute(long segment, Priority priority) {
         var key = key(segment);
         promote(segment, priority);
@@ -182,6 +191,7 @@ public final class PlannerScheduler implements AutoCloseable {
             afterStructurePreparation(segment, result, () -> {
                 int stripes = landFirstPlanning() && !state.containsKey("startup-handoff")
                         ? Math.toIntExact(Math.ceilDiv(lanes.size(), Math.max(1, startupRange.segments()))) : 1;
+                timeStartup(segment, "route", result);
                 new RouteStage(key, priority, ridge, pump, this::enqueue, () -> sequence++).start(stripes, result);
             });
             return result.thenApply(v -> v);
@@ -590,9 +600,8 @@ public final class PlannerScheduler implements AutoCloseable {
                     .thenCombineAsync(nextFuture, (a, b) -> new RouteNeighborhood(a.center(), a.previous(), Optional.ofNullable(b)), pump)
                     .whenCompleteAsync((routes, failure) -> {
                         if (failure != null) { owned.forEach(PlanLease::close); result.completeExceptionally(failure); return; }
-                        var job = new HydroJob(routes, priority, result);
                         result.whenComplete((v, e) -> owned.forEach(PlanLease::close));
-                        enqueue(job);
+                        new HydroJob(routes, priority, result).start();
                     }, pump);
         }, pump);
     }
@@ -630,6 +639,7 @@ public final class PlannerScheduler implements AutoCloseable {
                 if (landFirstPlanning()) {
                     // 楼址依赖冻结水文，在地形通道上分批抽查，不能卡住调度线程。
                     var selected = new CompletableFuture<SelectedSites>();
+                    timeStartup(inputs.geometry.key().index(), "sites", selected);
                     result.whenComplete((value, failure) -> { if (!selected.isDone()) selected.cancel(false); });
                     selected.whenCompleteAsync((choice, failure) -> {
                         if (result.isDone()) return;
@@ -650,6 +660,7 @@ public final class PlannerScheduler implements AutoCloseable {
             CompletableFuture<SegmentPlan> result) {
         if (result.isDone()) return;
         try {
+            timeStartup(inputs.geometry.key().index(), "heightContract", result);
             var points = heights.samplePoints(inputs.geometry, inputs.prefix, choice.sites());
             var columns = requireSupplementalColumns(ContractColumnSamples.missing(points, choice.columns()),
                     priority,null,inputs.geometry.key().index());
@@ -1057,8 +1068,36 @@ public final class PlannerScheduler implements AutoCloseable {
             super(PlannerScheduler.this.sequence++, priority, "HYDROLOGY", result); this.routes = routes;
             result.thenAcceptAsync(cacheIo::persist, pump);
         }
+        /** 启动时让空闲通道分摊河床取证。只有收齐天然列后，才按里程判水、划分宽海与短跨。 */
+        void start() {
+            if (result.isDone()) return;
+            if (!usesLocalWaterBreaks || laneState.size() == 1 || state.containsKey("startup-handoff")) {
+                enqueue(this);
+                return;
+            }
+            long started = System.nanoTime();
+            try {
+                cursor = hydrology.prepareRouteSpan(routes, 96000);
+                var targets = new ArrayList<WallFinePlanner.Target>();
+                cursor.visitTrace((x, z) -> targets.add(new WallFinePlanner.Target(x, z, 0)));
+                long segment = routes.center().key().index();
+                var batch = requireSupplementalColumns(targets, priority, null, segment);
+                result.whenComplete((v, error) -> { if (error != null) batch.cancel(false); });
+                batch.thenAcceptAsync(columns -> {
+                    if (result.isDone()) return;
+                    for (var column : columns) cursor.provide(column.x(), column.z(), column.sample());
+                    GreatWallMod.LOGGER.info("[GreatWall:水文] WALL_HYDRO_TRACE segment={} columns={} elapsedMs={}",
+                            segment, columns.size(), (System.nanoTime() - started) / 1_000_000L);
+                    enqueue(this);
+                }, pump).whenComplete((v, error) -> { if (error != null) result.completeExceptionally(error); });
+            } catch (RuntimeException ex) {
+                result.completeExceptionally(ex);
+            }
+        }
+
         @Override boolean advance(NaturalTerrainOracle oracle, int limit) {
             if (cursor == null) cursor = hydrology.begin(routes, oracle, 96000, usesLocalWaterBreaks);
+            else if (this.oracle == null) cursor.bind(oracle);
             this.oracle = oracle;
             operations += limit;
             try {

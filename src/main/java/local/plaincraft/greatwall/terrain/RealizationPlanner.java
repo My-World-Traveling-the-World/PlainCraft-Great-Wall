@@ -650,13 +650,12 @@ public final class RealizationPlanner {
         // 编译拒绝与空体素分别计数，每类只记录首个候选的细节，避免多候选重复刷屏。
         int capFailed=0,capEmpty=0;
         var capSupports = memos == null ? new CapSupportMemo() : memos.capSupports;
-        FailureCode capFirstFailure=null;
+        String entranceReason = null;
         for(var attempt:candidates){
             var unsupported = capSupports.unsupported(attempt.frame(), p -> capSupport(input, p, bounds, known));
             if (unsupported != null) {
-                if (capEmpty++ == 0) local.plaincraft.greatwall.GreatWallMod.LOGGER.debug(
-                        "[GreatWall:diag] CAP_EMPTY s={} attemptGlobalSQ8={} walkY={} entranceReason=unsupported_all_variants first={}",
-                        s, attempt.globalSQ8(), attempt.frame().walkY(), unsupported);
+                capEmpty++;
+                if (entranceReason == null) entranceReason = "unsupported_all_variants at " + unsupported;
                 continue;
             }
             ComponentVoxels cap;
@@ -664,18 +663,14 @@ public final class RealizationPlanner {
             catch(WallFailure failure){
                 // 归属冲突或缺列时继续尝试更靠内的候选，其余失败交回调用方。
                 if(failure.code()!=FailureCode.OWNERSHIP_CONFLICT&&failure.code()!=FailureCode.T0_MISSING)throw failure;
-                if(capFailed++==0){
-                    capFirstFailure=failure.code();
-                    local.plaincraft.greatwall.GreatWallMod.LOGGER.warn(
-                            "[GreatWall:diag] CAP_CANDIDATE_FAILED s={} code={} detail={}",
-                            s,failure.code(),failure.getMessage());
-                }
+                capFailed++;
+                if (entranceReason == null) entranceReason = failure.code() + " " + failure.getMessage();
                 continue;
             }
             if(cap.voxels().isEmpty()){
-                if(capEmpty++==0)local.plaincraft.greatwall.GreatWallMod.LOGGER.warn(
-                        "[GreatWall:diag] CAP_EMPTY 收口无合格地面入口 s={} attemptGlobalSQ8={} walkY={} entranceReason={}",
-                        s,attempt.globalSQ8(),attempt.frame().walkY(),Objects.requireNonNullElse(GroundEntranceContract.lastRejectionReason(),"no_admissible_variant"));
+                capEmpty++;
+                if (entranceReason == null) entranceReason = Objects.requireNonNullElse(
+                        GroundEntranceContract.lastRejectionReason(), "no_admissible_variant");
                 continue;
             }
             long actual=attempt.globalSQ8();
@@ -703,11 +698,12 @@ public final class RealizationPlanner {
             return;
         }
         // 无可用收口时保留平直墙端，只累计退化诊断。
+        if (memos != null && !memos.degradedEnds.add(new RealizationWindow.CapEdge(wall, s, reverse))) return;
         capsDegraded++;
         if(capsDegraded<=8||capsDegraded%512==0){
             local.plaincraft.greatwall.GreatWallMod.LOGGER.warn(
-                    "[GreatWall:S1C] WALL_END_CAP_DEGRADED break={} candidates={} columns={} degraded={}",
-                    s,candidates.size(),input.columns().size(),capsDegraded);
+                    "[GreatWall:S1C] WALL_END_CAP_DEGRADED break={} reverse={} candidates={} empty={} failed={} firstReason={} degraded={}",
+                    s, reverse, candidates.size(), capEmpty, capFailed, entranceReason, capsDegraded);
         }
     }
     private ComponentVoxels compile(SiteKind kind,java.util.function.Supplier<ComponentInput> preparation,Input input) {

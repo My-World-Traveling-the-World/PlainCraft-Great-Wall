@@ -9,6 +9,29 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 相同水宽分别用河流和原始海洋群系验证，不能只把旧阈值整体放大。 */
 class ContinuousWallHydrologyTest {
+    @Test void parallelTraceKeepsCrossSeamClassificationAndChargesEvenWhenDeliveredInReverse() {
+        var routes = new RouteNeighborhood(route(1), Optional.of(route(0)), Optional.of(route(2)));
+        var classifier = new HydrologyClassifier(512);
+        BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) -> x >= 1810 && x < 2430
+                ? new ColumnSample(30, OptionalInt.of(63), OptionalInt.of(30), "minecraft:ocean", Quality.REFERENCE, false)
+                : AnalyticTerrainOracle.dry(74);
+        var coordinates = new LinkedHashMap<List<Integer>, ColumnSample>();
+        var parallel = classifier.prepareRouteSpan(routes, 24000);
+        parallel.visitTrace((x, z) -> coordinates.put(List.of(x, z), terrain.apply(x, z)));
+        assertFalse(coordinates.isEmpty());
+        coordinates.reversed().forEach((key, sample) -> parallel.provide(key.get(0), key.get(1), sample));
+        try (var baseline = new AnalyticTerrainOracle(terrain, true);
+             var unexpected = new AnalyticTerrainOracle((x, z) -> fail("批采命中后重复查询 " + x + "," + z), true)) {
+            var sequential = classifier.begin(routes, baseline, 24000, true);
+            parallel.bind(unexpected);
+            while (!sequential.done()) classifier.advance(sequential, 256);
+            while (!parallel.done()) classifier.advance(parallel, 47);
+            assertFalse(classifier.finish(sequential).isEmpty());
+            assertEquals(classifier.finish(sequential), classifier.finish(parallel));
+            assertEquals(sequential.logicalColumns(), parallel.logicalColumns());
+        }
+    }
+
     @Test void forcedCompletionReturnsTheOpenColumnWithoutMoreSampling() {
         var routes = new RouteNeighborhood(route(0), Optional.empty(), Optional.of(route(1)));
         var oracle = new NaturalTerrainOracle() {

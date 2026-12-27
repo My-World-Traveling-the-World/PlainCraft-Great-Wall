@@ -64,12 +64,13 @@ class BackfillCompletionsTest {
     void loadHintQueuesForVerificationRatherThanRecordingCompletion() throws Exception {
         var source = Files.readString(Path.of("src/main/java/local/plaincraft/greatwall/generation/WallBodyBackfill.java"));
         var onLoad = method(source, "public static void onChunkLoaded(");
-        // 核对真实事件入口通过结案组件处理，摘要匹配行为由组件用例覆盖。
-        assertFalse(onLoad.contains("state.completed.record("));
-        assertTrue(onLoad.contains("state.doneHint.remove(key) || plan != null) state.pending.add(key)"));
+        int marker = onLoad.indexOf("PublishedPlanPainter.preserveCompleted(");
+        assertTrue(marker >= 0 && onLoad.indexOf("state.work.finish(") > marker);
+        assertTrue(onLoad.contains("marker.complete(), marker.planHash(), plan.hash()"));
+        assertTrue(onLoad.contains("state.work.retry(key)"));
         var enqueue = method(source, "public static void enqueueCompiled(");
-        assertTrue(enqueue.contains("state.completed.matches(key, entry.getValue())"));
-        assertTrue(enqueue.contains("getChunkNow(key.x(), key.z()) == null"));
+        assertTrue(enqueue.contains("state.work.published(entry.getKey(), entry.getValue())"));
+        assertFalse(enqueue.contains("getChunkSource()"));
     }
 
     @Test

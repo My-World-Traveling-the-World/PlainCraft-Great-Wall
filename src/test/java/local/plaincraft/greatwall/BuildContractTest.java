@@ -242,22 +242,17 @@ class BuildContractTest {
                 || key.startsWith("text.plaincraft_great_wall");
     }
 
-    /** 启动补建通过异步区块请求取结果，禁止调用会阻塞主线程的 {@code ServerChunkCache.getChunkFuture}。 */
+    /** 不论主世界有没有玩家，施工都只能消费区块加载事件。 */
     @Test
-    void startupBackfillNeverUsesTheBlockingChunkRequest() throws IOException {
-        var file = java.nio.file.Path.of(
-                "src/main/java/local/plaincraft/greatwall/generation/WallBodyBackfill.java");
-        assertTrue(java.nio.file.Files.isRegularFile(file),
-                file + " is missing; this guard would pass while checking nothing");
-        var code = java.nio.file.Files.readString(file, StandardCharsets.UTF_8)
-                .replaceAll("(?s)/\\*.*?\\*/", "")
-                .replaceAll("(?m)//.*$", "");
-        assertFalse(code.contains(".getChunkFuture("),
-                "ServerChunkCache.getChunkFuture blocks the server thread inside its own startup pump and "
-                        + "deadlocks the world; use the ticket + getChunkFutureMainThread pair in requestChunk()");
-        assertTrue(code.contains("greatwall$request("),
-                "the non-blocking chunk request disappeared; the backfill cannot force a chunk without it");
-
+    void backfillNeverRequestsTerrainOrInstallsTickets() throws IOException {
+        var root = java.nio.file.Path.of("src/main/java/local/plaincraft/greatwall/generation");
+        for (var name : java.util.List.of("WallBodyBackfill", "LoadedWallRepairs", "WallBackfillSlice")) {
+            var code = java.nio.file.Files.readString(root.resolve(name + ".java"), StandardCharsets.UTF_8);
+            for (var call : java.util.List.of("greatwall$request(", "getChunkFuture(", ".addTicket(",
+                    ".getChunk(", "setChunkForced(", "backfillForceLoad")) {
+                assertFalse(code.contains(call), name + " 在自然加载以外请求区块 " + call);
+            }
+        }
     }
 
     /** 启动阶段只发布道路保护，落块交给游戏内补建，并验证先恢复保护再放行道路的入口接线。 */
@@ -271,7 +266,7 @@ class BuildContractTest {
                 "StartupRoadProtection.finishAfterRestore(() -> WallBodyBackfill.seedRoadGuardFromPlans(server.overworld()))"));
     }
 
-    /** 游戏内补建受每轮预算约束，区块请求通过后续轮次收取结果。 */
+    /** 游戏内仅对已加载区块分刻补建。 */
     @Test
     void drainNeverBlocksTheTickThread() throws IOException {
         var file = java.nio.file.Path.of(
@@ -293,24 +288,21 @@ class BuildContractTest {
                         + "player a frozen frame per attempt. Keep the request in flight and write it on a "
                         + "later drain instead.");
         assertFalse(code.contains("getChunkFuture("),
-                "drain() must not use the blocking chunk request; see requestChunk");
+                "补建只允许查询当前已加载的区块");
         assertTrue(code.contains("MAX_DRAIN_CHECKS") && code.contains("DRAIN_BUDGET_NANOS"),
                 "drain() lost its per-call bounds; a long queue would walk every key in one tick");
         assertTrue(code.contains("WallBackfillSlice.advance(cursor,"), "游戏内补建必须经过分批事务");
     }
 
     @Test
-    void forcedWallChunkTicketsRequireAPlayerInTheOverworld() throws IOException {
-        // 服务端尚无主世界玩家时，只处理自然加载的区块。
-        var file = java.nio.file.Path.of("src/main/java/local/plaincraft/greatwall/generation/WallBodyBackfill.java");
-        var code = java.nio.file.Files.readString(file, StandardCharsets.UTF_8)
-                .replaceAll("(?s)/\\*.*?\\*/", "").replaceAll("(?m)//.*$", "");
-        var calls = java.util.regex.Pattern.compile("\\brequestChunk\\s*\\(").matcher(code).results().count();
-        assertEquals(2, calls, "只有定义和唯一游戏内申请点，不能绕过玩家判据");
-        assertTrue(code.matches("(?s).*boolean mayLoadChunks = FORCE_LOAD\\.get\\(\\) && !level\\.players\\(\\)\\.isEmpty\\(\\);"
-                + ".*if \\(mayLoadChunks && state\\.requests\\.size\\(\\) < MAX_DRAIN_REQUESTS"
-                + ".*StartupRequest request = requestChunk\\(level, key, \"drain\"\\);.*"),
-                "启动结束但还没有玩家时，长城不能主动申请 FULL 区块");
+    void loadedWallLifecycleWiresBothArrivalOrdersAndGenerationCompletion() throws IOException {
+        var root = java.nio.file.Path.of("src/main/java/local/plaincraft/greatwall");
+        var service = java.nio.file.Files.readString(root.resolve("lifecycle/WorldServices.java"));
+        var feature = java.nio.file.Files.readString(root.resolve("generation/WallFeature.java"));
+        int loaded = service.indexOf("service.biomeChunks.loaded(");
+        assertTrue(loaded >= 0 && loaded < service.indexOf("WallBodyBackfill.onChunkLoaded(level, chunk)"));
+        assertTrue(service.contains("WallBodyBackfill.onChunkUnloaded("));
+        assertTrue(feature.contains("WallBodyBackfill.featureComplete(server, plan)"));
     }
 
     /** 行为由端口测试覆盖，此处核对实际生产入口和结案接线。 */
@@ -333,7 +325,7 @@ class BuildContractTest {
                     : "WallPlanSupport.writeMarkers(chunk,plan,complete)"));
         }
         assertTrue(backfill.contains("if (result.complete()) {"));
-        assertTrue(backfill.contains("state.completed.record(key, active.hash());"));
+        assertTrue(backfill.contains("state.work.finish(key, active.hash(),"));
         assertTrue(backfill.contains("return level.setBlock(new BlockPos(p.x(),p.y(),p.z()),target,flags)"));
         assertTrue(backfill.contains("updateFlags(authored,target.getLightEmission())"));
         assertTrue(feature.contains("WallBodyBackfill.enqueueUnfinished(server, plan.owner())"));

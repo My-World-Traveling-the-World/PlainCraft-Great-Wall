@@ -31,9 +31,21 @@ public final class HydrologyClassifier {
     }
 
     public Cursor begin(RouteNeighborhood routes, NaturalTerrainOracle oracle, int columnBudget, boolean useRouteSpan) {
+        var cursor = prepare(routes, columnBudget, useRouteSpan);
+        cursor.oracle = Objects.requireNonNull(oracle);
+        return cursor;
+    }
+
+    /** 连续墙沿固定轨迹采水。先展开跨段轨迹，再把独立列交给多条原生通道。 */
+    public Cursor prepareRouteSpan(RouteNeighborhood routes, int columnBudget) {
+        return prepare(routes, columnBudget, true);
+    }
+
+    private Cursor prepare(RouteNeighborhood routes, int columnBudget, boolean useRouteSpan) {
         if (columnBudget < 1 || columnBudget > 120000) throw new IllegalArgumentException("hydrology budget 1..120000");
         var c = new Cursor();
-        c.routes = Objects.requireNonNull(routes); c.oracle = Objects.requireNonNull(oracle); c.budget = columnBudget;
+        c.routes = Objects.requireNonNull(routes);
+        c.budget = columnBudget;
         // 路线跨度模式直接扫描沿线水段，启用海洋阈值后按连续墙规则分类。
         c.useRouteSpan = useRouteSpan;
         c.oceanBreakBlocks = useRouteSpan ? oceanBreakBlocks : 0;
@@ -605,6 +617,23 @@ public final class HydrologyClassifier {
         private ArcInterval crossing;
         private WaterClass classification;
         private Cursor() {}
+
+        /** 同一列可能在多个里程出现。批采按坐标去重，判水仍逐站按原次序计费。 */
+        public void visitTrace(java.util.function.BiConsumer<Integer, Integer> visitor) {
+            for (var cell : trace) visitor.accept(cell.x, cell.z);
+        }
+
+        public void provide(int x, int z, ColumnSample sample) {
+            if (oracle != null || owner != null) throw new IllegalStateException("水文判定已开始");
+            cache.put(((long) x << 32) ^ Integer.toUnsignedLong(z), Objects.requireNonNull(sample));
+        }
+
+        /** 只在领取正式通道后绑定游标，额外的自适应查询仍走原采样规则。 */
+        public void bind(NaturalTerrainOracle source) {
+            if (oracle != null || owner != null) throw new IllegalStateException("水文游标已经绑定");
+            oracle = Objects.requireNonNull(source);
+        }
+
         private void claimOwner() {
             if (owner == null) owner = Thread.currentThread();
             else if (owner != Thread.currentThread()) throw new IllegalStateException("hydrology cursor has another owner");

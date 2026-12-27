@@ -391,6 +391,37 @@ class PlannerSchedulerTest {
         }
     }
 
+    @Test void parallelStartupHydrologyMatchesTheSequentialGeometry() throws Exception {
+        var base = PlanningFixtures.recipe(37);
+        var c = base.config();
+        var config = new GenerationConfig(local.plaincraft.greatwall.model.WallRecipeRules.LAND_FIRST_PLANNING,
+                local.plaincraft.greatwall.model.WallRecipeRules.INTACT, c.segmentBlocks(), c.stationBlocks(),
+                c.columnBudget(), c.carrierAmplitude(), c.corridorHalfWidth(), c.segmentBytes(), c.terrainBytes(),
+                c.compiledBytes(), c.parametersHash());
+        var draft = new WorldRecipe(base.instance(), base.wallId(), base.seed(), base.dimension(), base.frozenSpawn(),
+                base.axis(), base.bounds(), config, base.terrainHash(), base.paletteHash(), base.templatesHash(), base.recipeHash());
+        String hash = local.plaincraft.greatwall.geometry.DeterministicHash.sha256(CanonicalCodec.recipe(draft));
+        var recipe = new WorldRecipe(base.instance(), hash, base.seed(), base.dimension(), base.frozenSpawn(),
+                base.axis(), base.bounds(), config, base.terrainHash(), base.paletteHash(), base.templatesHash(), hash);
+        // 窄河与跨段水面同时出现。四通道的取证顺序可以变化，几何、河床分类和逻辑列数必须一致。
+        java.util.function.Supplier<AnalyticTerrainOracle> terrain = () -> new AnalyticTerrainOracle((x, z) ->
+                x >= 1210 && x < 1230 || x >= 3010 && x < 3080
+                        ? AnalyticTerrainOracle.water(63, 58) : AnalyticTerrainOracle.dry(64), true);
+        var lanes = new ArrayList<OracleLane>();
+        for (int i = 0; i < 4; i++) lanes.add(new OracleLane(recipe.instance(), i, recipe.terrainHash(), terrain::get));
+        try (var io = Executors.newSingleThreadExecutor();
+             var scheduler = new PlannerScheduler(recipe, lanes, new SegmentCacheStore(directory.resolve("hydro"), recipe), io)) {
+            var reference = scheduler.computeGeometryNow(0, terrain.get());
+            scheduler.startupPump();
+            try (var lease = scheduler.requireGeometry(0, Priority.PLAYER)) {
+                var actual = lease.future().get(30, TimeUnit.SECONDS);
+                assertFalse(reference.water().isEmpty());
+                assertEquals(reference, actual);
+                assertTrue(scheduler.diagnostics().getOrDefault("supplemental-missing-columns", 0L) > 0);
+            }
+        }
+    }
+
     @Test void fragmentedWaterTerminatesGeometryAndPermanentPrefixWithoutChangingSamplingFailures() throws Exception {
         var recipe = PlanningFixtures.recipe(0);
         try (var io = Executors.newSingleThreadExecutor();
