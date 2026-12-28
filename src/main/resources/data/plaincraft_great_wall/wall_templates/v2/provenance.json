@@ -236,5 +236,101 @@
         ]
       ]
     }
+  },
+  "pass.nbt": {
+    "source": "云游四海 · 长城营造图鉴",
+    "sha256": "671ee6e58cd2dfa3eeb69a094e0f85b99aff58ea21079b6832c9ed2cf9eb7655",
+    "size_xyz": [
+      117,
+      50,
+      98
+    ],
+    "non_air": 90400,
+    "block_entities": 114,
+    "loot_containers": 44
+  },
+  "outpost.nbt": {
+    "source": "云游四海 · 长城营造图鉴",
+    "sha256": "e5034d448ecc42ab917d722c1c160bcd07b32f4d16a514ea898f0de99ed6088a",
+    "size_xyz": [
+      45,
+      34,
+      17
+    ],
+    "non_air": 10104,
+    "block_entities": 21,
+    "loot_containers": 11
+  },
+  "water.nbt": {
+    "source": "云游四海 · 长城营造图鉴",
+    "sha256": "312f92da280c10db7a357d7024bd29722418f457a4f6cdd97cef38043e98071d",
+    "size_xyz": [
+      83,
+      33,
+      21
+    ],
+    "non_air": 16552,
+    "block_entities": 33,
+    "loot_containers": 16
+  },
+  "bastion.nbt": {
+    "source": "云游四海 · 长城营造图鉴",
+    "sha256": "62d23153bf288ff36841615cb45e3600d4ac41733344ce28f1cf6fee92beebee",
+    "size_xyz": [
+      71,
+      41,
+      31
+    ],
+    "non_air": 28892,
+    "block_entities": 58,
+    "loot_containers": 17
+  },
+  "coast.nbt": {
+    "source": "云游四海 · 长城营造图鉴",
+    "sha256": "7d8bd7aa338e42926091259f26c6b97351d53aaf974cf88ff7b179108912eb0c",
+    "size_xyz": [
+      47,
+      34,
+      29
+    ],
+    "non_air": 17156,
+    "block_entities": 13,
+    "loot_containers": 7
+  },
+  "camp.nbt": {
+    "source": "云游四海 · 长城营造图鉴",
+    "sha256": "09fab251e9242838e3df8e1c2d0d32d80bb6a51a8226aae0f5e482cf818c0651",
+    "size_xyz": [
+      89,
+      28,
+      52
+    ],
+    "non_air": 27709,
+    "block_entities": 68,
+    "loot_containers": 32
+  },
+  "lodge.nbt": {
+    "source": "云游四海 · 长城营造图鉴",
+    "sha256": "352ac8202638daae6b7340fdaf57b3e274f6bcabe65e52c7cb690c98c5ec40a5",
+    "size_xyz": [
+      43,
+      28,
+      19
+    ],
+    "non_air": 10261,
+    "block_entities": 13,
+    "loot_containers": 4
+  },
+  "signal.nbt": {
+    "source": "云游四海 · 长城营造图鉴",
+    "sha256": "8fd2545e827b5bba326b1aeb8e1e15d0a93062abd9297673a3677abe003ce5e2",
+    "size_xyz": [
+      25,
+      23,
+      37
+    ],
+    "non_air": 5972,
+    "block_entities": 15,
+    "loot_containers": 6
   }
 }

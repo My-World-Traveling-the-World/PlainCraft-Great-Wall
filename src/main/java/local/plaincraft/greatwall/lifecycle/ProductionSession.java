@@ -28,6 +28,7 @@ import local.plaincraft.greatwall.gameplay.SiteRuntimeIndex;
 import local.plaincraft.greatwall.generation.*;
 import local.plaincraft.greatwall.planning.StructureObstacleIndex.OwnedBox;
 import local.plaincraft.greatwall.model.WallFailure;
+import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.persistence.ChunkEvidenceStore;
 import local.plaincraft.greatwall.persistence.HistoryJournal;
@@ -84,6 +85,8 @@ final class ProductionSession implements AutoCloseable {
     // 日志先于玩法开始恢复。即使恢复还没回调，关闭也必须等它释放写锁。
     private HistoryJournal history;
     private volatile GameplayServices gameplay;
+    // 施工发布与存档日志恢复独立完成。先发布的守卫也要保留站位朝向，等玩法就绪后再入世。
+    private final Map<SpawnSlot, Float> guardDirections = new ConcurrentHashMap<>();
     // 批量规划和发布共用同一个扫描门，避免晚到的预热通知绕过避让。
     private final StartupStructureGate structureGate = new StartupStructureGate();
     private final CompletableFuture<Void> startupStructuresReady = new CompletableFuture<>();
@@ -155,7 +158,8 @@ final class ProductionSession implements AutoCloseable {
     private synchronized void activateGameplay(ServerLevel level, Recovery recovery) {
         if (rejected()) return;
         var store = ChunkEvidenceStore.production(root.resolve("evidence"));
-        var ready = GameplayServices.assemble(services, level, history, recovery.replayedBeaconCount(), store, io);
+        var ready = GameplayServices.assemble(services, level, history, recovery.replayedBeaconCount(), store, io,
+                guardDirections);
         try {
             level.getDataStorage().set("plaincraft_great_wall", ready.worldState());
             services.activateSites(level, ready.sites(), ready.ignition(), ready.garrison());
@@ -202,6 +206,8 @@ final class ProductionSession implements AutoCloseable {
                 runtime, level.dimension().location().toString(), recipe.recipeHash(), BIOME_REGISTRY_EPOCH, server);
         candidate.markPackEnabled(true);
         candidate.bindIdentity(resolved.get());
+        if (recipe.config().templateVersion() == WallRecipeRules.LANDMARKS)
+            candidate.bindBuildings(lookup);
         biomeRuntime = candidate;
         GreatWallMod.LOGGER.info("[GreatWall:biome] identity {} bound; dedicated biome mode ON session={}",
                 runtimeId, runtime);
@@ -659,7 +665,13 @@ final class ProductionSession implements AutoCloseable {
                     vegetation.publishPrepared(plan.owner(), corridor);
                     active();
                     var biomes = biomeRuntime;
-                    if (biomes != null && !biomes.closed()) biomes.refreshPrepared(plan.owner(), corridor, 1);
+                    if (biomes != null && !biomes.closed()) biomes.refreshPrepared(plan, corridor, 1);
+                    for (var slot : plan.metadata().spawnSlots()) {
+                        var site = corridor.building(slot.site());
+                        if (site == null) continue;
+                        for (var post : site.posts()) if (post.slot().equals(slot))
+                            guardDirections.put(slot, post.facing().toYRot());
+                    }
                 }
             }
 

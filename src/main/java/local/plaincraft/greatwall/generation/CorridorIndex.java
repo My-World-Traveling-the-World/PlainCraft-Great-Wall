@@ -2,10 +2,17 @@ package local.plaincraft.greatwall.generation;
 
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import local.plaincraft.greatwall.component.BuildingLandmarks;
+import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.Bounds;
 import local.plaincraft.greatwall.model.WallTypes.PlanWindow;
+import local.plaincraft.greatwall.model.WallTypes.SiteId;
+import local.plaincraft.greatwall.model.WallTypes.SiteState;
+import local.plaincraft.greatwall.model.WallTypes.WorldRecipe;
 
 /** 一份冻结走廊供多个区块共享；树冠相交和群系距离都保留原来的 XZ 口径。 */
 public final class CorridorIndex {
@@ -15,6 +22,7 @@ public final class CorridorIndex {
     private final List<Bounds> boxes;
     private final Bounds[] spatialOrder;
     private final Node root;
+    private final Map<SiteId, BuildingLandmarks> buildings;
 
     public static CorridorIndex prepare(PlanWindow plans, String dimension) {
         return new CorridorIndex(dimension, CorridorBoxes.hard(plans, dimension));
@@ -25,21 +33,43 @@ public final class CorridorIndex {
         return new CorridorIndex(dimension, CorridorBoxes.hardForIndex(plans, dimension));
     }
 
+    /** 只在发布窗口投影一次楼体坐标；区块须再按实际编译成功的构件领取。 */
+    public static CorridorIndex prepareStartupWindow(PlanWindow plans, WorldRecipe recipe) {
+        if (recipe.config().templateVersion() != WallRecipeRules.LANDMARKS)
+            return prepareStartupWindow(plans, recipe.dimension());
+        var buildings = new HashMap<SiteId, BuildingLandmarks>();
+        for (var plan : plans.plans()) for (var site : plan.sites()) {
+            if (site.state() != SiteState.PLANNED) continue;
+            if (site.id().kind().building()) buildings.put(site.id(), BuildingLandmarks.of(site));
+        }
+        return new CorridorIndex(recipe.dimension(), CorridorBoxes.hardForIndex(plans, recipe.dimension()),
+                Map.copyOf(buildings));
+    }
+
+    public BuildingLandmarks building(SiteId site) { return buildings.get(site); }
+
     /** 合并仍有发布引用的窗口；单窗口沿用原索引，避免为每个查询重复建立空间树。 */
     public static CorridorIndex combine(String dimension, List<CorridorIndex> snapshots) {
         if (snapshots.size() == 1 && dimension.equals(snapshots.getFirst().dimension())) {
             return snapshots.getFirst();
         }
         var boxes = new java.util.LinkedHashSet<Bounds>();
+        var buildings = new HashMap<SiteId, BuildingLandmarks>();
         for (var snapshot : snapshots) {
             if (!dimension.equals(snapshot.dimension())) throw new IllegalArgumentException("走廊维度不一致");
             boxes.addAll(snapshot.boxes());
+            buildings.putAll(snapshot.buildings);
         }
-        return new CorridorIndex(dimension, List.copyOf(boxes));
+        return new CorridorIndex(dimension, List.copyOf(boxes), Map.copyOf(buildings));
     }
 
     CorridorIndex(String dimension, List<Bounds> boxes) {
+        this(dimension, boxes, Map.of());
+    }
+
+    private CorridorIndex(String dimension, List<Bounds> boxes, Map<SiteId, BuildingLandmarks> buildings) {
         this.dimension = Objects.requireNonNull(dimension);
+        this.buildings = buildings;
         this.boxes = List.copyOf(boxes);
         spatialOrder = this.boxes.toArray(Bounds[]::new);
         root = spatialOrder.length == 0 ? null : build(0, spatialOrder.length);

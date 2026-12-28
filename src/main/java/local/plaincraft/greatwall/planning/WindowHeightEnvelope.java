@@ -38,7 +38,7 @@ public final class WindowHeightEnvelope {
         boolean follow = WallRecipeRules.terrainFollowing(recipe.config());
         boolean grounded = WallRecipeRules.groundedApproaches(recipe.config());
         for (var plan : sorted) {
-            int[] targets = follow ? WallTerrainProfile.targets(plan, terrain, recipe.bounds().minY(), grounded, active)
+            int[] targets = follow ? WallTerrainProfile.targets(plan, terrain, recipe, active)
                     : legacyTargets(plan, terrain, active);
             int index = 0;
             for (var station : plan.stations().stations()) {
@@ -52,7 +52,9 @@ public final class WindowHeightEnvelope {
             var stations = list.stream().map(Node::station).toList();
             var levelArms = new ArrayList<ArcInterval>();
             if (grounded) {
-                WallGrade.alignBanks(stations, terrain, heights);
+                // 水关拱脚贴水面。两岸坡度由同一个纵坡求解器处理，旧版短跨的填基不再叠到水关上。
+                if (recipe.config().templateVersion() != WallRecipeRules.LANDMARKS)
+                    WallGrade.alignBanks(stations, terrain, heights);
                 for (var plan : sorted)
                     levelArms.addAll(SeaShore.levelArms(plan.geometry(), plan.prefix().lengthBeforeQ8()));
             }

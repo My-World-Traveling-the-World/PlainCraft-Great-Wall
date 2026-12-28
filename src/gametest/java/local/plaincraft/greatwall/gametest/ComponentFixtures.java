@@ -2,6 +2,16 @@ package local.plaincraft.greatwall.gametest;
 
 import java.lang.reflect.Proxy;
 import java.util.*;
+import local.plaincraft.greatwall.component.BeaconTower;
+import local.plaincraft.greatwall.component.ComponentTemplate;
+import local.plaincraft.greatwall.component.EndCap;
+import local.plaincraft.greatwall.component.EnemyTower;
+import local.plaincraft.greatwall.component.FortPlaceholder;
+import local.plaincraft.greatwall.component.Gate;
+import local.plaincraft.greatwall.component.Ramp;
+import local.plaincraft.greatwall.component.WallSection;
+import local.plaincraft.greatwall.component.WaterGate;
+import local.plaincraft.greatwall.decay.DecayField;
 import local.plaincraft.greatwall.decay.PaletteBinding;
 import local.plaincraft.greatwall.generation.*;
 import local.plaincraft.greatwall.geometry.Projection;
@@ -16,6 +26,34 @@ import net.minecraft.world.phys.AABB;
 
 /** 解析地形夹具，邻居查询始终读取内存视图。 */
 final class ComponentFixtures {
+    /** 早期八类程序化构件的独立夹具，楼台实物模板另有整墙回放。 */
+    static ComponentTemplate procedural(SiteKind kind, DecayField decay, PaletteBinding palette) {
+        return switch (kind) {
+            case WALL -> new WallSection(decay, palette);
+            case ENEMY_TOWER -> new EnemyTower(decay, palette);
+            case BEACON -> new BeaconTower(decay, palette);
+            case GATE -> new Gate(decay, palette);
+            case WATER_GATE -> new WaterGate(decay, palette);
+            case END_CAP -> new EndCap(decay, palette);
+            case RAMP -> new Ramp(decay, palette);
+            case FORT -> new FortPlaceholder(decay, palette);
+            default -> throw new IllegalArgumentException("实物楼台由模板配方组装，程序构件夹具不接收 " + kind);
+        };
+    }
+
+    static Bounds proceduralBounds(SiteKind kind) {
+        return switch (kind) {
+            case WALL -> new Bounds(-32,-32,-5,32,3,5);
+            case ENEMY_TOWER -> new Bounds(-5,-33,-5,6,8,6);
+            case BEACON -> new Bounds(-5,-32,-5,5,7,5);
+            case GATE, END_CAP -> new Bounds(-30,-33,-15,30,4,15);
+            case WATER_GATE -> new Bounds(-40,-32,-6,40,3,6);
+            case RAMP -> new Bounds(-30,-33,4,-6,3,15);
+            case FORT -> new Bounds(-24,-33,-24,24,8,24);
+            default -> throw new IllegalArgumentException("实物楼台由模板配方组装，程序构件夹具不接收 " + kind);
+        };
+    }
+
     static final String H="a".repeat(64);
     static final PaletteBinding PALETTE=(i,p,l,w,s,h)->BlockCatalog.specification(switch(p){
         case FLOOR,SLAB->Blocks.STONE_BRICK_SLAB.defaultBlockState();

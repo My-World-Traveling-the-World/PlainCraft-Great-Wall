@@ -2,13 +2,20 @@ package local.plaincraft.greatwall.compat.biome;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.google.gson.JsonParser;
+import com.mojang.serialization.JsonOps;
 import com.mojang.serialization.Lifecycle;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import local.plaincraft.greatwall.compat.road.WallRoadGuard;
+import local.plaincraft.greatwall.component.BuildingLandmarks;
 import local.plaincraft.greatwall.generation.CorridorIndex;
+import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.planning.PlanningFixtures;
 import net.minecraft.SharedConstants;
@@ -49,12 +56,77 @@ class BiomeSurfaceBoundaryTest {
         biomes = new MappedRegistry<>(Registries.BIOME, Lifecycle.stable());
         biomes.register(Biomes.PLAINS, source.getOrThrow(Biomes.PLAINS).value(), RegistrationInfo.BUILT_IN);
         biomes.register(Biomes.DESERT, source.getOrThrow(Biomes.DESERT).value(), RegistrationInfo.BUILT_IN);
+        biomes.register(GATE, source.getOrThrow(Biomes.FOREST).value(), RegistrationInfo.BUILT_IN);
         biomes.freeze();
         var settings = lookup.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD);
         sampler = RandomState.create(settings.value(), lookup.lookupOrThrow(Registries.NOISE), 20261225L).sampler();
     }
 
     @AfterEach void reset() { WallRoadGuard.clear(); }
+
+    private static final net.minecraft.resources.ResourceKey<Biome> GATE = net.minecraft.resources.ResourceKey.create(
+            Registries.BIOME, GreatWallBiomeRuntime.BIOME_ID.withPath("gate"));
+
+    @Test void landmarkPackDecodesEveryBuildingAndRegistersItsOwnIdentity() throws IOException {
+        var ops = VanillaRegistries.createLookup().createSerializationContext(JsonOps.INSTANCE);
+        String root = "/resourcepacks/great_wall_biome/data/plaincraft_great_wall/";
+        assertEquals(14, BuildingLandmarks.names().size());
+        for (var name : BuildingLandmarks.names()) {
+            try (var biome = getClass().getResourceAsStream(root + "worldgen/biome/" + name + ".json");
+                 var registration = getClass().getResourceAsStream(root + "lithostitched/biome_injector/"
+                         + name + "_registration.json")) {
+                assertNotNull(biome, name);
+                assertNotNull(registration, name);
+                var json = JsonParser.parseString(new String(biome.readAllBytes(), StandardCharsets.UTF_8));
+                Biome.DIRECT_CODEC.parse(ops, json).getOrThrow();
+                for (var stage : json.getAsJsonObject().getAsJsonArray("features"))
+                    for (var feature : stage.getAsJsonArray()) assertNotEquals("minecraft:trees_plains", feature.getAsString());
+                var injector = JsonParser.parseString(new String(registration.readAllBytes(), StandardCharsets.UTF_8));
+                assertEquals("plaincraft_great_wall:" + name, injector.getAsJsonObject().get("biome").getAsString());
+            }
+        }
+    }
+
+    @Test void publishedBuildingUsesItsOwnVolumeAboveAndBelowTheCorridorBand() {
+        var r = PlanningFixtures.recipe(0);
+        var h = PlanningFixtures.HASH;
+        var config = new GenerationConfig(WallRecipeRules.LAND_FIRST_PLANNING, WallRecipeRules.LANDMARKS,
+                2048, 4, 150000, 384, 512, 67108864, 67108864, 33554432, h);
+        var recipe = new WorldRecipe(r.instance(), r.wallId(), r.seed(), r.dimension(), r.frozenSpawn(), r.axis(),
+                r.bounds(), config, h, h, h, h);
+        var key = new ChunkKey(r.dimension(), -2, -3);
+        var plan = plans(-24, -40).plans().getFirst();
+        var gate = new SiteId(r.wallId(), SiteKind.GATE, 1);
+        var frame = new Frame(new Point2q(-44 * 256L + 128, -40 * 256L + 128), 1 << 30, 0, 79, true);
+        var site = new SiteRecord(gate, 0, frame, new Bounds(-100, 64, -59, 13, 106, -27),
+                SiteState.PLANNED, Optional.empty(), Optional.empty());
+        var window = new PlanWindow(List.of(new SegmentPlan(plan.geometry(), plan.prefix(), plan.stations(), List.of(site), h)));
+        var corridor = CorridorIndex.prepareStartupWindow(window, recipe);
+        var runtime = new GreatWallBiomeRuntime(UUID.randomUUID(), r.dimension(), h, 1, Runnable::run);
+        var parent = biomes.getHolderOrThrow(Biomes.DESERT);
+        runtime.bindIdentity(parent);
+        runtime.bindBuildings(biomes);
+        var empty = new ChunkWritePlan(key, h, h, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), h);
+        runtime.refreshPrepared(empty, corridor, 1);
+        assertTrue(runtime.zones(runtime.require(key).key()).isEmpty(), "未编译的楼址不能领取到访任务");
+        var built = new ChunkWritePlan(key, h, h, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
+                new WriteMetadata(h, 0, List.of(), Map.of(gate, DecayState.INTACT)), h);
+        var mask = runtime.refreshPrepared(built, corridor, 1);
+        var chunk = chunk();
+        for (int x = -30; x <= -18; x += 4)
+            chunk.setBlockState(new BlockPos(x, 64, -42), Blocks.STONE.defaultBlockState(), false);
+        Heightmap.primeHeightmaps(chunk, EnumSet.of(Heightmap.Types.WORLD_SURFACE));
+        assertTrue(GreatWallBiomeWriter.paint(chunk, sampler, mask, runtime));
+        assertTrue(chunk.getNoiseBiome(-7, 16, -11).is(GATE));
+        assertTrue(chunk.getNoiseBiome(-7, 25, -11).is(GATE), "楼顶高于普通走廊涂写带");
+        assertFalse(chunk.getNoiseBiome(-7, 26, -11).is(GATE));
+        assertEquals(parent, chunk.getNoiseBiome(-6, 16, -11), "接墙端属于普通长城群系");
+        assertTrue(GreatWallBiomeWriter.intersectsPaintedBiome(chunk, -26, -42, 100, 101, parent));
+        assertFalse(GreatWallBiomeWriter.paint(chunk, sampler, mask, runtime));
+        runtime.release(key);
+        assertTrue(runtime.zones(mask.key()).isEmpty());
+        runtime.closeAsync().join();
+    }
 
     @Test void nativeQuartPaintingAndStructureBoundaryAgreeAtEveryBuildHeight() {
         var chunk = chunk();

@@ -11,6 +11,7 @@ import local.plaincraft.greatwall.model.WallTypes.GenerationConfig;
 import local.plaincraft.greatwall.model.WallTypes.SegmentKey;
 import local.plaincraft.greatwall.model.WallTypes.WorldRecipe;
 import local.plaincraft.greatwall.persistence.SegmentCacheStore;
+import local.plaincraft.greatwall.persistence.WorldManifest;
 import local.plaincraft.greatwall.planning.PlanningFixtures;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -27,7 +28,8 @@ class ProductionRecipeVersionsTest {
     @Test void newWorldUsesRealTemplatesAndLegacyDigestRemainsIdentical() throws Exception {
         // 独立钉住正式入口，否则新算法可能只在手工构造的夹具中运行。
         assertEquals(18, ProductionRecipeVersions.newWorld().algorithmVersion());
-        assertEquals(4, ProductionRecipeVersions.newWorld().templateVersion());
+        assertEquals(5, ProductionRecipeVersions.newWorld().templateVersion());
+        assertNotEquals(ProductionRecipeVersions.templatesHash(4), ProductionRecipeVersions.templatesHash(5));
         assertNotEquals(ProductionRecipeVersions.templatesHash(3), ProductionRecipeVersions.templatesHash(4));
         assertEquals(1, WorldBootstrap.defaultConfig().templateVersion());
         assertEquals(WorldRecipeGuard.fingerprint(Map.of("templateVersion", new JsonPrimitive(1))),
@@ -78,9 +80,25 @@ class ProductionRecipeVersionsTest {
         assertEquals(sample, local.plaincraft.greatwall.terrain.FineSampleCache.load(file, oldIdentity).get(3, 5));
     }
 
+    @Test void reopeningAnAuthoredWorldKeepsItsFrozenTemplateAndSlotKeys(@TempDir Path directory) throws Exception {
+        var manifest = new WorldManifest(directory);
+        var current = ProductionRecipeVersions.newWorld();
+        var old = ProductionRecipeVersions.config(current.algorithmVersion(), 4, current.parametersHash());
+        var created = WorldRecipeSelection.open(manifest, false, 41, old);
+        var frozen = recipe(old, created.creation().instance());
+        manifest.freeze(frozen);
+        var opened = WorldRecipeSelection.open(manifest, true, 41, current);
+        assertEquals(old, opened.config());
+        assertEquals(frozen, opened.saved().orElseThrow());
+    }
+
     private static WorldRecipe recipe(GenerationConfig config) {
+        return recipe(config, PlanningFixtures.recipe(41).instance());
+    }
+
+    private static WorldRecipe recipe(GenerationConfig config, java.util.UUID instance) {
         var base = PlanningFixtures.recipe(41);
-        var raw = new WorldRecipe(base.instance(), base.wallId(), base.seed(), base.dimension(),
+        var raw = new WorldRecipe(instance, base.wallId(), base.seed(), base.dimension(),
                 base.frozenSpawn(), base.axis(), base.bounds(), config,
                 base.terrainHash(), base.paletteHash(), base.templatesHash(), base.recipeHash());
         var hash = DeterministicHash.sha256(CanonicalCodec.recipe(raw));

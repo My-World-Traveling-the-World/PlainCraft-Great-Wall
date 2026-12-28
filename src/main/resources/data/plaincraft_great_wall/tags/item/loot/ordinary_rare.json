@@ -1,8 +1,10 @@
 {
   "replace": false,
   "values": [
-    { "id": "#minecraft:bookshelf_books", "required": false },
-    "minecraft:book",
-    "minecraft:iron_ingot"
+    "minecraft:writable_book",
+    "minecraft:clock",
+    "minecraft:name_tag",
+    "minecraft:lantern",
+    "minecraft:emerald"
   ]
 }

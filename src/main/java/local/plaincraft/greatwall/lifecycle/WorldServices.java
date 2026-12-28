@@ -364,7 +364,7 @@ public final class WorldServices {
                         var mask = runtime.find(new ChunkKey(runtime.dimension(),
                                 chunk.getPos().x, chunk.getPos().z)).orElse(null);
                         if (mask != null && local.plaincraft.greatwall.compat.biome.GreatWallBiomeWriter.paint(
-                                chunk, level.getChunkSource().randomState().sampler(), mask, runtime.requireIdentity())) {
+                                chunk, level.getChunkSource().randomState().sampler(), mask, runtime)) {
                             biomeRefreshChanges++;
                             level.getChunkSource().chunkMap.resendBiomesForChunks(java.util.List.of(chunk));
                             local.plaincraft.greatwall.generation.WholeStructureRemoval.protectionPublished(level);
@@ -414,7 +414,7 @@ public final class WorldServices {
             if (runtime != null && runtime.identityBound() && level.dimension() == net.minecraft.world.level.Level.OVERWORLD) {
                 var mask = runtime.find(plan.owner()).orElse(null);
                 if (mask != null && local.plaincraft.greatwall.compat.biome.GreatWallBiomeWriter.paint(
-                        chunk, level.getChunkSource().randomState().sampler(), mask, runtime.requireIdentity())
+                        chunk, level.getChunkSource().randomState().sampler(), mask, runtime)
                         && chunk instanceof net.minecraft.world.level.chunk.LevelChunk) {
                     level.getChunkSource().chunkMap.resendBiomesForChunks(java.util.List.of(chunk));
                     local.plaincraft.greatwall.generation.WholeStructureRemoval.protectionPublished(level);

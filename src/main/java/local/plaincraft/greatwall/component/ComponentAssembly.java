@@ -320,7 +320,9 @@ final class ComponentAssembly {
 
     static int priority(SiteKind kind) {
         return switch (kind) {
-            case FORT -> 800; case GATE, WATER_GATE -> 700; case ENEMY_TOWER, BEACON -> 600;
+            case FORT, PASS, COAST -> 800;
+            case GATE, WATER_GATE, SLUICE -> 700;
+            case ENEMY_TOWER, BEACON, BASTION, CAMP, OUTPOST, LODGE, SIGNAL -> 600;
             case RAMP, END_CAP -> 550; case WALL -> 400;
         };
     }

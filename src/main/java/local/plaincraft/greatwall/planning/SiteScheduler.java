@@ -27,7 +27,21 @@ public final class SiteScheduler {
 
     public SiteScheduler(WorldRecipe recipe) { this.recipe = Objects.requireNonNull(recipe); }
     boolean imported() { return ImportedSiteGeometry.enabled(recipe); }
-    boolean coordinated() { return recipe.config().templateVersion() == WallRecipeRules.AUTHORED_ACCESS; }
+    boolean coordinated() { return WallRecipeRules.hasAuthoredAccess(recipe.config().templateVersion()); }
+    boolean landmarks() { return recipe.config().templateVersion() == WallRecipeRules.LANDMARKS; }
+
+    /** 一巡三千六百格。主关两翼留敌台，铺房、烽燧、营寨和堡楼穿插在各段之间。 */
+    private static SiteKind flank(long n) {
+        return switch ((int) (n % 12)) {
+            case 1 -> SiteKind.LODGE;
+            case 3 -> SiteKind.OUTPOST;
+            case 5 -> SiteKind.BASTION;
+            case 7 -> SiteKind.SIGNAL;
+            case 9 -> SiteKind.ENEMY_TOWER;
+            case 11 -> SiteKind.CAMP;
+            default -> throw new IllegalArgumentException("非侧楼里程 " + n);
+        };
+    }
 
     long firstGate(long s) { return Math.max(0, s / ((coordinated() ? 1800L : 800L) * 256) - 1); }
     long firstFort(long s) { return Math.max(0, s / ((coordinated() ? 3600L : 4000L) * 256) - 1); }
@@ -83,18 +97,56 @@ public final class SiteScheduler {
             if (coordinated() && kind == SiteKind.ENEMY_TOWER) {
                 int flank = n % 4 == 1 ? 1 : -1;
                 if ((n - flank) % 12 != 0) distance -= 16 * flank;
+                if (landmarks()) kind = flank(n);
             }
             add(sites, new SiteId(recipe.wallId(), kind, ordinal),
                     distance * 256, low, high, terminalS, geometries, prefixes);
         }
         for (long n = Math.max(1, firstGate(low)); gatePositionQ8(n) <= high; n++) {
-            add(sites, new SiteId(recipe.wallId(), SiteKind.GATE, n), gatePositionQ8(n), low, high, terminalS, geometries, prefixes);
+            var kind = landmarks() && n % 2 == 0 ? SiteKind.PASS : SiteKind.GATE;
+            add(sites, new SiteId(recipe.wallId(), kind, n), gatePositionQ8(n), low, high, terminalS, geometries, prefixes);
         }
         for (long n = firstFort(low); fortPositionQ8(n) <= high; n++) {
             add(sites, new SiteId(recipe.wallId(), SiteKind.FORT, n), fortPositionQ8(n), low, high, terminalS, geometries, prefixes);
         }
+        if (landmarks()) {
+            // 收尾台从进墙端到临海端共四十七格，最后一列落在有效墙线内。无限预热窗没有终点。
+            if (terminalS != Long.MAX_VALUE && terminalS > 256L * 256)
+                add(sites, new SiteId(recipe.wallId(), SiteKind.COAST, 0), terminalS - 24L * 256,
+                        low, high, terminalS, geometries, prefixes);
+            for (var g : window.segments()) {
+                long start = prefixes.get(g.key().index()).lengthBeforeQ8();
+                long end = Math.min(start + g.localSQ8().getLast(), terminalS);
+                for (var w : g.water()) {
+                    if (!crossable(w)) continue;
+                    long left = Math.max(start, start + w.crossing().fromQ8());
+                    long right = Math.min(end, start + w.crossing().toQ8());
+                    // 极窄水沟沿用连续墙基。宽水每约九百六十格留一座三孔水关。
+                    long span = right - left;
+                    if (span < 12L * 256) continue;
+                    int count = Math.max(1, Math.toIntExact((span + 480L * 256) / (960L * 256)));
+                    for (int i = 0; i < count; i++) {
+                        long s = left + (2L * i + 1) * span / (2 * count);
+                        add(sites, new SiteId(recipe.wallId(), SiteKind.SLUICE, s), s,
+                                low, high, terminalS, geometries, prefixes);
+                    }
+                }
+            }
+        }
         sites.sort(ORDER);
         return sites;
+    }
+
+    /** 已核实海床的宽水段沿用连续水墙施工，保留实测宽度。缺测和缺支撑的诊断继续交给收口逻辑。 */
+    static WaterEvidence continuousCrossing(WaterEvidence w) {
+        if (w.classification() != WaterClass.WIDE || !crossable(w)) return w;
+        return new WaterEvidence(w.crossing(), WaterClass.NARROW, w.channelWidthQ8(), w.crossingSpanQ8(),
+                w.waterTopY(), w.banks(), w.piers(), w.inputHash());
+    }
+
+    static boolean crossable(WaterEvidence w) {
+        return w.banks().isEmpty() && w.channelWidthQ8() > 0
+                && (w.classification() == WaterClass.WIDE || w.classification() == WaterClass.NARROW);
     }
 
     List<SiteRecord> select(List<SiteRecord> sites, long fromQ8, long toQ8) {
@@ -222,8 +274,15 @@ public final class SiteScheduler {
         result.sort(ORDER); return List.copyOf(result);
     }
 
-    private static int priority(SiteKind kind) {
-        return switch (kind) { case FORT -> 4; case GATE -> 3; case BEACON, ENEMY_TOWER -> 2; default -> 1; };
+    static int priority(SiteKind kind) {
+        return switch (kind) {
+            case COAST -> 6;
+            case SLUICE -> 5;
+            case FORT -> 4;
+            case GATE, PASS -> 3;
+            case BEACON, ENEMY_TOWER, CAMP, LODGE, SIGNAL, OUTPOST, BASTION -> 2;
+            default -> 1;
+        };
     }
     private static boolean overlaps(Bounds a, Bounds b) {
         return a.minX() < b.maxXExclusive() && b.minX() < a.maxXExclusive()

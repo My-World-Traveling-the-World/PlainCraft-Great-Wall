@@ -36,4 +36,4 @@
 - **寻找长城建筑**：
   - 使用 `/greatwall locate gate0`、`/greatwall locate gate`、`/greatwall locate tower`、`/greatwall locate beacon` 或 `/greatwall locate fort`（注意普通 `locate` 仅检索玩家周边已发现/已规划的站点，不会一次性揭示整张地图）。
 - **尝试超平坦展台**：
-  - 创建一个 **超平坦（Superflat）** 新世界。从出生点往西 400 格看门楼，向南每隔 160 格依次可见敌楼、带登城马道二的烽火台、角楼和澄海楼。各处都有 24 格的接墙直段。
+  - 创建一个 **超平坦（Superflat）** 新世界。从出生点往西 400 格看门楼，向南每隔 160 格依次可见敌楼、带登城马道二的烽火台、角楼、澄海楼、关城、小型敌台、水关、直通堡楼、临海收尾台、驻军营寨、小型铺房、独立烽燧。

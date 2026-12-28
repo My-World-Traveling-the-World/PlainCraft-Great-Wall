@@ -166,7 +166,8 @@ class FullWidthGateTest {
     @Test void shoreAndUnrelatedHighLanesDoNotRemoveTheLowerSteps() {
         var plan = plan(3, -791, -635, 85, 1, 0);
         var gate = plan.sites().getFirst();
-        var survey = ImportedGateAccess.survey(gate, plan.stations().stations(), plan.sites(), RECIPE.bounds(), p -> {
+        var survey = ImportedGateAccess.survey(gate, plan.stations().stations(), plan.sites(),
+                RECIPE.config().templateVersion(), RECIPE.bounds(), p -> {
             var land = p.z() == -649 ? AnalyticTerrainOracle.water(69, 61)
                     : AnalyticTerrainOracle.dry(p.z() == -645 ? 71 : 67);
             return new PlanningColumnView(p.x(), p.z(), land);

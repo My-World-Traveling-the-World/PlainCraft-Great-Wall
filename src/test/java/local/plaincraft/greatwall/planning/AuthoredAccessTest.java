@@ -13,8 +13,10 @@ import static org.junit.jupiter.api.Assertions.*;
 class AuthoredAccessTest {
     @BeforeAll static void bootstrap() { ImportedProductionPlanTest.bootstrap(); }
 
-    private static WorldRecipe recipe() {
-        var r = ImportedSiteScheduleTest.recipe(WallRecipeRules.AUTHORED_ACCESS);
+    private static WorldRecipe recipe() { return recipe(WallRecipeRules.AUTHORED_ACCESS); }
+
+    static WorldRecipe recipe(int version) {
+        var r = ImportedSiteScheduleTest.recipe(version);
         var c = r.config();
         var config = new GenerationConfig(WallRecipeRules.LAND_FIRST_PLANNING, c.templateVersion(), c.segmentBlocks(),
                 c.stationBlocks(), c.columnBudget(), c.carrierAmplitude(), c.corridorHalfWidth(), c.segmentBytes(),

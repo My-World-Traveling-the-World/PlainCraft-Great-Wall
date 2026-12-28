@@ -12,6 +12,7 @@ import local.plaincraft.greatwall.model.WallTypes.BlockEntityIntent;
 import local.plaincraft.greatwall.model.WallTypes.BlockSpec;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
 import local.plaincraft.greatwall.model.WallTypes.SiteId;
+import local.plaincraft.greatwall.model.WallTypes.SiteKind;
 import local.plaincraft.greatwall.terrain.BlockCatalog;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
@@ -33,12 +34,44 @@ public final class ImportedWallTemplate {
 
     public enum Asset {
         GATE("gate"), ENEMY_TOWER("enemy_tower"), BEACON("beacon"),
-        CORNER_TOWER("corner_tower"), CHENGHAI_TOWER("chenghai_tower");
+        CORNER_TOWER("corner_tower"), CHENGHAI_TOWER("chenghai_tower"),
+        PASS("pass", SiteKind.PASS, 117, 50, 98, 62),
+        OUTPOST("outpost", SiteKind.OUTPOST, 45, 34, 17, 8),
+        WATER("water", SiteKind.SLUICE, 83, 33, 21, 10),
+        BASTION("bastion", SiteKind.BASTION, 71, 41, 31, 15),
+        COAST("coast", SiteKind.COAST, 47, 34, 29, 14),
+        CAMP("camp", SiteKind.CAMP, 89, 28, 52, 46),
+        LODGE("lodge", SiteKind.LODGE, 43, 28, 19, 13),
+        SIGNAL("signal", SiteKind.SIGNAL, 25, 23, 37, 5);
 
         private final String name;
         private volatile ImportedWallTemplate loaded;
 
-        Asset(String name) { this.name = name; }
+        final Point3i dimensions;
+        final int axisZ;
+        private final SiteKind kind;
+
+        Asset(String name) {
+            this.name = name;
+            dimensions = null;
+            axisZ = 0;
+            kind = switch (name) {
+                case "gate" -> SiteKind.GATE;
+                case "enemy_tower" -> SiteKind.ENEMY_TOWER;
+                case "beacon" -> SiteKind.BEACON;
+                default -> SiteKind.FORT;
+            };
+        }
+
+        Asset(String name, SiteKind kind, int x, int y, int z, int axisZ) {
+            this.name = name;
+            this.kind = kind;
+            this.dimensions = new Point3i(x, y, z);
+            this.axisZ = axisZ;
+        }
+
+        public SiteKind kind() { return kind; }
+        public boolean landmarkOnly() { return dimensions != null; }
 
         public ImportedWallTemplate template() {
             var current = loaded;
@@ -108,7 +141,8 @@ public final class ImportedWallTemplate {
             }
             var size = new Point3i(dimensions.getInt(0), dimensions.getInt(1), dimensions.getInt(2));
             long volume = (long) size.x() * size.y() * size.z();
-            if (size.x() <= 0 || size.y() <= 0 || size.z() <= 0 || volume > 500_000) {
+            // 关城含两座院落，整件包围盒 573300 格。只为实际体素分配施工意图。
+            if (size.x() <= 0 || size.y() <= 0 || size.z() <= 0 || volume > 600_000) {
                 throw new IOException("模板尺寸超出单件预算: " + size);
             }
             var palette = root.getList("palette", Tag.TAG_COMPOUND);

@@ -26,11 +26,11 @@ class ImportedTemplateContainersTest {
         Bootstrap.bootStrap();
     }
 
-    @Test void allFiveRealTemplatesGiveEveryChestAndBarrelASeedWithoutCopyingSampleStock() {
+    @Test void allRealTemplatesGiveEveryChestAndBarrelASeedWithoutCopyingSampleStock() {
         // 用实物数量防空转：漏掉整个模板或一类容器都不能只靠循环内部的断言放行。
-        int[] solids = {37522, 19812, 9253, 9119, 117425};
-        int[] entities = {44, 73, 23, 52, 439};
-        int[] containers = {18, 21, 4, 25, 142};
+        int[] solids = {37522, 19812, 9253, 9119, 117425, 90400, 10104, 16552, 28892, 17156, 27709, 10261, 5972};
+        int[] entities = {44, 73, 23, 52, 439, 114, 21, 33, 58, 13, 68, 13, 15};
+        int[] containers = {18, 21, 4, 25, 142, 44, 11, 16, 17, 7, 32, 4, 6};
         var allSeeds = new HashSet<Long>();
         for (Asset asset : Asset.values()) {
             var template = asset.template();
@@ -55,7 +55,7 @@ class ImportedTemplateContainersTest {
             assertEquals(entities[asset.ordinal()], entityCount);
             assertEquals(containers[asset.ordinal()], containerCount);
         }
-        assertEquals(210, allSeeds.size());
+        assertEquals(347, allSeeds.size());
     }
 
     @Test void cornerTurnRotatesStairStateAndBothWallEndsTogether() {

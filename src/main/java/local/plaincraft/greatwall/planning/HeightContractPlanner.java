@@ -80,7 +80,10 @@ public final class HeightContractPlanner {
                 .sorted(Comparator.comparingLong(SiteRecord::globalSQ8).thenComparing(s -> s.id().kind().name())).toList()) {
             if (ImportedSiteGeometry.enabled(recipe)) {
                 int platformY = platforms.get(site.id());
-                for (var node : nodes) if (WallGrade.levelAt(site, node.s, grounded)) {
+                for (var node : nodes) {
+                    if (recipe.config().templateVersion() == WallRecipeRules.LANDMARKS)
+                        node.target = WallGrade.approach(node.target, platformY, site, node.s);
+                    if (!WallGrade.levelAt(site, node.s, grounded)) continue;
                     boolean straight = Math.abs(node.s - site.globalSQ8()) > ImportedSiteGeometry.extent(site.id()) * 256L;
                     node.hard = true;
                     node.target = grounded && straight ? Math.max(node.target, platformY) : platformY;

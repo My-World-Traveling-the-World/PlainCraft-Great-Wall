@@ -14,6 +14,17 @@ import static org.junit.jupiter.api.Assertions.*;
 class WallClearanceTest {
     private static final ChunkKey OWNER = new ChunkKey("minecraft:overworld", -95, -26);
 
+    @Test void stairEdgeDoesNotLowerTheYardAroundTheRestOfTheTower() {
+        var site = new SiteId("fixture", SiteKind.BEACON, 2);
+        var stone = new BlockSpec("minecraft:stone", Map.of());
+        var outline = new WallClearance.Outline();
+        outline.include(new VoxelIntent(new Point3i(0, 82, 0), IntentKind.SOLID, Part.CORE, stone, site, 400, true, false));
+        outline.include(new VoxelIntent(new Point3i(12, 72, 0), IntentKind.SOLID, Part.PARAPET, stone, site, 400, true, false));
+        assertEquals(81, outline.floor(1));
+        assertEquals(71, outline.floor(13));
+        assertEquals(75, outline.floor(12 + 6 * 16));
+    }
+
     @Test void fullGateRemovesAllElevenIntrusionsIncludingSevenBelowItsEaves() {
         net.minecraft.SharedConstants.tryDetectVersion();
         net.minecraft.server.Bootstrap.bootStrap();

@@ -10,6 +10,7 @@ final class WallGrade {
     static final int NORMAL_HEIGHT = 20;
     // 实物墙从马道下第十五层开始，平地额外五层是填基，横坡较高的一侧可先收掉填基。
     static final int BODY_HEIGHT = 15;
+    static final int BASE_ALLOWANCE = NORMAL_HEIGHT - BODY_HEIGHT;
     private static final int SHOULDER = 2;
 
     private WallGrade() {}
@@ -27,23 +28,37 @@ final class WallGrade {
     /** 楼口直墙先用完整十五层墙身，离开端面后每四格恢复一层填基。水墙始终以水面为底。 */
     static int target(ColumnSample column, boolean grounded, List<SiteRecord> sites, long arc) {
         int height = center(column, grounded);
-        if (!grounded || column.waterTopY().isPresent()) return height;
+        if (!grounded) return height;
         for (var site : sites) {
             if (site.state() != SiteState.PLANNED) continue;
+            if (column.waterTopY().isPresent() && site.id().kind() != SiteKind.SLUICE && site.id().kind() != SiteKind.COAST)
+                continue;
             long outside = Math.max(0, Math.abs(arc - site.globalSQ8()) - levelRadius(site, true));
-            height = Math.min(height, column.groundTopY() + BODY_HEIGHT + (int) (outside / (4 * 256)));
+            height = Math.min(height, surface(column) + BODY_HEIGHT + (int) (outside / (4 * 256)));
         }
         return height;
     }
 
     /** 门楼外的正交直墙仍长二十四格，端面外四格后即可沿直线接坡。 */
     private static long levelRadius(SiteRecord site, boolean grounded) {
-        int flat = grounded && site.id().kind() == SiteKind.GATE ? 4 : ImportedSiteGeometry.STRAIGHT;
+        int flat = grounded && switch (site.id().kind()) {
+            case GATE, PASS, CAMP, SIGNAL, COAST, SLUICE -> true;
+            default -> false;
+        } ? 4 : ImportedSiteGeometry.STRAIGHT;
         return (ImportedSiteGeometry.extent(site.id()) + flat) * 256L;
     }
 
     static boolean levelAt(SiteRecord site, long arc, boolean grounded) {
         return Math.abs(arc - site.globalSQ8()) <= levelRadius(site, grounded);
+    }
+
+    /** 先收低接墙处可省的填基，必要时再按两格一级接山。即使是水墙也至少保留十五层。 */
+    static int approach(int target, int platform, SiteRecord site, long arc) {
+        long outside = Math.max(0, Math.abs(arc - site.globalSQ8()) - levelRadius(site, true));
+        // 只收低楼口接引直墙，远处山体和其他楼位各自定高。
+        if (outside > ImportedSiteGeometry.STRAIGHT * 256L) return target;
+        int limit = platform + Math.toIntExact(outside / (2 * 256));
+        return Math.max(target - BASE_ALLOWANCE, Math.min(target, limit));
     }
 
     /** 两岸等高的短跨平接。岸上有高崖时仅借用正常墙高的五层填基余量，其余交由纵坡求解。 */

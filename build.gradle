@@ -178,6 +178,35 @@ tasks.named('processResources') {
         expand(version: project.version, loader_version: project.loader_version,
                 fabric_version: project.fabric_version)
     }
+    // 到访区沿用长城群系的气候和注册方式，门前、屋顶不长树。
+    def wall = 'resourcepacks/great_wall_biome/data/plaincraft_great_wall'
+    def sites = new groovy.json.JsonSlurper().parse(file('src/main/resources/data/plaincraft_great_wall/wall_templates/sites.json'))
+    def excludedFeature = 'minecraft:trees_plains'
+    inputs.property 'landmarkExcludedFeature', excludedFeature
+    sites.keySet().each { name ->
+        from("src/main/resources/${wall}/worldgen/biome/great_wall.json") {
+            into "${wall}/worldgen/biome"
+            rename { "${name}.json" }
+            filter { line -> line.trim() == "\"${excludedFeature}\"," ? null : line }
+        }
+        from("src/main/resources/${wall}/lithostitched/biome_injector/great_wall_registration.json") {
+            into "${wall}/lithostitched/biome_injector"
+            rename { "${name}_registration.json" }
+            filter { line -> line.replace('plaincraft_great_wall:great_wall', "plaincraft_great_wall:${name}") }
+        }
+    }
+}
+
+// 已用 Paxi 提供主群系的整合包只需叠加楼体数据，沿用原有的注册密度函数。
+tasks.register('landmarkPack', Zip) {
+    dependsOn tasks.named('processResources')
+    archiveFileName = 'great_wall_landmarks.zip'
+    destinationDirectory = layout.buildDirectory.dir('distributions')
+    from(layout.buildDirectory.dir('resources/main/resourcepacks/great_wall_biome')) {
+        exclude 'data/plaincraft_great_wall/worldgen/biome/great_wall.json'
+        exclude 'data/plaincraft_great_wall/lithostitched/biome_injector/great_wall_registration.json'
+        exclude 'data/plaincraft_great_wall/worldgen/density_function/**'
+    }
 }
 
 tasks.withType(JavaCompile).configureEach {

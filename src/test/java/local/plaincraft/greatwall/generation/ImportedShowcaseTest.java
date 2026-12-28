@@ -43,8 +43,17 @@ class ImportedShowcaseTest {
             case BEACON -> 9253 + 3113 - 9 - 6;
             case CORNER_TOWER -> 9119;
             case CHENGHAI_TOWER -> 117425;
+            case PASS -> 90400 + 11 * 19;
+            case OUTPOST -> 10104;
+            case WATER -> 16552;
+            case BASTION -> 28892;
+            case COAST -> 17156;
+            case CAMP -> 27709;
+            case LODGE -> 10261;
+            case SIGNAL -> 5972;
         };
-        assertEquals(building + 678 * 6 * (asset == Asset.CHENGHAI_TOWER ? 1 : 2), writes.size());
+        int arms = asset == Asset.CHENGHAI_TOWER || asset == Asset.COAST ? 1 : 2;
+        assertEquals(building + 678 * 6 * arms, writes.size());
         assertTrue(writes.keySet().stream().allMatch(p -> p.x() >= plot.minX() && p.x() <= plot.maxX()
                 && p.z() >= plot.minZ() && p.z() <= plot.maxZ()));
         if (asset == Asset.BEACON) {

@@ -18,13 +18,20 @@ class PlanBreakInspectionParityTest {
 
     @ParameterizedTest @EnumSource(Asset.class)
     void currentTemplateBuildingsAndTheirProtectedRejectionsMatchTheCellUnion(Asset asset) {
-        var f=ImportedProductionPlanTest.fixture(asset,asset.ordinal()%4,3);
+        int version = asset.landmarkOnly() ? local.plaincraft.greatwall.model.WallRecipeRules.LANDMARKS : 3;
+        var f=ImportedProductionPlanTest.fixture(asset,asset.ordinal()%4,version);
         assertEquals(SiteState.PLANNED,f.site().state());
         var index=ImportedProductionBoundaryTest.exactIndex(f.plan(),(x,z)->AnalyticTerrainOracle.dry(64));
         for(var protection:List.of(List.<Bounds>of(),List.of(f.site().bounds()))) {
             var result=compare(new RealizedCapSamplingTest.Fixture(f.recipe(),f.plan(),index,protection),false);
-            if(!protection.isEmpty())assertTrue(result.breaks().stream().anyMatch(b->b.reason()==BreakReason.CONFLICT),
-                    "建筑必须确实被拒绝，不能拿空断点给整段预检背书");
+            if (asset == Asset.COAST) {
+                long end = f.plan().geometry().terminal().orElseThrow().localSQ8();
+                // 收尾台紧接计划终点，保护冲突会把终点断带向前扩到楼体前缘外八格。
+                long start = protection.isEmpty() ? end : f.site().globalSQ8() - (23L + 8) * 256;
+                assertEquals(List.of(new BreakInterval(new ArcInterval(start, result.range().toQ8()),
+                        BreakReason.WORLD_LIMIT, BreakScope.PLANNED)), result.breaks());
+            } else if(!protection.isEmpty())assertTrue(result.breaks().stream().anyMatch(b->b.reason()==BreakReason.CONFLICT),
+                    () -> "建筑必须确实被拒绝，不能拿空断点给整段预检背书 " + result.breaks());
             else assertTrue(result.breaks().isEmpty(),"健康楼体必须确实通过，不能让两条相同的失败路径互相背书");
         }
     }
@@ -79,7 +86,8 @@ class PlanBreakInspectionParityTest {
 
     private record Counts(List<BreakInterval> breaks,int cellProbes,int planProbes,ArcInterval range) {}
     private static Counts compare(RealizedCapSamplingTest.Fixture f,boolean counted) {
-        var inputs=RealizedCapSamplingTest.inputs(f,f.index(),new CoveragePlanner(3,true));assertFalse(inputs.isEmpty());
+        var inputs=RealizedCapSamplingTest.inputs(f,f.index(),new CoveragePlanner(f.recipe().config().templateVersion(),true));
+        assertFalse(inputs.isEmpty());
         var all=new HashMap<Point3i,SurfaceProbe.ColumnView>();
         var expected=new ArrayList<BreakInterval>();var counter=new AtomicInteger();
         long from=inputs.keySet().stream().mapToLong(Long::longValue).min().orElseThrow()*64L*256;

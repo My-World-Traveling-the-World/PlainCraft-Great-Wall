@@ -30,7 +30,8 @@ class ImportedSiteHeightTest {
             var planner = new HeightContractPlanner(recipe);
             var columns = new HashMap<Point2q, ColumnSample>();
             for (var p : planner.samplePoints(geometry, f.plan().prefix(), List.of(f.site())))
-                columns.put(p, AnalyticTerrainOracle.dry(terrain + extra));
+                columns.put(p, asset == Asset.WATER ? AnalyticTerrainOracle.water(terrain + extra, terrain + extra - 9)
+                        : AnalyticTerrainOracle.dry(terrain + extra));
             var solved = assertDoesNotThrow(() -> planner.solveWithSites(geometry, f.plan().prefix(), List.of(f.site()), columns));
             var site = solved.sites().getFirst();
             if (extra == 0) {
@@ -63,7 +64,12 @@ class ImportedSiteHeightTest {
         for (var p : planner.samplePoints(geometry, f.plan().prefix(), List.of(f.site())))
             columns.put(p, AnalyticTerrainOracle.dry(64));
         var box = f.site().bounds();
-        columns.put(new Point2q(box.minX() * 256L + 128, box.minZ() * 256L + 128), AnalyticTerrainOracle.dry(310));
+        // 这两座楼的外包角是空地。将尖峰放到院内地坪，验证真实承重列越界后的原线恢复。
+        var peak = switch (asset) {
+            case PASS, CAMP -> ImportedSiteGeometry.layout(f.site()).place(new Point3i(42, 0, 28));
+            default -> new Point3i(box.minX(), 0, box.minZ());
+        };
+        columns.put(new Point2q(peak.x() * 256L + 128, peak.z() * 256L + 128), AnalyticTerrainOracle.dry(310));
         var solved = planner.solveWithSites(geometry, f.plan().prefix(), List.of(f.site()), columns);
         assertEquals(SiteState.SUPPRESSED, solved.sites().getFirst().state());
         for (var station : solved.stations().stations()) assertEquals(

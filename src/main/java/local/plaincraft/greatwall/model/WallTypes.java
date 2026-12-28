@@ -17,7 +17,18 @@ public final class WallTypes {
 
     // ── 枚举 ────────────────────────────────────────────────
 
-    public enum SiteKind { ENEMY_TOWER, BEACON, GATE, FORT, WATER_GATE, END_CAP, RAMP, WALL }
+    public enum SiteKind {
+        ENEMY_TOWER, BEACON, GATE, FORT, WATER_GATE, END_CAP, RAMP, WALL,
+        PASS, OUTPOST, SLUICE, BASTION, COAST, CAMP, LODGE, SIGNAL;
+
+        /** 历史窄河水门仍是程序化构件，三孔水关有独立的实物楼位。 */
+        public boolean building() {
+            return switch (this) {
+                case WALL, WATER_GATE, END_CAP, RAMP -> false;
+                default -> true;
+            };
+        }
+    }
 
     public enum SiteState { PLANNED, ABSORBED, SUPPRESSED, BUILT }
 

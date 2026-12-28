@@ -8,10 +8,10 @@ import java.nio.file.Path;
 import java.util.Optional;
 import local.plaincraft.greatwall.persistence.AtomicFiles;
 
-/** 新建超平坦的五处展位共用一张授权凭证，重进按已保存的位置和完工位续建。 */
+/** 新建超平坦的实物展位共用授权凭证，重进按已保存的位置和完工位续建。 */
 record ImportedShowcaseReceipt(long seed, int x, int z, int completed) {
     private static final String FILE = "greatwall/imported-showcase-v2.txt";
-    private static final int ALL = 0b11111;
+    private static final int ALL = (1 << local.plaincraft.greatwall.component.ImportedWallTemplate.Asset.values().length) - 1;
 
     static Optional<ImportedShowcaseReceipt> open(Path root, boolean newWorld, long seed, int x, int z)
             throws IOException {

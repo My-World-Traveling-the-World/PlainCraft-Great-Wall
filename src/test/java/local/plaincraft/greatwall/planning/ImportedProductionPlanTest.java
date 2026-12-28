@@ -129,7 +129,8 @@ class ImportedProductionPlanTest {
             }
             var body = components.get(f.site().id());
             assertNotNull(body, "必须走正式实现器生成整座楼，不能用独立模板编译器冒充接线");
-            assertEquals(asset.template().cells().size(), body.voxels().stream()
+            int courtyard = asset == Asset.PASS ? 11 * 19 : 0;
+            assertEquals(asset.template().cells().size() + courtyard, body.voxels().stream()
                     .filter(v -> v.kind() == IntentKind.SOLID && v.part() != Part.FOUNDATION).count());
             assertEquals(asset.template().cells().stream().filter(c -> c.entity() != null).count(), body.blockEntities().size());
             if (asset == Asset.ENEMY_TOWER) {
@@ -173,7 +174,7 @@ class ImportedProductionPlanTest {
             assertTrue(chunk.voxels().stream().anyMatch(v -> v.pos().equals(point) && v.walkable()));
             for (var v : chunk.voxels()) if (v.component().equals(body.id()))
                 assertEquals(blocks.get(v.pos()).state(), v.state(), "区块编译不能重新塑形实物的楼梯");
-            assertTrue(new CoveragePlanner(2).realizationOwners(new CellKey(f.recipe().recipeHash(), f.recipe().dimension(),
+            assertTrue(new CoveragePlanner(f.recipe().config().templateVersion()).realizationOwners(new CellKey(f.recipe().recipeHash(), f.recipe().dimension(),
                     Math.floorDiv(f.site().globalSQ8(), 64L * 256)), new PlanWindow(List.of(f.plan()))).contains(owner));
         }
     }
@@ -250,7 +251,7 @@ class ImportedProductionPlanTest {
     }
 
     static Fixture fixture(Asset asset, int rotation) {
-        return fixture(asset,rotation,2);
+        return fixture(asset, rotation, asset.landmarkOnly() ? 5 : 2);
     }
     // 同一冻结几何可切到当前模板版本对拍判据，避免所有新守卫仍只覆盖旧模板。
     static Fixture fixture(Asset asset, int rotation,int version) {
@@ -263,10 +264,11 @@ class ImportedProductionPlanTest {
                 new Point2q((-100L + dx * 1024 - dz * 512) * 256 + 128,
                         (-70L + dz * 1024 + dx * 512) * 256 + 128));
         var arcs = ArcLength.accumulate(points);
-        var geometry = new SegmentGeometry(new SegmentKey(recipe.recipeHash(), recipe.dimension(), 0), points, arcs, List.of(), Optional.empty(),
+        var terminal = asset == Asset.COAST ? Optional.of(new Terminal(0, s + 24L * 256, TerminalKind.WORLD_LIMIT))
+                : Optional.<Terminal>empty();
+        var geometry = new SegmentGeometry(new SegmentKey(recipe.recipeHash(), recipe.dimension(), 0), points, arcs, List.of(), terminal,
                 new Boundary(0, points.getFirst(), 84, H), new Boundary(1, points.getLast(), 84, H), 0, 0, H);
-        var kind = switch (asset) { case GATE -> SiteKind.GATE; case ENEMY_TOWER -> SiteKind.ENEMY_TOWER;
-            case BEACON -> SiteKind.BEACON; default -> SiteKind.FORT; };
+        var kind = asset.kind();
         var id = new SiteId(recipe.wallId(), kind, asset == Asset.CHENGHAI_TOWER ? 0 : 1);
         var center = local.plaincraft.greatwall.geometry.ArcLength.pointAt(geometry, s);
         var frame = ImportedSiteGeometry.cardinal(new Frame(center, dx * (1 << 30), dz * (1 << 30), 84, true));
@@ -275,7 +277,8 @@ class ImportedProductionPlanTest {
         var heights = new HeightContractPlanner(recipe);
         var columns = new HashMap<Point2q, ColumnSample>();
         var prefix = PrefixSummaryIndex.origin();
-        for (var p : heights.samplePoints(geometry, prefix, List.of(provisional))) columns.put(p, AnalyticTerrainOracle.dry(64));
+        var ground = asset == Asset.WATER ? AnalyticTerrainOracle.water(64, 56) : AnalyticTerrainOracle.dry(64);
+        for (var p : heights.samplePoints(geometry, prefix, List.of(provisional))) columns.put(p, ground);
         var table = heights.solve(geometry, prefix, List.of(provisional), columns);
         var site = new SiteScheduler(recipe).bindHeights(List.of(provisional), table).getFirst();
         var plan = new SegmentPlan(geometry, prefix, table, List.of(site), H);

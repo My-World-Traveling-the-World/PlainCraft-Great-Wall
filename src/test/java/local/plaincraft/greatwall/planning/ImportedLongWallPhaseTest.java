@@ -28,7 +28,7 @@ class ImportedLongWallPhaseTest {
             var ports = ImportedSiteGeometry.layout(site).ports();
             for (int p = 0; p < ports.size(); p++) {
                 var port = ports.get(p);
-                boolean incoming = ports.size() == 2 && p == 0;
+                boolean incoming = (ports.size() == 2 || asset == Asset.COAST) && p == 0;
                 long portS = ImportedSiteGeometry.portArc(site, p) / 256;
                 long from = incoming ? portS - 128 : portS, to = incoming ? portS : portS + 128;
                 var stations = new ArrayList<Station>();

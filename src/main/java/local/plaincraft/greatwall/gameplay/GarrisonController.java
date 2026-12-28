@@ -1,6 +1,7 @@
 package local.plaincraft.greatwall.gameplay;
 
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -13,6 +14,7 @@ import local.plaincraft.greatwall.GreatWallMod;
 import local.plaincraft.greatwall.diagnostics.WalkwayCollisionCheck;
 import local.plaincraft.greatwall.generation.TerrainMarkers;
 import local.plaincraft.greatwall.geometry.DeterministicHash;
+import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.DecayState;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
 import local.plaincraft.greatwall.model.WallTypes.SiteId;
@@ -77,6 +79,7 @@ public final class GarrisonController implements AutoCloseable {
     private final SiteRuntimeIndex sites;
     private final UUID session;
     private final Set<UUID> alive = ConcurrentHashMap.newKeySet();
+    private final Map<SpawnSlot, Float> directions;
     // addFreshEntity 内部会同步触发实体加载事件，由返回值统一判定本次落地。
     private Entity joining;
     private int tickCounter;
@@ -85,9 +88,16 @@ public final class GarrisonController implements AutoCloseable {
 
     public GarrisonController(UUID session, ServerLevel level, WorldRecipe recipe, DurableLog journal,
             SiteRuntimeIndex sites) {
+        this(session, level, recipe, journal, sites, Map.of());
+    }
+
+    /** 只读当前会话发布的朝向，槽位账本仍以站点和序号标识出生记录。 */
+    public GarrisonController(UUID session, ServerLevel level, WorldRecipe recipe, DurableLog journal,
+            SiteRuntimeIndex sites, Map<SpawnSlot, Float> directions) {
         this.session = Objects.requireNonNull(session, "session");
         this.level = Objects.requireNonNull(level, "level");
         this.recipe = Objects.requireNonNull(recipe, "recipe");
+        this.directions = Objects.requireNonNull(directions, "directions");
         this.ledger = new GarrisonLedger(Objects.requireNonNull(journal, "journal"), level.getServer(), this::confirmed);
         this.sites = Objects.requireNonNull(sites, "sites");
         // 玩法可能晚于实体加载事件就绪，先恢复已经在场的持久驻军配额。
@@ -181,11 +191,14 @@ public final class GarrisonController implements AutoCloseable {
         EntityType<?> type = EntityType.byString(slot.entityType()).orElse(null);
         if (type == null || !(type.create(level) instanceof Mob mob)) return false;
         mob.setUUID(identity.entity());
-        mob.moveTo(feet.x() + 0.5, feet.y(), feet.z() + 0.5, 0.0F, 0.0F);
+        float yaw = directions.getOrDefault(slot, 0.0F);
+        mob.moveTo(feet.x() + 0.5, feet.y(), feet.z() + 0.5, yaw, 0.0F);
         mob.setPersistenceRequired();
         mob.setCanPickUpLoot(false);
         var pos = new BlockPos(feet.x(), feet.y(), feet.z());
         mob.finalizeSpawn(level, level.getCurrentDifficultyAt(pos), MobSpawnType.STRUCTURE, null);
+        mob.setYHeadRot(yaw);
+        mob.setYBodyRot(yaw);
         if (mob instanceof Pillager) {
             mob.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.CROSSBOW));
             mob.setDropChance(EquipmentSlot.MAINHAND, 0.0F);
@@ -288,7 +301,9 @@ public final class GarrisonController implements AutoCloseable {
 
     private boolean ownsSite(SiteId site) {
         return recipe.wallId().equals(site.wallId())
-                && (site.kind() == SiteKind.ENEMY_TOWER || site.kind() == SiteKind.FORT);
+                && (site.kind() == SiteKind.ENEMY_TOWER || site.kind() == SiteKind.FORT
+                || recipe.config().templateVersion() == WallRecipeRules.LANDMARKS
+                && site.kind().building());
     }
 
     public void unloaded(Entity entity) {

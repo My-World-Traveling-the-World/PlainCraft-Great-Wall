@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTest;
@@ -18,6 +19,9 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.Rarity;
+import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.level.storage.loot.LootParams;
 import net.minecraft.world.level.storage.loot.LootTable;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSet;
@@ -32,7 +36,7 @@ import net.minecraft.world.phys.Vec3;
  */
 public final class LootResourceGameTests implements FabricGameTest {
     private static final String MOD = "plaincraft_great_wall";
-    private static final int SAMPLES = 256;
+    private static final int SAMPLES = 1024;
 
     @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 100)
     public void ordinaryNativeTableSamplesOnlyItsDeclaredRewards(GameTestHelper helper) throws IOException {
@@ -66,6 +70,19 @@ public final class LootResourceGameTests implements FabricGameTest {
         helper.succeed();
     }
 
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 100)
+    public void collectiblesFollowLoadedTags(GameTestHelper helper) {
+        var items = tagItems(MOD + ":loot/collectibles");
+        for (String source : Set.of("kaleidoscope_doll:all_dolls", "artifacts:artifacts", "c:music_discs",
+                "minecraft:decorated_pot_sherds")) {
+            var available = tagItems(source);
+            helper.assertTrue(items.containsAll(available), "缺少已加载的收藏品来源 " + source);
+            System.out.println("WALL_LOOT_TAG " + source + " members=" + available.size());
+        }
+        helper.assertTrue(items.contains("minecraft:archer_pottery_sherd"), "缺少原版弓箭纹样陶片");
+        helper.succeed();
+    }
+
     private static void sampleChest(GameTestHelper helper, String name, String guaranteed) throws IOException {
         var declared = declaredTable(helper, name);
         var table = table(helper, "chests/" + name, LootContextParamSets.CHEST);
@@ -78,6 +95,10 @@ public final class LootResourceGameTests implements FabricGameTest {
             int total = 0;
             for (var stack : result) {
                 String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+                if (stack.is(Items.ENCHANTED_BOOK)) {
+                    var enchantments = stack.getOrDefault(DataComponents.STORED_ENCHANTMENTS, ItemEnchantments.EMPTY);
+                    helper.assertTrue(!enchantments.isEmpty(), name + " 抽到了没有附魔的附魔书");
+                }
                 helper.assertTrue(declared.items().contains(id),
                         "the native table sampled a reward its own JSON never declares: " + id + " from " + name);
                 helper.assertTrue(!stack.isEmpty() && stack.getCount() > 0, "native reward stack must not be empty");
@@ -100,6 +121,9 @@ public final class LootResourceGameTests implements FabricGameTest {
         }
         helper.assertTrue(seen.contains(guaranteed),
                 "the guaranteed first pool must fire within " + SAMPLES + " seeds: " + guaranteed + " from " + name);
+        if (declared.items().contains("minecraft:enchanted_book")) {
+            helper.assertTrue(seen.contains("minecraft:enchanted_book"), name + " 固定种子抽样未产生附魔书");
+        }
         System.out.println("S1B_LOOT " + name + " samples=" + SAMPLES + " distinct=" + seen.size()
                 + " envelope=" + declared.minTotal() + ".." + declared.maxTotal() + " seen=" + seen);
     }
@@ -148,7 +172,7 @@ public final class LootResourceGameTests implements FabricGameTest {
                 }
             }
             if (poolMin == Integer.MAX_VALUE) poolMin = 0;
-            minTotal = Math.addExact(minTotal, Math.multiplyExact(rolls[0], poolMin));
+            if (!pool.has("conditions")) minTotal = Math.addExact(minTotal, Math.multiplyExact(rolls[0], poolMin));
             maxTotal = Math.addExact(maxTotal, Math.multiplyExact(rolls[1], poolMax));
         }
         return new Declared(Set.copyOf(items), Map.copyOf(counts), minTotal, maxTotal);
@@ -190,9 +214,32 @@ public final class LootResourceGameTests implements FabricGameTest {
 
     private static Set<String> entryItems(JsonObject entry) {
         var type = entry.get("type").getAsString();
+        if ((MOD + ":mod_treasure").equals(type)) {
+            var allowed = tagItems(MOD + ":loot/collectibles");
+            for (var item : BuiltInRegistries.ITEM) {
+                var rarity = item.components().get(DataComponents.RARITY);
+                if (rarity == Rarity.RARE || rarity == Rarity.EPIC) {
+                    allowed.add(BuiltInRegistries.ITEM.getKey(item).toString());
+                }
+            }
+            allowed.removeIf(id -> id.startsWith("minecraft:") || id.startsWith(MOD + ":"));
+            allowed.removeAll(tagItems(MOD + ":loot/treasure_exclusions"));
+            return allowed;
+        }
         var name = entry.get("name").getAsString();
+        if ("minecraft:book".equals(name) && entry.has("functions")) {
+            for (var element : entry.getAsJsonArray("functions")) {
+                if ("minecraft:enchant_randomly".equals(element.getAsJsonObject().get("function").getAsString())) {
+                    return Set.of("minecraft:enchanted_book");
+                }
+            }
+        }
         if ("minecraft:item".equals(type)) return Set.of(name);
         if (!"minecraft:tag".equals(type)) throw new AssertionError("unknown loot entry type " + type);
+        return tagItems(name);
+    }
+
+    private static Set<String> tagItems(String name) {
         var resolved = new HashSet<String>();
         BuiltInRegistries.ITEM.getTag(TagKey.create(Registries.ITEM, ResourceLocation.parse(name)))
                 .ifPresent(holders -> holders.stream().forEach(holder -> resolved.add(

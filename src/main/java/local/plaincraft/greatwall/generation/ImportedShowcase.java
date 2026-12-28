@@ -86,12 +86,7 @@ public final class ImportedShowcase {
     }
 
     static ComponentVoxels compile(Asset asset, Point3i feet, long seed) {
-        var site = new SiteId(RECEIPT, switch (asset) {
-            case GATE -> SiteKind.GATE;
-            case ENEMY_TOWER -> SiteKind.ENEMY_TOWER;
-            case BEACON -> SiteKind.BEACON;
-            case CORNER_TOWER, CHENGHAI_TOWER -> SiteKind.FORT;
-        }, asset.ordinal());
+        var site = new SiteId(RECEIPT, asset.kind(), asset.ordinal());
         return new ImportedWallLayout(asset, feet, Rotation.NONE).compileStraight(site, seed, WALL_RUN);
     }
 
@@ -251,7 +246,7 @@ public final class ImportedShowcase {
         }
 
         private void changeTickets(boolean add) {
-            // 同一时刻只持有一件的票，不在世界启动时同步拉取五座楼的区块。
+            // 一次只持有一座展位的区块票，完成后再切换到下一座。
             for (int cx = rect.minX() >> 4; cx <= rect.maxX() >> 4; cx++) {
                 for (int cz = rect.minZ() >> 4; cz <= rect.maxZ() >> 4; cz++) {
                     var chunk = new ChunkPos(cx, cz);

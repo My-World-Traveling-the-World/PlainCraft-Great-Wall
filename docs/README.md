@@ -4,6 +4,8 @@
 
 ## 文档目录
 
+[整墙 3D 模型](gallery/great-wall.stl) · [下载离线彩色图鉴](https://github.com/My-World-Traveling-the-World/PlainCraft-Great-Wall/raw/refs/heads/main/docs/gallery/index.html) · [14 类建筑到访条件](integration/ftb-quests.md)
+
 ### 1. 玩家与服主指南（`guide/`）
 
 - [安装指南](guide/installation.md)：运行环境、必需依赖、可选联动模组、C2ME 实验探针的版本要求与内置数据包启用方法

@@ -1,5 +1,41 @@
 # 万里长城开发指南与交接
 
+## 2026-12-28 18:29　十四类建筑已部署
+
+新建普通主世界采用算法 18 和楼体配方 v5。保持河流 → 长城 → 道路的启动顺序，长城随区块加载施工。整墙与楼体的选址、接地和水关见 [玩法指南](docs/guide/gameplay.md)。独立烽燧可按群系识别，烽火台的点火任务继续按原站点编号记账。
+
+### 客户端文件
+
+| 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| `mods/plaincraft-great-wall-0.7.156-api-standardization.jar` | 2,651,149 | `043d3a840f2ba5b04493b3e6db082c961f8bc21ec715ab6265b20c0b62ffb008` |
+| `config/paxi/datapacks/great_wall_landmarks.zip` | 22,018 | `295bd976576e4e2ab4c3a37e09a8025c5c0a859e98338728e2dd19ab26efda31` |
+
+仅替换已启用的长城 JAR。客户端使用 Paxi 的 `great_wall_biome`，随包增加建筑群系补充数据。已按解析后的 JSON 内容比对主群系、14 份独立注册、标签与 JAR 内置群系。其余 523 个模组目录条目的文件名、尺寸和修改时间核对一致。旧包和部署凭据在工作区 `_audit/长城八座建筑设计/正式十四类部署凭据/`。
+
+### 回归和预览
+
+- `build/landmarks-final.log` 记录 33 类 386 项 JUnit，失败、跳过和错误均为 0。覆盖 4,096 格干地楼位、640 格海段、旋转与接墙、断带、关城门洞和院外高点、抬高 10 格落梯等场景。
+- `build/landmarks-ground-gametest.log` 记录 28 项 Fabric GameTest。使用全新临时测试目录，选取 `BiomeWriterGameTests`、`GarrisonBirthGameTests`、`SiteRuntimeIndexGameTests`、`LootResourceGameTests`。独立隔离服暂停。
+- `build/landmarks-ground-package.log` 记录严格依赖校验下的 `remapJar landmarkPack processGametestResources verifyReleaseArtifacts`。新世界需复查实际群系到访、夜间驻军与跨区块施工。
+- [图鉴](docs/gallery/index.html) 自带模型与绘制代码，下载后可离线查看。整墙按正式模型拼接，展示范围 572 × 58 × 462 格，楼间直墙缩短，两个角楼转向。示意水面仅用于展示。原六类的房间视图包含试摆家具，战利品和驻军采用正式点位。浏览器已检查 14 类建筑的外观、内饰、屋顶或台面、接墙或通路、接地、战利品、驻军及群系。马道层从澄海楼出口可连到临海台。
+
+### 高墙边界
+
+四个方向实测关城后院外多出 100 格的高点不会抬升楼体，门洞内高出 4 格仍参与接地。缓坡样本没有额外填高。垂直落差 20、50、100 格时，崖脚相对常规墙高仍会多垫 14、44、94 格。可继续优化山口提前换线，山谷内直接截断填基会让墙顶失去连续坡道。
+
+## 2026-12-28　楼体配方 v5 首批六类构建记录
+
+客户端上次部署记录见下一节。本节产物在 `build/libs/plaincraft-great-wall-0.7.156-api-standardization.jar`，2,419,995 字节，SHA-256 `5452aca8989304ee65432cdaaba3abc46da0a0bb386edebfa9a8b8ff147127d5`。新世界使用算法 18、模板配方 5。已冻结的配方 4 继续按原版号和摘要校验。
+
+`ImportedTemplateFoundation` 按旋转后的原底板列选材。登城马道二的底层 384 列为圆石，两侧石砖护墙保留 2 格高差，外沿另有低收边。门楼两翼和敌楼外梯接 1 格高的矮墙。`ImportedGateAccess` 按紧邻踏步决定侧墙长度，`StartupCapEvidence` 与 `RealizationPlanner` 共用这份取样逻辑。敌楼西侧在模板局部 X49、50 转弯，转角净宽两格。
+
+客户端当前用 Paxi 加载主群系。`gradlew landmarkPack` 生成 `build/distributions/great_wall_landmarks.zip`，SHA-256 `71b686b1766783997f7f5d6a75bb61296e96c26f0e9dcf6dddb475adf0d463d9`，与原主群系包配套。已核对六个楼体群系的内容与当前 Paxi 主群系一致，各自使用独立注册 ID。内置完整包也含六个 ID。见 [FTB 到访说明](docs/integration/ftb-quests.md)。
+
+严格离线选测记录在 `build/landmarks-regression.log`，219 项全通过。默认 GameTest 工作目录保留了生成参数不同的旧测试世界，首次在加载阶段退出。用 `build/landmarks-fresh.init.gradle` 指向新临时世界重跑群系、驻军、站点索引和战利品，28 项全通过，见 `build/landmarks-gametest-fresh.log`。再次复测需使用新的空测试目录。`build/landmarks-package.log` 记录了发布校验。隔离服暂停，尚待客户端新世界验证。
+
+新版统一图鉴见本页顶部。工作区 `_audit/长城八座建筑设计/长城建筑 · 内饰与玩法图鉴.html` 也已更新为同一份文件。
+
 ## 2026-12-28 14:47　六款正式模板
 
 已将 `plaincraft-great-wall-0.7.156-api-standardization.jar` 部署到 WAYFARING。文件为 2,376,740 字节，SHA-256 `ee11366184a3e7805fe5c2c3cebc0b21fb34cc6282bdeb87eff6710018bbf10e`。客户端 524 个文件中仅启用的长城包发生变化。原包和回执在工作区 `_audit/R7R10客户端实测-20261228-1054/deployment-wall-144739/`。

@@ -9,6 +9,7 @@ import com.google.gson.JsonParser;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -18,10 +19,12 @@ import local.plaincraft.greatwall.model.WallTypes.SiteId;
 import local.plaincraft.greatwall.model.WallTypes.SiteKind;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Rotation;
 import org.junit.jupiter.api.Test;
 
-/** 验证宝箱战利品资源的三层池结构、抽取参数、标签白名单与资源引用，以及禁用物品边界。 */
+/** 验证基础物资、稀有奖励、可选模组珍品的抽取参数与资源引用。 */
 class LootResourceTest {
 
     /** 每张表：主池抽数 + 稀有触发概率。 */
@@ -37,7 +40,7 @@ class LootResourceTest {
             "minecraft:decorated_pot_sherds");
 
     @Test
-    void everyChestHasThreeTiersAndNeverEatsLuck() throws IOException {
+    void onlyTemplateContainersGainAnIndependentModRoll() throws IOException {
         for (var entry : TIERS.entrySet()) {
             String name = entry.getKey();
             double[] tier = entry.getValue();
@@ -45,7 +48,7 @@ class LootResourceTest {
             assertEquals(Set.of("type", "pools"), table.keySet(), name + ": no surprise fields");
             assertEquals("minecraft:chest", table.get("type").getAsString());
             JsonArray pools = table.getAsJsonArray("pools");
-            assertEquals(3, pools.size(), name + ": 必给 / 主池 / 稀有 三层");
+            assertEquals(name.equals("weathered") ? 3 : 4, pools.size(), name);
 
             // 必给层：固定 1 抽，不吃幸运
             JsonObject guaranteed = pools.get(0).getAsJsonObject();
@@ -67,6 +70,16 @@ class LootResourceTest {
             assertEquals(1, rolls.get("n").getAsInt());
             assertEquals(tier[2], rolls.get("p").getAsDouble(), 1.0e-9);
             assertTrue(rare.getAsJsonArray("entries").size() >= 3, name + ": 稀有池至少 3 条");
+            if (name.equals("weathered")) continue;
+            var bonus = pools.get(3).getAsJsonObject();
+            assertEquals(Set.of("rolls", "conditions", "entries"), bonus.keySet());
+            assertEquals(1, bonus.get("rolls").getAsInt());
+            var condition = bonus.getAsJsonArray("conditions").get(0).getAsJsonObject();
+            assertEquals("minecraft:random_chance", condition.get("condition").getAsString());
+            assertEquals(0.001, condition.get("chance").getAsDouble(), 1.0e-9);
+            assertEquals(1, bonus.getAsJsonArray("entries").size());
+            assertEquals("plaincraft_great_wall:mod_treasure",
+                    bonus.getAsJsonArray("entries").get(0).getAsJsonObject().get("type").getAsString());
         }
     }
 
@@ -90,7 +103,8 @@ class LootResourceTest {
     @Test
     void ourOwnLootTagsOnlyReferenceOptionalExternalTags() throws IOException {
         for (String file : List.of("armory_common", "armory_rare", "supplies_common",
-                "supplies_rare", "ordinary_common", "ordinary_rare", "weathered_common")) {
+                "supplies_rare", "ordinary_common", "ordinary_rare", "weathered_common",
+                "collectibles", "treasure_exclusions")) {
             JsonObject tag = resource("tags/item/loot/" + file);
             assertEquals(Set.of("replace", "values"), tag.keySet(), file);
             assertFalse(tag.get("replace").getAsBoolean());
@@ -113,13 +127,51 @@ class LootResourceTest {
     }
 
     @Test
-    void noDiamondNoNetheriteNoExperienceAnywhere() throws IOException {
+    void valuablesAreLimitedToTheBonusRollOfTemplateContainers() throws IOException {
+        var valuables = Set.of("minecraft:diamond", "minecraft:gold_ingot", "minecraft:enchanted_book");
         for (String name : TIERS.keySet()) {
-            String table = resource("loot_table/chests/" + name).toString();
-            assertFalse(table.contains("minecraft:diamond"), name + ": 红线 —— 不出钻石");
-            assertFalse(table.contains("netherite"), name + ": 红线 —— 不出下界合金");
-            assertFalse(table.contains("experience"), name + ": 经验不属于宝箱表");
+            var pools = resource("loot_table/chests/" + name).getAsJsonArray("pools");
+            for (int i = 0; i < 3; i++) {
+                var items = new HashSet<String>();
+                for (var element : pools.get(i).getAsJsonObject().getAsJsonArray("entries")) {
+                    var entry = element.getAsJsonObject();
+                    String id = entry.get("name").getAsString();
+                    items.add(id);
+                    if (id.startsWith("plaincraft_great_wall:loot/")) {
+                        for (var member : resource("tags/item/" + id.split(":")[1]).getAsJsonArray("values")) {
+                            if (member.isJsonPrimitive()) items.add(member.getAsString());
+                        }
+                    }
+                    if (!entry.has("functions")) continue;
+                    for (var action : entry.getAsJsonArray("functions")) {
+                        var function = action.getAsJsonObject();
+                        if (!function.get("function").getAsString().equals("minecraft:enchant_randomly")) continue;
+                        assertEquals("minecraft:book", id);
+                        assertEquals("#minecraft:on_random_loot", function.get("options").getAsString());
+                        items.add("minecraft:enchanted_book");
+                    }
+                }
+                assertFalse(items.stream().anyMatch(id -> id.contains("netherite") || id.contains("experience")));
+                items.retainAll(valuables);
+                boolean bonus = i == 2 && !name.equals("weathered");
+                assertEquals(bonus ? valuables : Set.of(), items, name + " 第 " + (i + 1) + " 层奖励配置");
+            }
         }
+    }
+
+    @Test
+    void modRarityAndOptionalCollectiblesDoNotRequireSpecificMods() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        // 只借用原版物品的品质组件，物品身份分别模拟第三方和原版注册表条目。
+        var mod = ResourceLocation.parse("example:find");
+        assertTrue(ModTreasure.eligible(mod, Items.GOLDEN_APPLE, false));
+        assertTrue(ModTreasure.eligible(mod, Items.ENCHANTED_GOLDEN_APPLE, false));
+        assertFalse(ModTreasure.eligible(mod, Items.CARROT, false));
+        assertTrue(ModTreasure.eligible(mod, Items.CARROT, true));
+        assertFalse(ModTreasure.eligible(mod, Items.PIG_SPAWN_EGG, true));
+        assertFalse(ModTreasure.eligible(mod, Items.COMMAND_BLOCK, true));
+        assertFalse(ModTreasure.eligible(ResourceLocation.parse("minecraft:golden_apple"), Items.GOLDEN_APPLE, true));
     }
 
     @Test

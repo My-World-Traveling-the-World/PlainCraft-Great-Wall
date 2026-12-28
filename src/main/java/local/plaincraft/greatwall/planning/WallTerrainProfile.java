@@ -1,6 +1,7 @@
 package local.plaincraft.greatwall.planning;
 
 import java.util.Arrays;
+import java.util.List;
 import local.plaincraft.greatwall.component.ImportedRibbonFootprint;
 import local.plaincraft.greatwall.component.ImportedSiteGeometry;
 import local.plaincraft.greatwall.geometry.FixedMath;
@@ -12,7 +13,9 @@ import local.plaincraft.greatwall.model.WallTypes.*;
 final class WallTerrainProfile {
     private WallTerrainProfile() {}
 
-    static int[] targets(SegmentPlan plan, FineHeightIndex terrain, int minimum, boolean grounded, Runnable active) {
+    static int[] targets(SegmentPlan plan, FineHeightIndex terrain, WorldRecipe recipe, Runnable active) {
+        int minimum = recipe.bounds().minY();
+        boolean grounded = WallRecipeRules.groundedApproaches(recipe.config());
         var stations = plan.stations().stations();
         long[] arc = new long[stations.size()];
         int[] targets = new int[stations.size()];
@@ -30,6 +33,8 @@ final class WallTerrainProfile {
             targets[i] = WallGrade.target(required(terrain, x, z), grounded, plan.sites(), arc[i]);
         }
         if (stations.size() < 2) return targets;
+        if (recipe.config().templateVersion() == WallRecipeRules.LANDMARKS)
+            trimSteepFill(targets, arc, end, stations, terrain);
         var ribbon = new ImportedRibbonFootprint(stations, plan.sites());
         long last = Math.min(end, arc[arc.length - 1]);
         long cell = 64L * 256;
@@ -39,7 +44,8 @@ final class WallTerrainProfile {
                 var column = terrain.at(x, z);
                 // 极少数锐角的外沿落在初始窄带之外，仍由施工前的补采和净空检查裁决。
                 if (column == null) return;
-                int height = grounded && column.waterTopY().isPresent() ? WallGrade.center(column, true)
+                int height = grounded && column.waterTopY().isPresent()
+                        ? WallGrade.target(column, true, plan.sites(), contract.globalSQ8())
                         : Math.max(column.groundTopY() + WallGrade.BODY_HEIGHT,
                         column.waterTopY().orElse(Integer.MIN_VALUE));
                 int index = Arrays.binarySearch(arc, contract.globalSQ8());
@@ -60,10 +66,12 @@ final class WallTerrainProfile {
             for (int z = bounds.minZ(); z < bounds.maxZExclusive(); z++)
                 for (int x = bounds.minX(); x < bounds.maxXExclusive(); x++)
                     highest = Math.max(highest, required(terrain, x, z).groundTopY());
-            int platform = ImportedSiteHeightPolicy.platform(site, highest, grounded,
+            int platform = ImportedSiteHeightPolicy.platform(site, highest, recipe.config(),
                     p -> WallGrade.surface(required(terrain, p.x(), p.z())));
             long extent = ImportedSiteGeometry.extent(site.id()) * 256L;
             for (int i = 0; i < arc.length; i++) {
+                if (recipe.config().templateVersion() == WallRecipeRules.LANDMARKS)
+                    targets[i] = WallGrade.approach(targets[i], platform, site, arc[i]);
                 if (!WallGrade.levelAt(site, arc[i], grounded)) continue;
                 // 楼内站线只供投影，楼外直墙仍须由真实墙幅复核。
                 boolean interior = Math.abs(arc[i] - site.globalSQ8()) < extent;
@@ -71,6 +79,26 @@ final class WallTerrainProfile {
             }
         }
         return targets;
+    }
+
+    /** 从低处按两格升一级反推上坡线。只收回山头多垫的五层，随后用完整墙幅再核对硬底线。 */
+    private static void trimSteepFill(int[] targets, long[] arc, long end, List<Station> stations, FineHeightIndex terrain) {
+        // 以每层 512 个弧长单位累计，短于两格的站间距离也能在下一站参与升坡。
+        long[] slope = new long[targets.length];
+        slope[0] = targets[0] * 512L;
+        for (int i = 1; i < arc.length && arc[i] <= end; i++)
+            slope[i] = Math.min(targets[i] * 512L, slope[i - 1] + (arc[i] - arc[i - 1]));
+        for (int i = arc.length - 1; i >= 0; i--) {
+            if (arc[i] > end) continue;
+            if (i + 1 < arc.length && arc[i+1] <= end)
+                slope[i] = Math.min(slope[i], slope[i + 1] + (arc[i + 1] - arc[i]));
+            int allowed = Math.toIntExact(Math.floorDiv(slope[i], 512L));
+            if (allowed >= targets[i]) continue;
+            var point = stations.get(i).point();
+            var column = required(terrain, FixedMath.floorBlock(point.xQ8()), FixedMath.floorBlock(point.zQ8()));
+            if (column.waterTopY().isEmpty())
+                targets[i] = Math.max(column.groundTopY() + WallGrade.BODY_HEIGHT, allowed);
+        }
     }
 
     private static ColumnSample required(FineHeightIndex terrain, int x, int z) {

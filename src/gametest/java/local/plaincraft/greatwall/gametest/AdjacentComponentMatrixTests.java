@@ -462,29 +462,11 @@ public final class AdjacentComponentMatrixTests implements FabricGameTest {
     }
 
     private static ComponentTemplate template(SiteKind kind, long seed) {
-        var d = new DecayField(seed); var p = ComponentFixtures.PALETTE;
-        return switch (kind) {
-            case WALL -> new WallSection(d, p); case ENEMY_TOWER -> new EnemyTower(d, p);
-            case BEACON -> new BeaconTower(d, p); case GATE -> new Gate(d, p);
-            case FORT -> new FortPlaceholder(d, p); case WATER_GATE -> new WaterGate(d, p);
-            case END_CAP -> new EndCap(d, p); case RAMP -> new Ramp(d, p);
-        };
-    }
-
-    private static Bounds envelope(SiteKind kind) {
-        return switch (kind) {
-            case WALL -> new Bounds(-32,-32,-5,32,3,5);
-            case ENEMY_TOWER -> new Bounds(-5,-33,-5,6,8,6);
-            case BEACON -> new Bounds(-5,-32,-5,5,7,5);
-            case GATE, END_CAP -> new Bounds(-30,-33,-15,30,4,15);
-            case WATER_GATE -> new Bounds(-40,-32,-6,40,3,6);
-            case RAMP -> new Bounds(-30,-33,4,-6,3,15);
-            case FORT -> new Bounds(-24,-33,-24,24,8,24);
-        };
+        return ComponentFixtures.procedural(kind, new DecayField(seed), ComponentFixtures.PALETTE);
     }
 
     private static Built build(SiteKind kind, long ordinal, int heading, boolean mixed) {
-        var base = ComponentFixtures.input(kind, envelope(kind), 0, 0, heading, DecayState.INTACT);
+        var base = ComponentFixtures.input(kind, ComponentFixtures.proceduralBounds(kind), 0, 0, heading, DecayState.INTACT);
         var f = base.site().frame();
         var s = new SiteRecord(new SiteId(WALL, kind, ordinal), base.site().globalSQ8(), f, base.site().bounds(),
                 SiteState.PLANNED, Optional.empty(), Optional.empty());
@@ -783,7 +765,7 @@ public final class AdjacentComponentMatrixTests implements FabricGameTest {
                     var a=points.get(edge);var b=points.get(edge+1);
                     long dx=b.xQ8()-a.xQ8(),dz=b.zQ8()-a.zQ8();double length=StrictMath.hypot(dx,dz);
                     var frame=new Frame(p,(int)StrictMath.round(dx*(1L<<30)/length),(int)StrictMath.round(dz*(1L<<30)/length),W,false);
-                    actual.add(new SiteRecord(old.id(),s,frame,Rasterizer.worldBounds(frame,envelope(old.id().kind())),
+                    actual.add(new SiteRecord(old.id(),s,frame,Rasterizer.worldBounds(frame,ComponentFixtures.proceduralBounds(old.id().kind())),
                             old.state(),old.absorbedBy(),old.reason()));
                 }
                 var heights=new HeightContractPlanner(recipe);var samples=new HashMap<Point2q,ColumnSample>();
@@ -811,7 +793,7 @@ public final class AdjacentComponentMatrixTests implements FabricGameTest {
                     int curveWalk=curve==null?W:WallSection.contract(stations,wx,wz).walkY();
                     if(curve!=null)for(var platform:this.sites){
                         var local=Rasterizer.localCell(platform.frame(),new Point3i(wx,platform.frame().walkY(),wz));
-                        var footprint=envelope(platform.id().kind());
+                        var footprint=ComponentFixtures.proceduralBounds(platform.id().kind());
                         if(local.x()>=footprint.minX()&&local.x()<footprint.maxXExclusive()
                                 &&local.z()>=footprint.minZ()&&local.z()<footprint.maxZExclusive())
                             curveWalk=platform.frame().walkY();

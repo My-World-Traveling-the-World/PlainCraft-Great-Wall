@@ -13,7 +13,7 @@
     {
       "rolls": { "type": "minecraft:uniform", "min": 2, "max": 4 },
       "entries": [
-        { "type": "minecraft:tag", "name": "plaincraft_great_wall:loot/ordinary_common", "expand": true, "weight": 40 },
+        { "type": "minecraft:tag", "name": "plaincraft_great_wall:loot/ordinary_common", "expand": true, "weight": 10 },
         {
           "type": "minecraft:item", "name": "minecraft:bread", "weight": 20,
           "functions": [{ "function": "minecraft:set_count", "count": { "type": "minecraft:uniform", "min": 1, "max": 2 } }]
@@ -35,14 +35,24 @@
     {
       "rolls": { "type": "minecraft:binomial", "n": 1, "p": 0.06 },
       "entries": [
-        { "type": "minecraft:tag", "name": "plaincraft_great_wall:loot/ordinary_rare", "expand": true, "weight": 65 },
+        { "type": "minecraft:tag", "name": "plaincraft_great_wall:loot/ordinary_rare", "expand": true, "weight": 12 },
         {
           "type": "minecraft:item", "name": "minecraft:book", "weight": 25,
           "functions": [{ "function": "minecraft:set_count", "count": { "type": "minecraft:uniform", "min": 1, "max": 2 } }]
         },
         { "type": "minecraft:item", "name": "minecraft:map", "weight": 10 },
-        { "type": "minecraft:tag", "name": "artifacts:artifacts", "expand": true, "weight": 4 }
+        {
+          "type": "minecraft:item", "name": "minecraft:book", "weight": 9,
+          "functions": [{ "function": "minecraft:enchant_randomly", "options": "#minecraft:on_random_loot" }]
+        },
+        { "type": "minecraft:item", "name": "minecraft:diamond", "weight": 1 },
+        { "type": "minecraft:item", "name": "minecraft:gold_ingot", "weight": 8 }
       ]
+    },
+    {
+      "rolls": 1,
+      "conditions": [{ "condition": "minecraft:random_chance", "chance": 0.001 }],
+      "entries": [{ "type": "plaincraft_great_wall:mod_treasure" }]
     }
   ]
 }

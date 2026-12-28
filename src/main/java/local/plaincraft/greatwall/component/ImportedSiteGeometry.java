@@ -24,17 +24,21 @@ public final class ImportedSiteGeometry {
             case BEACON -> Asset.BEACON;
             // 澄海楼只有一个接头，只能作起点；后续堡垒站用两头成直角的角楼。
             case FORT -> id.ordinal() == 0 ? Asset.CHENGHAI_TOWER : Asset.CORNER_TOWER;
+            case SLUICE -> Asset.WATER;
+            case PASS, OUTPOST, BASTION, COAST, CAMP, LODGE, SIGNAL -> Asset.valueOf(id.kind().name());
             default -> throw new IllegalArgumentException("不是实物建筑站点: " + id);
         };
     }
 
     public static int extent(SiteId id) {
-        return switch (asset(id)) {
+        var asset = asset(id);
+        return switch (asset) {
             case GATE -> 56;
             case ENEMY_TOWER -> 35;
             case BEACON -> 25;
             case CORNER_TOWER -> 24;
             case CHENGHAI_TOWER -> 0;
+            default -> asset.dimensions.x() / 2;
         };
     }
 
@@ -69,6 +73,7 @@ public final class ImportedSiteGeometry {
             case BEACON -> new Point3i(25, 15, 5);
             case CORNER_TOWER -> new Point3i(15, 15, 15);
             case CHENGHAI_TOWER -> new Point3i(46, 15, 0);
+            default -> new Point3i(extent(id), 15, asset.axisZ);
         };
         var feet = new Point3i(FixedMath.floorBlock(f.center().xQ8()), f.walkY(), FixedMath.floorBlock(f.center().zQ8()));
         var local = asset == Asset.GATE ? anchor : ImportedWallPorts.of(asset).getFirst().feet();
@@ -101,7 +106,7 @@ public final class ImportedSiteGeometry {
             int extent = extent(site.id()), reach = reach(site.id());
             if (distance >= reach * 256L) continue;
             var ports = layout(site).ports();
-            if (ports.size() == 1 && delta < 0) continue;
+            if (ports.size() == 1 && (site.id().kind() == SiteKind.COAST ? delta > 0 : delta < 0)) continue;
             Point2q guide;
             if (ports.size() == 2 && distance < extent * 256L) {
                 // 楼体内部不铺普通墙，但站表保持连续，供所有权投影及两侧高度合同使用。

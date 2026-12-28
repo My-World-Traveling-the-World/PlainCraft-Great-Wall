@@ -5,6 +5,31 @@
 > [!IMPORTANT]
 > 本模组**仅提供任务类型注册与底层查询接入，不内置任何 FTB Quests 任务章节、任务书界面或奖励配置**。整合包作者需自行在 FTB Quests 编辑器或 SNBT 文件中添加任务与奖励。
 
+## 按建筑到访
+
+新建普通主世界采用 v5 后，启用内置群系包 `great_wall_biome` 即可按建筑设置 FTB Quests 自带的 `biome` 任务。已经使用 Paxi 提供长城主群系和 `registration_zero` 的整合包，可以运行 `gradlew landmarkPack`，将 `build/distributions/great_wall_landmarks.zip` 放入 `config/paxi/datapacks/` 与主群系包一起加载。补充包提供 14 个建筑群系、对应的 Lithostitched 注册和群系标签。
+
+| 目标 | 群系 ID |
+| --- | --- |
+| 万里长城-门楼 | `plaincraft_great_wall:gate` |
+| 万里长城-敌楼 | `plaincraft_great_wall:enemy_tower` |
+| 万里长城-角楼 | `plaincraft_great_wall:corner_tower` |
+| 万里长城-澄海楼 | `plaincraft_great_wall:chenghai_tower` |
+| 万里长城-烽火台 | `plaincraft_great_wall:beacon` |
+| 万里长城-登城马道 | `plaincraft_great_wall:stair2` |
+| 万里长城-关城 | `plaincraft_great_wall:pass` |
+| 万里长城-小型敌台 | `plaincraft_great_wall:outpost` |
+| 万里长城-水关 | `plaincraft_great_wall:water` |
+| 万里长城-直通堡楼 | `plaincraft_great_wall:bastion` |
+| 万里长城-临海收尾台 | `plaincraft_great_wall:coast` |
+| 万里长城-驻军营寨 | `plaincraft_great_wall:camp` |
+| 万里长城-小型铺房 | `plaincraft_great_wall:lodge` |
+| 万里长城-独立烽燧 | `plaincraft_great_wall:signal` |
+
+到访区随已编译楼体发布。站在楼内平台或马道上稍停，边缘判定受原版四格群系单元和采样偏移影响。同类任意一座均可触发。普通城墙仍使用 `plaincraft_great_wall:great_wall`，通用群系标签为 `#plaincraft_great_wall:is_great_wall`。要记录点亮了哪座烽火台，使用下面的烽火任务。
+
+独立烽燧的到访任务使用 `plaincraft_great_wall:signal`。点火计数仍由原烽火台的正式点火位触发。
+
 ## 注册的任务类型
 
 由 `local.plaincraft.greatwall.compat.ftb.FtbIntegration` 在 `FabricLoader.getInstance().isModLoaded("ftbquests")` 为真时初始化：

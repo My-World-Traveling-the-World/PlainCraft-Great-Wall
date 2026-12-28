@@ -18,25 +18,25 @@ public final class ImportedGateBody {
     private ImportedGateBody() {}
 
     private static final class Foundation {
-        // 全局底层只扫一次，后续门楼站点复用同一块底板和填料。
+        // 同一实物模板的各个站点共用底板材质表。
         private static final ImportedTemplateFoundation PROFILE =
                 ImportedTemplateFoundation.inspect(ImportedWallTemplate.Asset.GATE.template());
     }
 
     public static ComponentVoxels compile(SiteId site, Point3i wallFeet, Rotation rotation, long worldSeed) {
         // 离线核对模板本体时没有地形，不假造平地证据把它当作施工结果。
-        return compileInternal(site, wallFeet, rotation, worldSeed, null, null, List.of());
+        return compileInternal(site, wallFeet, rotation, worldSeed, null, null, List.of(), true);
     }
 
     public static ComponentVoxels compileOnTerrain(SiteId site, Point3i wallFeet, Rotation rotation, long worldSeed,
             DimensionBounds limits, Function<Point3i, SurfaceProbe.ColumnView> columns) {
         return compileInternal(site, wallFeet, rotation, worldSeed,
-                java.util.Objects.requireNonNull(limits), java.util.Objects.requireNonNull(columns), List.of());
+                java.util.Objects.requireNonNull(limits), java.util.Objects.requireNonNull(columns), List.of(), true);
     }
 
     static ComponentVoxels compileInternal(SiteId site, Point3i wallFeet, Rotation rotation, long worldSeed,
             DimensionBounds limits, Function<Point3i, SurfaceProbe.ColumnView> columns,
-            List<ImportedGateAccess.Tread> treads) {
+            List<ImportedGateAccess.Tread> treads, boolean byColumn) {
         if (site.kind() != SiteKind.GATE) throw new IllegalArgumentException("门楼本体只接受 GATE 站点");
         var geometry = ImportedGateGeometry.gate();
         var template = ImportedWallTemplate.Asset.GATE.template();
@@ -84,11 +84,11 @@ public final class ImportedGateBody {
             }
             // 只延长真底板的列；把地下的实际落块也纳入构件包络及后续区块证明。
             base = Math.min(base, Foundation.PROFILE.append(voxels, site, p -> geometry.place(p, wallFeet, rotation),
-                    rotation, limits, columns));
+                    rotation, limits, columns, byColumn));
         }
         var bounds = new Bounds(Math.min(a.x(), b.x()), base, Math.min(a.z(), b.z()),
                 Math.max(a.x(), b.x()) + 1, b.y() + 1, Math.max(a.z(), b.z()) + 1);
-        if (!treads.isEmpty()) bounds = ImportedGateAccess.append(voxels, site, bounds, treads);
+        if (!treads.isEmpty()) bounds = ImportedGateAccess.append(voxels, site, bounds, treads, Foundation.PROFILE);
         var routes = List.of(walk.stream().map(p -> geometry.place(p, wallFeet, rotation)).toList());
         return ComponentAssembly.hashed(site, bounds, voxels, entities, List.of(), routes);
     }

@@ -1,12 +1,11 @@
 {
   "replace": false,
   "values": [
-    { "id": "#c:foods/bread", "required": false },
-    { "id": "#c:foods/cooked_meats", "required": false },
-    { "id": "#c:foods/cooked_fishes", "required": false },
-    { "id": "#c:foods/fruits", "required": false },
-    { "id": "#c:crops", "required": false },
-    "minecraft:bread",
+    "minecraft:apple",
+    "minecraft:carrot",
+    "minecraft:baked_potato",
+    "minecraft:cooked_cod",
+    "minecraft:dried_kelp",
     "minecraft:cooked_porkchop"
   ]
 }

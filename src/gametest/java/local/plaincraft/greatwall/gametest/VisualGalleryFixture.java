@@ -13,16 +13,13 @@ import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import local.plaincraft.greatwall.component.BeaconTower;
-import local.plaincraft.greatwall.component.ComponentTemplate;
 import local.plaincraft.greatwall.component.EndCap;
 import local.plaincraft.greatwall.component.EnemyTower;
-import local.plaincraft.greatwall.component.FortPlaceholder;
 import local.plaincraft.greatwall.component.Gate;
 import local.plaincraft.greatwall.component.Ramp;
 import local.plaincraft.greatwall.component.WallSection;
 import local.plaincraft.greatwall.component.WaterGate;
 import local.plaincraft.greatwall.decay.DecayField;
-import local.plaincraft.greatwall.decay.PaletteBinding;
 import local.plaincraft.greatwall.decay.PaletteResolver;
 import local.plaincraft.greatwall.decay.PaletteTypes.BiomeStation;
 import local.plaincraft.greatwall.decay.PaletteTypes.Variant;
@@ -145,7 +142,7 @@ public final class VisualGalleryFixture {
     /** 向材料测试提供与画廊生成、核对共用的编译入口。 */
     static ComponentVoxels compile(Spec spec) {
         var kind = KINDS.get(spec.templateId());
-        return template(kind, DECAY, RESOLVER)
+        return ComponentFixtures.procedural(kind, DECAY, RESOLVER)
                 .compile(input(kind, spec.variant(), spec.decay(), spec.origin(), spec.headingDegrees()));
     }
 
@@ -184,19 +181,6 @@ public final class VisualGalleryFixture {
         return true;
     }
 
-    private static ComponentTemplate template(SiteKind kind, DecayField decay, PaletteBinding palette) {
-        return switch (kind) {
-            case WALL -> new WallSection(decay, palette);
-            case ENEMY_TOWER -> new EnemyTower(decay, palette);
-            case BEACON -> new BeaconTower(decay, palette);
-            case GATE -> new Gate(decay, palette);
-            case WATER_GATE -> new WaterGate(decay, palette);
-            case END_CAP -> new EndCap(decay, palette);
-            case RAMP -> new Ramp(decay, palette);
-            case FORT -> new FortPlaceholder(decay, palette);
-        };
-    }
-
     private static Bounds localBounds(SiteKind kind) {
         return switch (kind) {
             case WALL -> new Bounds(-32, -32, -5, 32, 3, 5);
@@ -206,6 +190,7 @@ public final class VisualGalleryFixture {
             case WATER_GATE -> new Bounds(-40, -32, -6, 40, 3, 6);
             case END_CAP, RAMP -> new Bounds(-30, -33, -15, 30, 3, 15);
             case FORT -> new Bounds(-24, -32, -24, 24, 8, 24);
+            default -> throw new IllegalArgumentException("实物楼台由模板配方组装，程序构件夹具不接收 " + kind);
         };
     }
 
@@ -285,7 +270,7 @@ public final class VisualGalleryFixture {
     private static String geometryHash(SiteKind kind, DecayState state, Point3i origin, int heading) {
         // 占用身份取决于类型、部件和通行属性，切换材料解析器后须保持一致。
 
-        return geometryHash(template(kind, DECAY, ComponentFixtures.PALETTE)
+        return geometryHash(ComponentFixtures.procedural(kind, DECAY, ComponentFixtures.PALETTE)
                 .compile(input(kind, Variant.STONE, state, origin, heading)));
     }
 

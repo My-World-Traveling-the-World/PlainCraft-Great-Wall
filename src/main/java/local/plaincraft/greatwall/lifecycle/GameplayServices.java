@@ -1,6 +1,7 @@
 package local.plaincraft.greatwall.lifecycle;
 
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Executor;
 import local.plaincraft.greatwall.GreatWallMod;
 import local.plaincraft.greatwall.command.DiagnosticExporter;
@@ -13,6 +14,7 @@ import local.plaincraft.greatwall.gameplay.GarrisonController;
 import local.plaincraft.greatwall.gameplay.IgnitionService;
 import local.plaincraft.greatwall.gameplay.SiteRuntimeIndex;
 import local.plaincraft.greatwall.gameplay.WallSpawnerGuard;
+import local.plaincraft.greatwall.model.WallTypes.SpawnSlot;
 import local.plaincraft.greatwall.persistence.ChunkEvidenceStore;
 import local.plaincraft.greatwall.persistence.GateLedger;
 import local.plaincraft.greatwall.persistence.HistoryJournal;
@@ -27,7 +29,7 @@ record GameplayServices(HistoryJournal history, BeaconLedger beacons, SiteRuntim
         DebugService debug, DiagnosticExporter diagnosticExporter, WallWorldState worldState) implements AutoCloseable {
 
     static GameplayServices assemble(WorldServices services, ServerLevel level, HistoryJournal journal,
-            long replayedBeaconCount, ChunkEvidenceStore store, Executor io) {
+            long replayedBeaconCount, ChunkEvidenceStore store, Executor io, Map<SpawnSlot, Float> guardDirections) {
         var server = level.getServer();
         var runtime = services.runtimeSession();
         var recipe = services.recipe();
@@ -37,7 +39,7 @@ record GameplayServices(HistoryJournal history, BeaconLedger beacons, SiteRuntim
         var beacons = new BeaconLedger(runtime, recipe.wallId(), journal, server,
                 new GameplayTypes.BeaconProgress(replayedBeaconCount, 0L, 10L, false, true));
         var ignition = new IgnitionService(runtime, sites, beacons);
-        var garrison = new GarrisonController(runtime, level, recipe, journal, sites);
+        var garrison = new GarrisonController(runtime, level, recipe, journal, sites, guardDirections);
         var spawners = new WallSpawnerGuard(sites);
         var gates = new GateLedger(journal, server);
         var backfill = new WallArchBackfill(level, gates, io, store::readPlan);

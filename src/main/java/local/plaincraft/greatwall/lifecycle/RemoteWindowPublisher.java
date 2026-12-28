@@ -11,7 +11,7 @@ final class RemoteWindowPublisher {
     static void publish(WorldRecipe recipe, List<SegmentPlan> plans, StartupWindowPublisher.Compile compiler,
             StartupWindowPublisher.Access access) {
         access.active();
-        var corridor = CorridorIndex.prepareStartupWindow(new PlanWindow(plans), recipe.dimension());
+        var corridor = CorridorIndex.prepareStartupWindow(new PlanWindow(plans), recipe);
         var publication = new StartupPlanPublication();
         var report = compiler.compile(new PlanWindow(plans), (done, total) -> {}, proof -> {
             access.active();

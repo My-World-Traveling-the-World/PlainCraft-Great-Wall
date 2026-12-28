@@ -46,7 +46,6 @@ public abstract class ChunkGeneratorBiomeMixin {
         var key = new ChunkKey(dimension, chunk.getPos().x, chunk.getPos().z);
         var mask = runtime.find(key).orElse(null);
         if (mask == null) return;
-        GreatWallBiomeWriter.paint(chunk, owner.getChunkSource().randomState().sampler(), mask,
-                runtime.requireIdentity());
+        GreatWallBiomeWriter.paint(chunk, owner.getChunkSource().randomState().sampler(), mask, runtime);
     }
 }

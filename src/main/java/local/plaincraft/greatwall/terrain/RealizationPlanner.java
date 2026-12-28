@@ -279,13 +279,17 @@ public final class RealizationPlanner {
         var gateEndPlanes=new ArrayList<Frame>();
         String evidence=null;
         for(var site:sites) {
-            if(site.globalSQ8()<Math.max(0,from-64L*256)||site.globalSQ8()>=to+64L*256||site.state()==SiteState.SUPPRESSED||site.state()==SiteState.ABSORBED)continue;
+            if(site.state()==SiteState.SUPPRESSED||site.state()==SiteState.ABSORBED)continue;
             long extent=siteExtent(site);
+            // 关城半长 58 格，冲突区还要外扩 8 格。按真实范围选择相邻单元，防止边缘两列漏检。
+            long reach = Math.max(64L * 256, extent + 8L * 256);
+            if (site.globalSQ8() < from - reach || site.globalSQ8() >= to + reach) continue;
             if(extent==0&&!ImportedSiteGeometry.enabled(recipe))continue;
             if(site.globalSQ8()>=terminal)continue;
             // 非干地跨越段交给水文构件处理，跳过的楼体仍保留原站点编号。
             long siteFrom=Math.max(0,site.globalSQ8()-extent),siteTo=site.globalSQ8()+Math.max(256,extent);
-            if(waters.stream().anyMatch(w->w.classification()!=WaterClass.DRY&&w.crossing().fromQ8()-8L*256<siteTo
+            if(site.id().kind()!=SiteKind.SLUICE && site.id().kind()!=SiteKind.COAST
+                    && waters.stream().anyMatch(w->w.classification()!=WaterClass.DRY&&w.crossing().fromQ8()-8L*256<siteTo
                     &&w.crossing().toQ8()+8L*256>siteFrom))continue;
             // 敌楼实际占地为 [-5,6)，替换墙体时保留接缝列，水文和出口仍使用原规划保护宽度。
             long replacementFrom=!ImportedSiteGeometry.enabled(recipe)&&site.id().kind()==SiteKind.ENEMY_TOWER
@@ -454,7 +458,7 @@ public final class RealizationPlanner {
         return List.copyOf(result);
     }
     public GroundExitDecision.CapVote probeCap(Input input,GroundExitDecision.Edge edge) {
-        if (templateVersion() == WallRecipeRules.AUTHORED_ACCESS)
+        if (WallRecipeRules.hasAuthoredAccess(templateVersion()))
             return capVote(Optional.empty(), evidenceHashFor(input));
         long temporary=workingBytes(input);
         CompiledAllocation.charge(temporary);
@@ -538,7 +542,7 @@ public final class RealizationPlanner {
 
     /** 预检和正式构件按同一方向、退让次序及楼址接引范围选候选。 */
     List<SiteRecord> capCandidates(SegmentPlan plan, long edge, boolean reverse) {
-        if (templateVersion() == WallRecipeRules.AUTHORED_ACCESS) return List.of();
+        if (WallRecipeRules.hasAuthoredAccess(templateVersion())) return List.of();
         var stations = plan.stations().stations();
         if (edge <= 0 || stations.size() < 2 || edge < stations.getFirst().globalSQ8()
                 || edge > stations.getLast().globalSQ8()) return List.of();
@@ -604,9 +608,9 @@ public final class RealizationPlanner {
     }
 
     private List<ImportedGateAccess.Tread> gateTreads(ComponentInput candidate, Input input) {
-        if (!ImportedGateAccess.hasStairs(candidate.site()) || !grounded()) return List.of();
+        if (!ImportedGateAccess.hasStairs(candidate.site(), templateVersion()) || !grounded()) return List.of();
         var access = ImportedGateAccess.survey(candidate.site(), candidate.stations(), siteList(input.plans()),
-                recipe.bounds(), p -> {
+                templateVersion(), recipe.bounds(), p -> {
                     var column = input.columns().get(p);
                     if (column == null || input.protectedBounds().isEmpty()) return column;
                     return ProtectedColumnView.wrap(column, p, input.protectedBounds());
@@ -694,12 +698,16 @@ public final class RealizationPlanner {
     private void addCap(Input input,String wall,long s,boolean reverse,long from,long to,long terminal,List<Station> stations,
             DecayField field,List<Long> maintained,DimensionBounds bounds,Map<Point3i,ProbeResult> known,List<ComponentVoxels> components,
             List<ArcInterval> exclusions,List<CapPlacement> caps){
-        if (templateVersion() == WallRecipeRules.AUTHORED_ACCESS) return;
+        if (WallRecipeRules.hasAuthoredAccess(templateVersion())) return;
         if(s<=0||s<Math.max(0,from-160L*256)||s>to+160L*256||s>stations.getLast().globalSQ8())return;
         if(!(templates.get(SiteKind.END_CAP) instanceof EndCap template))throw new IllegalArgumentException("missing EndCap");
         boolean shore = seaEdge(input.plans(), s);
         if (shore && (s < from || s >= to && s != stations.getLast().globalSQ8())) return;
-        var candidates=capCandidates(wall,s,reverse,stations,siteList(input.plans()),shore);
+        var sites = siteList(input.plans());
+        // 有限墙的末端已经由临海台封口，避免把同一个断面再次当作缺失的下墙坡道。
+        if (!reverse && sites.stream().anyMatch(site -> site.state() == SiteState.PLANNED
+                && site.id().kind() == SiteKind.COAST && site.globalSQ8() + 24L * 256 == s)) return;
+        var candidates=capCandidates(wall,s,reverse,stations,sites,shore);
         // 编译拒绝与空体素分别计数，每类只记录首个候选的细节，避免多候选重复刷屏。
         int capFailed=0,capEmpty=0;
         var capSupports = memos == null ? new CapSupportMemo() : memos.capSupports;

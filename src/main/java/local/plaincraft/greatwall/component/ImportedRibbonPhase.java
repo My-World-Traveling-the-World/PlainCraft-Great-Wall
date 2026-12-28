@@ -25,6 +25,7 @@ final class ImportedRibbonPhase {
             int count = ImportedSiteGeometry.layout(site).ports().size();
             long first = Math.floorDiv(ImportedSiteGeometry.portArc(site, 0), 256);
             long last = Math.floorDiv(ImportedSiteGeometry.portArc(site, count - 1), 256);
+            if (site.id().kind() == SiteKind.COAST) last += 2L * ImportedSiteGeometry.extent(site.id());
             occupied.add(new long[] {first, last});
             for (int p = 0; p < count; p++) {
                 long station = Math.floorDiv(ImportedSiteGeometry.portArc(site, p), 256);

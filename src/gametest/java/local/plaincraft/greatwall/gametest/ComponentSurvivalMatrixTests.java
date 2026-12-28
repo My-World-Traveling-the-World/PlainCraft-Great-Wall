@@ -21,7 +21,8 @@ public final class ComponentSurvivalMatrixTests implements FabricGameTest {
     @GameTest(template=EMPTY_STRUCTURE, timeoutTicks=1000000, batch="pgw-survival-matrix")
     public void allComponentStateHeadingDropSurvival(GameTestHelper helper) {
         var cases = new ArrayList<Case>();
-        for (var kind : SiteKind.values()) for (var state : DecayState.values())
+        // 本矩阵的八件程序化构件有风化状态。实物楼体使用独立的旋转、接墙及驻军回归。
+        for (var kind : java.util.EnumSet.range(SiteKind.ENEMY_TOWER, SiteKind.WALL)) for (var state : DecayState.values())
             for (int heading : HEADINGS) for (int drop : DROPS) cases.add(new Case(kind, state, heading, drop));
         helper.assertTrue(cases.size() == 960, "all 8 x 4 x 6 x 5 cases are scheduled");
         runCase(helper, List.copyOf(cases), 0, new ArrayList<>());
@@ -62,25 +63,11 @@ public final class ComponentSurvivalMatrixTests implements FabricGameTest {
     }
 
     private static ComponentTemplate template(SiteKind kind) {
-        var d = new DecayField(0); var p = ComponentFixtures.PALETTE;
-        return switch (kind) {
-            case WALL -> new WallSection(d, p); case ENEMY_TOWER -> new EnemyTower(d, p);
-            case BEACON -> new BeaconTower(d, p); case GATE -> new Gate(d, p);
-            case WATER_GATE -> new WaterGate(d, p); case END_CAP -> new EndCap(d, p);
-            case RAMP -> new Ramp(d, p); case FORT -> new FortPlaceholder(d, p);
-        };
+        return ComponentFixtures.procedural(kind, new DecayField(0), ComponentFixtures.PALETTE);
     }
 
     private static ComponentInput input(Case test) {
-        var bounds = switch (test.kind()) {
-            case WALL -> new Bounds(-32,-32,-5,32,3,5);
-            case ENEMY_TOWER -> new Bounds(-5,-33,-5,6,8,6);
-            case BEACON -> new Bounds(-5,-32,-5,5,7,5);
-            case GATE, END_CAP -> new Bounds(-30,-33,-15,30,4,15);
-            case WATER_GATE -> new Bounds(-40,-32,-6,40,3,6);
-            case RAMP -> new Bounds(-30,-33,4,-6,3,15);
-            case FORT -> new Bounds(-24,-33,-24,24,8,24);
-        };
+        var bounds = ComponentFixtures.proceduralBounds(test.kind());
         var base = ComponentFixtures.input(test.kind(), bounds, 0, 0, test.heading(), test.state());
         var supports = new HashMap<Point3i, ProbeResult>();
         int ground = 64 - test.drop();

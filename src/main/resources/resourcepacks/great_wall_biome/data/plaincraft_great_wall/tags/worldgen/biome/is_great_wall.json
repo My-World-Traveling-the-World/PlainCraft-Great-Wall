@@ -1,0 +1,20 @@
+{
+  "replace": false,
+  "values": [
+    "plaincraft_great_wall:great_wall",
+    "plaincraft_great_wall:gate",
+    "plaincraft_great_wall:enemy_tower",
+    "plaincraft_great_wall:corner_tower",
+    "plaincraft_great_wall:chenghai_tower",
+    "plaincraft_great_wall:beacon",
+    "plaincraft_great_wall:stair2",
+    "plaincraft_great_wall:pass",
+    "plaincraft_great_wall:outpost",
+    "plaincraft_great_wall:water",
+    "plaincraft_great_wall:bastion",
+    "plaincraft_great_wall:coast",
+    "plaincraft_great_wall:camp",
+    "plaincraft_great_wall:lodge",
+    "plaincraft_great_wall:signal"
+  ]
+}

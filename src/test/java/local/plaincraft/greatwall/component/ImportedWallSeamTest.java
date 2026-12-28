@@ -30,12 +30,7 @@ class ImportedWallSeamTest {
     void realBuildingsConnectToThePairedWallInEveryOrientation(Asset asset) {
         var expected = expectedPorts(asset);
         assertEquals(expected, ImportedWallPorts.of(asset));
-        var site = new SiteId("fixture", switch (asset) {
-            case GATE -> SiteKind.GATE;
-            case ENEMY_TOWER -> SiteKind.ENEMY_TOWER;
-            case BEACON -> SiteKind.BEACON;
-            case CORNER_TOWER, CHENGHAI_TOWER -> SiteKind.FORT;
-        }, 1);
+        var site = new SiteId("fixture", asset.kind(), 1);
         var local = asset == Asset.GATE ? new Point3i(56, 15, 19) : expected.getFirst().feet();
         // 跨过负坐标区块边界，能抓到旋转符号以及按世界坐标取相位的错误。
         var world = new Point3i(-16, 72, 31);
@@ -77,14 +72,18 @@ class ImportedWallSeamTest {
                 assertEquals("bottom", blocks.get(port.cell(2, 5, 1)).state().properties().get("type"));
             }
             for (var v : body.voxels()) assertSame(v, blocks.get(v.pos()), "保留模板预留墙节和装饰");
-            assertRoute(body.requiredRoutes().getFirst(), placed, blocks);
+            assertRoute(asset, body.requiredRoutes().getFirst(), placed, blocks);
         }
     }
 
-    private static void assertRoute(List<Point3i> route, List<ImportedWallPorts.Port> ports, Map<Point3i, VoxelIntent> blocks) {
+    private static void assertRoute(Asset asset, List<Point3i> route, List<ImportedWallPorts.Port> ports, Map<Point3i, VoxelIntent> blocks) {
         // 防止编译器只返回头尾两点，却把它当作楼内已经连通。
         assertEquals(ports.getFirst().feet(), route.getFirst());
-        assertEquals(ports.getLast().feet(), route.getLast());
+        if (asset == Asset.COAST) {
+            assertEquals(ports.getFirst().cell(-38, 0, 0), route.getLast());
+        } else {
+            assertEquals(ports.getLast().feet(), route.getLast());
+        }
         for (int i = 0; i < route.size(); i++) {
             var p = route.get(i);
             assertTrue(WalkwayCollisionCheck.inspect(shape(blocks.get(p)), shape(blocks.get(new Point3i(p.x(), p.y()+1, p.z()))),
@@ -110,7 +109,19 @@ class ImportedWallSeamTest {
             case BEACON -> List.of(port(0, 5, Direction.WEST, Direction.SOUTH), port(50, 5, Direction.EAST, Direction.SOUTH));
             case CORNER_TOWER -> List.of(port(7, 0, Direction.NORTH, Direction.WEST), port(31, 22, Direction.EAST, Direction.SOUTH));
             case CHENGHAI_TOWER -> List.of(port(46, 0, Direction.NORTH, Direction.EAST));
+            case PASS -> ends(116, 62);
+            case OUTPOST -> ends(44, 8);
+            case WATER -> ends(82, 10);
+            case BASTION -> ends(70, 15);
+            case COAST -> List.of(port(0, 14, Direction.WEST, Direction.SOUTH));
+            case CAMP -> ends(88, 46);
+            case LODGE -> ends(42, 13);
+            case SIGNAL -> ends(24, 5);
         };
+    }
+
+    private static List<ImportedWallPorts.Port> ends(int x, int z) {
+        return List.of(port(0, z, Direction.WEST, Direction.SOUTH), port(x, z, Direction.EAST, Direction.SOUTH));
     }
 
     private static ImportedWallPorts.Port port(int x, int z, Direction out, Direction side) {

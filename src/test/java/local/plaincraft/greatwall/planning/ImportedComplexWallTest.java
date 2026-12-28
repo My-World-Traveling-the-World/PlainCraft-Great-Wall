@@ -36,7 +36,12 @@ class ImportedComplexWallTest {
             }
             var arcs = ArcLength.accumulate(points);
             var stations = new ArrayList<Station>();
-            for (int i=0;i<points.size();i++) stations.add(new Station(start+arcs.get(i),points.get(i),port.feet().y(),0));
+            for (int i=0;i<points.size();i++) {
+                long s = asset == Asset.COAST ? start - arcs.get(i) : start + arcs.get(i);
+                stations.add(new Station(s,points.get(i),port.feet().y(),0));
+            }
+            // 收尾台仅有进墙端，沿接口向外走时里程递减。
+            if (asset == Asset.COAST) Collections.reverse(stations);
             var cells = cells(f, stations, List.of(f.site()));
             var forward = voxels(cells);
             var reversed = new ArrayList<>(cells); Collections.reverse(reversed);

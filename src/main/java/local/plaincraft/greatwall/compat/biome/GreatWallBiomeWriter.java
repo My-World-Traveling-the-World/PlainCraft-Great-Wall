@@ -1,6 +1,9 @@
 package local.plaincraft.greatwall.compat.biome;
 
+import java.util.List;
 import java.util.Objects;
+import local.plaincraft.greatwall.component.BuildingLandmarks;
+import local.plaincraft.greatwall.compat.biome.GreatWallBiomeRuntime.BuildingZone;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import net.minecraft.core.Holder;
@@ -27,6 +30,16 @@ public final class GreatWallBiomeWriter {
     /** 将走廊群系写入一个归属区块；至少一个截面实际重写时返回 true。 */
     public static boolean paint(ChunkAccess chunk, Climate.Sampler sampler, RouteBiomeMask mask,
                                 Holder<Biome> identity) {
+        return paint(chunk, sampler, mask, identity, List.of());
+    }
+
+    public static boolean paint(ChunkAccess chunk, Climate.Sampler sampler, RouteBiomeMask mask,
+                                GreatWallBiomeRuntime runtime) {
+        return paint(chunk, sampler, mask, runtime.requireIdentity(), runtime.zones(mask.key()));
+    }
+
+    private static boolean paint(ChunkAccess chunk, Climate.Sampler sampler, RouteBiomeMask mask,
+                                 Holder<Biome> identity, List<BuildingZone> zones) {
         Objects.requireNonNull(chunk, "chunk");
         Objects.requireNonNull(sampler, "sampler");
         Objects.requireNonNull(mask, "mask");
@@ -50,7 +63,7 @@ public final class GreatWallBiomeWriter {
                 any |= columns[index] != null;
             }
         }
-        if (!any) return false;
+        if (!any && zones.isEmpty()) return false;
 
         int quartX = QuartPos.fromBlock(minX);
         int quartZ = QuartPos.fromBlock(minZ);
@@ -61,7 +74,7 @@ public final class GreatWallBiomeWriter {
             // 空气层也保存群系，玩家站在墙顶时通常正好在这样的截面里。
             if (section == null) continue;
             int quartY = QuartPos.fromSection(chunk.getMinSection() + sectionIndex);
-            changed |= paintSection(section, sampler, columns, identity, quartX, quartY, quartZ);
+            changed |= paintSection(section, sampler, columns, identity, quartX, quartY, quartZ, zones);
         }
         if (changed) chunk.setUnsaved(true);
         return changed;
@@ -69,13 +82,21 @@ public final class GreatWallBiomeWriter {
 
     static boolean paintSection(LevelChunkSection section, Climate.Sampler sampler, Column[] columns,
             Holder<Biome> identity, int quartX, int quartY, int quartZ) {
+        return paintSection(section, sampler, columns, identity, quartX, quartY, quartZ, List.of());
+    }
+
+    static boolean paintSection(LevelChunkSection section, Climate.Sampler sampler, Column[] columns,
+            Holder<Biome> identity, int quartX, int quartY, int quartZ, List<BuildingZone> zones) {
         PalettedContainerRO<Holder<Biome>> original = section.getBiomes();
+        var overlay = overlay(zones, quartX, quartY, quartZ);
         boolean differs = false;
         for (int index = 0; index < columns.length && !differs; index++) {
             var column = columns[index];
-            if (column == null) continue;
-            for (int y = Math.max(quartY, column.minQuartY()); y < Math.min(quartY + 4, column.maxQuartYExclusive()); y++) {
-                if (!identity.equals(original.get(index % 4, y - quartY, index / 4))) {
+            if (overlay == null && (column == null || column.maxQuartYExclusive() <= quartY
+                    || column.minQuartY() >= quartY + 4)) continue;
+            for (int dy = 0; dy < 4; dy++) {
+                var target = target(columns, identity, overlay, index, quartY + dy);
+                if (target != null && !target.equals(original.get(index % 4, dy, index / 4))) {
                     differs = true;
                     break;
                 }
@@ -85,12 +106,42 @@ public final class GreatWallBiomeWriter {
         if (!differs) return false;
         section.fillBiomesFromNoise((x, y, z, ignored) -> {
             int localX = QuartPos.quartLocal(x), localZ = QuartPos.quartLocal(z);
-            var column = columns[localX + localZ * 4];
-            // 高度带按世界坐标存储；只有读截面调色板才转换为 0～3。
-            if (column != null && column.minQuartY() <= y && y < column.maxQuartYExclusive()) return identity;
+            var target = target(columns, identity, overlay, localX + localZ * 4, y);
+            if (target != null) return target;
             return original.get(localX, QuartPos.quartLocal(y), localZ);
         }, sampler, quartX, quartY, quartZ);
         return true;
+    }
+
+    private static Holder<Biome> target(Column[] columns, Holder<Biome> identity, Holder<Biome>[] overlay,
+            int index, int y) {
+        if (overlay != null) {
+            var building = overlay[index + 16 * QuartPos.quartLocal(y)];
+            if (building != null) return building;
+        }
+        var column = columns[index];
+        return column != null && y >= column.minQuartY() && y < column.maxQuartYExclusive() ? identity : null;
+    }
+
+    /** 只在实际楼层所在截面分配覆盖表。四格单元中心落在楼内才算到访，屋顶可高于墙线高度带。 */
+    @SuppressWarnings("unchecked")
+    private static Holder<Biome>[] overlay(List<BuildingZone> zones, int qx, int qy, int qz) {
+        Holder<Biome>[] result = null;
+        for (var zone : zones) {
+            var b = zone.bounds();
+            int y0 = Math.max(qy, QuartPos.fromBlock(b.minY() + 1));
+            int y1 = Math.min(qy + 4, QuartPos.fromBlock(b.maxYExclusive() + 1));
+            if (y1 <= y0) continue;
+            int x0 = Math.max(qx, QuartPos.fromBlock(b.minX() + 1));
+            int x1 = Math.min(qx + 4, QuartPos.fromBlock(b.maxXExclusive() + 1));
+            int z0 = Math.max(qz, QuartPos.fromBlock(b.minZ() + 1));
+            int z1 = Math.min(qz + 4, QuartPos.fromBlock(b.maxZExclusive() + 1));
+            if (x1 <= x0 || z1 <= z0) continue;
+            if (result == null) result = (Holder<Biome>[]) new Holder<?>[64];
+            for (int y = y0; y < y1; y++) for (int z = z0; z < z1; z++) for (int x = x0; x < x1; x++)
+                result[x - qx + (z - qz) * 4 + (y - qy) * 16] = zone.biome();
+        }
+        return result;
     }
 
     /**
@@ -126,7 +177,10 @@ public final class GreatWallBiomeWriter {
         int quartX = QuartPos.fromBlock(blockX), quartZ = QuartPos.fromBlock(blockZ);
         int last = QuartPos.fromBlock(high - 1);
         for (int quartY = QuartPos.fromBlock(low); quartY <= last; quartY++) {
-            if (identity.equals(chunk.getNoiseBiome(quartX, quartY, quartZ))) return true;
+            var actual = chunk.getNoiseBiome(quartX, quartY, quartZ);
+            if (identity.equals(actual) || actual.unwrapKey().filter(key ->
+                    key.location().getNamespace().equals(GreatWallBiomeRuntime.BIOME_ID.getNamespace())
+                    && BuildingLandmarks.names().contains(key.location().getPath())).isPresent()) return true;
         }
         return false;
     }

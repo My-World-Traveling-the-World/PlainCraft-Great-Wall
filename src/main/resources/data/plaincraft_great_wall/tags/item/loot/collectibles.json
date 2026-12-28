@@ -1,0 +1,9 @@
+{
+  "replace": false,
+  "values": [
+    { "id": "#kaleidoscope_doll:all_dolls", "required": false },
+    { "id": "#artifacts:artifacts", "required": false },
+    { "id": "#c:music_discs", "required": false },
+    { "id": "#minecraft:decorated_pot_sherds", "required": false }
+  ]
+}

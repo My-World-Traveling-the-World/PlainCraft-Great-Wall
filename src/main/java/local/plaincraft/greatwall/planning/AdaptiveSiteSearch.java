@@ -62,7 +62,9 @@ final class AdaptiveSiteSearch {
         this.obstacles = obstacles;
         this.nominal = scheduler.candidates(window, from, to);
         // 固定关口、角楼和烽火台，再让敌楼在相邻两座楼之间选址，避免先精采后整楼淘汰。
-        if (scheduler.coordinated()) nominal.sort(java.util.Comparator.comparing(s -> s.id().kind() == SiteKind.ENEMY_TOWER));
+        if (scheduler.landmarks()) nominal.sort(java.util.Comparator.comparingInt(
+                (SiteRecord s) -> SiteScheduler.priority(s.id().kind())).reversed());
+        else if (scheduler.coordinated()) nominal.sort(java.util.Comparator.comparing(s -> s.id().kind() == SiteKind.ENEMY_TOWER));
         var byIndex = new HashMap<Long, SegmentGeometry>();
         window.segments().forEach(g -> byIndex.put(g.key().index(), g));
         var entries = new ArrayList<Owner>();
@@ -108,7 +110,8 @@ final class AdaptiveSiteSearch {
         if (owner == null) owner = owners.stream().filter(o -> o.contains(site.globalSQ8())).findFirst().orElseThrow();
         if (exact != null) { advanceExact(); return; }
         if (candidate == null) {
-            if (attempt > 2 * RADIUS / STEP) {
+            var kind = site.id().kind();
+            if (attempt > 2 * RADIUS / STEP || kind == SiteKind.COAST && attempt > 0) {
                 // 粗网起伏是真实起伏的下界，已经不可能胜出的备选不用再做整面精采。
                 while (!roughSlopes.isEmpty()) {
                     var next = roughSlopes.removeFirst();
@@ -125,8 +128,9 @@ final class AdaptiveSiteSearch {
             if (scheduler.coordinated() && Math.abs(offset) > 160) return;
             long s = site.globalSQ8() + offset * 256L;
             long reach = ImportedSiteGeometry.reach(site.id()) * 256L;
-            if (s - reach < owner.from || s + reach > owner.end()) return;
-            if (scheduler.coordinated() && site.id().kind() == SiteKind.ENEMY_TOWER) {
+            if (s - reach < owner.from || kind != SiteKind.COAST && s + reach > owner.end()) return;
+            if (scheduler.landmarks() && s - reach < 88L * 256) return;
+            if (scheduler.landmarks() || scheduler.coordinated() && kind == SiteKind.ENEMY_TOWER) {
                 for (var neighbor : selected) {
                     if (neighbor.state() == SiteState.PLANNED
                             && Math.abs(s - neighbor.globalSQ8()) < reach + ImportedSiteGeometry.reach(neighbor.id()) * 256L) {
@@ -135,11 +139,17 @@ final class AdaptiveSiteSearch {
                     }
                 }
             }
+            boolean onWater = false;
+            long local = s - owner.from;
             for (var water : owner.geometry.water()) {
-                long local = s - owner.from;
+                if (aquatic(kind) && SiteScheduler.crossable(water)) {
+                    if (water.crossing().fromQ8() <= local && local < water.crossing().toQ8()) onWater = true;
+                    continue;
+                }
                 if (water.classification() != WaterClass.DRY && water.crossing().fromQ8() < local + reach
                         && water.crossing().toQ8() > local - reach) { rejection = BreakReason.NO_SUPPORT; return; }
             }
+            if (kind == SiteKind.SLUICE && !onWater) return;
             var placed = scheduler.at(site.id(), s, owner.geometry, s - owner.from);
             var box = ImportedSiteGeometry.bounds(placed);
             if (box.minX() < -recipe.bounds().horizontalLimit() || box.minZ() < -recipe.bounds().horizontalLimit()
@@ -156,7 +166,8 @@ final class AdaptiveSiteSearch {
             rejection = BreakReason.NO_SUPPORT; candidate = null; return;
         }
         if (probeIndex < footprintCount) {
-            low = Math.min(low, sample.groundTopY()); high = Math.max(high, sample.groundTopY());
+            int height = WallGrade.surface(sample);
+            low = Math.min(low, height); high = Math.max(high, height);
         }
         if (++probeIndex < points.size()) return;
         var option = rank(candidate, high - low);
@@ -170,12 +181,31 @@ final class AdaptiveSiteSearch {
 
     /** 两端梯脚较低的一侧决定需要续多少级。先比较梯口与接墙高差，再为入围楼址做整面复查。 */
     private Choice rank(SiteRecord site, int relief) {
+        if (scheduler.landmarks() && site.id().kind() != SiteKind.GATE) {
+            int base = low;
+            // 楼内虽平，接墙端外紧贴陡坎也会把整栋楼顶起来。先比较入口及缓坡所需的最低高度。
+            for (int i = footprintCount; i < points.size() - 2; i += 3) {
+                base = Math.max(base, height(i));
+                base = Math.max(base, height(i + 1) - 6);
+                base = Math.max(base, height(i + 2) - 10);
+            }
+            return new Choice(site, attempt, relief + 8 * (base - low), low, base);
+        }
         if (!grounded || site.id().kind() != SiteKind.GATE)
             return new Choice(site, attempt, relief, Integer.MAX_VALUE, Integer.MIN_VALUE);
         int west = height(footprintCount), east = height(footprintCount + 1);
         int foot = Math.min(west, east);
         int base = Math.max(west, east);
-        for (int i = footprintCount + 2; i < points.size() - 2; i += 3) {
+        int firstPort = footprintCount + 2;
+        if (recipe.config().templateVersion() == WallRecipeRules.LANDMARKS) {
+            // 两个洞口和券洞中央都要接地。仅梯脚等高时也不能放过门前深沟。
+            for (int i = 0; i < 3; i++) {
+                int door = height(firstPort++);
+                foot = Math.min(foot, door);
+                base = Math.max(base, door);
+            }
+        }
+        for (int i = firstPort; i < points.size() - 2; i += 3) {
             base = Math.max(base, height(i));
             base = Math.max(base, height(i + 1) - 3);
             base = Math.max(base, height(i + 2) - 5);
@@ -233,8 +263,12 @@ final class AdaptiveSiteSearch {
 
     private static Point2q center(int x, int z) { return new Point2q(x * 256L + 128, z * 256L + 128); }
 
-    private static boolean unusable(ColumnSample sample) {
-        return !ImportedSiteHeightPolicy.usableColumn(sample);
+    private static boolean aquatic(SiteKind kind) {
+        return kind == SiteKind.SLUICE || kind == SiteKind.COAST;
+    }
+
+    private boolean unusable(ColumnSample sample) {
+        return !ImportedSiteHeightPolicy.usableColumn(sample, nominal.get(siteIndex).id().kind());
     }
 
     private void advanceExact() {
@@ -243,8 +277,9 @@ final class AdaptiveSiteSearch {
         var sample = probes.get(point);
         if (sample == null) { requested = point; return; }
         if (unusable(sample)) { rejection = BreakReason.NO_SUPPORT; exact = null; return; }
-        exactLow = Math.min(exactLow, sample.groundTopY());
-        exactHigh = Math.max(exactHigh, sample.groundTopY());
+        int height = WallGrade.surface(sample);
+        exactLow = Math.min(exactLow, height);
+        exactHigh = Math.max(exactHigh, height);
         int relief = exactHigh - exactLow;
         // 门楼马道至少要比楼脚最高点高一格。已知高差和接坡代价只会上升，平地仍按原序优先。
         int lowerBound = exact.score(relief, exactHigh + 1 - WallGrade.BODY_HEIGHT);
@@ -256,7 +291,10 @@ final class AdaptiveSiteSearch {
         // 与预排和全窗定稿共用门洞、梯脚及楼体约束；接坡终态仍由真实墙幅复核。
         var option = exact; exact = null;
         var site = option.site();
-        int walk = ImportedSiteHeightPolicy.platform(site, exactHigh, grounded, probes);
+        if (site.id().kind() == SiteKind.SLUICE && !ImportedSiteHeightPolicy.wetChannel(site, probes)) {
+            rejection = BreakReason.NO_SUPPORT; return;
+        }
+        int walk = ImportedSiteHeightPolicy.platform(site, exactHigh, recipe.config(), probes);
         int shift = walk - site.frame().walkY();
         if (box.minY() + shift < recipe.bounds().minY() || box.maxYExclusive() + shift > recipe.bounds().maxYExclusive()) {
             rejection = BreakReason.WORLD_LIMIT; return;
@@ -301,12 +339,20 @@ final class AdaptiveSiteSearch {
                 var foot = ImportedGateAccess.entrance(layout, east);
                 result.add(center(foot.x(), foot.z()));
             }
-            for (var port : layout.ports()) for (int step : new int[]{4, 16, 24}) {
+            if (recipe.config().templateVersion() == WallRecipeRules.LANDMARKS) {
+                for (int z : new int[]{0, 16, 31}) {
+                    var door = layout.place(new Point3i(56, 0, z));
+                    result.add(center(door.x(), door.z()));
+                }
+            }
+        }
+        if (scheduler.landmarks() || grounded && site.id().kind() == SiteKind.GATE) {
+            for (var port : ImportedSiteGeometry.layout(site).ports()) for (int step : new int[]{4, 16, 24}) {
                 var p = port.cell(step, 0, 0);
                 result.add(center(p.x(), p.z()));
             }
         }
-        for (long edge : new long[] {s - reach, s + reach}) {
+        for (long edge : new long[] {s - reach, Math.min(s + reach, owner.end())}) {
             var p = ArcLength.pointAt(owner.geometry, edge - owner.from);
             result.add(new Point2q(FixedMath.floorBlock(p.xQ8()) * 256L + 128,
                     FixedMath.floorBlock(p.zQ8()) * 256L + 128));

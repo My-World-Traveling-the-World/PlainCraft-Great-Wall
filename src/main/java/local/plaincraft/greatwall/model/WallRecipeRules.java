@@ -9,6 +9,8 @@ public final class WallRecipeRules {
     public static final int AUTHORED = 2;
     public static final int INTACT = 3;
     public static final int AUTHORED_ACCESS = 4;
+    /** 敌楼外梯、楼内驻军及楼体到访区改变了施工计划。 */
+    public static final int LANDMARKS = 5;
     private static final int FIRST_LAND_FIRST_PLANNING = 2;
     // 横向找山口、按实物墙幅定高和山地变坡都会改变几何及施工凭据。
     private static final int FIRST_TERRAIN_FOLLOWING = 15;
@@ -33,7 +35,11 @@ public final class WallRecipeRules {
     }
 
     public static boolean usesAuthoredTemplates(int version) {
-        return version == AUTHORED || version == INTACT || version == AUTHORED_ACCESS;
+        return version == AUTHORED || version == INTACT || hasAuthoredAccess(version);
+    }
+
+    public static boolean hasAuthoredAccess(int version) {
+        return version == AUTHORED_ACCESS || version == LANDMARKS;
     }
 
     public static boolean weathers(int version) {

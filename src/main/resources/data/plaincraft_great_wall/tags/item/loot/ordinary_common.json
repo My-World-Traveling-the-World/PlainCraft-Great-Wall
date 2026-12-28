@@ -1,11 +1,11 @@
 {
   "replace": false,
   "values": [
-    { "id": "#c:nuggets", "required": false },
-    { "id": "#c:strings", "required": false },
+    "minecraft:ink_sac",
+    "minecraft:feather",
+    "minecraft:candle",
+    "minecraft:clay_ball",
     "minecraft:string",
-    "minecraft:paper",
-    "minecraft:stick",
-    "minecraft:coal"
+    "minecraft:wheat"
   ]
 }

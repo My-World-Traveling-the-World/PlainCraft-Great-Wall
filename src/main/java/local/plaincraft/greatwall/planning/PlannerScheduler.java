@@ -555,7 +555,7 @@ public final class PlannerScheduler implements AutoCloseable {
     public StructureObstacleIndex siteObstacles() { return siteObstacles; }
 
     boolean landFirstPlanning() { return local.plaincraft.greatwall.model.WallRecipeRules.landFirst(recipe.config()); }
-    boolean proceduralCaps() { return recipe.config().templateVersion() != local.plaincraft.greatwall.model.WallRecipeRules.AUTHORED_ACCESS; }
+    boolean proceduralCaps() { return !local.plaincraft.greatwall.model.WallRecipeRules.hasAuthoredAccess(recipe.config().templateVersion()); }
 
     public SegmentGeometry computeGeometryNow(long segment, NaturalTerrainOracle diagnosticOracle) {
         key(segment);
@@ -705,6 +705,8 @@ public final class PlannerScheduler implements AutoCloseable {
 
     private SegmentGeometry geometry(RouteShape route, List<WaterEvidence> water, int hydroColumns, boolean last,
             List<local.plaincraft.greatwall.planning.OceanRouteScan.OceanRun> seas) {
+        if (recipe.config().templateVersion() == local.plaincraft.greatwall.model.WallRecipeRules.LANDMARKS)
+            water = water.stream().map(SiteScheduler::continuousCrossing).toList();
         // 历史配方按首个海面截断；新配方以真实水段局部收口，计划终点只受长度/世界边界限制。
         Optional<Terminal> terminal = usesLocalWaterBreaks ? Optional.empty() : OceanRouteScan
                 .firstTerminating(seas)

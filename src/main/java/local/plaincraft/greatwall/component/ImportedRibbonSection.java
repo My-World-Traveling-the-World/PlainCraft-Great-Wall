@@ -71,7 +71,8 @@ public final class ImportedRibbonSection implements IntervalWallTemplate {
                 var ports = ImportedSiteGeometry.layout(site).ports();
                 for (int p = 0; p < ports.size(); p++) {
                     long portS = ImportedSiteGeometry.portArc(site, p);
-                    long distance = ports.size() == 2 && p == 0 ? portS - s : s - portS;
+                    boolean inlet = p == 0 && (ports.size() == 2 || site.id().kind() == SiteKind.COAST);
+                    long distance = inlet ? portS - s : s - portS;
                     if (distance > 0 && distance <= ImportedSiteGeometry.STRAIGHT * 256L) {
                         // 端面只决定哪侧垛口和完好状态，节拍由连续相位契约统一拥有。
                         side = ports.get(p).merlonSide();

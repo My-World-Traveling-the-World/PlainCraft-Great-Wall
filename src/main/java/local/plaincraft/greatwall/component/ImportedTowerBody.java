@@ -36,8 +36,19 @@ public final class ImportedTowerBody {
 
     private record Profile(ImportedTemplateFoundation foundation, List<Point3i> route) {}
 
+    /** 让定高与施工共用同一套承重列。楼檐、拱顶和院外空地不参与地坪取高。 */
+    public static Iterable<Point3i> foundationColumns(Asset asset) {
+        return Profiles.CACHE.computeIfAbsent(asset, ImportedTowerBody::inspect).foundation().bottom().keySet();
+    }
+
     public static ComponentVoxels compile(Asset asset, SiteId site, Point3i localAnchor, Point3i worldAnchor,
             Rotation rotation, long seed, DimensionBounds limits, Function<Point3i, SurfaceProbe.ColumnView> columns) {
+        return compile(asset, site, localAnchor, worldAnchor, rotation, seed, limits, columns, List.of(), true);
+    }
+
+    static ComponentVoxels compile(Asset asset, SiteId site, Point3i localAnchor, Point3i worldAnchor,
+            Rotation rotation, long seed, DimensionBounds limits, Function<Point3i, SurfaceProbe.ColumnView> columns,
+            List<ImportedGateAccess.Tread> treads, boolean byColumn) {
         if (asset == Asset.GATE) throw new IllegalArgumentException("门楼有独立穿行净空，应使用门楼本体编译器");
         var template = asset.template();
         var profile = Profiles.CACHE.computeIfAbsent(asset, ImportedTowerBody::inspect);
@@ -74,10 +85,20 @@ public final class ImportedTowerBody {
         for (var local : clearance) {
             voxels.add(new VoxelIntent(place.apply(local), IntentKind.OWNED_VOID, Part.AIR, AIR, site, 900, true, false));
         }
+        if (asset == Asset.PASS) {
+            // 关城两院间只铺一层跨券石板。它不在底板表里，地基不会把洞口填成柱子。
+            var paving = new BlockSpec("minecraft:polished_andesite", Map.of());
+            CompiledAllocation.charge(11 * 19 * 256L);
+            for (int x = 53; x <= 63; x++) for (int z = 53; z <= 71; z++) {
+                voxels.add(new VoxelIntent(place.apply(new Point3i(x, 0, z)), IntentKind.SOLID,
+                        Part.FLOOR, paving, site, priority, true, true));
+            }
+        }
         int lowest = limits == null ? a.y() : Math.min(a.y(), profile.foundation().append(voxels, site,
-                place::apply, rotation, limits, columns));
+                place::apply, rotation, limits, columns, byColumn));
         var bounds = new Bounds(Math.min(a.x(), b.x()), lowest, Math.min(a.z(), b.z()),
                 Math.max(a.x(), b.x()) + 1, b.y() + 1, Math.max(a.z(), b.z()) + 1);
+        if (!treads.isEmpty()) bounds = ImportedGateAccess.append(voxels, site, bounds, treads, profile.foundation());
         return ComponentAssembly.hashed(site, bounds, voxels, entities, List.of(),
                 List.of(profile.route().stream().map(place).toList()));
     }
@@ -86,7 +107,7 @@ public final class ImportedTowerBody {
         var template = asset.template();
         var ports = ImportedWallPorts.of(asset);
         var start = ports.getFirst().feet();
-        var end = ports.getLast().feet();
+        var end = asset == Asset.COAST ? new Point3i(38, 15, 14) : ports.getLast().feet();
         var shapes = new HashMap<BlockSpec, VoxelShape>();
         var solids = new HashMap<Point3i, VoxelShape>();
         for (var cell : template.cells()) if (Math.abs(cell.local().y() - start.y()) <= 1) {

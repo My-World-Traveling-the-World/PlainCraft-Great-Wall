@@ -7,7 +7,7 @@ import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.decay.DecayField;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/** 新世界采用配套墙和五件实物；保留历史夹具对旧构件的绑定。 */
+/** 实物楼体共用同一编译入口，历史配方只注册当时已有的楼型。 */
 public final class S2TemplateSet {
     private S2TemplateSet() {}
 
@@ -23,9 +23,9 @@ public final class S2TemplateSet {
             templates.put(SiteKind.RAMP, new Ramp(decay, palette));
         }
         templates.put(SiteKind.WALL, new ImportedRibbonSection(seed));
-        var building = new ImportedBuildingTemplate(seed);
-        for (var kind : new SiteKind[] {SiteKind.GATE, SiteKind.ENEMY_TOWER, SiteKind.BEACON, SiteKind.FORT})
-            templates.put(kind, building);
+        var building = new ImportedBuildingTemplate(seed, version);
+        for (var asset : ImportedWallTemplate.Asset.values())
+            if (!asset.landmarkOnly() || version == WallRecipeRules.LANDMARKS) templates.put(asset.kind(), building);
         return Map.copyOf(templates);
     }
 }

@@ -15,6 +15,12 @@ public final class ImportedWallPorts {
     private static final List<Port> CORNER = List.of(new Port(new Point3i(7, 15, 0), Direction.NORTH, Direction.WEST),
             new Port(new Point3i(31, 15, 22), Direction.EAST, Direction.SOUTH));
     private static final List<Port> CHENGHAI = List.of(new Port(new Point3i(46, 15, 0), Direction.NORTH, Direction.EAST));
+    private static final List<Port> COAST = List.of(new Port(new Point3i(0, 15, 14), Direction.WEST, Direction.SOUTH));
+    private static final java.util.EnumMap<Asset, List<Port>> STRAIGHT = new java.util.EnumMap<>(Asset.class);
+    static {
+        for (Asset asset : Asset.values()) if (asset.landmarkOnly() && asset != Asset.COAST)
+            STRAIGHT.put(asset, opposing(asset.dimensions.x() - 1, asset.axisZ));
+    }
 
     private ImportedWallPorts() {}
 
@@ -25,6 +31,8 @@ public final class ImportedWallPorts {
             case BEACON -> BEACON;
             case CORNER_TOWER -> CORNER;
             case CHENGHAI_TOWER -> CHENGHAI;
+            case COAST -> COAST;
+            default -> STRAIGHT.get(asset);
         };
     }
 

@@ -10,10 +10,13 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import local.plaincraft.greatwall.component.BuildingLandmarks;
 import local.plaincraft.greatwall.generation.CorridorIndex;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import net.minecraft.core.Holder;
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.Level;
@@ -51,6 +54,24 @@ public final class GreatWallBiomeRuntime {
     private long coverageRevision;
 
     private volatile Holder<Biome> holder;
+    private Map<String, Holder<Biome>> buildings = Map.of();
+    private final Map<Long, List<BuildingZone>> zones = new ConcurrentHashMap<>();
+
+    record BuildingZone(Bounds bounds, Holder<Biome> biome) {}
+
+    /** 只取本次世界实际注册的群系。缺失某个楼种时，楼体仍可沿用长城大群系。 */
+    public synchronized void bindBuildings(Registry<Biome> registry) {
+        var registered = new LinkedHashMap<String, Holder<Biome>>();
+        for (var name : BuildingLandmarks.names()) {
+            var key = ResourceKey.create(Registries.BIOME, BIOME_ID.withPath(name));
+            registry.getHolder(key).ifPresent(value -> registered.put(name, value));
+        }
+        buildings = Map.copyOf(registered);
+    }
+
+    List<BuildingZone> zones(RouteBiomeMask.MaskKey key) {
+        return zones.getOrDefault(((long) key.ownerX() << 32) | (key.ownerZ() & 0xffffffffL), List.of());
+    }
 
     public GreatWallBiomeRuntime(UUID session, String dimension, String recipeHash, long registryEpoch,
                                  Executor owner) {
@@ -126,6 +147,29 @@ public final class GreatWallBiomeRuntime {
     }
 
     /** 远段定高可重编接缝区块，按区块替换不可变保护快照并保留单份租约。 */
+    public synchronized RouteBiomeMask refreshPrepared(ChunkWritePlan plan, CorridorIndex corridor, int writeRadius) {
+        var owner = plan.owner();
+        var mask = refreshPrepared(owner, corridor, writeRadius);
+        if (buildings.isEmpty()) return mask;
+        int x = owner.x() * 16, z = owner.z() * 16;
+        var parts = new java.util.ArrayList<BuildingZone>();
+        for (var entry : plan.metadata().realizedStates().entrySet()) {
+            var building = corridor.building(entry.getKey());
+            if (building == null || entry.getValue() == DecayState.BURIED) continue;
+            for (var zone : building.zones()) {
+                var b = zone.bounds();
+                var biome = buildings.get(zone.name());
+                if (biome != null && b.minX() < x + 16 && b.maxXExclusive() > x
+                        && b.minZ() < z + 16 && b.maxZExclusive() > z) parts.add(new BuildingZone(b, biome));
+            }
+        }
+        long key = ownerKey(owner);
+        if (parts.isEmpty()) {
+            if (zones.remove(key) != null) coverageRevision++;
+        } else if (!parts.equals(zones.put(key, List.copyOf(parts)))) coverageRevision++;
+        return mask;
+    }
+
     public synchronized RouteBiomeMask refreshPrepared(ChunkKey owner, CorridorIndex corridor, int writeRadius) {
         requirePublishOwner(owner);
         var mask = RouteBiomeMask.compilePrepared(key(owner), corridor, writeRadius,
@@ -194,7 +238,9 @@ public final class GreatWallBiomeRuntime {
     }
 
     public synchronized void release(ChunkKey owner) {
-        if (dimension.equals(owner.dimension())) replaceReference(masks.remove(ownerKey(owner)), null);
+        if (!dimension.equals(owner.dimension())) return;
+        if (zones.remove(ownerKey(owner)) != null) coverageRevision++;
+        replaceReference(masks.remove(ownerKey(owner)), null);
     }
 
     /** 只有窗口集合改变才撤销派生缓存；共享窗口的一份租约释放无需重建空间索引。 */
@@ -231,6 +277,8 @@ public final class GreatWallBiomeRuntime {
         owner.execute(() -> {
             synchronized (this) {
                 masks.clear();
+                zones.clear();
+                buildings = Map.of();
                 references.clear();
                 queryMasks.clear();
                 coverage = null;

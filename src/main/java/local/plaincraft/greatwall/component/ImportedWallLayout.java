@@ -57,7 +57,7 @@ public record ImportedWallLayout(Asset asset, Point3i feet, Rotation rotation) {
 
     public ComponentVoxels compileStraight(SiteId site, long seed, int length) {
         var body = compileBody(site, seed);
-        if (asset == Asset.BEACON) body = AuthoredStair.attach(body, this, null, List.of());
+        if (asset == Asset.BEACON) body = AuthoredStair.attach(body, this, null, List.of(), true);
         return ImportedWallSeam.attach(body, ports(), length);
     }
 
@@ -70,13 +70,14 @@ public record ImportedWallLayout(Asset asset, Point3i feet, Rotation rotation) {
     }
 
     private Point3i size() {
-        // 预告占地只用元数据，不在服务端启动线程展开五座楼的 NBT。
+        // 预告占地只用元数据，避免在服务端启动线程展开整套楼体 NBT。
         return switch (asset) {
             case GATE -> GATE_SIZE;
             case ENEMY_TOWER -> new Point3i(71, 39, 27);
             case BEACON -> new Point3i(51, 26, 11);
             case CORNER_TOWER -> new Point3i(32, 28, 30);
             case CHENGHAI_TOWER -> new Point3i(93, 58, 91);
+            default -> asset.dimensions;
         };
     }
 }

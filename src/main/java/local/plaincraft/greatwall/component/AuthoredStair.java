@@ -6,6 +6,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import local.plaincraft.greatwall.diagnostics.CompiledAllocation;
@@ -23,6 +24,8 @@ public final class AuthoredStair {
     static final int LAST_LANE = DEPTH - 3;
 
     private AuthoredStair() {}
+
+    static Point3i local(int x, int y, int z) { return new Point3i(HEAD - x, y, -1 - z); }
 
     /** 马道随楼位占地冻结，只有为它预留了整幅空间的烽火台才能接梯。 */
     static boolean attached(SiteRecord site) {
@@ -42,9 +45,14 @@ public final class AuthoredStair {
     private record Cell(Point3i local, BlockSpec[] rotated) {}
     private static final class Template {
         static final List<Cell> CELLS = read();
-        static final ImportedTemplateFoundation FOUNDATION = new ImportedTemplateFoundation(
-                CELLS.stream().map(Cell::local).filter(p -> p.y() == 0).toList(),
-                new BlockSpec("minecraft:stone_bricks", Map.of()));
+        static final ImportedTemplateFoundation FOUNDATION = foundation();
+
+        private static ImportedTemplateFoundation foundation() {
+            var bottom = new LinkedHashMap<Point3i, BlockSpec>();
+            for (var cell : CELLS) if (cell.local().y() == 0)
+                bottom.put(cell.local(), cell.rotated()[Rotation.NONE.ordinal()]);
+            return new ImportedTemplateFoundation(bottom, new BlockSpec("minecraft:stone_bricks", Map.of()));
+        }
     }
 
     private static List<Cell> read() {
@@ -66,7 +74,7 @@ public final class AuthoredStair {
                         result[rotation.ordinal()] = BlockCatalog.specification(state.rotate(rotation.getRotated(Rotation.CLOCKWISE_180)));
                     return result;
                 });
-                cells.add(new Cell(new Point3i(HEAD - x, y, -1 - z), rotations));
+                cells.add(new Cell(local(x, y, z), rotations));
             }
         } catch (IOException error) {
             throw new IllegalStateException("无法读取登城马道二", error);
@@ -75,7 +83,7 @@ public final class AuthoredStair {
     }
 
     static ComponentVoxels attach(ComponentVoxels body, ImportedWallLayout layout,
-            GroundEntranceContract.Evidence evidence, List<ImportedGateAccess.Tread> treads) {
+            GroundEntranceContract.Evidence evidence, List<ImportedGateAccess.Tread> treads, boolean byColumn) {
         var cells = Template.CELLS;
         int priority = ComponentAssembly.priority(body.id().kind());
         var aperture = new java.util.HashSet<Point3i>();
@@ -95,11 +103,11 @@ public final class AuthoredStair {
         CompiledAllocation.charge(256L * (cells.size() + 18));
         // 超平坦展位直接坐在地表上，普通世界沿已冻结的地形证据补地基。
         int base = evidence == null ? body.bounds().minY() : Template.FOUNDATION.append(output, body.id(),
-                layout::place, layout.rotation(), evidence.bounds(), evidence.columns()::get);
+                layout::place, layout.rotation(), evidence.bounds(), evidence.columns()::get, byColumn);
         var b = bounds(layout, 0);
         var full = new Bounds(b.minX(), Math.min(base, body.bounds().minY()), b.minZ(),
                 b.maxXExclusive(), b.maxYExclusive(), b.maxZExclusive());
-        full = ImportedGateAccess.append(output, body.id(), full, treads);
+        full = ImportedGateAccess.append(output, body.id(), full, treads, Template.FOUNDATION);
         return ComponentAssembly.hashed(body.id(), full, output, body.blockEntities(), body.spawnSlots(), body.requiredRoutes());
     }
 }

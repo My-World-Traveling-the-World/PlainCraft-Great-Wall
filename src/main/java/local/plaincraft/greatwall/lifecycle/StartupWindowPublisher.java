@@ -44,7 +44,7 @@ final class StartupWindowPublisher {
         }
         var window = new PlanWindow(plans);
         long corridorStarted = System.nanoTime();
-        var corridor = CorridorIndex.prepareStartupWindow(window, recipe.dimension());
+        var corridor = CorridorIndex.prepareStartupWindow(window, recipe);
         GreatWallMod.LOGGER.info("[GreatWall:预热] 走廊保护索引已建立 segments={} boxes={} elapsedMs={}",
                 plans.size(), corridor.boxes().size(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - corridorStarted));
         var publication = new StartupPlanPublication();

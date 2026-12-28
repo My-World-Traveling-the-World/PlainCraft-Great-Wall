@@ -1,9 +1,10 @@
 {
   "replace": false,
   "values": [
-    { "id": "#c:foods/golden", "required": false },
-    "minecraft:golden_apple",
+    "minecraft:saddle",
+    "minecraft:lead",
+    "minecraft:compass",
     "minecraft:iron_pickaxe",
-    "minecraft:leather_helmet"
+    "minecraft:leather_boots"
   ]
 }

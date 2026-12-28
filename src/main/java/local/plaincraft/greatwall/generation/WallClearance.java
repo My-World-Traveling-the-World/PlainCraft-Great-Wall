@@ -52,14 +52,16 @@ final class WallClearance {
             if (voxel.kind() != IntentKind.OWNED_VOID) solids[index] |= 1L << voxel.pos().y();
             if (voxel.kind() == IntentKind.SOLID && voxel.part() != Part.FOUNDATION) {
                 tops[index] = Math.max(tops[index], voxel.pos().y());
+                boolean approach = voxel.part() == Part.STAIR || voxel.part() == Part.PARAPET;
                 int reach = switch (voxel.component().kind()) {
-                    case GATE -> ENTRANCE;
-                    case FORT, BEACON, ENEMY_TOWER -> voxel.part() == Part.STAIR ? ENTRANCE : YARD;
+                    case GATE, PASS -> ENTRANCE;
+                    case FORT, BEACON, ENEMY_TOWER, SIGNAL, OUTPOST, CAMP, COAST, SLUICE, BASTION, LODGE ->
+                            approach ? ENTRANCE : YARD;
                     default -> 0;
                 };
                 if (reach != 0) {
-                    // 檐口下第一块砖常在门洞上方。按本块内同楼的基底清理，外接踏步另按每列定高。
-                    if (voxel.part() != Part.STAIR && voxel.pos().y() < bases[index]) {
+                    // 外梯和护墙逐列定高。最低一级不能把整座楼的清障面一同拉到坡底。
+                    if (!approach && voxel.pos().y() < bases[index]) {
                         if (buildings == null) buildings = new SiteId[256];
                         buildings[index] = voxel.component();
                         buildingBases.merge(voxel.component(), voxel.pos().y(), Math::min);

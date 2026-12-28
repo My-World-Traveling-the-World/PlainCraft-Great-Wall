@@ -14,6 +14,7 @@ public final class GreatWallMod implements ModInitializer {
     @Override
     public void onInitialize() {
         TerrainMarkers.register();
+        local.plaincraft.greatwall.gameplay.ModTreasure.register();
         local.plaincraft.greatwall.generation.WallPreviewProvider.register();
         local.plaincraft.greatwall.generation.OwnershipMutations.register();
         // 注册可选的长城群系数据包，是否启用由新世界的数据包设置决定。

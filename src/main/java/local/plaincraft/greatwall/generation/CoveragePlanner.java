@@ -130,7 +130,7 @@ public final class CoveragePlanner {
         }
         var attachments = exact ? plans.plans().stream()
                 .flatMap(plan -> java.util.stream.Stream.concat(ImportedSamplingFootprint.attachments(plan,
-                                version != WallRecipeRules.AUTHORED_ACCESS).stream(),
+                                !WallRecipeRules.hasAuthoredAccess(version)).stream(),
                         supplemental.getOrDefault(plan.geometry().key().index(),List.of()).stream())).toList()
                 : List.<ImportedSamplingFootprint.Attachment>of();
         var ribbon = imported() && exact && orderedStations.size() >= 2

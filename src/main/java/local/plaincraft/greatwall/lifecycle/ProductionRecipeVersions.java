@@ -12,7 +12,7 @@ import local.plaincraft.greatwall.geometry.DeterministicHash;
 import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.GenerationConfig;
 
-/** 正式入口使用现行配方；旧模板摘要只保留给离线历史夹具。 */
+/** 新世界选用现行配方。已冻结的世界重开时按建档版本校验模板摘要。 */
 final class ProductionRecipeVersions {
     private ProductionRecipeVersions() {}
 
@@ -21,7 +21,7 @@ final class ProductionRecipeVersions {
     }
 
     static GenerationConfig newWorld(GreatWallConfig.Semantic parameters) {
-        return config(WallRecipeRules.LAND_FIRST_PLANNING, WallRecipeRules.AUTHORED_ACCESS, parameters.landFirstDigest());
+        return config(WallRecipeRules.LAND_FIRST_PLANNING, WallRecipeRules.LANDMARKS, parameters.landFirstDigest());
     }
 
     static GenerationConfig config(int algorithm, int version, String parametersHash) {
@@ -46,12 +46,16 @@ final class ProductionRecipeVersions {
         // 楼体、墙身和附属马道分别参与配方，任一内容变化都会使旧的编译缓存失效。
         if (WallRecipeRules.usesAuthoredTemplates(version)) {
             for (var asset : Asset.values()) {
+                if (asset.landmarkOnly() && version != WallRecipeRules.LANDMARKS) continue;
                 String name = asset.name().toLowerCase(Locale.ROOT);
                 fields.put(name, new JsonPrimitive(resourceHash("/data/plaincraft_great_wall/wall_templates/v2/" + name + ".nbt")));
             }
             fields.put("paired-wall", new JsonPrimitive(PairedWallProfile.fingerprint()));
-            if (version == WallRecipeRules.AUTHORED_ACCESS) {
+            if (WallRecipeRules.hasAuthoredAccess(version)) {
                 fields.put("stair2", new JsonPrimitive(resourceHash("/assets/plaincraft-great-wall/templates/stair2.csv")));
+            }
+            if (version == WallRecipeRules.LANDMARKS) {
+                fields.put("landmarks", new JsonPrimitive(resourceHash("/data/plaincraft_great_wall/wall_templates/sites.json")));
             }
         }
         return WorldRecipeGuard.fingerprint(fields);

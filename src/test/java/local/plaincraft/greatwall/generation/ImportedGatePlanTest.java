@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import local.plaincraft.greatwall.component.ImportedGateBody;
 import local.plaincraft.greatwall.component.ImportedGateGeometry;
+import local.plaincraft.greatwall.component.ImportedWallTemplate;
 import local.plaincraft.greatwall.geometry.Rasterizer;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
@@ -36,10 +37,19 @@ class ImportedGatePlanTest {
                 });
         var foundation = new HashMap<Point3i, VoxelIntent>();
         for (var v : body.voxels()) if (v.part() == Part.FOUNDATION) assertNull(foundation.put(v.pos(), v));
-        // 实物底板有 2322 列；两格落差减去一格现有方块，其余用众数石头补齐。
+        // 实物底板有 2322 列。旋转后的每列保留原材料，已有的一格实心方块不覆盖。
         assertEquals(2322, columns.size());
         assertEquals(4643, foundation.size());
-        assertTrue(foundation.values().stream().allMatch(v -> v.state().id().equals("minecraft:stone")));
+        var template = ImportedWallTemplate.Asset.GATE.template();
+        for (var cell : template.cells()) {
+            if (cell.local().y() != 0) continue;
+            var state = template.state(cell, rotation);
+            String id = state.id().equals("minecraft:stone_brick_slab") ? "minecraft:stone_bricks" : state.id();
+            for (int y = -2; y <= -1; y++) {
+                var p = geometry.place(new Point3i(cell.local().x(), y, cell.local().z()), feet, rotation);
+                if (!p.equals(obstacle)) assertEquals(id, foundation.get(p).state().id());
+            }
+        }
         assertEquals(64, body.bounds().minY());
         assertFalse(foundation.containsKey(obstacle));
         assertTrue(foundation.containsKey(new Point3i(obstacle.x(), 64, obstacle.z())));
