@@ -1,10 +1,14 @@
 package local.plaincraft.greatwall.planning;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import local.plaincraft.greatwall.geometry.FixedMath;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.FineSampleCache;
@@ -54,6 +58,41 @@ final class SiteProbeBatch {
             this.z = z;
             this.order = order;
         }
+
+        long key() { return FineSampleCache.pack(x, z); }
+    }
+
+    /** 相邻段可同时调查同座楼。只在推进线程登记在途列，地形游标始终由原通道独占。 */
+    static final class Dispatch {
+        private final Long2ObjectOpenHashMap<CompletableFuture<Void>> pending = new Long2ObjectOpenHashMap<>();
+        private final Executor pump;
+        private final ReferenceColumnMemo memo;
+
+        Dispatch(Executor pump, ReferenceColumnMemo memo) {
+            this.pump = pump;
+            this.memo = memo;
+        }
+
+        CompletableFuture<Void> submit(Cursor slice, PlanningRequest<?> request,
+                                       Function<Cursor, CompletableFuture<Void>> start) {
+            request.active();
+            if (slice.reusePrefix(memo)) return CompletableFuture.completedFuture(null);
+            int from = slice.index;
+            var targets = slice.targets;
+            for (int i = from; i < targets.size(); i++) {
+                var owner = pending.get(targets.get(i).key());
+                if (owner != null && !owner.isDone()) {
+                    // 等待前不占列或通道。前批可能提前否决、失败或被取消，只读回已完成的准确列。
+                    var retry = owner.handleAsync((ignored, failure) -> submit(slice, request, start), pump);
+                    return request.track(retry).thenCompose(Function.identity());
+                }
+            }
+            var task = start.apply(slice);
+            for (int i = from; i < targets.size(); i++) pending.put(targets.get(i).key(), task);
+            return task.whenCompleteAsync((ignored, failure) -> {
+                for (int i = from; i < targets.size(); i++) pending.remove(targets.get(i).key(), task);
+            }, pump);
+        }
     }
 
     final class Cursor {
@@ -64,13 +103,31 @@ final class SiteProbeBatch {
         int sampled() { return sampled; }
         int reused() { return index - sampled; }
 
+        private boolean reusePrefix(ReferenceColumnMemo memo) {
+            while (index < targets.size()) {
+                var target = targets.get(index);
+                if (target.order > firstRejected.get()) return true;
+                target.sample = memo.surveyed(target.key());
+                if (target.sample == null) return false;
+                if (!accept(target)) return true;
+            }
+            return true;
+        }
+
+        private boolean accept(Target target) {
+            index++;
+            if (ImportedSiteHeightPolicy.usableColumn(target.sample)) return true;
+            firstRejected.accumulateAndGet(target.order, Math::min);
+            return false;
+        }
+
         boolean advance(NaturalTerrainOracle oracle, int limit, ReferenceColumnMemo memo, FineSampleCache cache) {
             for (int used = 0; used < limit && index < targets.size(); used++) {
                 var target = targets.get(index);
                 if (column == null) {
                     // 保留排在失格列之前的所有证据，后面的列停止发起新请求。
                     if (target.order > firstRejected.get()) return true;
-                    long key = FineSampleCache.pack(target.x, target.z);
+                    long key = target.key();
                     target.sample = memo.surveyed(key);
                     if (target.sample == null && cache.size() > 0) {
                         target.sample = cache.get(target.x, target.z);
@@ -88,14 +145,10 @@ final class SiteProbeBatch {
                 } else {
                     target.sample = oracle.finish(column);
                     column = null;
-                    memo.rememberSurvey(FineSampleCache.pack(target.x, target.z), target.sample);
+                    memo.rememberSurvey(target.key(), target.sample);
                     sampled++;
                 }
-                index++;
-                if (!ImportedSiteHeightPolicy.usableColumn(target.sample)) {
-                    firstRejected.accumulateAndGet(target.order, Math::min);
-                    return true;
-                }
+                if (!accept(target)) return true;
             }
             return index == targets.size();
         }

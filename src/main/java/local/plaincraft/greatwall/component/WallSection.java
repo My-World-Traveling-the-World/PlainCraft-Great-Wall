@@ -208,16 +208,21 @@ public final class WallSection implements IntervalWallTemplate {
         long lateral = FixedMath.mulDiv(vx,pz-a.point().zQ8(),length)
                 - FixedMath.mulDiv(vz,px-a.point().xQ8(),length);
         if (mirror) lateral = -lateral;
+        // 投影参数已经夹在所选边内，直接用同一对站点插值，避免每列从头寻找高度区间。
         return new ComponentAssembly.Column(FixedMath.floorBlock(s-center),
-                FixedMath.floorBlock(lateral),height(stations,s),s);
+                FixedMath.floorBlock(lateral),height(a,b,s),s);
     }
 
     private static int height(List<Station> stations, long s) {
         for (int i = 1; i < stations.size(); i++) {
             Station a = stations.get(i-1), b = stations.get(i);
-            if (s >= a.globalSQ8() && s <= b.globalSQ8())
-                return a.walkY()+(int) FixedMath.roundDiv((long) (b.walkY()-a.walkY())*(s-a.globalSQ8()),b.globalSQ8()-a.globalSQ8());
+            if (s >= a.globalSQ8() && s <= b.globalSQ8()) return height(a,b,s);
         }
         throw new WallFailure(FailureCode.OWNERSHIP_CONFLICT,"height outside station ribbon");
+    }
+
+    private static int height(Station a, Station b, long s) {
+        return a.walkY() + (int) FixedMath.roundDiv((long) (b.walkY() - a.walkY()) * (s - a.globalSQ8()),
+                b.globalSQ8() - a.globalSQ8());
     }
 }

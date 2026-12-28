@@ -33,6 +33,12 @@ class FixedMathTest {
 
     @Test
     void integerSquareRootMatchesBigInteger() {
+        for (long root : new long[] {1, 256, 94_906_266, 1L << 30, 3_037_000_499L}) {
+            long square = root * root;
+            assertEquals(root - 1, FixedMath.isqrt(square - 1));
+            assertEquals(root, FixedMath.isqrt(square));
+            assertEquals(root, FixedMath.isqrt(square + 1));
+        }
         for (long n : new long[] {0, 1, 2, 3, 4, 9, Long.MAX_VALUE, 9_223_372_030_926_249_001L}) {
             assertEquals(BigInteger.valueOf(n).sqrt().longValueExact(), FixedMath.isqrt(n));
         }

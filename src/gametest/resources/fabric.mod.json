@@ -28,6 +28,7 @@
       "local.plaincraft.greatwall.gametest.CurvedSiteMatrixTests",
       "local.plaincraft.greatwall.gametest.CurvedGateRegressionTests",
       "local.plaincraft.greatwall.gametest.AdjacentComponentMatrixTests",
+      "local.plaincraft.greatwall.gametest.SiteProtectionRegressionTests",
       "local.plaincraft.greatwall.gametest.HydroBoundaryRegressionTests",
       "local.plaincraft.greatwall.gametest.AdjacentFixtureDiagnosticTests",
       "local.plaincraft.greatwall.gametest.RampGroundPortalTests",

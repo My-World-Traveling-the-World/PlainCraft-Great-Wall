@@ -1,5 +1,6 @@
 package local.plaincraft.greatwall.terrain;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.*;
 import local.plaincraft.greatwall.component.CapSupportMemo;
 import local.plaincraft.greatwall.component.WallSection;
@@ -20,12 +21,18 @@ public final class RealizationWindow implements AutoCloseable {
     private final Map<SegmentPlan,List<WaterEvidence>> waters=new IdentityHashMap<>();
     private final Map<SegmentPlan,List<local.plaincraft.greatwall.decay.PaletteTypes.BiomeStation>> materials=new IdentityHashMap<>();
     private final Map<SegmentPlan,Map<CellKey,String>> evidence=new IdentityHashMap<>();
-    private final Map<SegmentPlan,Map<Long,WallSection.ColumnContract>> contracts=new IdentityHashMap<>();
+    private final Map<SegmentPlan,Long2ObjectOpenHashMap<WallSection.ColumnContract>> contracts=new IdentityHashMap<>();
     private final RealizationPlanner planner;
     private long derivedBytes;
 
     RealizationWindow(RealizationPlanner source){planner=source.forkForWindow(this);}
     public RealizationCell resolve(RealizationPlanner.Input input){return planner.resolve(input);}
+    public RealizationCell resolve(RealizationPlanner.Input input, List<GroundExitDecision> decisions) {
+        return planner.resolve(input, decisions);
+    }
+    public GroundExitDecision.CapVote probeCap(RealizationPlanner.Input input, GroundExitDecision.Edge edge) {
+        return planner.probeCap(input, edge);
+    }
     public GroundExitDecision.Slice inspect(RealizationPlanner.Input input){return planner.inspect(input);}
     /** 补采前不写地形摘要缓存，最终编译才能对新增列重新取证。 */
     public List<BreakInterval> inspectBreaks(RealizationPlanner.Input input){return planner.inspectBreaks(input);}
@@ -58,7 +65,7 @@ public final class RealizationWindow implements AutoCloseable {
     }
     WallSection.ColumnContract contract(SegmentPlan plan,long key,Supplier<WallSection.ColumnContract> compute){
         var columns=contracts.get(plan);
-        if(columns==null){columns=new HashMap<>();contracts.put(plan,columns);derivedBytes+=64;}
+        if(columns==null){columns=new Long2ObjectOpenHashMap<>();contracts.put(plan,columns);derivedBytes+=64;}
         var cached=columns.get(key);if(cached!=null)return cached;
         var computed=compute.get();columns.put(key,computed);derivedBytes+=192;return computed;
     }

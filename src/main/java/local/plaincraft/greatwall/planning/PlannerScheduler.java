@@ -50,6 +50,7 @@ public final class PlannerScheduler implements AutoCloseable {
     private final FineSampleStage fineSamples;
     // 世界、维度、算法和精度随本调度器冻结，禁止跨会话共享坐标命中。
     private final ReferenceColumnMemo referenceColumns = new ReferenceColumnMemo(65_536);
+    private final SiteProbeBatch.Dispatch siteSurveys;
     private final BulkPrewarmStage bulkPrewarm;
     private final RemoteSegmentPrefetch remote;
     private final PrefixSummaryIndex prefixes;
@@ -145,6 +146,7 @@ public final class PlannerScheduler implements AutoCloseable {
         this.ridge = new RidgePlanner(recipe, anchors, settings.parameters(), referenceColumns);
         this.heights = new HeightContractPlanner(recipe); this.sites = new SiteScheduler(recipe);
         this.pump = new PlannerPump(factory("pgw-planner-" + recipe.instance()));
+        this.siteSurveys = new SiteProbeBatch.Dispatch(pump, referenceColumns);
         pump.setRemoveOnCancelPolicy(true);
         this.contracts = new ContractStage(pump, recipe.instance(), state, progress, (segment, failure) -> {
             recordFailure(failure, "HEIGHT_CONTRACT", segment, 1);
@@ -1164,7 +1166,9 @@ public final class PlannerScheduler implements AutoCloseable {
 
         private void sample(SiteProbeBatch batch) {
             var workers = new ArrayList<CompletableFuture<Void>>();
-            for (var slice : batch.slices()) workers.add(submit(new Survey(slice)));
+            for (var slice : batch.slices()) {
+                workers.add(siteSurveys.submit(slice, result, ready -> submit(new Survey(ready))));
+            }
             CompletableFuture.allOf(workers.toArray(CompletableFuture[]::new)).thenRunAsync(() -> {
                 if (result.isDone()) return;
                 for (var slice : batch.slices()) {

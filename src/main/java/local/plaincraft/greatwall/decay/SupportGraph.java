@@ -68,16 +68,17 @@ public final class SupportGraph {
         var result = hashed(component, voxels,
                 component.blockEntities().stream().filter(e -> retained.containsKey(e.pos())).toList(),
                 component.spawnSlots().stream().filter(s -> retained.containsKey(offset(s.feet(), 0, -1, 0))).toList());
+        // retained 正好是裁剪后构件的实心占位。每条必经路线只从起点扩散一次。
         for (List<Point3i> route : component.requiredRoutes()) {
             if (route.isEmpty()) throw failure("empty required route");
-            for (int i = 0; i < route.size(); i++) {
-                if (!reachable(result, route.get(0), route.get(i))) throw failure("required route is disconnected: " + route);
-            }
+            if (!reachesAll(retained, result.bounds(), route))
+                throw failure("required route is disconnected: " + route);
         }
         return result;
     }
 
     private static Set<Point3i> rootedSpans(Map<Point3i,VoxelIntent> blocks,Set<Point3i> roots,List<Span> spans) {
+        if (spans.isEmpty()) return rooted(blocks, roots);
         var blocked=new HashSet<Point3i>();spans.forEach(s->blocked.addAll(s.load()));
         var allowed=new HashMap<>(blocks);blocked.forEach(allowed::remove);
         var pending=new ArrayList<>(spans);
@@ -111,19 +112,26 @@ public final class SupportGraph {
     }
 
     public boolean reachable(ComponentVoxels component, Point3i startFeet, Point3i endFeet) {
-        Objects.requireNonNull(startFeet); Objects.requireNonNull(endFeet);
-        var blocks = occupancy(component);
-        var start = new Foot(startFeet.x(), (long) startFeet.y() * 2, startFeet.z());
-        var end = new Foot(endFeet.x(), (long) endFeet.y() * 2, endFeet.z());
-        if (!standable(start, blocks, component.bounds()) || !standable(end, blocks, component.bounds())) return false;
+        return reachesAll(occupancy(component), component.bounds(), List.of(startFeet, endFeet));
+    }
+
+    private static boolean reachesAll(Map<Point3i,VoxelIntent> blocks, Bounds bounds, List<Point3i> route) {
+        var remaining = new HashSet<Foot>();
+        for (var point : route) {
+            var target = new Foot(point.x(), (long) point.y() * 2, point.z());
+            if (!standable(target, blocks, bounds)) return false;
+            remaining.add(target);
+        }
+        var first = route.getFirst();
+        var start = new Foot(first.x(), (long) first.y() * 2, first.z());
         var queue = new ArrayDeque<Foot>(); var seen = new HashSet<Foot>();
         queue.add(start); seen.add(start);
         while (!queue.isEmpty()) {
             Foot foot = queue.removeFirst();
-            if (foot.equals(end)) return true;
+            if (remaining.remove(foot) && remaining.isEmpty()) return true;
             for (int[] d : HORIZONTAL) for (int rise = -2; rise <= 2; rise++) {
                 var next = new Foot(Math.addExact(foot.x(), d[0]), foot.y2() + rise, Math.addExact(foot.z(), d[1]));
-                if (!seen.contains(next) && standable(next, blocks, component.bounds())
+                if (!seen.contains(next) && standable(next, blocks, bounds)
                         && transitionClear(foot, next, blocks)) { seen.add(next); queue.addLast(next); }
             }
         }
@@ -188,7 +196,7 @@ public final class SupportGraph {
     private static boolean solid(VoxelIntent v) { return v.kind() == IntentKind.SOLID; }
 
     private static Map<Point3i,VoxelIntent> occupancy(ComponentVoxels component) {
-        var result = new HashMap<Point3i,VoxelIntent>();
+        var result = HashMap.<Point3i,VoxelIntent>newHashMap(component.voxels().size());
         for (VoxelIntent v : component.voxels()) if (solid(v)) {
             if (result.putIfAbsent(v.pos(), v) != null) throw failure("duplicate component voxel: " + v.pos());
         }

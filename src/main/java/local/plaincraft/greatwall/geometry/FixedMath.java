@@ -30,14 +30,12 @@ public final class FixedMath {
 
     public static long isqrt(long nonNegative) {
         if (nonNegative < 0) throw new IllegalArgumentException("square root input must be nonnegative");
-        long low = 0;
-        long high = Math.min(nonNegative, MAX_SQRT) + 1;
-        while (low + 1 < high) {
-            long middle = low + (high - low) / 2;
-            if (middle <= nonNegative / middle) low = middle;
-            else high = middle;
-        }
-        return low;
+        // long 转 double 和开方的合计误差在此范围内小于 1。只用浮点估计起点，
+        // 再按整数平方校准。用相邻平方差比较上界，避免最大根的下一平方溢出。
+        long root = Math.min((long) Math.sqrt(nonNegative), MAX_SQRT);
+        long remainder = nonNegative - root * root;
+        if (remainder < 0) return root - 1;
+        return remainder >= 2 * root + 1 ? root + 1 : root;
     }
 
     public static long hypotQ8(long dxQ8, long dzQ8) {

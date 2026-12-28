@@ -369,8 +369,7 @@ public final class AdjacentComponentMatrixTests implements FabricGameTest {
         });
     }
 
-    @GameTest(template=EMPTY_STRUCTURE, timeoutTicks=1000000, batch="pgw-adjacency-decision")
-    public void unsupportedOrProtectedSitesAreRejectedWhole(GameTestHelper helper) {
+    static void unsupportedOrProtectedSitesAreRejectedWhole(GameTestHelper helper) {
         var cases = new ArrayList<RejectionCase>();
         for (var kind : SITES) for (boolean protect : List.of(false, true)) cases.add(new RejectionCase(kind, protect));
         require(cases.size() == 8, "4 sites x unsupported/protected complete footprint");
@@ -826,7 +825,8 @@ public final class AdjacentComponentMatrixTests implements FabricGameTest {
                 var key=new TerrainTile.Key(DIMENSION,cx,cz,48,95);
                 allTiles.put(key,new TerrainTile(key,H,List.of(Column.AIR,Column.STONE,Column.WATER),data));
             }
-            columns=Map.copyOf(allColumns);tiles=Map.copyOf(allTiles);
+            // 八个单元共享同一份冻结证据，每个方向仍独立取证、投票并回写原生方块。
+            columns=EntranceColumns.copyOf(allColumns);tiles=Map.copyOf(allTiles);
         }
         RealizationPlanner.Input input(long cell) {
             return inputs.computeIfAbsent(cell,c->new RealizationPlanner.Input(new CellKey(H,DIMENSION,c),plans,tiles,columns,
@@ -875,13 +875,20 @@ public final class AdjacentComponentMatrixTests implements FabricGameTest {
     }
 
     private static Resolved resolve(Fixture fixture, boolean reverse) {
+        // 与生产编译一样在窗口内复用列投影，正反向之间不共享缓存或裁决。
+        try (var window = fixture.planner.openWindow()) {
+            return resolve(fixture, reverse, window);
+        }
+    }
+
+    private static Resolved resolve(Fixture fixture, boolean reverse, RealizationWindow window) {
         var persisted=new ConcurrentHashMap<GroundExitDecision.Key,GroundExitDecision>();
         var surveys=new ConcurrentHashMap<Long,GroundExitDecision.Slice>();
         var votes=new ConcurrentHashMap<GroundExitDecision.Edge,GroundExitDecision.CapVote>();
         var source=new GroundExitResolver.Source() {
             public CompletableFuture<GroundExitDecision.Slice> inspect(CellKey key) {
                 try {
-                    var slice=fixture.planner.inspect(fixture.input(key.arcCell()));
+                    var slice=window.inspect(fixture.input(key.arcCell()));
                     var old=surveys.putIfAbsent(key.arcCell(),slice);
                     require(old==null||old.equals(slice),"same immutable T0 returned contradictory exit surveys");
                     return CompletableFuture.completedFuture(slice);
@@ -890,7 +897,7 @@ public final class AdjacentComponentMatrixTests implements FabricGameTest {
             }
             public CompletableFuture<GroundExitDecision.CapVote> cap(GroundExitDecision.Key key,GroundExitDecision.Edge edge) {
                 try {
-                    var vote=fixture.planner.probeCap(fixture.input(Math.floorDiv(edge.sQ8(),64L*256)),edge);
+                    var vote=window.probeCap(fixture.input(Math.floorDiv(edge.sQ8(),64L*256)),edge);
                     var old=votes.putIfAbsent(edge,vote);
                     require(old==null||old.equals(vote),"same edge returned contradictory complete cap votes");
                     return CompletableFuture.completedFuture(vote);
@@ -917,7 +924,7 @@ public final class AdjacentComponentMatrixTests implements FabricGameTest {
                     require(decision.hash().equals(GroundExitCodec.hashed(decision).hash()),"resolver certificate payload/hash mismatch");
                 }
                 decisions.put(cell,agreed);
-                cells.put(cell,fixture.planner.resolve(fixture.input(cell),agreed));
+                cells.put(cell,window.resolve(fixture.input(cell),agreed));
             }
         }
         require(!persisted.isEmpty(),"matrix cannot use invented/prehashed decision certificates");

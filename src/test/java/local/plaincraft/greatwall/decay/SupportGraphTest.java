@@ -46,6 +46,20 @@ class SupportGraphTest {
         assertFalse(graph.reachable(blocked, new Point3i(0,1,0), new Point3i(1,1,0)));
     }
 
+    @Test void oneTraversalStillChecksEveryRequiredStopAfterTrimming() {
+        var graph = new SupportGraph();
+        var blocks = List.of(stone(0,0,0,true), stone(1,0,0,true), stone(5,0,0,false));
+        var roots = Set.of(new Point3i(0,0,0), new Point3i(5,0,0));
+        var start = new Point3i(0,1,0);
+        var near = new Point3i(1,1,0);
+        var far = new Point3i(5,1,0);
+        var valid = component(blocks, List.of(List.of(start, near, start), List.of(near)));
+        assertEquals(3, graph.validate(valid, roots).voxels().size());
+        var disconnected = component(blocks, List.of(List.of(start, far, near)));
+        assertThrows(WallFailure.class, () -> graph.validate(disconnected, roots));
+        assertThrows(WallFailure.class, () -> graph.validate(disconnected, Set.of(new Point3i(0,0,0))));
+    }
+
     @Test void gravityCannotBeHeldFromSideAndDuplicateVoxelsFailClosed() {
         var sand = new VoxelIntent(new Point3i(1,1,0), IntentKind.SOLID, Part.SKIN,
                 new BlockSpec("minecraft:sand", Map.of()), ID, 600, false, false);
