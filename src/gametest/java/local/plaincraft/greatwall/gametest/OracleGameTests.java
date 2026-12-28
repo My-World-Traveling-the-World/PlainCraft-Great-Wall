@@ -215,10 +215,22 @@ public final class OracleGameTests implements FabricGameTest {
         if (solidY != Integer.MIN_VALUE) for (int y = solidY - 1; y >= Math.max(frozen.bounds().minY(), solidY - 3); y--)
             support.add(BlockCatalog.specification(nativeColumn.getBlock(y)));
         if (support.size() != 3 || solidY == frozen.bounds().maxYExclusive() - 1) censored = true;
-        String biome = frozen.biomeSource().getNoiseBiome(Math.floorDiv(x, 4), Math.floorDiv(top, 4),
+        // 原版列独立给出地面下三层及承重标记。历史下读视图还会检查更深一层。
+        var foundation = new ArrayList<SupportLayer>(3);
+        if (solidY >= frozen.bounds().minY() + 2) {
+            for (int y = solidY; y >= solidY - 2; y--) {
+                var state = nativeColumn.getBlock(y);
+                boolean solid = frozen.blocks().flags(BlockCatalog.token(state, false)).support();
+                foundation.add(new SupportLayer(BlockCatalog.specification(state), solid));
+            }
+        }
+        // 湿列取最上层水方块所在群系，深水下方的洞穴群系不代表水面。
+        int biomeY = water.isPresent() ? water.getAsInt() - 1 : top;
+        String biome = frozen.biomeSource().getNoiseBiome(Math.floorDiv(x, 4), Math.floorDiv(biomeY, 4),
                 Math.floorDiv(z, 4), reference.sampler()).unwrapKey().orElseThrow().location().toString();
         var expected = new ColumnSample(top, water, water.isPresent() && solidY != Integer.MIN_VALUE
-                ? OptionalInt.of(top) : OptionalInt.empty(), biome, censored ? Quality.CENSORED : Quality.REFERENCE, censored);
+                ? OptionalInt.of(top) : OptionalInt.empty(), biome, censored ? Quality.CENSORED : Quality.REFERENCE,
+                censored, foundation);
         var cursor = oracle.begin(x, z, SampleKind.REFERENCE);
         int call = 0;
         while (!cursor.done()) {
@@ -229,11 +241,8 @@ public final class OracleGameTests implements FabricGameTest {
         require(expected.equals(actual), "native reduction mismatch seed=" + frozen.seed() + " xz=" + x + "," + z
                 + " expected=" + expected + " actual=" + actual);
         require(support.equals(oracle.supportEvidence(cursor)), "three support states differ");
-        if(solidY>=frozen.bounds().minY()+2){
-            var foundation=List.of(BlockCatalog.specification(nativeColumn.getBlock(top-1)),
-                    BlockCatalog.specification(nativeColumn.getBlock(top-2)),BlockCatalog.specification(nativeColumn.getBlock(top-3)));
-            require(foundation.equals(oracle.foundationEvidence(cursor)),"foundation must use h-1,h-2,h-3 exactly");
-        }
+        require(foundation.stream().map(SupportLayer::state).toList().equals(oracle.foundationEvidence(cursor)),
+                "foundation must use h-1,h-2,h-3 exactly");
         return actual;
     }
     private static int[] point(int index) {
@@ -257,7 +266,8 @@ public final class OracleGameTests implements FabricGameTest {
         var settings = generator.generatorSettings().value(); var noise = settings.noiseSettings();
         return new CpuTerrainOracle.FrozenInput(settings, helper.getLevel().registryAccess().registryOrThrow(Registries.NOISE).asLookup(),
                 ((NoiseGeneratorAccess) (Object) generator).greatwall$fluidPicker().get(), generator.getBiomeSource(),
-                new DimensionBounds(noise.minY(), noise.minY() + noise.height(), 30000000), seed, HASH);
+                new DimensionBounds(noise.minY(), noise.minY() + noise.height(), 30000000), seed, HASH,
+                null, new BlockCatalog(helper.getLevel().registryAccess()));
     }
     private static NoiseBasedChunkGenerator withDensity(NoiseBasedChunkGenerator base, DensityFunction density, int seaLevel) {
         var s = base.generatorSettings().value(); var r = s.noiseRouter();
