@@ -8,7 +8,7 @@ import java.nio.file.Path;
 import java.util.Optional;
 import local.plaincraft.greatwall.persistence.AtomicFiles;
 
-/** 新展区独立授权：旧展台标记缺失时也不能擅自占用旧档里的土地。 */
+/** 新建超平坦的五处展位共用一张授权凭证，重进按已保存的位置和完工位续建。 */
 record ImportedShowcaseReceipt(long seed, int x, int z, int completed) {
     private static final String FILE = "greatwall/imported-showcase-v2.txt";
     private static final int ALL = 0b11111;

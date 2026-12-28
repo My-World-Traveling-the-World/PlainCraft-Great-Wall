@@ -11,6 +11,7 @@ import nbtlib as nbt
 
 
 AIR = {"minecraft:air", "minecraft:cave_air", "minecraft:void_air"}
+ORIGINAL_GATE_SHA256 = "a116d20dc29f9943939cc5e42d97b3f9fc3c7a07c4ddbecdac72be0711732b9f"
 CONTAINERS = {"minecraft:chest", "minecraft:trapped_chest", "minecraft:barrel"}
 # 只复制建筑展示数据；燃烧、冷却、漏斗库存和源存档的战利品都不随建筑迁移。
 DECORATION = {
@@ -24,6 +25,19 @@ DECORATION = {
                      "minecraft:hopper", "minecraft:conduit", "minecraft:daylight_detector"), set()),
     **dict.fromkeys(CONTAINERS, set()),
 }
+
+
+def repair_gate(blocks, palette):
+    """修正原始门楼选区的孤石和内墙脚缺口，保留作者标定的尺寸和接墙锚点。"""
+    by_pos = {tuple(map(int, block["pos"])): block for block in blocks}
+    stray = by_pos.get((112, 0, 31))
+    if stray is not None and palette[int(stray["state"])] == "minecraft:stone":
+        blocks.remove(stray)
+    for y in (0, 1):
+        target = (76, y, 25)
+        if target not in by_pos:
+            mirror = by_pos[36, y, 25]
+            blocks.append(nbt.Compound({"pos": nbt.List[nbt.Int](target), "state": mirror["state"]}))
 
 
 def prepare(source, output):
@@ -59,6 +73,9 @@ def prepare(source, output):
             solid.append(block)
         if len(solid) != entry["non_air_blocks"] or sum(counts.values()) != entry["block_entity_count"]:
             raise ValueError(f"素材内容数量与导出清单不符：{name}")
+        # 只修正这次导出的素材，后续重新制作的门楼按作者的新选区导入。
+        if name == "gate.nbt" and source_hash == ORIGINAL_GATE_SHA256:
+            repair_gate(solid, palette)
         tag["blocks"] = nbt.List[nbt.Compound](solid)
         target = output / name
         with target.open("wb") as stream:

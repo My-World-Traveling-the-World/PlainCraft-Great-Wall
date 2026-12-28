@@ -233,7 +233,7 @@ public final class SiteScheduler {
         // 新配方按真模板预告占地；旧配方仍保留原包围盒，避免重开时改写身份。
         if (ImportedSiteGeometry.enabled(recipe)) {
             var layout = ImportedSiteGeometry.layout(id, frame);
-            if (coordinated() && id.kind() == SiteKind.BEACON) return AuthoredStair.bounds(layout, id);
+            if (coordinated() && id.kind() == SiteKind.BEACON) return AuthoredStair.bounds(layout, 0);
             return layout.boundsWithStraightWalls(0);
         }
         var f = footprint(id.kind());

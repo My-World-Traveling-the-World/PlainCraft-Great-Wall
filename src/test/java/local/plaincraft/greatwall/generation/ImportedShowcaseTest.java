@@ -3,11 +3,13 @@ package local.plaincraft.greatwall.generation;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import local.plaincraft.greatwall.component.ImportedWallLayout;
 import local.plaincraft.greatwall.component.ImportedWallTemplate.Asset;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
 import local.plaincraft.greatwall.model.WallTypes.VoxelIntent;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.block.Rotation;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -35,15 +37,25 @@ class ImportedShowcaseTest {
         }
         // 用导出清单实数作独立判据；墙为每四列 678 个实物格，净空不计落块。
         int building = switch (asset) {
-            case GATE -> 37521;
+            case GATE -> 37522;
             case ENEMY_TOWER -> 19812;
-            case BEACON -> 9253;
+            // 马道顶端打开三格宽入口，马道侧移除九格、烽火台侧移除六格。
+            case BEACON -> 9253 + 3113 - 9 - 6;
             case CORNER_TOWER -> 9119;
             case CHENGHAI_TOWER -> 117425;
         };
         assertEquals(building + 678 * 6 * (asset == Asset.CHENGHAI_TOWER ? 1 : 2), writes.size());
         assertTrue(writes.keySet().stream().allMatch(p -> p.x() >= plot.minX() && p.x() <= plot.maxX()
                 && p.z() >= plot.minZ() && p.z() <= plot.maxZ()));
+        if (asset == Asset.BEACON) {
+            var layout = new ImportedWallLayout(asset, feet, Rotation.NONE);
+            for (int x = 40; x <= 42; x++) for (int z = -1; z <= 0; z++) {
+                assertFalse(writes.containsKey(layout.place(new Point3i(x, 15, z))));
+            }
+            for (int z = -10; z <= -3; z++) {
+                assertTrue(writes.containsKey(layout.place(new Point3i(12, 0, z))));
+            }
+        }
         // 门洞贯通，放置器不能把声明的净空写成实体或填入地基。
         if (asset == Asset.GATE) for (int z = -19; z <= 12; z++) {
             assertFalse(writes.containsKey(new Point3i(-400, -60, z)));
@@ -53,6 +65,21 @@ class ImportedShowcaseTest {
     @Test void oldWorkshopWithoutAuthorizationIsUntouched(@TempDir Path root) throws Exception {
         assertTrue(ImportedShowcaseReceipt.open(root, false, 42, 10, 20).isEmpty());
         assertFalse(Files.exists(root.resolve("greatwall")));
+    }
+
+    @Test void onlyTheFiveNamedPlotsHoldTheRoadGate() {
+        ShowcaseGate.reset();
+        try {
+            for (var asset : Asset.values()) ShowcaseGate.expect(ImportedShowcase.plot(asset, 0, 0).name());
+            for (var asset : Asset.values()) {
+                if (asset != Asset.BEACON) ShowcaseGate.done(ImportedShowcase.plot(asset, 0, 0).name());
+            }
+            assertTrue(ShowcaseGate.pending());
+            ShowcaseGate.done(ImportedShowcase.plot(Asset.BEACON, 0, 0).name());
+            assertFalse(ShowcaseGate.pending(), "马道随烽火台完成，无需等待额外展位");
+        } finally {
+            ShowcaseGate.reset();
+        }
     }
 
     @Test void interruptedWorkshopKeepsOriginalLocationAndOnlySkipsSavedPieces(@TempDir Path root) throws Exception {

@@ -95,7 +95,6 @@ public final class GreatWallCommands {
                 .then(roadguard())
                 .then(repaint())
                 .then(restamp())
-                .then(lowerGate())
                 .then(test()));
     }
 
@@ -930,40 +929,12 @@ public final class GreatWallCommands {
                 .executes(GreatWallCommands::restamp);
     }
 
-    /** 展台专用，将独立门楼下移三格后重新盖章。 */
-    private static LiteralArgumentBuilder<CommandSourceStack> lowerGate() {
-        return Commands.literal("lowergate")
-                .requires(source -> source.hasPermission(PERMISSION))
-                .executes(ctx -> {
-                    int moved = local.plaincraft.greatwall.generation.GateStamp.lowerBy(
-                            ctx.getSource().getLevel(), 3);
-                    if (moved <= 0) {
-                        ctx.getSource().sendFailure(Component.literal(
-                                "GREATWALL_LOWERGATE_NO_PIECE：当前世界没有已盖章的独立门楼"));
-                        return 0;
-                    }
-                    ctx.getSource().sendSuccess(() -> Component.literal(
-                            "GREATWALL_LOWERGATE moved=3; 正在重新盖章"), false);
-                    return 1;
-                });
-    }
-
-    /** 重置实际参与展台的盖章任务，由后续游戏刻重新绘制。 */
+    /** 仅重排当前超平坦已登记的正式展位。 */
     private static int restamp(CommandContext<CommandSourceStack> ctx) {
         CommandSourceStack source = ctx.getSource();
-        // 先复位门记账：否则本轮 done() 会把上一轮的计数打成负数，门提前开。
-        local.plaincraft.greatwall.generation.ShowcaseGate.reset();
-        local.plaincraft.greatwall.generation.GateStamp.restart();
-        local.plaincraft.greatwall.generation.WallStamp.restart();
-        local.plaincraft.greatwall.generation.StairStamp.restart();
-        local.plaincraft.greatwall.generation.ShowcaseStamp.restartAll();
-        // 与旧展台一起重画，重新登记新展位，避免旧任务结束时提前打开道路等待门。
-        local.plaincraft.greatwall.generation.ImportedShowcase.restart(source.getLevel());
-
-        int pending = local.plaincraft.greatwall.generation.ShowcaseGate.remaining();
+        int pending = local.plaincraft.greatwall.generation.ImportedShowcase.restart(source.getLevel());
         if (pending <= 0) {
-            source.sendFailure(Component.literal("GREATWALL_RESTAMP_NO_TASK：当前世界没有可重画的展台任务；"
-                    + "marker 命中时请先清理展台或使用新世界，不要静默假成功"));
+            source.sendFailure(Component.literal("GREATWALL_RESTAMP_NO_TASK：当前世界没有可重画的正式楼台"));
             return 0;
         }
         source.sendSuccess(() -> Component.literal("GREATWALL_RESTAMP queued; ShowcaseGate pending="

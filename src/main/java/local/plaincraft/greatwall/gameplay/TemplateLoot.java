@@ -30,7 +30,7 @@ public final class TemplateLoot {
 
     public static String tableFor(String blockId, int localY) {
         if (blockId == null) return null;
-        // 延续展台的楼层分界与表；抽取次数和数量由资源包配置，避免出现第二套掉落数值。
+        // 楼层决定引用哪张表，抽取次数和数量由资源包配置。
         return switch (blockId) {
             case "minecraft:chest", "minecraft:trapped_chest" -> localY >= 20 ? "armory" : "supplies";
             case "minecraft:barrel" -> localY >= 20 ? "armory" : "ordinary";

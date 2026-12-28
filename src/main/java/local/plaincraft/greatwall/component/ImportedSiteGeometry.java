@@ -76,7 +76,7 @@ public final class ImportedSiteGeometry {
     }
 
     public static Bounds bounds(SiteRecord site) {
-        return AuthoredStair.attached(site) ? AuthoredStair.bounds(layout(site), site.id()) : layout(site).boundsWithStraightWalls(0);
+        return AuthoredStair.attached(site) ? AuthoredStair.bounds(layout(site), 0) : layout(site).boundsWithStraightWalls(0);
     }
 
     public static long portArc(SiteRecord site, int port) {

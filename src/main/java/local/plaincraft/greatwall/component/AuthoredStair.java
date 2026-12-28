@@ -13,42 +13,45 @@ import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.BlockCatalog;
 import net.minecraft.world.level.block.Rotation;
 
-/** 马道沿烽火台内侧平行下行。两款模板均以局部第 15 层接墙，第 31 列为末级。 */
+/** 登城马道二沿烽火台内侧平行下行，局部第 15 层接墙，第 31 列为末级。 */
 public final class AuthoredStair {
     private static final BlockSpec AIR = new BlockSpec("minecraft:air", Map.of());
     private static final int HEAD = 43;
+    private static final int DEPTH = 12;
     static final int FOOT = HEAD - 31;
+    static final int FIRST_LANE = 2;
+    static final int LAST_LANE = DEPTH - 3;
 
     private AuthoredStair() {}
 
-    static boolean wide(SiteId id) { return id.ordinal() % 2 == 0; }
-
-    /** 旧计划的烽火台宽 11 格。马道随楼位占地冻结，重开时按持久化的占地识别。 */
+    /** 马道随楼位占地冻结，只有为它预留了整幅空间的烽火台才能接梯。 */
     static boolean attached(SiteRecord site) {
         if (site.id().kind() != SiteKind.BEACON) return false;
         var box = site.bounds();
         int width = Math.min(box.maxXExclusive() - box.minX(), box.maxZExclusive() - box.minZ());
-        return width == (wide(site.id()) ? 23 : 22);
+        return width == 11 + DEPTH;
     }
 
-    public static Bounds bounds(ImportedWallLayout layout, SiteId id) {
-        var b = layout.boundsWithStraightWalls(0);
-        var p = layout.place(new Point3i(HEAD, 0, wide(id) ? -12 : -11));
+    public static Bounds bounds(ImportedWallLayout layout, int straightLength) {
+        var b = layout.boundsWithStraightWalls(straightLength);
+        var p = layout.place(new Point3i(HEAD, 0, -DEPTH));
         return new Bounds(Math.min(b.minX(), p.x()), b.minY(), Math.min(b.minZ(), p.z()),
                 Math.max(b.maxXExclusive(), p.x() + 1), b.maxYExclusive(), Math.max(b.maxZExclusive(), p.z() + 1));
     }
 
     private record Cell(Point3i local, BlockSpec[] rotated) {}
-    private static final class Templates {
-        static final List<Cell> FIRST = read("stair", 2778);
-        static final List<Cell> SECOND = read("stair2", 3113);
+    private static final class Template {
+        static final List<Cell> CELLS = read();
+        static final ImportedTemplateFoundation FOUNDATION = new ImportedTemplateFoundation(
+                CELLS.stream().map(Cell::local).filter(p -> p.y() == 0).toList(),
+                new BlockSpec("minecraft:stone_bricks", Map.of()));
     }
 
-    private static List<Cell> read(String name, int count) {
-        var cells = new ArrayList<Cell>(count);
+    private static List<Cell> read() {
+        var cells = new ArrayList<Cell>(3113);
         var states = new HashMap<String, BlockSpec[]>();
-        try (var stream = AuthoredStair.class.getResourceAsStream("/assets/plaincraft-great-wall/templates/" + name + ".csv")) {
-            if (stream == null) throw new IOException("缺少马道 " + name);
+        try (var stream = AuthoredStair.class.getResourceAsStream("/assets/plaincraft-great-wall/templates/stair2.csv")) {
+            if (stream == null) throw new IOException("缺少登城马道二 stair2.csv");
             var reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8));
             String line;
             while ((line = reader.readLine()) != null) {
@@ -66,15 +69,14 @@ public final class AuthoredStair {
                 cells.add(new Cell(new Point3i(HEAD - x, y, -1 - z), rotations));
             }
         } catch (IOException error) {
-            throw new IllegalStateException("无法读取马道模板 " + name, error);
+            throw new IllegalStateException("无法读取登城马道二", error);
         }
         return List.copyOf(cells);
     }
 
-    static ComponentVoxels attach(ComponentVoxels body, ComponentInput input, List<ImportedGateAccess.Tread> treads) {
-        var site = input.site();
-        var layout = ImportedSiteGeometry.layout(site);
-        var cells = wide(site.id()) ? Templates.SECOND : Templates.FIRST;
+    static ComponentVoxels attach(ComponentVoxels body, ImportedWallLayout layout,
+            GroundEntranceContract.Evidence evidence, List<ImportedGateAccess.Tread> treads) {
+        var cells = Template.CELLS;
         int priority = ComponentAssembly.priority(body.id().kind());
         var aperture = new java.util.HashSet<Point3i>();
         for (int x = HEAD - 3; x < HEAD; x++) for (int y = 15; y < 18; y++)
@@ -85,18 +87,16 @@ public final class AuthoredStair {
             var p = layout.place(new Point3i(x, y, z));
             output.add(new VoxelIntent(p, IntentKind.OWNED_VOID, Part.AIR, AIR, body.id(), 900, true, false));
         }
-        var bottom = new ArrayList<Point3i>();
         for (var cell : cells) {
             var p = layout.place(cell.local());
-            if (cell.local().y() == 0) bottom.add(cell.local());
             var block = cell.rotated()[layout.rotation().ordinal()];
             output.add(new VoxelIntent(p, IntentKind.SOLID, Part.STAIR, block, body.id(), priority, true, false));
         }
         CompiledAllocation.charge(256L * (cells.size() + 18));
-        var evidence = input.entranceEvidence();
-        int base = new ImportedTemplateFoundation(bottom, new BlockSpec("minecraft:stone_bricks", Map.of()))
-                .append(output, body.id(), layout::place, layout.rotation(), evidence.bounds(), evidence.columns()::get);
-        var b = bounds(layout, body.id());
+        // 超平坦展位直接坐在地表上，普通世界沿已冻结的地形证据补地基。
+        int base = evidence == null ? body.bounds().minY() : Template.FOUNDATION.append(output, body.id(),
+                layout::place, layout.rotation(), evidence.bounds(), evidence.columns()::get);
+        var b = bounds(layout, 0);
         var full = new Bounds(b.minX(), Math.min(base, body.bounds().minY()), b.minZ(),
                 b.maxXExclusive(), b.maxYExclusive(), b.maxZExclusive());
         full = ImportedGateAccess.append(output, body.id(), full, treads);

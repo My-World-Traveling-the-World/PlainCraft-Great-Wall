@@ -28,7 +28,7 @@ class ImportedTemplateContainersTest {
 
     @Test void allFiveRealTemplatesGiveEveryChestAndBarrelASeedWithoutCopyingSampleStock() {
         // 用实物数量防空转：漏掉整个模板或一类容器都不能只靠循环内部的断言放行。
-        int[] solids = {37521, 19812, 9253, 9119, 117425};
+        int[] solids = {37522, 19812, 9253, 9119, 117425};
         int[] entities = {44, 73, 23, 52, 439};
         int[] containers = {18, 21, 4, 25, 142};
         var allSeeds = new HashSet<Long>();

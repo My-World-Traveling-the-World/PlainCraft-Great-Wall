@@ -9,6 +9,7 @@ import java.util.function.Consumer;
 import java.util.concurrent.CompletableFuture;
 import local.plaincraft.greatwall.GreatWallMod;
 import local.plaincraft.greatwall.compat.road.WallRoadGuard;
+import local.plaincraft.greatwall.component.AuthoredStair;
 import local.plaincraft.greatwall.component.ImportedWallLayout;
 import local.plaincraft.greatwall.component.ImportedWallTemplate.Asset;
 import local.plaincraft.greatwall.model.WallTypes.*;
@@ -19,6 +20,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -26,8 +28,10 @@ import net.minecraft.world.level.levelgen.FlatLevelSource;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.storage.LevelResource;
 
-/** 新建超平坦中的实物接墙验收区；原始展台作为独立参考保留。 */
+/** 超平坦按正式楼体接墙，登城马道二随烽火台一起放置。 */
 public final class ImportedShowcase {
+    record Plot(String name, int minX, int minZ, int maxX, int maxZ) {}
+
     private static final int BLOCKS_PER_TICK = 4_000;
     private static final int WALL_RUN = 24;
     private static final String RECEIPT = "flat-imported-wall-v2";
@@ -73,11 +77,11 @@ public final class ImportedShowcase {
         }
     }
 
-    static ShowcaseLayout.Rect plot(Asset asset, int spawnX, int spawnZ) {
+    static Plot plot(Asset asset, int spawnX, int spawnZ) {
         // 占地和编译用同一锚点；这里只发布水平投影，实际高度等平地生成器决定。
         var layout = new ImportedWallLayout(asset, new Point3i(spawnX - 400, 0, spawnZ + 160 * asset.ordinal()), Rotation.NONE);
-        var box = layout.boundsWithStraightWalls(WALL_RUN);
-        return new ShowcaseLayout.Rect("实物接墙:" + asset.name(), box.minX(), box.minZ(),
+        var box = asset == Asset.BEACON ? AuthoredStair.bounds(layout, WALL_RUN) : layout.boundsWithStraightWalls(WALL_RUN);
+        return new Plot("实物接墙:" + asset.name(), box.minX(), box.minZ(),
                 box.maxXExclusive() - 1, box.maxZExclusive() - 1);
     }
 
@@ -104,7 +108,7 @@ public final class ImportedShowcase {
     public static void tick(ServerLevel level) {
         var session = SESSIONS.get(level);
         if (session == null) return;
-        // 五件共用一个落块额度，避免大型模板同一刻 争抢服务端时间。
+        // 五个展位共用一个落块额度，避免大型模板同一刻争抢服务端时间。
         for (var work : session.workByAsset.values()) if (!work.finished) {
             work.advance();
             break;
@@ -131,9 +135,10 @@ public final class ImportedShowcase {
 
     public static void forget(ServerLevel level) { SESSIONS.remove(level); }
 
-    public static void restart(ServerLevel level) {
+    public static int restart(ServerLevel level) {
         var session = SESSIONS.get(level);
-        if (session == null) return;
+        if (session == null) return 0;
+        ShowcaseGate.reset();
         for (var work : session.workByAsset.values()) {
             // 沿用首次冻结的位置与高度，不在旧楼顶上再垒一栋。
             work.finish();
@@ -143,13 +148,14 @@ public final class ImportedShowcase {
             work.finished = false;
             ShowcaseGate.expect(work.rect.name());
         }
+        return session.workByAsset.size();
     }
 
     private static final class Work {
         final ServerLevel level;
         final Asset asset;
         final Point3i feet;
-        final ShowcaseLayout.Rect rect;
+        final Plot rect;
         final Map<BlockSpec, BlockState> palette = new HashMap<>();
         ComponentVoxels component;
         CompletableFuture<ComponentVoxels> compiling;
@@ -159,7 +165,7 @@ public final class ImportedShowcase {
         boolean finished;
         boolean completed;
 
-        Work(ServerLevel level, Asset asset, Point3i feet, ShowcaseLayout.Rect rect) {
+        Work(ServerLevel level, Asset asset, Point3i feet, Plot rect) {
             this.level = level; this.asset = asset; this.feet = feet; this.rect = rect;
         }
 
@@ -213,7 +219,8 @@ public final class ImportedShowcase {
             var state = palette.computeIfAbsent(voxel.state(), BlockCatalog::resolveState);
             if (level.getBlockState(pos) != state) {
                 // 批量施工时邻格尚未齐全；素材已经给出围墙和栏杆的连接状态，不能让原版用半成品重算。
-                level.setBlock(pos, state, StampWrite.flags(state) | Block.UPDATE_KNOWN_SHAPE);
+                int flags = state.is(Blocks.LIGHT) ? Block.UPDATE_ALL : Block.UPDATE_CLIENTS;
+                level.setBlock(pos, state, flags | Block.UPDATE_KNOWN_SHAPE);
                 var actual = level.getBlockState(pos);
                 if (actual != state) {
                     throw new IllegalStateException("实物展位落块被拒绝: " + pos + "，目标=" + state + "，实际=" + actual);

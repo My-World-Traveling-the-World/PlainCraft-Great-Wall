@@ -4,6 +4,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.nio.file.Path;
 import com.google.gson.JsonPrimitive;
+import local.plaincraft.greatwall.component.PairedWallProfile;
 import local.plaincraft.greatwall.geometry.CanonicalCodec;
 import local.plaincraft.greatwall.geometry.DeterministicHash;
 import local.plaincraft.greatwall.model.WallTypes.GenerationConfig;
@@ -17,6 +18,12 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 分别核对生产默认版本和历史版本读取。 */
 class ProductionRecipeVersionsTest {
+    @Test void wallMatchesEveryMaterialAndAirCellOfTheOriginalFourColumnRepeat() {
+        // 从原 48 列逐格验证 12 次重复后，按相位、高度、横向依次记录材质和空格。
+        assertEquals("74e15e49b62a92ab38158dd3d11078fe9263438a76432467cbf3197ec8d6435c",
+                PairedWallProfile.fingerprint());
+    }
+
     @Test void newWorldUsesRealTemplatesAndLegacyDigestRemainsIdentical() throws Exception {
         // 独立钉住正式入口，否则新算法可能只在手工构造的夹具中运行。
         assertEquals(18, ProductionRecipeVersions.newWorld().algorithmVersion());

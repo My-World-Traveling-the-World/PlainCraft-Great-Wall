@@ -1,5 +1,15 @@
 # 万里长城开发指南与交接
 
+## 2026-12-28 14:47　六款正式模板
+
+已将 `plaincraft-great-wall-0.7.156-api-standardization.jar` 部署到 WAYFARING。文件为 2,376,740 字节，SHA-256 `ee11366184a3e7805fe5c2c3cebc0b21fb34cc6282bdeb87eff6710018bbf10e`。客户端 524 个文件中仅启用的长城包发生变化。原包和回执在工作区 `_audit/R7R10客户端实测-20261228-1054/deployment-wall-144739/`。
+
+新世界沿用算法 18 和配方 4，模板内容摘要已更新。已冻结旧摘要的普通存档会由配方校验停用长城续建。请用新世界核对自然落块、台阶接地与四向净空。超平坦由 `ImportedShowcase` 登记五处楼台，烽火台与登城马道二共用一处占地和完工凭证。`/greatwall restamp` 重画这五处。
+
+门楼按局部坐标移除 `(112, 0, 31)`，补齐 `(76, 0, 25)` 和 `(76, 1, 25)`。原始导出摘要仍指向原素材，`tools/prepare-wall-templates.py` 对这份导出复用相同修正。正式门楼共有 37,522 个非空气方块、44 个方块实体和 18 个战利品容器。其余 37,520 个方块逐格一致。旧墙模块逐格核实为 12 次四列循环，`PairedWallProfile` 直接生成，摘要回归覆盖每个实心格与空气格。
+
+JDK 21 严格离线选测 46 类 266 项全通过，GameTest 源码编译与 `remapJar` 通过，记录在 `build/verification-six-templates-package.log`。隔离服暂停。单文件图鉴位于工作区 `_audit/R7R10客户端实测-20261228-1054/模板图鉴/长城模板图鉴.html`，五楼和马道共 196,244 格，已验证坐标、剖层、同尺对照和导出。
+
 ## 2026-12-28　实物楼序、马道与群系选区
 
 13:01:17 已原位部署 `plaincraft-great-wall-0.7.156-api-standardization.jar`，4,139,076 字节，SHA-256 `53deffd828eb0c1e503e647d26fc04245aec5698443a91a1ce5878d773e9b40c`。选测 30 类 177 项通过，失败、错误和跳过均为零，正式重映射包构建通过。见 `build/verification-watchtowers-final.log`。

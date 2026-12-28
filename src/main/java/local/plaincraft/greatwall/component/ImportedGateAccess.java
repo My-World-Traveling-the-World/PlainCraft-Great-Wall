@@ -9,7 +9,7 @@ import local.plaincraft.greatwall.diagnostics.CompiledAllocation;
 import local.plaincraft.greatwall.generation.SurfaceProbe;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/** 门楼两端各九列，烽火台马道六列或八列。按对应模板的末级标高逐列探到地表。 */
+/** 门楼两端各九列，烽火台马道八列。按各自末级标高逐列探到地表。 */
 public final class ImportedGateAccess {
     private static final int FIRST = 9;
     private static final int LEFT = 5;
@@ -57,14 +57,13 @@ public final class ImportedGateAccess {
         var missing = new ArrayList<Bounds>();
         ImportedRibbonProjection wall = null;
         boolean tower = AuthoredStair.attached(gate);
-        boolean wide = tower && AuthoredStair.wide(gate.id());
         int insideRows = tower ? AuthoredStair.FOOT : FIRST;
         for (boolean east : new boolean[]{false, true}) {
             if (tower && east) break;
             int base = tower ? layout.feet().y() - 15 + 1 : entrance(layout, east).y();
             int rows = 2 * (base - limits.minY());
-            int firstLane = tower ? 2 : LEFT;
-            int lastLane = tower ? (wide ? 9 : 7) : RIGHT;
+            int firstLane = tower ? AuthoredStair.FIRST_LANE : LEFT;
+            int lastLane = tower ? AuthoredStair.LAST_LANE : RIGHT;
             for (int lane = firstLane; lane <= lastLane; lane++) {
                 Point3i last = null;
                 for (int row = 1; row <= rows; row++) {
@@ -87,8 +86,8 @@ public final class ImportedGateAccess {
                         missing.add(span(p, position(layout, east, lane, end)));
                         break;
                     }
-                    // 第二款马道的末级已是整砖，其余两种入口在半格处结束。
-                    int halfStep = row + (wide ? 1 : 0);
+                    // 登城马道二以整砖收尾，门楼两侧以半砖收尾。
+                    int halfStep = row + (tower ? 1 : 0);
                     int floor = base - (halfStep + 1) / 2;
                     int surface = column.highestNonPlantFeet();
                     boolean slab = (halfStep & 1) == 0;

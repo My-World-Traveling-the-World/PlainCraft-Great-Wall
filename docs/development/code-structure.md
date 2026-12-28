@@ -2,7 +2,7 @@
 
 主源码位于 `src/main/java/local/plaincraft/greatwall/`，共 309 份 Java 文件。客户端源码位于 `src/client/java/local/plaincraft/greatwall/client/`，共 10 份 Java 文件。2026 年 12 月 22 日 W28–W31 实施后按 JDK 21 词法器统计，生产合计 39,527 有效行，最大 `PlannerScheduler` 为 980 行。
 
-W26 清退无调用的 `WonderShowcase`、`TowerStamp` 和 `CorridorWaterScan`。正式敌台由 `S1TemplateSet` 绑定 `EnemyTower`，作者建筑由 `S2TemplateSet` 绑定 `ImportedBuildingTemplate`，现役塔展台由 `WorldServices` 装配 `ShowcaseStamp`。资源和对外 API 仍分别由资源目录和 `api` 包维护。
+普通主世界通过 `S2TemplateSet` 绑定 `ImportedBuildingTemplate`。超平坦由 `WorldServices` 装配 `ImportedShowcase`。两者共用五座正式楼台、`AuthoredStair` 登城马道二和 `PairedWallProfile` 的四列接墙规则。对外接口位于 `api` 包。
 
 W29 的 `StartupBackgroundWork` 负责启动纯数据任务的生命周期与排空。W30 的 `WallPlanSupport.Prepared` 绑定单个区块计划，供补建准备、元数据及保护发布复用。W31 清退仅被旧测试引用的启动绘制、延迟开门和配方超时等待路径，现役树木授权及补建请求保留原入口。
 
@@ -55,7 +55,7 @@ W50 将整座建筑处理分成纯数据 `StructureRemoval`、世界取消记录
 ## 关键资源路径（`src/main/resources` & `src/client/resources`）
 
 - `data/plaincraft_great_wall/wall_templates/v2/*.nbt`：五类实物楼体 NBT 模板与 `provenance.json`
-- `assets/plaincraft-great-wall/templates/*.csv`：墙体剖面与接墙参考模板（`wall_module.csv` 等）
+- `assets/plaincraft-great-wall/templates/stair2.csv` 保存登城马道二的 3,113 个方块，接合时由 `AuthoredStair` 打通平台入口。
 - `data/plaincraft_great_wall/greatwall/palette_v1.json`：材质调色板表
 - `data/plaincraft_great_wall/loot_table/` & `tags/`：容器战利品表与群系/方块/物品标签
 - `resourcepacks/great_wall_biome/`：默认关闭的可选长城群系数据包

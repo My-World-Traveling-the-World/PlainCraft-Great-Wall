@@ -1,29 +1,27 @@
 package local.plaincraft.greatwall.component;
 
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import local.plaincraft.greatwall.geometry.DeterministicHash;
 import local.plaincraft.greatwall.model.WallTypes.BlockSpec;
 import local.plaincraft.greatwall.terrain.BlockCatalog;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
 
-/** 读取实物配套墙；加载时校验全部 48 列，施工时只保留一个四列循环。 */
-final class PairedWallProfile {
+/** 楼体之间的墙身按四列循环砌筑，展位接墙与普通世界共用同一断面。 */
+public final class PairedWallProfile {
     static final int HALF = 5;
     static final int HEIGHT = 18;
     static final int FEET = 15;
     static final int PERIOD = 4;
-    private static final int FILE_LENGTH = 48;
-    private static final String RESOURCE = "/assets/plaincraft-great-wall/templates/wall_module.csv";
+    private static final String SLAB = "stone_brick_slab[type=bottom,waterlogged=false]";
+    private static final String STAIR = "stone_brick_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]";
 
     private PairedWallProfile() {}
 
     private static final class Holder {
-        // 类初始化保证并发施工共享同一份已校验剖面。
+        // 规划只需配方摘要。首次施工才解析方块状态并预计算四种朝向。
         static final BlockSpec[][][][] STATES = load();
     }
 
@@ -39,43 +37,39 @@ final class PairedWallProfile {
         return Holder.STATES[rotation.ordinal()][phase][bottomY][lateral + HALF];
     }
 
-    private static BlockSpec[][][][] load() {
-        try (var in = PairedWallProfile.class.getResourceAsStream(RESOURCE)) {
-            if (in == null) throw new IOException("找不到资源");
-            var reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
-            var table = new BlockState[FILE_LENGTH][HEIGHT][HALF * 2 + 1];
-            var parsed = new HashMap<String, BlockState>();
-            String line;
-            int row = 0;
-            while ((line = reader.readLine()) != null) {
-                row++;
-                var fields = line.split(",", 4);
-                if (fields.length != 4) throw new IOException("无效墙模块行: " + row);
-                int phase = Integer.parseInt(fields[0]);
-                int across = Integer.parseInt(fields[1]) + HALF;
-                int y = HEIGHT - 1 - Integer.parseInt(fields[2]);
-                if (phase < 0 || phase >= FILE_LENGTH || y < 0 || y >= HEIGHT || across < 0 || across > 2 * HALF
-                        || table[phase][y][across] != null) throw new IOException("重复或越界的墙模块格: " + row);
-                table[phase][y][across] = parsed.computeIfAbsent(fields[3], PairedWallProfile::parse);
-            }
-            // 9504 是含空气的断面格数；CSV 只记录 8136 个实心方块。
-            if (row != 8_136) throw new IOException("墙模块有效方块数量改变: " + row);
-            return freeze(table);
-        } catch (IOException | RuntimeException failure) {
-            throw new IllegalStateException("无法加载正式接墙剖面: " + RESOURCE, failure);
-        }
+    private static String material(int phase, int lateral, int y) {
+        boolean edge = Math.abs(lateral) == HALF;
+        if (y < FEET - 1) return y >= 3 && edge ? "stone_bricks" : "stone";
+        if (y == FEET - 1) return edge ? "quartz_block" : "stone_bricks";
+        if (!edge) return "";
+        if (y == FEET) return "stone_bricks";
+        if (lateral == -HALF) return y == FEET + 1 ? SLAB : "";
+        // 外缘每四格留一处垛口，正中半砖，左右两侧整砖。
+        if (phase == 3) return "";
+        if (y == FEET + 1) return phase == 1 ? SLAB : "stone_bricks";
+        return STAIR;
     }
 
-    private static BlockSpec[][][][] freeze(BlockState[][][] table) throws IOException {
+    /** 空格也计入摘要，垛口位置改变后不能复用原计划。 */
+    public static String fingerprint() {
+        var text = new StringBuilder();
+        for (int p = 0; p < PERIOD; p++) for (int y = 0; y < HEIGHT; y++) {
+            for (int x = -HALF; x <= HALF; x++) text.append(material(p, x, y)).append('\n');
+        }
+        return DeterministicHash.sha256(text.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static BlockSpec[][][][] load() {
         var states = new BlockSpec[Rotation.values().length][PERIOD][HEIGHT][HALF * 2 + 1];
-        for (int p = 0; p < FILE_LENGTH; p++) for (int y = 0; y < HEIGHT; y++) for (int x = 0; x <= 2 * HALF; x++) {
-            var state = table[p][y][x];
-            // 连空气一起比，并拒绝空的首列，避免资源读空后循环仍自洽。
-            if (state != table[p % PERIOD][y][x] || (state == null && y < FEET)) {
-                throw new IOException("墙模块四列循环或承重层损坏: " + p + "/" + y + "/" + x);
-            }
-            if (p < PERIOD && state != null) for (var rotation : Rotation.values()) {
-                states[rotation.ordinal()][p][y][x] = BlockCatalog.specification(state.rotate(rotation));
+        var parsed = new HashMap<String, BlockState>();
+        for (int p = 0; p < PERIOD; p++) for (int y = 0; y < HEIGHT; y++) {
+            for (int x = -HALF; x <= HALF; x++) {
+                String name = material(p, x, y);
+                if (name.isEmpty()) continue;
+                var state = parsed.computeIfAbsent(name, PairedWallProfile::parse);
+                for (var rotation : Rotation.values()) {
+                    states[rotation.ordinal()][p][y][x + HALF] = BlockCatalog.specification(state.rotate(rotation));
+                }
             }
         }
         return states;
@@ -94,7 +88,7 @@ final class PairedWallProfile {
                 }
             }
         }
-        // 正式接线必须拒绝错误的 ID、属性或空气，不能用展台的默认材质静默掩盖。
+        // 墙身和马道共用材质解析，留空格由各自的几何规则决定。
         var state = BlockCatalog.resolveState(new BlockSpec(id.contains(":") ? id : "minecraft:" + id, properties));
         if (state.isAir() || state.hasBlockEntity()) throw new IllegalArgumentException("无效墙模块方块: " + text);
         return state;

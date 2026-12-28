@@ -38,7 +38,7 @@ class AuthoredAccessTest {
         assertEquals(284L * 256, sites.get(5).globalSQ8() - sites.get(4).globalSQ8());
     }
 
-    @Test void bothStairTemplatesOpenIntoTheWalkwayAndDescendAtFullWidthInFourRotations() {
+    @Test void evenAndOddBeaconsUseTheSameEightLaneStairInFourRotations() {
         var recipe = recipe();
         for (int rotation = 0; rotation < 4; rotation++) for (int ordinal = 1; ordinal <= 2; ordinal++) {
             var source = ImportedProductionPlanTest.fixture(Asset.BEACON, rotation, 4);
@@ -57,12 +57,13 @@ class AuthoredAccessTest {
                 var door = layout.place(new Point3i(41, 15, z));
                 assertTrue(body.voxels().stream().anyMatch(v -> v.pos().equals(door) && v.kind() == IntentKind.OWNED_VOID));
             }
-            int width = ordinal == 1 ? 6 : 8;
-            for (int lane = 0; lane < width; lane++) {
+            var bounds = site.bounds();
+            assertEquals(23, Math.min(bounds.maxXExclusive() - bounds.minX(), bounds.maxZExclusive() - bounds.minZ()));
+            for (int lane = 0; lane < 8; lane++) {
                 var tread = layout.place(new Point3i(11, 0, -3 - lane));
                 var first = body.voxels().stream().filter(v -> v.pos().equals(tread)).findFirst().orElseThrow();
                 assertTrue(first.walkable());
-                assertEquals(ordinal == 1 ? "minecraft:stone_bricks" : "minecraft:stone_brick_slab", first.state().id());
+                assertEquals("minecraft:stone_brick_slab", first.state().id());
             }
             assertEquals(body.voxels().size(), body.voxels().stream().map(VoxelIntent::pos).distinct().count());
             assertTrue(cell.components().stream().noneMatch(c -> c.id().kind() == SiteKind.END_CAP));

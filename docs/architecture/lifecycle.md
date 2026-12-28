@@ -34,7 +34,7 @@ stateDiagram-v2
 ### 2. 世界加载与维度入口（`ServerWorldEvents.LOAD`）
 
 - 仅当 `!services.recipeRejected()` 时安装 `WallBodyBackfill` 存储根目录（`<world>/greatwall`）并执行 `seedFromDisk` 盘点磁盘已有计划。
-- 若主世界为超平坦生成器（`FlatLevelSource`）且未命中 `ShowcaseMarker.alreadyComplete`，则延迟等待出生点锚定区块加载后启动 `ImportedShowcase` 展台铺设。
+- 超平坦主世界在出生点确定后由 `ImportedShowcase` 读取展位凭证，先发布五处占地和待办，再按刻施工。烽火台占地包含登城马道二，完整保存后统一记入 `ImportedShowcaseReceipt`。
 
 ### 3. `prepareLevels` 双钩子与河流门控（`WallRiverStartupGate`）
 

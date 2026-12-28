@@ -6,16 +6,19 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import local.plaincraft.greatwall.component.ImportedGateBody;
+import local.plaincraft.greatwall.model.WallTypes.Point3i;
+import local.plaincraft.greatwall.model.WallTypes.SiteId;
+import local.plaincraft.greatwall.model.WallTypes.SiteKind;
+import net.minecraft.SharedConstants;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.block.Rotation;
 import org.junit.jupiter.api.Test;
 
 /** 验证宝箱战利品资源的三层池结构、抽取参数、标签白名单与资源引用，以及禁用物品边界。 */
@@ -121,40 +124,20 @@ class LootResourceTest {
 
     @Test
     void gateBlockEntityTemplatePointsAtRealTables() throws IOException {
-        String name = "assets/plaincraft-great-wall/templates/gate_be.jsonl";
-        InputStream input = LootResourceTest.class.getClassLoader().getResourceAsStream(name);
-        assertNotNull(input, name);
-        int lines = 0;
-        int lootLines = 0;
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                String trimmed = line.trim();
-                if (trimmed.isEmpty() || trimmed.startsWith("//")) continue;
-                lines++;
-                JsonObject json = JsonParser.parseString(trimmed).getAsJsonObject();
-                Set<String> keys = new HashSet<>();
-                json.keySet().forEach(keys::add);
-                assertTrue(Set.of("x", "y", "z", "loot", "books", "nbt").containsAll(keys),
-                        name + ": 未知字段 " + keys);
-                if (json.has("loot")) {
-                    lootLines++;
-                    String id = json.get("loot").getAsString();
-                    assertTrue(id.startsWith("plaincraft_great_wall:chests/"), name + ": 只允许自己的四张表");
-                    String tableName = id.substring("plaincraft_great_wall:".length());
-                    assertNotNull(LootResourceTest.class.getClassLoader()
-                                    .getResourceAsStream("data/plaincraft_great_wall/loot_table/"
-                                            + tableName.replace(':', '/') + ".json"),
-                            name + ": 引用了不存在的表 " + id);
-                }
-                if (json.has("books")) {
-                    int books = json.get("books").getAsInt();
-                    assertTrue(books >= 1 && books <= 6, name + ": 雕纹书架只有 6 格");
-                }
-            }
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        var gate = ImportedGateBody.compile(new SiteId("loot", SiteKind.GATE, 0),
+                new Point3i(0, 80, 0), Rotation.NONE, 42);
+        assertEquals(44, gate.blockEntities().size());
+        int containers = 0;
+        for (var entity : gate.blockEntities()) {
+            String id = entity.fields().get(TemplateLoot.TABLE);
+            if (id == null) continue;
+            assertTrue(TemplateLoot.isLootTable(id), id);
+            assertEquals("minecraft:chest", resource("loot_table/" + id.split(":", 2)[1]).get("type").getAsString());
+            containers++;
         }
-        assertTrue(lines >= 15, name + ": 门楼至少 15 个方块实体（13 个容器 + 4 个书架，去重后 17）");
-        assertEquals(13, lootLines, name + ": 13 个容器挂战利品表");
+        assertEquals(18, containers);
     }
 
     @Test

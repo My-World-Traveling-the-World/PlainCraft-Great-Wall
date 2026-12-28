@@ -1,7 +1,7 @@
 {
   "gate.nbt": {
     "source_sha256": "a116d20dc29f9943939cc5e42d97b3f9fc3c7a07c4ddbecdac72be0711732b9f",
-    "sha256": "67277fa5d8cdc6b55d7650cb58f49cd70afbf1a18667756c8b818fbde7aa206a",
+    "sha256": "88a8fe81b72ac6e7be4cd407e1038a813880e1feba92d944ac33bfb94e3d91b1",
     "bounds_inclusive": {
       "min": [
         -120,
@@ -19,7 +19,7 @@
       42,
       32
     ],
-    "non_air": 37521,
+    "non_air": 37522,
     "block_entities": 44,
     "loot_containers": 18,
     "wall_end_marks": {

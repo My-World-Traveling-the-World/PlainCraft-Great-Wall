@@ -46,7 +46,7 @@ public final class ImportedBuildingTemplate implements ExactFootprintTemplate {
                         evidence.bounds(), evidence.columns()::get, treads)
                 : ImportedTowerBody.compile(layout.asset(), input.site().id(), layout.localAnchor(), layout.feet(),
                         layout.rotation(), seed, evidence.bounds(), evidence.columns()::get);
-        if (AuthoredStair.attached(input.site())) body = AuthoredStair.attach(body, input, treads);
+        if (AuthoredStair.attached(input.site())) body = AuthoredStair.attach(body, layout, evidence, treads);
         return ImportedBuildingGameplay.attach(body);
     }
 }

@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.util.Locale;
 import java.util.TreeMap;
 import local.plaincraft.greatwall.component.ImportedWallTemplate.Asset;
+import local.plaincraft.greatwall.component.PairedWallProfile;
 import local.plaincraft.greatwall.config.GreatWallConfig;
 import local.plaincraft.greatwall.geometry.DeterministicHash;
 import local.plaincraft.greatwall.model.WallRecipeRules;
@@ -42,16 +43,15 @@ final class ProductionRecipeVersions {
         }
         var fields = new TreeMap<String, JsonElement>();
         fields.put("templateVersion", new JsonPrimitive(version));
-        // v1/v2 摘要字节不变；v3 复用同一套实物，版本号区分不同的成品规则。
+        // 楼体、墙身和附属马道分别参与配方，任一内容变化都会使旧的编译缓存失效。
         if (WallRecipeRules.usesAuthoredTemplates(version)) {
             for (var asset : Asset.values()) {
                 String name = asset.name().toLowerCase(Locale.ROOT);
                 fields.put(name, new JsonPrimitive(resourceHash("/data/plaincraft_great_wall/wall_templates/v2/" + name + ".nbt")));
             }
-            fields.put("paired-wall", new JsonPrimitive(resourceHash("/assets/plaincraft-great-wall/templates/wall_module.csv")));
+            fields.put("paired-wall", new JsonPrimitive(PairedWallProfile.fingerprint()));
             if (version == WallRecipeRules.AUTHORED_ACCESS) {
-                for (String name : new String[]{"stair", "stair2"})
-                    fields.put(name, new JsonPrimitive(resourceHash("/assets/plaincraft-great-wall/templates/" + name + ".csv")));
+                fields.put("stair2", new JsonPrimitive(resourceHash("/assets/plaincraft-great-wall/templates/stair2.csv")));
             }
         }
         return WorldRecipeGuard.fingerprint(fields);

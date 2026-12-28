@@ -56,7 +56,9 @@ public record ImportedWallLayout(Asset asset, Point3i feet, Rotation rotation) {
     }
 
     public ComponentVoxels compileStraight(SiteId site, long seed, int length) {
-        return ImportedWallSeam.attach(compileBody(site, seed), ports(), length);
+        var body = compileBody(site, seed);
+        if (asset == Asset.BEACON) body = AuthoredStair.attach(body, this, null, List.of());
+        return ImportedWallSeam.attach(body, ports(), length);
     }
 
     private ComponentVoxels compileBody(SiteId site, long seed) {

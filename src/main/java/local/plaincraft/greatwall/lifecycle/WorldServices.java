@@ -56,9 +56,6 @@ public final class WorldServices {
     private static final ConcurrentHashMap<MinecraftServer, WorldServices> SESSIONS = new ConcurrentHashMap<>();
     /** 河流可能先于会话登记完成，保留并在登记时补发就绪信号。 */
     private static final RetainedRiverSignal<MinecraftServer> RIVERS_READY = new RetainedRiverSignal<>();
-    /** 展台等待两个检测区块加载的起始时刻。 */
-    private static final java.util.concurrent.ConcurrentHashMap<ServerLevel, Long> SHOWCASE_PENDING_CHECK =
-            new java.util.concurrent.ConcurrentHashMap<>();
     private final WallRiverStartupGate riverStartup = new WallRiverStartupGate();
     private final LoadedSiteChunks siteChunks = new LoadedSiteChunks();
     private final local.plaincraft.greatwall.compat.biome.BiomeRefreshQueue<LevelChunk> biomeChunks =
@@ -124,21 +121,6 @@ public final class WorldServices {
                 WallBodyBackfill.seedFromDisk(level, greatWallRoot);
                 services.openDimension(level);
             }
-            // 超平坦世界展示实物模板，供玩家进场查看和修改。
-            if (level.dimension() == net.minecraft.world.level.Level.OVERWORLD
-                    && Boolean.parseBoolean(System.getProperty("greatwall.wonderSample", "true"))
-                    && level.getChunkSource().getGenerator()
-                            instanceof net.minecraft.world.level.levelgen.FlatLevelSource) {
-                var spawn = level.getSharedSpawnPos();
-                if (local.plaincraft.greatwall.generation.ShowcaseMarker.alreadyComplete(level, spawn)) {
-                    // 已完成的展台保留玩家修改。
-                    GreatWallMod.LOGGER.info("[GreatWall:wonder] SHOWCASE_SKIPPED marker=complete");
-                } else {
-                    // 此时出生点区块可能尚未加载，稍后再检查现有展台。
-                    SHOWCASE_PENDING_CHECK.put(level, System.nanoTime());
-                    GreatWallMod.LOGGER.info("[GreatWall:wonder] SHOWCASE_START_DEFERRED awaiting anchor chunks");
-                }
-            }
         });
         ServerChunkEvents.CHUNK_LOAD.register((level, chunk) -> {
             var service = find(level.getServer());
@@ -199,22 +181,9 @@ public final class WorldServices {
             var overworld = server.overworld();
             if (services != null && !services.recipeRejected() && services.production != null)
                 services.refreshLoadedBiomes(overworld);
-            maybeStartFlatShowcase(overworld);
             // 计划读取器在世界加载时安装，拒绝重载后停止消费施工队列。
             if (services != null && !services.recipeRejected()) WallBodyBackfill.drain(overworld);
-            local.plaincraft.greatwall.generation.GateStamp.tick(overworld);
-            local.plaincraft.greatwall.generation.WallStamp.tick(overworld);
-            local.plaincraft.greatwall.generation.StairStamp.tick(overworld);
-            local.plaincraft.greatwall.generation.ShowcaseStamp.tick(overworld);
-            local.plaincraft.greatwall.generation.DiagonalWallShowcase.tick(overworld);
-            local.plaincraft.greatwall.generation.TerrainShowcase.tick(overworld);
             ImportedShowcase.tick(overworld);
-            if (local.plaincraft.greatwall.generation.ShowcaseGate.completed()
-                    && overworld.getChunkSource().getGenerator()
-                            instanceof net.minecraft.world.level.levelgen.FlatLevelSource) {
-                local.plaincraft.greatwall.generation.ShowcaseMarker.markComplete(
-                        overworld, overworld.getSharedSpawnPos(), "stamped");
-            }
         });
         // 完整保存之后才承认展位已施工；停服保存到来前不能丢掉本会话的完工状态。
         ServerLifecycleEvents.AFTER_SAVE.register((server, flush, force) -> {
@@ -249,15 +218,7 @@ public final class WorldServices {
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             // 世界关闭前释放展台任务和区块票，防止下次开档沿用。
             var overworld = server.overworld();
-            SHOWCASE_PENDING_CHECK.remove(overworld);
-            local.plaincraft.greatwall.generation.ShowcaseStamp.resetAll(overworld);
-            local.plaincraft.greatwall.generation.GateStamp.reset(overworld);
-            local.plaincraft.greatwall.generation.WallStamp.reset(overworld);
-            local.plaincraft.greatwall.generation.StairStamp.reset(overworld);
-            local.plaincraft.greatwall.generation.DiagonalWallShowcase.reset(overworld);
-            local.plaincraft.greatwall.generation.TerrainShowcase.reset(overworld);
             ImportedShowcase.reset(overworld);
-            local.plaincraft.greatwall.generation.ChunkHold.releaseAll(overworld);
             // 停止阶段先注销通知，避免关闭中的生产会话再收到河流广播。
             RIVERS_READY.detach(server);
             var services = find(server);
@@ -328,71 +289,6 @@ public final class WorldServices {
             }
             planner.transition(BootstrapState.BOOTSTRAP, BootstrapState.RECIPE_READY);
         }
-    }
-
-    /** 等检测区块可读或等待超时后再启动展台。 */
-    private static void maybeStartFlatShowcase(ServerLevel level) {
-        Long since = SHOWCASE_PENDING_CHECK.get(level);
-        if (since == null) return;
-        if (!(level.getChunkSource().getGenerator()
-                instanceof net.minecraft.world.level.levelgen.FlatLevelSource)) {
-            SHOWCASE_PENDING_CHECK.remove(level);
-            return;
-        }
-        var spawn = level.getSharedSpawnPos();
-        if (local.plaincraft.greatwall.generation.ShowcaseMarker.alreadyComplete(level, spawn)) {
-            SHOWCASE_PENDING_CHECK.remove(level);
-            GreatWallMod.LOGGER.info("[GreatWall:wonder] SHOWCASE_SKIPPED marker=complete");
-            return;
-        }
-        boolean inspectable = local.plaincraft.greatwall.generation.ShowcaseMarker.canInspect(level, spawn);
-        boolean timedOut = System.nanoTime() - since > 60_000_000_000L;
-        if (!inspectable && !timedOut) return;
-        SHOWCASE_PENDING_CHECK.remove(level);
-        if (inspectable && local.plaincraft.greatwall.generation.ShowcaseMarker.detectExisting(level, spawn)) {
-            // 已有展台只补完成标记。
-            local.plaincraft.greatwall.generation.ShowcaseMarker.markComplete(level, spawn, "adopted");
-            GreatWallMod.LOGGER.info("[GreatWall:wonder] SHOWCASE_SKIPPED marker=adopted-existing");
-            return;
-        }
-        GreatWallMod.LOGGER.info("[GreatWall:wonder] SHOWCASE_START spawn=({}, {})",
-                spawn.getX(), spawn.getZ());
-        startFlatShowcase(level, spawn);
-    }
-
-    private static void startFlatShowcase(ServerLevel level, net.minecraft.core.BlockPos spawn) {
-        // 展台模式：墙、城门、敌台各占一个独立位置，互不相连，便于逐个验收与手工精修。
-        local.plaincraft.greatwall.generation.ShowcaseLayout.reset();
-        local.plaincraft.greatwall.generation.GateStamp.start(spawn.getX() - 64, spawn.getZ());
-        local.plaincraft.greatwall.generation.WallStamp.start(spawn.getX() - 64, spawn.getZ() - 64);
-        // 单独留一区做「门楼 + 左墙 + 右墙」拼接验收，不覆盖上面的独立墙/门楼展台。
-        int joinedX = spawn.getX() + 256;
-        int joinedZ = spawn.getZ();
-        // 直线与斜向演示共用拼接方式。直线演示在完整门楼两端各接一段墙体。
-        local.plaincraft.greatwall.generation.DiagonalWallShowcase.start(
-                level, joinedX, joinedZ, false);
-        GreatWallMod.LOGGER.info("[GreatWall:wonder] SHOWCASE_JOINED gate={} leftWall={} rightWall={} phases=47/3",
-                joinedX, joinedX - 96, joinedX + 97);
-        // 斜向走势演示区：门楼保持正东西/正南北，墙先正接再分两段过渡到 45°。
-        local.plaincraft.greatwall.generation.DiagonalWallShowcase.start(level,
-                joinedX, spawn.getZ() + 120);
-        // 生产等价地形演示区：模拟高台/低谷/水塘，再用真实 WallSection 生成 45° 墙与端楼。
-        local.plaincraft.greatwall.generation.TerrainShowcase.start(level,
-                spawn.getX() + 1600, spawn.getZ() + 300);
-        local.plaincraft.greatwall.generation.StairStamp.start(spawn.getX() - 64, spawn.getZ() + 128);
-        // 在相邻展位并排保留两代敌台与两款实物马道，便于逐面核对楼口和踏步。
-        local.plaincraft.greatwall.generation.ShowcaseStamp.start("stair2.csv", 32, 18, 12, 16, 6, spawn.getX() - 128, spawn.getZ() + 128);
-        local.plaincraft.greatwall.generation.ShowcaseStamp.start("tower.csv", 24, 34, 24, 12, 12, spawn.getX() - 128, spawn.getZ() + 96);
-        local.plaincraft.greatwall.generation.ShowcaseStamp.start("beacon.csv", 16, 26, 16, 8, 8, spawn.getX() - 64, spawn.getZ() + 192);
-        local.plaincraft.greatwall.generation.ShowcaseStamp.start("corner.csv", 48, 26, 48, 24, 24, spawn.getX() - 64, spawn.getZ() + 320);
-        local.plaincraft.greatwall.generation.ShowcaseStamp.start("fort.csv", 14, 12, 14, 7, 7, spawn.getX() - 64, spawn.getZ() + 448);
-        // v2 对比位：与 v1 并排放置，互不覆盖
-        local.plaincraft.greatwall.generation.ShowcaseStamp.start("tower2.csv", 24, 35, 24, 12, 12, spawn.getX() - 64, spawn.getZ() + 96);
-        // 展示从 3ds Max 导入并体素化的构件。
-        local.plaincraft.greatwall.generation.ShowcaseStamp.start("palace2.csv", 74, 40, 46, 37, 23, spawn.getX() - 64, spawn.getZ() + 640);
-        local.plaincraft.greatwall.generation.ShowcaseStamp.start("watergate.csv", 46, 27, 13, 23, 6, spawn.getX() - 64, spawn.getZ() + 704);
-        // 长城套件：36 件体素化后按行列摆开的选型台
-        local.plaincraft.greatwall.generation.ShowcaseStamp.start("kitset.csv", 784, 34, 421, 392, 210, spawn.getX() + 900, spawn.getZ() + 400);
     }
 
     /** 客户端尚未托管世界时，服务端及本世界服务都可能为空。 */
@@ -635,7 +531,7 @@ public final class WorldServices {
     public static boolean awaitPrewarm(long timeout, java.util.concurrent.TimeUnit unit) {
         if (!PrewarmProgress.awaitWorldgenReadyStrict(timeout, unit)) return false;
         // 模板世界：盖章还没铺完时，道路必须继续等，否则它会在墙列被标记之前就把路铺过去。
-        return !local.plaincraft.greatwall.generation.ShowcaseGate.pending();
+        return !ShowcaseGate.pending();
     }
 
     /**

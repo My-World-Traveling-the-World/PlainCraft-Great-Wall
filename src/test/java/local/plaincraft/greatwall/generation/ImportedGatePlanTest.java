@@ -107,11 +107,18 @@ class ImportedGatePlanTest {
         assertEquals(18, containers);
         assertTrue(owners.size() > 10);
         assertEquals(1, compiler.resolutions());
-        assertEquals(37521, claimed.values().stream().filter(v -> v == IntentKind.SOLID).count());
+        assertEquals(37522, claimed.values().stream().filter(v -> v == IntentKind.SOLID).count());
         assertTrue(walk.size() >= 113);
         assertTrue(walk.contains(new Point3i(-19, 81, -27)));
         assertTrue(walk.contains(new Point3i(-19, 81, 85)));
         var geometry = ImportedGateGeometry.gate();
+        assertFalse(claimed.containsKey(geometry.place(new Point3i(112, 0, 31), feet, rotation)));
+        for (int y = 0; y < 2; y++) {
+            var root = geometry.place(new Point3i(76, y, 25), feet, rotation);
+            assertEquals(IntentKind.SOLID, claimed.get(root));
+            assertEquals("minecraft:stone", body.voxels().stream().filter(v -> v.pos().equals(root))
+                    .findFirst().orElseThrow().state().id());
+        }
         for (int z = 0; z < 32; z++) for (int y = 0; y < 5; y++) for (int x = 54; x < 59; x++) {
             assertEquals(IntentKind.OWNED_VOID, claimed.get(geometry.place(new Point3i(x, y, z), feet, rotation)));
         }

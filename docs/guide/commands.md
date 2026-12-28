@@ -32,8 +32,7 @@
 | `/greatwall ledger gate <namespace> <ordinal>` | OP 2 | ✅ 可用 | 查询指定门（如 `negotiated` 命名空间）的状态、修订号、弧长 `globalSQ8` 与受影响区块数。 |
 | `/greatwall roadguard` | OP 2 | ✅ 可用 | 站在当前坐标检查 `WallRoadGuard` 状态：已标记区块数、当前区块标记列数、当前柱是否标记、`blocks()` 是否拦截道路及 `coarseMayAffect()` 结果。 |
 | `/greatwall repaint` | OP 2 | ✅ 可用 | 将玩家所在区块周围固定半径 `6` 区块内的已完成长城区块重新加入 `WallBodyBackfill` 队列。 |
-| `/greatwall restamp` | OP 2 | ✅ 展台专用 | 重置超平坦展台盖章状态并重新排队施工（若当前世界无展台任务则返回失败 `GREATWALL_RESTAMP_NO_TASK`）。 |
-| `/greatwall lowergate` | OP 2 | ✅ 展台专用 | 将超平坦展台中的独立门楼向下移动 3 格并重新盖章（无独立门楼时返回 `GREATWALL_LOWERGATE_NO_PIECE`）。 |
+| `/greatwall restamp` | OP 2 | ✅ 展台专用 | 按首次记录的位置重画五处正式楼台，登城马道二随烽火台重画。当前世界没有授权展位时返回 `GREATWALL_RESTAMP_NO_TASK`。 |
 
 ### 已禁用或受限的调试/实验命令（要求 OP 等级 2）
 
