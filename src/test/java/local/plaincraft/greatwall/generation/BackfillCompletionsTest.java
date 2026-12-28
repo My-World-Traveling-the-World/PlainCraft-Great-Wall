@@ -66,7 +66,7 @@ class BackfillCompletionsTest {
         var onLoad = method(source, "public static void onChunkLoaded(");
         int marker = onLoad.indexOf("PublishedPlanPainter.preserveCompleted(");
         assertTrue(marker >= 0 && onLoad.indexOf("state.work.finish(") > marker);
-        assertTrue(onLoad.contains("marker.complete(), marker.planHash(), plan.hash()"));
+        assertTrue(onLoad.contains("preserveCompleted(level, FORCE_REPAIR.contains(key), marker, plan)"));
         assertTrue(onLoad.contains("state.work.retry(key)"));
         var enqueue = method(source, "public static void enqueueCompiled(");
         assertTrue(enqueue.contains("state.work.published(entry.getKey(), entry.getValue())"));

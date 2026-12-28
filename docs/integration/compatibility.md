@@ -8,13 +8,14 @@
 
 显式设置 `-Dgreatwall.s0.probe=true` 且安装 `c2me-rewrites-chunk-system` 时，`C2meGateMixin` 与 `C2meFeatureSkipMixin` 依赖内部任务调度和锁接口。探针只接受 `0.4.0-alpha.0.27+1.21.1`，版本不符会抛出 `Uncertified C2ME adapter version`。缺少目标模块时跳过注入。
 
-## 2. 黄金树圣域（Golden Erdtree Sanctuary）
+## 2. 黄金树圣域与圣名之城
 
-当检测到模组 `plaincraft_erdtree_sanctuary` 已加载时，`SanctuaryAvoidance.of(ServerLevel)` 会通过反射读取该世界持久化的圣域中心坐标 `(centerX, centerZ)`：
+主世界加载完成后，`SanctuaryAvoidance.of(ServerLevel)` 在服务端线程分别读取 `plaincraft_erdtree_sanctuary:bounds_v1` 和 `ac_nailong_1:bounds_v1`。两个 Fabric ObjectShare 提供方使用 `Function<ServerLevel, int[]>`。缺席或返回 `null` 的一方跳过。旧包缺少该入口时，长城反射读取已初始化的持久布局、`MAX_RADIUS` 和可用的 `snapshotInjected()` 标记。接口异常或数据格式损坏时，`UNSUPPORTED_ADAPTER` 指明出错的模组。
 
-- **绕行半径**：固定使用 `SANCTUARY_RADIUS = 2600` 格（包含 `2000` 格核心群系圆与 `2000–2600` 格外部过渡带与外延河流）。
-- **安全失败（Fail-Closed）策略**：如果该模组在场，但因为版本不兼容或数据尚未初始化导致中心坐标读取失败，长城**拒绝在无保护信息的情况下规划路线**，直接抛出 `WallFailure(FailureCode.UNSUPPORTED_ADAPTER)`，绝不静默穿透圣域。
-- **代价提示**：绕行 `2600` 格禁区后，出生点附近可供长城选择的无冲突候选主轴会相应减少。
+- `[中心 X, 中心 Z, 外半径]` 逐列保护闭圆。黄金树半径 2,600 格，圣名之城半径 1,024 格，均含过渡带外沿。两个范围分别判定。
+- 快照启用时，第四项 `16` 追加保护 MCA 注入的整区块。每个区块取中心 `((x >> 4) * 16 + 8, (z >> 4) * 16 + 8)` 判定，中心落入闭圆时，该块的圆外角列也受保护。其余区块仍逐列判断。
+- 选轴额外预留 384 格走廊、512 格侧移与 64 格安全距离。有限墙检查实际线段和两个端点，无限墙沿前向射线检查到启动预热窗之外。靠近快照边缘时逐排核对注入区块的实际边界。
+- 冻结配方仍按原轴续建。生成、补建、远段修订和清障逐列保留保护区内的方块。群系保留接触保护区的整个 4×4 单元。跨界树木和相交的原生结构按整株或整座处理。
 
 ## 3. 地形与群系大修模组（Tectonic、Terralith、BOP 等）
 

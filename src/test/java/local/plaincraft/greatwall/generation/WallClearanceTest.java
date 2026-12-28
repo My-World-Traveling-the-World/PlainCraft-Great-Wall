@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.model.WallTypes.BlockSpec;
 import org.junit.jupiter.api.Test;
@@ -13,6 +14,22 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class WallClearanceTest {
     private static final ChunkKey OWNER = new ChunkKey("minecraft:overworld", -95, -26);
+
+    @Test void edgeClearanceSkipsOnlyTheProtectedColumnAcrossYields() {
+        int x = -1512, z = -405;
+        var outline = new WallClearance.Outline();
+        outline.include(voxel(x + 1, 90, z, Part.ROOF));
+        var terrain = new Terrain();
+        terrain.fill(x, z, 92, 100);
+        terrain.fill(x + 1, z, 92, 100);
+        var cursor = new WallClearance(outline, OWNER, 640, new SanctuaryAvoidance(x - 1024, z, 1024));
+        var ticks = new AtomicInteger();
+        while (!cursor.advance(terrain, () -> ticks.incrementAndGet() % 8 == 0)) assertTrue(ticks.get() < 2000);
+        for (int y = 92; y <= 100; y++) {
+            assertEquals(NATURAL, terrain.material(x, y, z));
+            assertEquals(AIR, terrain.material(x + 1, y, z));
+        }
+    }
 
     @Test void stairEdgeDoesNotLowerTheYardAroundTheRestOfTheTower() {
         var site = new SiteId("fixture", SiteKind.BEACON, 2);

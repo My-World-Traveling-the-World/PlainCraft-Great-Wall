@@ -89,11 +89,16 @@ public final class WholeStructureRemoval {
         if (state != null) state.dirty.set(true);
     }
 
-    /** 外围修坡和景观沿用选线时已冻结的圣域，生成线程不读取外部存档。 */
-    static boolean intersectsSanctuary(ServerLevel level, int x, int z) {
+    /** 旧档可能在准备世界前就收到加载事件。等实际布局冻结后再补读施工计划。 */
+    static boolean awaitingConfiguration(ServerLevel level) {
         var state = STATES.get(level);
-        return state != null && state.sanctuary.active() && state.sanctuary.intersects(
-                new local.plaincraft.greatwall.model.WallTypes.Bounds(x, 0, z, x + 16, 1, z + 16));
+        return state != null && !state.configured;
+    }
+
+    /** 生成、回填和景观共用选线时已冻结的布局，工作线程不读取外部存档。 */
+    public static SanctuaryAvoidance sanctuaries(ServerLevel level) {
+        var state = STATES.get(level);
+        return state == null ? SanctuaryAvoidance.none() : state.sanctuary;
     }
 
     /** 在任何构件落块前决定整座去留，四边跨区块的切片使用同一个结构身份。 */

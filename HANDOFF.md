@@ -1,5 +1,16 @@
 # 万里长城开发指南与交接
 
+## 2026-12-28　X04 双巨构避让，离线验证
+
+本轮基于 `fcb22dc4`。河流就绪后，长城在服务端线程冻结主世界输入，按各自的 `bounds_v1` 读取实际布局。黄金树 `plaincraft_erdtree_sanctuary` 外半径 2,600 格，圣名之城 `ac_nailong_1` 外半径 1,024 格。两者都含过渡带，缺席或返回 `null` 的一方跳过。旧包缺少接口时读取已初始化的持久布局、`MAX_RADIUS` 和可选的 `snapshotInjected()`。长城完成占地发布和恢复后放行道路。[兼容说明](docs/integration/compatibility.md)
+
+- `bounds_v1` 三项按闭圆逐列保护。第四项为 `16` 时，叠加区块中心落在闭圆内的整块。圣名城相对坐标 `(-544, -880)` 在圆外，块心 `(-536, -872)` 在圆内，快照启用时保留这列，相邻 `(-545, -880)` 可施工。黄金树相对坐标 `(-1392, -2208)` 和 `(-1393, -2208)` 同样分别命中和放行。
+- 主轴对两处范围分别投影，选线各加 960 格走廊、侧移与安全余量。靠近快照边缘时按注入区块逐排计算距离，仍允许距圣名城正西 1,985 格的平行轴。有限墙检查实际线段与端部，无限墙检查前向射线。旧选轴草案复查失败会重新选线。已冻结的正式配方沿原轴续建。
+- 施工缓存裁去旧计划中的受保护列，同步裁切方块实体、写入证明、流体、后处理、马道和驻军点，重算本次施工摘要。磁盘原计划仍是修订基线，同一原计划的旧完成章可复用。整块裁空时撤下待办，跨界区块继续写保护区外的列。外围清障逐列检查，跨界树木、普通建筑与门洞按完整对象核对。群系最小写入单元为 4×4，含受保护方块的整列保留原群系。
+- JDK 21 与 Gradle 9.4.1，`test --offline --dependency-verification=strict --max-workers=3` 定向选测。首轮 `build/x04-final.log` 共 339 项。复核 `build/x04-snapshot.log` 与 `build/test-results/test/` 记录 63 类 343 项，失败、错误、跳过均为零。`SanctuaryStructureAvoidanceTest` 模拟两份 ObjectShare 的装载组合、负坐标、未生效、坏载荷与切换布局。`FiniteRootSiteTest` 覆盖两端内外一格、前方十万格、背后反例及同一干地上的连续两次换轴。`WallSettlementCursorTest` 用编译计划和编码回读分别驱动一次性落块与分批补建。`WallClearanceTest` 与 `BiomeSurfaceBoundaryTest` 验证跨刻清障和原生区块群系接缝。
+- `remapJar verifyReleaseArtifacts` 通过，`build/release/verifyReleaseArtifacts.json` 与正式包实算 SHA-256 一致。`build/libs/plaincraft-great-wall-0.7.156-api-standardization.jar` 共 2,669,314 字节，摘要 `b16a89d0c4a40828951da50a8f67ebca7fe74438d2e6b7a9d7e813745e1bd138`。
+- 本次为源码与离线夹具验证。实际模组加载、旧包反射兼容、同种子地形切换、新生成接缝与重开补建待实机复核。此前客户端部署记录见下节。
+
 ## 2026-12-28　Q39、Q40、Q42 本仓离线验证
 
 起点 `f69d11dc`。新建世界采用走线算法 19、楼体配方 v5，沿用十四类建筑和对应群系。算法 18 的 v4、v5 存档按建档配置重开。河流 → 长城 → 道路串行，长城随区块加载施工。19:36 已将下列正式 JAR 部署到 WAYFARING，客户端与构建产物的 SHA-256 一致。隔离服暂停。

@@ -3,6 +3,8 @@ package local.plaincraft.greatwall.lifecycle;
 import java.util.HashSet;
 import java.util.List;
 import java.util.OptionalInt;
+import local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance;
+import local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance.Circle;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
 import static org.junit.jupiter.api.Assertions.*;
@@ -13,6 +15,73 @@ final class FiniteRootSiteTest {
     private static final ColumnSample DRY = new ColumnSample(70,OptionalInt.empty(),OptionalInt.empty(),
             "minecraft:plains",Quality.REFERENCE,false);
     private static final List<ChunkKey> SPAWN = List.of(new ChunkKey("minecraft:overworld",0,0));
+
+    @Test void cityAndTreeUseSeparateMarginsAlongFiniteEndsAndTheUnboundedRay() {
+        var mid = new Axis(new Point3i(0,70,0), 1 << 30, 0);
+        var tree = new Circle(0, -3561, 2600);
+        for (int sign : new int[]{-1, 1}) {
+            var contact = new SanctuaryAvoidance(List.of(tree, new Circle(sign * 5984, 0, 1024)));
+            var beyond = new SanctuaryAvoidance(List.of(tree, new Circle(sign * 5985, 0, 1024)));
+            assertTrue(RootEndpointSite.crossesSanctuary(mid, 8000, contact));
+            assertFalse(RootEndpointSite.crossesSanctuary(mid, 8000, beyond));
+        }
+        assertTrue(RootEndpointSite.crossesSanctuary(mid, 0,
+                new SanctuaryAvoidance(List.of(tree, new Circle(100000, 1984, 1024)))));
+        assertFalse(RootEndpointSite.crossesSanctuary(mid, 0,
+                new SanctuaryAvoidance(List.of(tree, new Circle(100000, 1985, 1024)))));
+        assertFalse(RootEndpointSite.crossesSanctuary(mid, 0,
+                new SanctuaryAvoidance(List.of(tree, new Circle(-100000, 0, 1024)))));
+        var besideCity = new Circle(0, 1985, 1024);
+        assertTrue(RootEndpointSite.crossesSanctuary(mid, 0,
+                new SanctuaryAvoidance(List.of(new Circle(0, -3560, 2600), besideCity))));
+        assertFalse(RootEndpointSite.crossesSanctuary(mid, 0,
+                new SanctuaryAvoidance(List.of(tree, besideCity))));
+    }
+
+    @Test void snapshotRejectsOnlyTheAxisWhoseMarginActuallyTouchesAnInjectedChunk() {
+        var snapshot = new SanctuaryAvoidance(List.of(new Circle(0, 0, 1024, true)));
+        var terrain = new SanctuaryAvoidance(0, 0, 1024);
+        // 西向起点离圆心 1993.67 格，离快照角列 (-544,-880) 仅 959.10 格。
+        var ray = new Axis(new Point3i(-1048, 70, -1696), -(1 << 30), 0);
+        assertFalse(RootEndpointSite.crossesSanctuary(ray, 0, terrain));
+        assertTrue(RootEndpointSite.crossesSanctuary(ray, 0, snapshot));
+        var segment = new Axis(new Point3i(-5048, 70, -1696), 1 << 30, 0);
+        assertFalse(RootEndpointSite.crossesSanctuary(segment, 8000, terrain));
+        assertTrue(RootEndpointSite.crossesSanctuary(segment, 8000, snapshot));
+        // 正西侧注入区块止于 -1024，保留刚好在 960 格余量之外的平行轴。
+        var clear = new Axis(new Point3i(-1985, 70, -100000), 0, 1 << 30);
+        assertFalse(RootEndpointSite.crossesSanctuary(clear, 0, snapshot));
+    }
+
+    @Test void distantCityAndTreeEachDisqualifyOneRankedAxisAndLeaveAnotherForTheSameTerrain() {
+        Axis preferred = choose(SanctuaryAvoidance.none());
+        var city = ahead(preferred, 12000, 1024);
+        var cityOnly = new SanctuaryAvoidance(List.of(city));
+        assertTrue(RootEndpointSite.crossesSanctuary(preferred, 0, cityOnly));
+        var alternate = choose(cityOnly);
+        assertFalse(RootEndpointSite.crossesSanctuary(alternate, 0, cityOnly));
+        var tree = ahead(alternate, 16000, 2600);
+        var both = new SanctuaryAvoidance(List.of(tree, city));
+        assertTrue(RootEndpointSite.crossesSanctuary(alternate, 0, both));
+        var clear = choose(both);
+        assertFalse(RootEndpointSite.crossesSanctuary(clear, 0, both));
+        assertEquals(clear, choose(new SanctuaryAvoidance(List.of(city, tree))));
+    }
+
+    private static Circle ahead(Axis axis, int distance, int radius) {
+        long x = axis.origin().x() + Math.round(distance * (double) axis.exQ30() / (1L << 30));
+        long z = axis.origin().z() + Math.round(distance * (double) axis.ezQ30() / (1L << 30));
+        return new Circle(x, z, radius);
+    }
+
+    private static Axis choose(SanctuaryAvoidance areas) {
+        var search = new RootSearch(new Point3i(0, 70, 0), WORLD, SPAWN, (o,c) -> true, false, areas, true,
+                RootAxisWindow.of(0, 2048), MacroRiverWater.NONE);
+        try (var oracle = new AnalyticTerrainOracle((x,z) -> DRY, true)) {
+            while (search.advance(oracle, 256) != WorkState.DONE) {}
+            return search.finish().axis();
+        }
+    }
 
     @Test void shiftedPortUsesRealTemplateIncludingItsFarCornerAndWholeHeight() {
         var east=new Axis(new Point3i(400,65,1000),1<<30,0);

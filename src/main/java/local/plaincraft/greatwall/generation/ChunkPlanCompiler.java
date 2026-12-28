@@ -12,6 +12,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance;
 import local.plaincraft.greatwall.geometry.CanonicalCodec;
 import local.plaincraft.greatwall.geometry.DeterministicHash;
 import local.plaincraft.greatwall.model.WallFailure;
@@ -274,6 +275,37 @@ public final class ChunkPlanCompiler {
     private static ChunkWritePlan rehash(ChunkWritePlan p) {
         return new ChunkWritePlan(p.owner(),p.recipeHash(),p.inputHash(),p.voxels(),p.proofs(),p.blockEntities(),p.postprocess(),
                 p.fluidTicks(),p.walkwayFeet(),p.metadata(),CanonicalCodec.writePlanHash(p));
+    }
+
+    /**
+     * 旧配方和磁盘计划可能早于巨构保护。只裁切本次施工视图，保留原始持久证据。
+     * 跨圆边界的区块仍施工圆外列，完成章绑定裁切后的真实写集。
+     */
+    static ChunkWritePlan outsideSanctuaries(ChunkWritePlan plan, SanctuaryAvoidance areas) {
+        if (!areas.active() || !"minecraft:overworld".equals(plan.owner().dimension())) return plan;
+        int x = plan.owner().x() * 16, z = plan.owner().z() * 16;
+        if (!areas.intersects(x, z, x + 16, z + 16)) return plan;
+        java.util.function.Predicate<Point3i> outside = p -> !areas.contains(p.x(), p.z());
+        var voxels = plan.voxels().stream().filter(v -> outside.test(v.pos())).toList();
+        var proofs = plan.proofs().stream().filter(p -> outside.test(p.pos())).toList();
+        var entities = plan.blockEntities().stream().filter(e -> outside.test(e.pos())).toList();
+        var post = plan.postprocess().stream().filter(outside).toList();
+        var fluids = plan.fluidTicks().stream().filter(outside).toList();
+        var feet = plan.walkwayFeet().stream().filter(outside).toList();
+        var metadata = plan.metadata();
+        var slots = metadata.spawnSlots().stream().filter(s -> outside.test(s.feet())).toList();
+        if (voxels.size() == plan.voxels().size() && proofs.size() == plan.proofs().size()
+                && entities.size() == plan.blockEntities().size() && post.size() == plan.postprocess().size()
+                && fluids.size() == plan.fluidTicks().size() && feet.size() == plan.walkwayFeet().size()
+                && slots.size() == metadata.spawnSlots().size()) return plan;
+        var states = new HashMap<SiteId, DecayState>();
+        for (var voxel : voxels) {
+            var state = metadata.realizedStates().get(voxel.component());
+            if (state != null) states.put(voxel.component(), state);
+        }
+        return rehash(new ChunkWritePlan(plan.owner(), plan.recipeHash(), plan.inputHash(), voxels, proofs, entities,
+                post, fluids, feet, new WriteMetadata(metadata.coverageHash(), metadata.gateRevision(), slots, states),
+                plan.hash()));
     }
     private static VoxelIntent winner(VoxelIntent a,VoxelIntent b) {
         if(a.equals(b))return a;

@@ -21,7 +21,8 @@
 | `streamsreflowing` | `planContractJar` 契约 | 可选检查 + `dev.streamsreflowing.api.RiverPlanApi` | 跳过河流前置门控与河网宏观查询 |
 | `roadweaver` | `2.3.1-...`（生态同系列） | 仅通过 `roadweaver_api` 间接触发 | 跳过道路就绪消费者，长城照常维护 `WallRoadGuard` |
 | `ftbquests` / `ftblibrary` / `ftbteams` / `architectury` | FTB `2101.1.24` / `2101.1.31` / `2101.1.10` | `FabricLoader.isModLoaded("ftbquests")` 条件入口 | 不注册 FTB 自定义任务类型 |
-| `plaincraft_erdtree_sanctuary` | `0.7.18`（圣域当前版本） | 反射读取 `SanctuarySavedData` 布局中心 | 不启用 2600 格圣域绕行 |
+| `plaincraft_erdtree_sanctuary` | `bounds_v1` | ObjectShare 读取本世界黄金树布局与快照状态，兼容旧版持久布局 | 跳过黄金树保护区 |
+| `ac_nailong_1` | `bounds_v1` | ObjectShare 读取本世界圣名之城布局与快照状态，兼容旧版持久布局 | 跳过圣名之城保护区 |
 | `lithostitched` | `1.8.0+beta6` | 数据包内 `lithostitched:force_placement` 注入器 | 无法启用可选的 `great_wall_biome` 专用群系身份 |
 | `c2me-rewrites-chunk-system` | S0 实验限定 `0.4.0-alpha.0.27+1.21.1` | 显式开启调度探针后检查版本并注入两个 Mixin | 缺少模块时跳过探针 |
 

@@ -68,16 +68,10 @@ final class RootEndpointSite {
         var start = WallRecipeRules.centerFiniteAxis(midpoint, length, WallRecipeRules.INTACT).origin();
         double vx = FixedMath.mulDiv(length, midpoint.exQ30(), 1L << 30);
         double vz = FixedMath.mulDiv(length, midpoint.ezQ30(), 1L << 30);
-        double dx = area.centerX() - start.x(), dz = area.centerZ() - start.z();
-        // 圣域原有的游走、廊宽和安全余量不变；端点外只需保护端部，不该把延长线也当成城墙。
+        // 游走、廊宽和安全余量只参与选轴。两个圆各自投影，圆间空地可用。
         // 一格长的正向对角线取整后端点可重合；无限模式则沿出墙方向保留整条射线。
         if (length == 0) { vx = midpoint.exQ30(); vz = midpoint.ezQ30(); }
-        double squared = vx*vx + vz*vz;
-        double t = squared == 0 ? 0 : Math.clamp((dx * vx + dz * vz) / squared, 0,
-                length == 0 ? Double.POSITIVE_INFINITY : 1);
-        double x = dx - t * vx, z = dz - t * vz;
-        double minimum = area.radiusBlocks() + 384.0 + 512 + 64;
-        return x*x + z*z <= minimum*minimum;
+        return area.intersectsCorridor(start.x(), start.z(), vx, vz, length == 0, 384 + 512 + 64);
     }
 
     int size() { return (template.maxXExclusive()-template.minX())*(template.maxZExclusive()-template.minZ()); }

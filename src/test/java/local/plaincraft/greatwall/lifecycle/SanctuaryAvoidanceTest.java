@@ -19,7 +19,7 @@ class SanctuaryAvoidanceTest {
     @Test void noneIsInactiveAndTheZeroCentreIsMeaningless() {
         var none = SanctuaryAvoidance.none();
         assertFalse(none.active(), "none() must be inactive, otherwise every search would try to avoid (0,0)");
-        assertEquals(0L, none.radiusBlocks());
+        assertTrue(none.circles().isEmpty());
         assertFalse(new SanctuaryAvoidance(1234L, -5678L, 0L).active(),
                 "a zero radius is inactive regardless of the centre");
         assertTrue(new SanctuaryAvoidance(0L, 0L, 1L).active(), "any positive radius is active");

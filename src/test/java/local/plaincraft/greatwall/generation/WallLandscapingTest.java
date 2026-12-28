@@ -85,7 +85,7 @@ class WallLandscapingTest {
     @Test void adjacentProtectedPassageAndSanctuaryBlockTheWholeTree() {
         var tree = buffer();
         assertTrue(oak.place(tree, null, tree.getRandom(), ROOT));
-        assertFalse(tree.commit(structures, pos -> pos.x == 1));
+        assertFalse(tree.commit(structures, pos -> pos.getX() >= 16));
         structures.mark(1, 0, new long[] {0, 0, 1L << 2, 0});
         assertFalse(tree.commit(structures, pos -> false));
         assertEquals(0, writeCount);

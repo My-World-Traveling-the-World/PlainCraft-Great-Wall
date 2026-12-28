@@ -558,6 +558,9 @@ public final class WorldBootstrap implements AutoCloseable {
             if (local.plaincraft.greatwall.model.WallRecipeRules.landFirst(config))
                 entry = entry.filter(e -> RootEndpointSite.allowed(RootSearchCache.axisOf(e), rootWindow.wallLength(),
                         chosen, earlyDomain.snapshot(), inputs.bounds(), inputs.sanctuaryAvoidance()));
+            else
+                entry = entry.filter(e -> !RootEndpointSite.crossesSanctuary(
+                        RootSearchCache.axisOf(e), 0, inputs.sanctuaryAvoidance()));
             if (entry.isPresent()) return entry;
             GreatWallMod.LOGGER.info("[GreatWall:S1C] ROOT_CACHE_MISS searching; no usable entry at {}",
                     RootSearchCache.file(directory));

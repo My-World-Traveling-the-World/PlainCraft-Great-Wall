@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 import java.util.concurrent.CompletableFuture;
 import local.plaincraft.greatwall.GreatWallMod;
+import local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance;
 import local.plaincraft.greatwall.compat.road.WallRoadGuard;
 import local.plaincraft.greatwall.component.AuthoredStair;
 import local.plaincraft.greatwall.component.ImportedWallLayout;
@@ -57,8 +58,11 @@ public final class ImportedShowcase {
             if (saved.isEmpty()) return;
             var receipt = saved.orElseThrow();
             var session = new ImportedShowcase(root, receipt);
+            // 超平坦跳过普通选线和采样冻结，按实际展位范围逐座核对。
+            var sanctuaries = SanctuaryAvoidance.of(level);
             for (var asset : Asset.values()) {
                 var rect = plot(asset, receipt.x(), receipt.z());
+                if (sanctuaries.intersects(rect.minX(), rect.minZ(), rect.maxX() + 1, rect.maxZ() + 1)) continue;
                 WallRoadGuard.publishRect(rect.minX(), rect.minZ(), rect.maxX(), rect.maxZ());
                 int x = receipt.x() - 400, z = receipt.z() + 160 * asset.ordinal();
                 // 用生成器的地表，不把重开时已有的楼顶当作地基。

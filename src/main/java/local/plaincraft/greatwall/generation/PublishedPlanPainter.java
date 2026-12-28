@@ -33,6 +33,13 @@ final class PublishedPlanPainter {
         return !forced && complete && planHash.equals(existingHash);
     }
 
+    static boolean preserveCompleted(net.minecraft.server.level.ServerLevel level, boolean forced,
+            TerrainMarkers.Marker marker, ChunkWritePlan plan) {
+        if (marker == null) return false;
+        return preserveCompleted(forced, marker.complete(), marker.planHash(), plan.hash())
+                || !forced && marker.complete() && WallWorldgenPlanCache.completedBeforeProtection(level, plan, marker.planHash());
+    }
+
     static <S> Result paint(ChunkWritePlan plan,World<S> world) {
         // 正式入口仍一次跑完；可暂停状态先离线守卫，不能提前释放区块或给半块盖完成章。
         return new PublishedPlanCursor<>(plan,world).runAll();

@@ -4,6 +4,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance;
 import local.plaincraft.greatwall.model.WallTypes.ChunkKey;
 import local.plaincraft.greatwall.model.WallTypes.ChunkWritePlan;
 import net.minecraft.server.level.ServerLevel;
@@ -19,12 +20,18 @@ public final class WallWorldgenPlanCache {
 
     public static ChunkWritePlan get(ServerLevel level, ChunkKey key) {
         if (level == null || key == null) return null;
-        return session(level).get(key);
+        return peek(level, key);
     }
 
     public static void put(ServerLevel level, ChunkWritePlan plan) {
         if (level == null || plan == null) return;
         session(level).put(plan.owner(), plan);
+    }
+
+    /** 裁切前已完整建好的区块也要保留玩家改动，旧完成章只认同一份原计划。 */
+    static boolean completedBeforeProtection(ServerLevel level, ChunkWritePlan plan, String markerHash) {
+        var current = SESSIONS.get(level);
+        return current != null && current.matchesOriginal(plan, markerHash);
     }
 
     /** 远景查询不能为已卸载世界创建新会话，也不能从磁盘补读。 */
@@ -49,7 +56,7 @@ public final class WallWorldgenPlanCache {
     }
 
     private static Session session(ServerLevel level) {
-        return SESSIONS.computeIfAbsent(level, ignored -> new Session());
+        return SESSIONS.computeIfAbsent(level, owner -> new Session(WholeStructureRemoval.sanctuaries(owner)));
     }
 
     // 读票据只存于在途表；新发布使同区块票据失效，即使新计划已被 LRU 淘汰。
@@ -67,21 +74,34 @@ public final class WallWorldgenPlanCache {
 
     static final class Session {
         private final Object lock = new Object();
+        private final SanctuaryAvoidance sanctuaries;
+
+        Session() { this(SanctuaryAvoidance.none()); }
+
+        Session(SanctuaryAvoidance sanctuaries) { this.sanctuaries = sanctuaries; }
+
+        /** 发布、远段修订和磁盘恢复走相同的裁切逻辑。大计划的摘要计算在缓存锁外。 */
+        record Entry(ChunkWritePlan plan, String originalHash) {}
+
+        Entry prepare(ChunkWritePlan plan) {
+            return new Entry(ChunkPlanCompiler.outsideSanctuaries(plan, sanctuaries), plan.hash());
+        }
+
         private boolean retired;
         private record Projection(ChunkWritePlan source,net.shiroha233.roadweaver.api.outgoing.WorldgenPreviewApi.Chunk value) {}
         private final LinkedHashMap<ChunkKey,Projection> previews=new LinkedHashMap<>(32,.75f,true);
         private final Map<ChunkKey, ReadTicket> reads = new HashMap<>();
-        private final LinkedHashMap<ChunkKey, ChunkWritePlan> nonEmpty =
+        private final LinkedHashMap<ChunkKey, Entry> nonEmpty =
                 new LinkedHashMap<>(256, 0.75F, true) {
                     @Override
-                    protected boolean removeEldestEntry(Map.Entry<ChunkKey, ChunkWritePlan> eldest) {
+                    protected boolean removeEldestEntry(Map.Entry<ChunkKey, Session.Entry> eldest) {
                         return nonEmpty.size() > MAX_NON_EMPTY_PER_LEVEL;
                     }
                 };
-        private final LinkedHashMap<ChunkKey, ChunkWritePlan> empty =
+        private final LinkedHashMap<ChunkKey, Entry> empty =
                 new LinkedHashMap<>(256, 0.75F, true) {
                     @Override
-                    protected boolean removeEldestEntry(Map.Entry<ChunkKey, ChunkWritePlan> eldest) {
+                    protected boolean removeEldestEntry(Map.Entry<ChunkKey, Session.Entry> eldest) {
                         return empty.size() > MAX_EMPTY_PER_LEVEL;
                     }
                 };
@@ -98,8 +118,16 @@ public final class WallWorldgenPlanCache {
 
         ChunkWritePlan get(ChunkKey key) {
             synchronized (lock) {
-                ChunkWritePlan plan = nonEmpty.get(key);
-                return plan != null ? plan : empty.get(key);
+                var entry = nonEmpty.get(key);
+                if (entry == null) entry = empty.get(key);
+                return entry == null ? null : entry.plan();
+            }
+        }
+
+        boolean matchesOriginal(ChunkWritePlan plan, String markerHash) {
+            synchronized (lock) {
+                var entry = nonEmpty.get(plan.owner());
+                return entry != null && entry.plan() == plan && entry.originalHash().equals(markerHash);
             }
         }
 
@@ -121,13 +149,14 @@ public final class WallWorldgenPlanCache {
             return value;
         }
 
-        void put(ChunkKey key, ChunkWritePlan plan) {
-            boolean isEmpty = plan.voxels().isEmpty();
+        ChunkWritePlan put(ChunkKey key, ChunkWritePlan plan) {
+            var entry = prepare(plan);
             synchronized (lock) {
-                if (retired) return;
+                if (retired) return entry.plan();
                 var read = reads.get(key);
                 if (read != null) read.superseded = true;
-                store(key, plan, isEmpty);
+                store(key, entry);
+                return entry.plan();
             }
         }
 
@@ -140,20 +169,21 @@ public final class WallWorldgenPlanCache {
             }
         }
 
-        boolean finishRead(ChunkKey key, ReadTicket ticket, ChunkWritePlan plan) {
+        boolean finishRead(ChunkKey key, ReadTicket ticket, Entry entry) {
             synchronized (lock) {
-                if (!reads.remove(key, ticket) || ticket.superseded || plan == null || !key.equals(plan.owner())) return false;
-                store(key, plan, plan.voxels().isEmpty());
+                if (!reads.remove(key, ticket) || ticket.superseded || entry == null || !key.equals(entry.plan().owner())) return false;
+                store(key, entry);
                 return true;
             }
         }
 
-        private void store(ChunkKey key, ChunkWritePlan plan, boolean isEmpty) {
-            LinkedHashMap<ChunkKey, ChunkWritePlan> own = isEmpty ? empty : nonEmpty;
-            LinkedHashMap<ChunkKey, ChunkWritePlan> other = isEmpty ? nonEmpty : empty;
+        private void store(ChunkKey key, Entry entry) {
+            boolean isEmpty = entry.plan().voxels().isEmpty();
+            var own = isEmpty ? empty : nonEmpty;
+            var other = isEmpty ? nonEmpty : empty;
             other.remove(key);
             previews.remove(key);
-            own.put(key, plan);
+            own.put(key, entry);
         }
     }
 }

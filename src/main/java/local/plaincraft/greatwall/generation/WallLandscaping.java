@@ -6,6 +6,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 import local.plaincraft.greatwall.GreatWallMod;
 import local.plaincraft.greatwall.compat.biome.RouteBiomeMask;
+import local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance;
 import local.plaincraft.greatwall.lifecycle.WorldServices;
 import local.plaincraft.greatwall.model.WallTypes.Bounds;
 import local.plaincraft.greatwall.model.WallTypes.ChunkKey;
@@ -82,11 +83,11 @@ final class WallLandscaping {
             var runtime = services.biomeRuntime();
             if (runtime == null || runtime.closed() || !runtime.identityBound()) return false;
             var mask = runtime.find(key).orElse(null);
-            if (mask == null || WholeStructureRemoval.intersectsSanctuary(level, key.x() * 16, key.z() * 16))
-                return false;
+            if (mask == null) return false;
             var chunk = world.getChunk(key.x(), key.z());
             if (chunk instanceof LevelChunk || chunk instanceof ImposterProtoChunk) return false;
-            var ground = new Ground(chunk, mask, runtime.requireIdentity(), services.structures(), world, generator);
+            var ground = new Ground(chunk, mask, runtime.requireIdentity(), services.structures(), world, generator,
+                    WholeStructureRemoval.sanctuaries(level));
             return plant(ground, level.getSeed(), key.x(), key.z());
         } catch (RuntimeException failure) {
             report(failure);
@@ -152,9 +153,9 @@ final class WallLandscaping {
     }
 
     private record Ground(ChunkAccess chunk, RouteBiomeMask mask, Holder<Biome> biome, StructurePlacementGuard structures,
-                          WorldGenLevel world, ChunkGenerator generator) implements Plot {
+                          WorldGenLevel world, ChunkGenerator generator, SanctuaryAvoidance sanctuaries) implements Plot {
         @Override public boolean plant(int x, int z, boolean tree, int variation) {
-            if (!mask.biomeAt(x, z)) return false;
+            if (!mask.biomeAt(x, z) || sanctuaries.contains(x, z)) return false;
             int floor = chunk.getHeight(Heightmap.Types.OCEAN_FLOOR_WG, x & 15, z & 15);
             if (floor < chunk.getMinBuildHeight() || floor + 1 >= chunk.getMaxBuildHeight()) return false;
             var pos = new BlockPos(x, floor + 1, z);
@@ -172,8 +173,7 @@ final class WallLandscaping {
                     var random = RandomSource.create(variation ^ pos.asLong() ^ name.hashCode());
                     var buffer = new TreePlacementBuffer(world, chunk, random);
                     return feature.place(buffer, generator, random, pos) && buffer.commit(structures,
-                            part -> WholeStructureRemoval.intersectsSanctuary(world.getLevel(),
-                                    part.getMinBlockX(), part.getMinBlockZ()));
+                            part -> sanctuaries.contains(part.getX(), part.getZ()));
                 });
             }
             try {

@@ -26,7 +26,7 @@ class WallWorldgenPlanCacheTest {
         assertNotNull(ticket);
         assertNull(session.beginRead(key));
         var diskPlan = plan(key, false);
-        assertTrue(session.finishRead(key, ticket, diskPlan));
+        assertTrue(session.finishRead(key, ticket, session.prepare(diskPlan)));
         assertSame(diskPlan, session.get(key));
         assertNull(session.beginRead(key));
     }
@@ -45,7 +45,7 @@ class WallWorldgenPlanCacheTest {
             session.put(other, plan(other, false));
         }
         assertNull(session.get(key));
-        assertFalse(session.finishRead(key, oldRead, plan(key, true)));
+        assertFalse(session.finishRead(key, oldRead, session.prepare(plan(key, true))));
         assertNull(session.get(key));
         assertNotNull(session.beginRead(key));
     }
@@ -57,12 +57,12 @@ class WallWorldgenPlanCacheTest {
         var newSession = new WallWorldgenPlanCache.Session();
         var old = oldSession.beginRead(key);
         var current = newSession.beginRead(key);
-        assertFalse(newSession.finishRead(key, old, plan(key, false)));
-        assertFalse(newSession.finishRead(key, current, plan(other, false)));
+        assertFalse(newSession.finishRead(key, old, oldSession.prepare(plan(key, false))));
+        assertFalse(newSession.finishRead(key, current, newSession.prepare(plan(other, false))));
         assertNull(newSession.get(key));
         var fresh = newSession.beginRead(key);
         assertNotNull(fresh);
-        assertTrue(newSession.finishRead(key, fresh, plan(key, false)));
+        assertTrue(newSession.finishRead(key, fresh, newSession.prepare(plan(key, false))));
     }
 
     @Test void retiredSessionDropsCachedPlansAndRefusesLateDiskAndCompilerResults() {
@@ -75,7 +75,7 @@ class WallWorldgenPlanCacheTest {
         session.retire();
         session.retire();
         assertNull(session.get(cached));
-        assertFalse(session.finishRead(reading, ticket, plan(reading, false)));
+        assertFalse(session.finishRead(reading, ticket, session.prepare(plan(reading, false))));
         session.put(reading, plan(reading, false));
         assertNull(session.get(reading));
         assertNull(session.beginRead(reading));

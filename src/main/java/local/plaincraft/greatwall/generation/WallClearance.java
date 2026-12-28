@@ -2,6 +2,7 @@ package local.plaincraft.greatwall.generation;
 
 import java.util.Arrays;
 import java.util.function.BooleanSupplier;
+import local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance;
 import local.plaincraft.greatwall.lifecycle.WorldServices;
 import local.plaincraft.greatwall.model.WallTypes.ChunkKey;
 import local.plaincraft.greatwall.model.WallTypes.IntentKind;
@@ -151,12 +152,13 @@ final class WallClearance {
         var published = published(level);
         if (published == null || published.hasFootprint(key.x(), key.z())) return;
         var borders = published.bordersAround(key.x(), key.z());
-        if (borders == null || WholeStructureRemoval.intersectsSanctuary(level, key.x() * 16, key.z() * 16)) return;
+        if (borders == null) return;
         var chunk = world.getChunk(key.x(), key.z());
         if (chunk instanceof LevelChunk || chunk.getAttached(TerrainMarkers.PRODUCTION) != null) return;
         var outline = new Outline();
         outline.neighbors(borders);
-        new WallClearance(outline, key, chunk.getMaxBuildHeight()).advance(chunk, () -> false);
+        new WallClearance(outline, key, chunk.getMaxBuildHeight(), WholeStructureRemoval.sanctuaries(level))
+                .advance(chunk, () -> false);
     }
 
     enum Material { AIR, NATURAL, PROTECTED }
@@ -166,15 +168,21 @@ final class WallClearance {
     }
 
     private final Outline outline;
+    private final SanctuaryAvoidance sanctuaries;
     private final int originX, originZ, ceiling;
     private int index, floor = EMPTY, nextY, top, interior;
     private boolean clearing;
 
     WallClearance(Outline outline, ChunkKey key, int ceiling) {
+        this(outline, key, ceiling, SanctuaryAvoidance.none());
+    }
+
+    WallClearance(Outline outline, ChunkKey key, int ceiling, SanctuaryAvoidance sanctuaries) {
         this.outline = outline;
         this.originX = key.x() * 16;
         this.originZ = key.z() * 16;
         this.ceiling = ceiling;
+        this.sanctuaries = sanctuaries;
     }
 
     boolean advance(ChunkAccess chunk, BooleanSupplier shouldYield) {
@@ -210,8 +218,9 @@ final class WallClearance {
     boolean advance(Column column, BooleanSupplier shouldYield) {
         while (index < 256) {
             if (shouldYield.getAsBoolean()) return false;
+            int x = originX + (index & 15), z = originZ + (index >> 4);
             if (floor == EMPTY) {
-                floor = outline.floor(index);
+                floor = sanctuaries.contains(x, z) ? EMPTY : outline.floor(index);
                 if (floor == EMPTY) {
                     index++;
                     continue;
@@ -220,7 +229,6 @@ final class WallClearance {
                 top = floor;
                 interior = floor;
             }
-            int x = originX + (index & 15), z = originZ + (index >> 4);
             // 屋檐下的泥土可以与地面完全断开。逐层跳过模板实物，不能把屋顶当作整列的下界。
             if (interior > outline.base(index)) {
                 int y = --interior;

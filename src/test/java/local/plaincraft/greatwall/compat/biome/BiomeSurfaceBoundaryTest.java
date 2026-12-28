@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance;
 import local.plaincraft.greatwall.compat.road.WallRoadGuard;
 import local.plaincraft.greatwall.component.BuildingLandmarks;
 import local.plaincraft.greatwall.generation.CorridorIndex;
@@ -67,6 +68,31 @@ class BiomeSurfaceBoundaryTest {
     private static final net.minecraft.resources.ResourceKey<Biome> GATE = net.minecraft.resources.ResourceKey.create(
             Registries.BIOME, GreatWallBiomeRuntime.BIOME_ID.withPath("gate"));
 
+    @Test void citySnapshotKeepsTheOuterQuartAndLetsTheNeighbouringChunkPaint() {
+        var identity = biomes.getHolderOrThrow(Biomes.DESERT);
+        for (boolean injected : List.of(false, true)) {
+            var session = UUID.randomUUID();
+            var areas = new SanctuaryAvoidance(List.of(new SanctuaryAvoidance.Circle(0, 0, 1024, injected)));
+            var runtime = new GreatWallBiomeRuntime(session, "minecraft:overworld",
+                    PlanningFixtures.HASH, 1, Runnable::run, areas);
+            runtime.bindIdentity(identity);
+            for (int x : new int[]{-544, -548}) {
+                var pos = new ChunkPos(x >> 4, -880 >> 4);
+                var chunk = chunk(pos);
+                chunk.setBlockState(new BlockPos(x + 2, 64, -878), Blocks.STONE.defaultBlockState(), false);
+                Heightmap.primeHeightmaps(chunk, EnumSet.of(Heightmap.Types.WORLD_SURFACE));
+                var mask = RouteBiomeMask.compile(new RouteBiomeMask.MaskKey(session, "minecraft:overworld",
+                        PlanningFixtures.HASH, 1, pos.x, pos.z), plans(x + 2, -878), 0,
+                        pos.getMinBlockX(), pos.getMinBlockZ());
+                var before = chunk.getNoiseBiome(x >> 2, 16, -880 >> 2);
+                boolean protectedQuart = injected && x == -544;
+                assertEquals(!protectedQuart, GreatWallBiomeWriter.paint(chunk, sampler, mask, runtime));
+                assertEquals(protectedQuart ? before : identity, chunk.getNoiseBiome(x >> 2, 16, -880 >> 2));
+            }
+            runtime.closeAsync().join();
+        }
+    }
+
     @Test void landmarkPackDecodesEveryBuildingAndRegistersItsOwnIdentity() throws IOException {
         var ops = VanillaRegistries.createLookup().createSerializationContext(JsonOps.INSTANCE);
         String root = "/resourcepacks/great_wall_biome/data/plaincraft_great_wall/";
@@ -116,6 +142,19 @@ class BiomeSurfaceBoundaryTest {
         for (int x = -30; x <= -18; x += 4)
             chunk.setBlockState(new BlockPos(x, 64, -42), Blocks.STONE.defaultBlockState(), false);
         Heightmap.primeHeightmaps(chunk, EnumSet.of(Heightmap.Types.WORLD_SURFACE));
+        // 左侧四格列仅一处接触圣名城外沿。该列的长城群系和楼顶覆盖都应被拦住。
+        var boundary = new GreatWallBiomeRuntime(UUID.randomUUID(), r.dimension(), h, 1, Runnable::run,
+                new SanctuaryAvoidance(-28 - 1024, -42, 1024));
+        boundary.bindIdentity(parent);
+        boundary.bindBuildings(biomes, (x, y, z, climate) -> biomes.getHolderOrThrow(Biomes.PLAINS));
+        var edgeMask = boundary.refreshPrepared(built, corridor, 1);
+        var before = chunk.getNoiseBiome(-7, 16, -11);
+        assertTrue(GreatWallBiomeWriter.paint(chunk, sampler, edgeMask, boundary));
+        assertEquals(before, chunk.getNoiseBiome(-7, 16, -11));
+        assertFalse(chunk.getNoiseBiome(-7, 25, -11).is(GATE));
+        assertEquals(parent, chunk.getNoiseBiome(-6, 16, -11));
+        assertFalse(GreatWallBiomeWriter.paint(chunk, sampler, edgeMask, boundary));
+        boundary.closeAsync().join();
         assertTrue(GreatWallBiomeWriter.paint(chunk, sampler, mask, runtime));
         assertTrue(chunk.getNoiseBiome(-7, 16, -11).is(GATE));
         assertTrue(chunk.getNoiseBiome(-7, 25, -11).is(GATE), "楼顶高于普通走廊涂写带");
@@ -238,7 +277,11 @@ class BiomeSurfaceBoundaryTest {
     }
 
     private static ProtoChunk chunk() {
-        var chunk = new ProtoChunk(new ChunkPos(-2, -3), UpgradeData.EMPTY,
+        return chunk(new ChunkPos(-2, -3));
+    }
+
+    private static ProtoChunk chunk(ChunkPos pos) {
+        var chunk = new ProtoChunk(pos, UpgradeData.EMPTY,
                 LevelHeightAccessor.create(-64, 384), biomes, null);
         chunk.setPersistedStatus(ChunkStatus.FEATURES);
         return chunk;

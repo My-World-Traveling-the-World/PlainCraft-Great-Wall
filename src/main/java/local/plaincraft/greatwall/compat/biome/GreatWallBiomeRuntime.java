@@ -10,6 +10,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance;
 import local.plaincraft.greatwall.component.BuildingLandmarks;
 import local.plaincraft.greatwall.generation.CorridorIndex;
 import local.plaincraft.greatwall.model.WallFailure;
@@ -44,6 +45,7 @@ public final class GreatWallBiomeRuntime {
     private final String recipeHash;
     private final long registryEpoch;
     private final Executor owner;
+    private final SanctuaryAvoidance sanctuaries;
     private final ConcurrentHashMap<Long, RouteBiomeMask> masks = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Object> state = new ConcurrentHashMap<>();
     private final RouteBiomeTileCache sharedTiles = new RouteBiomeTileCache(256);
@@ -86,17 +88,24 @@ public final class GreatWallBiomeRuntime {
 
     public GreatWallBiomeRuntime(UUID session, String dimension, String recipeHash, long registryEpoch,
                                  Executor owner) {
+        this(session, dimension, recipeHash, registryEpoch, owner, SanctuaryAvoidance.none());
+    }
+
+    public GreatWallBiomeRuntime(UUID session, String dimension, String recipeHash, long registryEpoch,
+                                 Executor owner, SanctuaryAvoidance sanctuaries) {
         this.session = Objects.requireNonNull(session, "session");
         this.dimension = Objects.requireNonNull(dimension, "dimension");
         this.recipeHash = Objects.requireNonNull(recipeHash, "recipeHash");
         this.registryEpoch = registryEpoch;
         this.owner = Objects.requireNonNull(owner, "owner");
+        this.sanctuaries = Objects.requireNonNull(sanctuaries);
         if (!Level.OVERWORLD.location().toString().equals(dimension)) {
             throw new IllegalArgumentException("Great Wall biome identity is overworld-only: " + dimension);
         }
     }
 
     public UUID session() { return session; }
+    SanctuaryAvoidance sanctuaries() { return sanctuaries; }
     public String dimension() { return dimension; }
     public String recipeHash() { return recipeHash; }
     public long registryEpoch() { return registryEpoch; }

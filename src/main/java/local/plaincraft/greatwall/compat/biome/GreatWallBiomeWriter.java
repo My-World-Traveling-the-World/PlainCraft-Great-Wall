@@ -5,6 +5,7 @@ import java.util.Objects;
 import local.plaincraft.greatwall.component.BuildingLandmarks;
 import local.plaincraft.greatwall.compat.biome.GreatWallBiomeRuntime.BuildingPaint;
 import local.plaincraft.greatwall.compat.biome.GreatWallBiomeRuntime.BuildingZone;
+import local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import net.minecraft.core.Holder;
@@ -31,16 +32,17 @@ public final class GreatWallBiomeWriter {
     /** 将走廊群系写入一个归属区块；至少一个截面实际重写时返回 true。 */
     public static boolean paint(ChunkAccess chunk, Climate.Sampler sampler, RouteBiomeMask mask,
                                 Holder<Biome> identity) {
-        return paint(chunk, sampler, mask, identity, BuildingPaint.UNPUBLISHED);
+        return paint(chunk, sampler, mask, identity, BuildingPaint.UNPUBLISHED, SanctuaryAvoidance.none());
     }
 
     public static boolean paint(ChunkAccess chunk, Climate.Sampler sampler, RouteBiomeMask mask,
                                 GreatWallBiomeRuntime runtime) {
-        return paint(chunk, sampler, mask, runtime.requireIdentity(), runtime.buildingPaint(mask.key()));
+        return paint(chunk, sampler, mask, runtime.requireIdentity(), runtime.buildingPaint(mask.key()),
+                runtime.sanctuaries());
     }
 
     private static boolean paint(ChunkAccess chunk, Climate.Sampler sampler, RouteBiomeMask mask,
-                                 Holder<Biome> identity, BuildingPaint buildings) {
+                                 Holder<Biome> identity, BuildingPaint buildings, SanctuaryAvoidance sanctuaries) {
         Objects.requireNonNull(chunk, "chunk");
         Objects.requireNonNull(sampler, "sampler");
         Objects.requireNonNull(mask, "mask");
@@ -53,18 +55,24 @@ public final class GreatWallBiomeWriter {
 
         // 为区块内 4×4 个群系列分别记录四格高度带。
         var columns = new Column[16];
+        int protectedColumns = 0;
         boolean any = false;
         for (int localQuartZ = 0; localQuartZ < 4; localQuartZ++) {
             for (int localQuartX = 0; localQuartX < 4; localQuartX++) {
                 int blockX = minX + localQuartX * 4;
                 int blockZ = minZ + localQuartZ * 4;
                 int index = localQuartX + localQuartZ * 4;
+                // 群系以四格为最小写入单元。接触圆边的整列也要保留原值，包括楼体覆盖与撤楼恢复。
+                if (sanctuaries.intersects(blockX, blockZ, blockX + 4, blockZ + 4)) {
+                    protectedColumns |= 1 << index;
+                    continue;
+                }
                 if (!mask.paintQuart(blockX, blockZ)) { columns[index] = null; continue; }
                 columns[index] = band(surfaceHeight(chunk, blockX, blockZ), minY, maxY);
                 any |= columns[index] != null;
             }
         }
-        if (!any && buildings.natural() == null) return false;
+        if (protectedColumns == 0xffff || !any && buildings.natural() == null) return false;
 
         int quartX = QuartPos.fromBlock(minX);
         int quartZ = QuartPos.fromBlock(minZ);
@@ -75,7 +83,8 @@ public final class GreatWallBiomeWriter {
             // 空气层也保存群系，玩家站在墙顶时通常正好在这样的截面里。
             if (section == null) continue;
             int quartY = QuartPos.fromSection(chunk.getMinSection() + sectionIndex);
-            changed |= paintSection(section, sampler, columns, identity, quartX, quartY, quartZ, buildings);
+            changed |= paintSection(section, sampler, columns, identity, quartX, quartY, quartZ, buildings,
+                    protectedColumns);
         }
         if (changed) chunk.setUnsaved(true);
         return changed;
@@ -83,11 +92,11 @@ public final class GreatWallBiomeWriter {
 
     static boolean paintSection(LevelChunkSection section, Climate.Sampler sampler, Column[] columns,
             Holder<Biome> identity, int quartX, int quartY, int quartZ) {
-        return paintSection(section, sampler, columns, identity, quartX, quartY, quartZ, BuildingPaint.UNPUBLISHED);
+        return paintSection(section, sampler, columns, identity, quartX, quartY, quartZ, BuildingPaint.UNPUBLISHED, 0);
     }
 
     static boolean paintSection(LevelChunkSection section, Climate.Sampler sampler, Column[] columns,
-            Holder<Biome> identity, int quartX, int quartY, int quartZ, BuildingPaint buildings) {
+            Holder<Biome> identity, int quartX, int quartY, int quartZ, BuildingPaint buildings, int protectedColumns) {
         PalettedContainerRO<Holder<Biome>> original = section.getBiomes();
         var overlay = overlay(buildings.zones(), quartX, quartY, quartZ);
         // 存档中旧楼顶可能已离开新楼体和地表带。先查调色板，普通截面仍只走高度带。
@@ -95,6 +104,7 @@ public final class GreatWallBiomeWriter {
         boolean pending = revisit && buildings.natural() == null;
         boolean differs = false;
         for (int index = 0; index < columns.length && !differs; index++) {
+            if ((protectedColumns & (1 << index)) != 0) continue;
             var column = columns[index];
             if (!revisit && overlay == null && (column == null || column.maxQuartYExclusive() <= quartY
                     || column.minQuartY() >= quartY + 4)) continue;
@@ -112,7 +122,10 @@ public final class GreatWallBiomeWriter {
         if (!differs) return false;
         section.fillBiomesFromNoise((x, y, z, ignored) -> {
             int localX = QuartPos.quartLocal(x), localZ = QuartPos.quartLocal(z);
-            var target = target(columns, identity, overlay, localX + localZ * 4, y);
+            int index = localX + localZ * 4;
+            if ((protectedColumns & (1 << index)) != 0)
+                return original.get(localX, QuartPos.quartLocal(y), localZ);
+            var target = target(columns, identity, overlay, index, y);
             if (target != null && !pending) return target;
             var existing = original.get(localX, QuartPos.quartLocal(y), localZ);
             if (pending && isBuilding(existing)) return existing;

@@ -19,7 +19,7 @@
 
 - [联动总览](integration/overview.md)：Streams Reflowing → PlainCraft Great Wall → RoadWeaver Remastered 严格串行架构
 - [依赖清单](integration/dependencies.md)：强依赖与软依赖版本矩阵
-- [兼容性说明](integration/compatibility.md)：C2ME、黄金树圣域、Lithostitched、Tectonic 与通用世界生成模组行为边界
+- [兼容性说明](integration/compatibility.md) 涵盖 C2ME、黄金树圣域、圣名之城、Lithostitched、Tectonic 与通用世界生成模组行为边界
 - [世界生成与群系](integration/world-generation.md)：`great_wall_biome` 数据包、结构保护与世界配方指纹
 - [FTB Quests 集成](integration/ftb-quests.md)：`beacon_count` 与 `beacon_specific` 自定义任务类型、NBT 字段与使用限制
 

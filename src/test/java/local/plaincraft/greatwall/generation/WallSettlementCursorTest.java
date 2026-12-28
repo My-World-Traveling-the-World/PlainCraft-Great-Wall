@@ -1,6 +1,7 @@
 package local.plaincraft.greatwall.generation;
 
 import java.util.*;
+import local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance;
 import local.plaincraft.greatwall.geometry.CanonicalCodec;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.model.WallTypes.BlockSpec;
@@ -9,6 +10,89 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 外层事务使用独立冻结落块参照进行事件对照。 */
 class WallSettlementCursorTest {
+    @Test void snapshotSkipsTheInjectedCornerButBuildsTheNextColumnInTheNeighbouringChunk() throws Exception {
+        for (boolean injected : List.of(false, true)) {
+            var areas = new SanctuaryAvoidance(List.of(new SanctuaryAvoidance.Circle(0, 0, 1024, injected)));
+            var cache = new WallWorldgenPlanCache.Session(areas);
+            for (var pos : List.of(new Point3i(-544, 1, -880), new Point3i(-545, 1, -880),
+                    new Point3i(1024, 1, 0), new Point3i(1025, 1, 0))) {
+                var original = plan(1, pos.x(), pos.z());
+                var disk = CanonicalCodec.readWritePlan(CanonicalCodec.writePlan(original));
+                var owner = disk.owner();
+                cache.put(owner, original);
+                var initial = new Fake(0);
+                PublishedPlanPainter.paint(cache.get(owner), initial);
+                boolean blocked = pos.x() == 1024 || injected && pos.x() == -544;
+                assertEquals(blocked ? Set.of() : Set.of(pos), initial.blocks.keySet());
+                var reopened = new WallWorldgenPlanCache.Session(areas);
+                assertTrue(reopened.finishRead(owner, reopened.beginRead(owner), reopened.prepare(disk)));
+                var loaded = new Fake(0);
+                var cursor = new WallSettlementCursor<>(reopened.get(owner), loaded);
+                while (!cursor.advance(1)) {}
+                assertTrue(cursor.result().complete());
+                assertEquals(initial.blocks, loaded.blocks);
+            }
+        }
+    }
+
+    @Test void publicationDiskBackfillAndRevisionKeepTheColumnOneBlockBeyondEitherCircle() throws Exception {
+        var original = plan();
+        var protectedPoint = new Point3i(0, 1, 0);
+        var outsidePoint = new Point3i(1, 1, 0);
+        var positions = List.of(protectedPoint, outsidePoint);
+        var site = original.voxels().getFirst().component();
+        var entities = positions.stream().map(p -> new BlockEntityIntent(p, "minecraft:chest", site, p.x(), Map.of())).toList();
+        var slots = positions.stream().map(p -> new SpawnSlot(site, p.x(), p, "minecraft:villager")).toList();
+        var metadata = new WriteMetadata(original.metadata().coverageHash(), 7, slots, Map.of(site, DecayState.INTACT));
+        var raw = new ChunkWritePlan(original.owner(), original.recipeHash(), original.inputHash(),
+                original.voxels(), original.proofs(), entities, positions, positions, positions, metadata, original.hash());
+        var disk = CanonicalCodec.readWritePlan(CanonicalCodec.writePlan(raw));
+        for (int radius : new int[]{1024, 2600}) {
+            var areas = new SanctuaryAvoidance(List.of(new SanctuaryAvoidance.Circle(-radius, 0, radius),
+                    new SanctuaryAvoidance.Circle(14500, -3000, radius == 1024 ? 2600 : 1024)));
+            var cache = new WallWorldgenPlanCache.Session(areas);
+            var owner = disk.owner();
+            cache.put(owner, disk);
+            var published = cache.get(owner);
+            assertNotEquals(disk.hash(), published.hash());
+            assertEquals(CanonicalCodec.writePlanHash(published), published.hash());
+            assertEquals(List.of(outsidePoint), published.proofs().stream().map(BlockProof::pos).toList());
+            assertEquals(List.of(entities.getLast()), published.blockEntities());
+            assertEquals(List.of(outsidePoint), published.postprocess());
+            assertEquals(List.of(outsidePoint), published.fluidTicks());
+            assertEquals(List.of(outsidePoint), published.walkwayFeet());
+            assertEquals(List.of(slots.getLast()), published.metadata().spawnSlots());
+            assertEquals(7, published.metadata().gateRevision());
+            assertEquals(Set.of(outsidePoint), WallPlanSupport.prepare(published, () -> {}).ownership().mask());
+            var initial = new Fake(0);
+            assertEquals(1, PublishedPlanPainter.paint(published, initial).written());
+            assertEquals(Set.of(outsidePoint), initial.blocks.keySet());
+            assertEquals(Set.of(outsidePoint), initial.satisfied);
+
+            var reopened = new WallWorldgenPlanCache.Session(areas);
+            assertTrue(reopened.finishRead(owner, reopened.beginRead(owner), reopened.prepare(disk)));
+            assertEquals(published, reopened.get(owner));
+            assertTrue(reopened.matchesOriginal(reopened.get(owner), disk.hash()));
+            var loaded = new Fake(0);
+            var cursor = new WallSettlementCursor<>(reopened.get(owner), loaded);
+            while (!cursor.advance(1)) {}
+            assertTrue(cursor.result().complete());
+            assertEquals(initial.blocks, loaded.blocks);
+            assertEquals(initial.satisfied, loaded.satisfied);
+            reopened.put(owner, original);
+            assertFalse(reopened.matchesOriginal(reopened.get(owner), disk.hash()));
+            assertEquals(List.of(outsidePoint), reopened.get(owner).voxels().stream().map(VoxelIntent::pos).toList());
+        }
+        var unguarded = new WallWorldgenPlanCache.Session();
+        unguarded.put(disk.owner(), disk);
+        assertSame(disk, unguarded.get(disk.owner()));
+        assertEquals(2, disk.voxels().size());
+        var covered = ChunkPlanCompiler.outsideSanctuaries(disk, new SanctuaryAvoidance(0, 0, 1024));
+        assertTrue(covered.voxels().isEmpty());
+        assertTrue(covered.blockEntities().isEmpty());
+        assertTrue(covered.metadata().realizedStates().isEmpty());
+    }
+
     @Test void reuseKeepsItsLeaseDuringPublicationAndCanCancelBeforeRemainingStages() {
         var actual = new Fake(1);
         actual.publicationRemaining = 5;
@@ -281,13 +365,17 @@ class WallSettlementCursorTest {
     }
 
     static ChunkWritePlan plan(int count) {
+        return plan(count, 0, 0);
+    }
+
+    private static ChunkWritePlan plan(int count, int x, int z) {
         String hash = "a".repeat(64);
         var id = new SiteId("wall", SiteKind.WALL, 1);
         // 测试计划完整位于同一所属区块，分批处理应覆盖所有体素。
         var voxels = java.util.stream.IntStream.range(0, count).mapToObj(i -> new VoxelIntent(
-                new Point3i(i & 15, 1 + (i >> 8), (i >> 4) & 15),
+                new Point3i(x + (i & 15), 1 + (i >> 8), z + ((i >> 4) & 15)),
                 IntentKind.SOLID, Part.CORE, new BlockSpec("minecraft:stone", Map.of()), id, 400, true, true)).toList();
-        var body = new ComponentVoxels(id, new Bounds(0, 0, 0, 16, 3 + (count >> 8), 16),
+        var body = new ComponentVoxels(id, new Bounds(x, 0, z, x + 16, 3 + (count >> 8), z + 16),
                 voxels, List.of(), List.of(), List.of(), hash);
         var component = new ComponentVoxels(body.id(), body.bounds(), body.voxels(), body.blockEntities(),
                 body.spawnSlots(), body.requiredRoutes(), CanonicalCodec.componentHash(body));
@@ -295,7 +383,7 @@ class WallSettlementCursorTest {
                 hash, 0, hash, hash);
         var before = new HashMap<Point3i, String>();
         for (var voxel : voxels) before.put(voxel.pos(), "minecraft:air{}");
-        var plan = new ChunkPlanCompiler().compile(new ChunkKey("minecraft:overworld", 0, 0), hash, List.of(cell), before);
+        var plan = new ChunkPlanCompiler().compile(new ChunkKey("minecraft:overworld", x >> 4, z >> 4), hash, List.of(cell), before);
         assertEquals(count, plan.voxels().size());
         return plan;
     }

@@ -49,11 +49,14 @@ public final class WallRoadRecovery {
     // 重进档必须同时恢复道路与建筑保护，二者读取同一份持久施工证据。
     static Report restore(Set<ChunkKey> keys, boolean inventoryFailed, Function<ChunkKey, ChunkWritePlan> cached,
                           Load load, Consumer<ChunkWritePlan> cacheRecovered, StructurePlacementGuard structures) {
-        return restore(keys, inventoryFailed, cached, load, cacheRecovered, structures, ignored -> {}, new Published());
+        return restore(keys, inventoryFailed, cached, load, plan -> {
+            cacheRecovered.accept(plan);
+            return plan;
+        }, structures, ignored -> {}, new Published());
     }
 
     static Report restore(Set<ChunkKey> keys, boolean inventoryFailed, Function<ChunkKey, ChunkWritePlan> cached,
-                          Load load, Consumer<ChunkWritePlan> cacheRecovered, StructurePlacementGuard structures,
+                          Load load, Function<ChunkWritePlan, ChunkWritePlan> cacheRecovered, StructurePlacementGuard structures,
                           IntConsumer progress, Published published) {
         int columns = 0, missing = 0, failed = 0, fromDisk = 0;
         long voxels = 0;
@@ -77,7 +80,8 @@ public final class WallRoadRecovery {
                     missing++;
                     continue;
                 }
-                cacheRecovered.accept(plan);
+                // 首次从旧档读到的原始计划也要以本世界裁切后的占地为准。
+                plan = cacheRecovered.apply(plan);
                 fromDisk++;
             }
             voxels += plan.voxels().size();

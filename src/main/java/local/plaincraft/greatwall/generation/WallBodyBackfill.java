@@ -119,20 +119,20 @@ public final class WallBodyBackfill {
     /** 去重覆盖从提交到主线程接收的整个窗口，避免同一计划重复读盘。 */
     private static void requestPlanRead(ServerLevel level, State state, ChunkKey key) {
         PlanStore store = planStore;
-        if (store == null) return;
+        if (store == null || WholeStructureRemoval.awaitingConfiguration(level)) return;
         var session = WallWorldgenPlanCache.readSession(level);
         var ticket = session.beginRead(key);
         if (ticket == null) return;
         try {
             IO.execute(() -> {
-                ChunkWritePlan loaded = readPlan(store, key);
+                var loaded = readPlan(store, key, session);
                 try {
                     level.getServer().execute(() -> {
                         // 回到服务器线程后验证原会话与存储，不能借回调重新创建已卸载的状态。
                         boolean current = STATES.get(level) == state && planStore == store
                                 && WallWorldgenPlanCache.isReadSessionCurrent(level, session);
                         if (session.finishRead(key, ticket, current ? loaded : null)) {
-                            state.work.published(key, loaded.hash());
+                            state.work.published(key, loaded.plan().hash());
                         }
                     });
                 } catch (java.util.concurrent.RejectedExecutionException closing) {
@@ -144,9 +144,10 @@ public final class WallBodyBackfill {
         }
     }
 
-    private static ChunkWritePlan readPlan(PlanStore store, ChunkKey key) {
+    private static WallWorldgenPlanCache.Session.Entry readPlan(PlanStore store, ChunkKey key,
+            WallWorldgenPlanCache.Session session) {
         try {
-            return store.read(key).orElse(null);
+            return store.read(key).map(session::prepare).orElse(null);
         } catch (java.io.IOException | RuntimeException failure) {
             GreatWallMod.LOGGER.warn("[GreatWall:施工] 读取施工计划失败 owner={},{} 原因={}",
                     key.x(), key.z(), failure.toString());
@@ -333,8 +334,7 @@ public final class WallBodyBackfill {
             return;
         }
         var marker = chunk.getAttached(TerrainMarkers.PRODUCTION);
-        if (marker != null && PublishedPlanPainter.preserveCompleted(FORCE_REPAIR.contains(key),
-                marker.complete(), marker.planHash(), plan.hash())
+        if (PublishedPlanPainter.preserveCompleted(level, FORCE_REPAIR.contains(key), marker, plan)
                 && state.work.finish(key, plan.hash(), () -> WallWorldgenPlanCache.peek(level, key) == plan)) {
             HINTS.record(key);
             return;
@@ -355,6 +355,7 @@ public final class WallBodyBackfill {
         if (level == null) return;
         State state = STATES.get(level);
         if (state == null || (state.active == null && state.work.pending.isEmpty())) return;
+        if (WholeStructureRemoval.awaitingConfiguration(level)) return;
         // 空闲节流不取时钟；实际有工作才计完整回调，包含排队、落块、结案和放行。
         boolean measure = PEAK_TIMINGS && (state.active != null
                 || state.tick + 1 >= DRAIN_INTERVAL_TICKS && !state.work.pending.isEmpty());
@@ -399,6 +400,18 @@ public final class WallBodyBackfill {
         ChunkWritePlan plan = session.get(key);
         if (plan == null) {
             requestPlanRead(level, state, key);
+            return false;
+        }
+        if (plan.voxels().isEmpty() && WholeStructureRemoval.sanctuaries(level).intersects(
+                key.x() * 16, key.z() * 16, key.x() * 16 + 16, key.z() * 16 + 16)) {
+            // 保护圆内裁成空计划后撤下本次待办，不能写完成章或把空块当成失败持续重试。
+            synchronized (state.work) {
+                if (session.get(key) == plan) {
+                    state.work.unload(key);
+                    state.attempts.remove(key);
+                    FORCE_REPAIR.remove(key);
+                }
+            }
             return false;
         }
         var cursor = createSettlement(level, chunk, key, plan,
@@ -485,7 +498,7 @@ public final class WallBodyBackfill {
         return WallRoadRecovery.restore(keys, state.inventoryFailed || HINTS.readFailed(),
                 key -> WallWorldgenPlanCache.get(level, key),
                 key -> store == null ? null : store.read(key).orElse(null),
-                plan -> WallWorldgenPlanCache.put(level, plan),
+                plan -> WallWorldgenPlanCache.readSession(level).put(plan.owner(), plan),
                 services == null || !services.productionFixture() ? null : services.structures(),
                 done -> local.plaincraft.greatwall.lifecycle.PrewarmProgress.setSubProgress(
                         local.plaincraft.greatwall.lifecycle.PrewarmProgress.Stage.DONE, done, keys.size()), state.published);
@@ -495,7 +508,7 @@ public final class WallBodyBackfill {
     public static void publishStartupFootprint(ServerLevel level, ChunkWritePlan plan, StructurePlacementGuard structures) {
         State state = STATES.get(level);
         if (state == null) throw new IllegalStateException("施工会话已关闭");
-        state.published.publish(plan, structures);
+        state.published.publish(ChunkPlanCompiler.outsideSanctuaries(plan, WholeStructureRemoval.sanctuaries(level)), structures);
     }
 
     private static WallSettlementCursor<BlockState> createSettlement(ServerLevel level, LevelChunk chunk,
@@ -525,8 +538,7 @@ public final class WallBodyBackfill {
 
             public boolean current() { return current.getAsBoolean(); }
             public boolean preserveCompleted() {
-                return existingMarker != null && PublishedPlanPainter.preserveCompleted(forcedRepair,
-                        existingMarker.complete(),existingMarker.planHash(),plan.hash());
+                return PublishedPlanPainter.preserveCompleted(level, forcedRepair, existingMarker, plan);
             }
             public void reuseCompleted() {
                 ALREADY_BUILT.incrementAndGet();
@@ -582,8 +594,8 @@ public final class WallBodyBackfill {
                 &&local.plaincraft.greatwall.component.ImportedSiteGeometry.enabled(services.recipe());
         return new PublishedPlanPainter.World<BlockState>() {
             private int nextEntity;
-            private final WallClearance clearance = initial && !WholeStructureRemoval.intersectsSanctuary(
-                    level, key.x() * 16, key.z() * 16) ? prepared.clearance(chunk, WallClearance.published(level)) : null;
+            private final WallClearance clearance = initial ? prepared.clearance(chunk,
+                    WallClearance.published(level), WholeStructureRemoval.sanctuaries(level)) : null;
             public boolean validHeight(int y) { return !level.isOutsideBuildHeight(y); }
             public BlockState resolve(local.plaincraft.greatwall.model.WallTypes.BlockSpec spec) {
                 return BlockCatalog.resolveState(spec);

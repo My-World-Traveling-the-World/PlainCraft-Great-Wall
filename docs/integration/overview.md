@@ -51,5 +51,5 @@ sequenceDiagram
 | 长城就绪信号与占地保护（`WallRoadApi`） | ✅ 已实现 | 完整发布墙体与楼体列掩码及 2 格外扩保护。 |
 | 方块级远景体素预览（`WallPreviewProvider`） | ✅ 已实现 | 需 `roadweaver_api >= 1.2.0` 及对应消费端。 |
 | FTB Quests 烽火自定义任务 | ✅ 已实现 | 注册 `beacon_count` 与 `beacon_specific`（无内置章节）。 |
-| 黄金树圣域全半径绕行 | ✅ 已实现 | 圣域存在时绕行 `2600` 格；读取失败 fail-closed。 |
+| 双巨构避让 | ✅ 已实现 | 黄金树圣域与圣名之城独立生效，保护范围含外圈。详见[兼容性说明](compatibility.md)。 |
 | 道路群系范围停铺（`WallRoadApi.biomeExcludesRoad` / `L02`） | ✅ 代码已接线 | 复用实际群系掩码，包含 64 格扩边及四格边界，道路保留范围外部分。门洞协商已取消，合装实机留至 R7。 |

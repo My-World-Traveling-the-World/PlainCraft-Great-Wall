@@ -24,7 +24,7 @@ W50 将整座建筑处理分成纯数据 `StructureRemoval`、世界取消记录
 | `compat` | 跨模组联动 SPI 与适配器 | `GreatWallReadinessProvider`, `RoadWeaverLifecycleBridge`, `RiverStartupQuery` |
 | `compat.biome` | 可选 `great_wall_biome` 数据包与群系掩码写入 | `OptionalTreePacks`, `GreatWallBiomeRuntime`, `GreatWallBiomeWriter`, `RouteBiomeMask` |
 | `compat.c2me` | S0 调度探针的 C2ME 版本校验与适配器 | `ProbeMixinPlugin`, `C2meProbeAdapter`, `C2meTerrainEngine` |
-| `compat.erdtree` | 黄金树圣域中心读取与 2600 格避让 | `SanctuaryAvoidance` |
+| `compat.erdtree` | 读取黄金树圣域和圣名之城实际布局，分别冻结保护圆与快照区块范围 | `SanctuaryAvoidance` |
 | `compat.ftb` | FTB Quests 烽火台自定义任务注册与实现 | `FtbIntegration`, `BeaconCountTask`, `BeaconSpecificTask` |
 | `compat.road` | 道路三维占地保护、实际群系停铺查询与内部保留回填组件 | `WallRoadGuard`, `RoadTypes`, `NegotiatedGateService`（内部）, `WallArchBackfill`（内部） |
 | `component` | 五类实物模板、接墙相位、水门、斜坡与收口 | `ImportedWallLayout`, `ImportedWallTemplate`, `ImportedWallPorts`, `PairedWallProfile`, `Ramp`, `EndCap`, `WaterGate` |

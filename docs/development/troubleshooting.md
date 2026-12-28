@@ -43,10 +43,9 @@
   - 启用或禁用了 `great_wall_biome` 内置数据包，或更换了影响地形/结构/树界的世界生成模组与数据包。
 - **解决**：恢复创建该存档时的配置与数据包组合，或用新配置创建新世界。
 
-### 4. `UNSUPPORTED_ADAPTER: golden erdtree sanctuary is present but its persisted centre could not be read`
+### 4. `UNSUPPORTED_ADAPTER` 提示无法读取巨构的保护范围
 
-- **原因**：检测到 `plaincraft_erdtree_sanctuary`，但无法读取其圣域中心。长城为防止静默穿透圣域而执行 Fail-Closed 中止。
-- **解决**：检查黄金树圣域模组版本兼容性或清理未正确初始化的异常临时存档。
+日志中的 `plaincraft_erdtree_sanctuary` 或 `ac_nailong_1` 指明了发生问题的提供方。检查该模组的 `bounds_v1` 是否返回 `[中心 X, 中心 Z, 正外半径]`，注入 MCA 快照时另附第四项 `16`。提供方返回 `null` 表示本世界未启用。旧版需提供 `data(ServerLevel)`、`initialized()`、`layout()` 和布局类的 `MAX_RADIUS`，快照状态取自可选的 `snapshotInjected()`。
 
 ### 5. 预热失败（进度卡标红）或道路一直不启动
 

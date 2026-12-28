@@ -13,6 +13,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import local.plaincraft.greatwall.generation.OwnershipGuard;
+import local.plaincraft.greatwall.generation.WholeStructureRemoval;
 import local.plaincraft.greatwall.model.WallTypes.BlockProof;
 import local.plaincraft.greatwall.model.WallTypes.ChunkKey;
 import local.plaincraft.greatwall.model.WallTypes.ChunkWritePlan;
@@ -107,6 +108,7 @@ public final class WallArchBackfill implements AutoCloseable {
                             Map<ChunkKey, ChunkWritePlan> read) {
         var id = frozen.contract().id();
         var siteId = gateSite(id);
+        var sanctuaries = WholeStructureRemoval.sanctuaries(level);
         List<ChunkWritePlan> plans = new ArrayList<>();
         List<ChunkKey> stillPending = new ArrayList<>();
         for (ChunkKey owner : affected) {
@@ -120,6 +122,11 @@ public final class WallArchBackfill implements AutoCloseable {
                 // 没有属于本门的写入证据，保留待确认状态。
                 stillPending.add(owner);
                 continue;
+            }
+            for (var voxel : arch.voxels()) {
+                if (sanctuaries.contains(voxel.pos().x(), voxel.pos().z())) {
+                    throw new IllegalStateException("门洞补建与巨构保护范围相交 " + voxel.pos());
+                }
             }
             var chunk = level.getChunkSource().getChunkNow(owner.x(), owner.z());
             if (chunk == null) {

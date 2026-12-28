@@ -21,7 +21,6 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.flag.FeatureFlagSet;
 import net.minecraft.world.level.BlockGetter;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.ColorResolver;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.biome.Biome;
@@ -97,7 +96,7 @@ final class TreePlacementBuffer implements WorldGenLevel {
         return true;
     }
 
-    boolean commit(StructurePlacementGuard structures, Predicate<ChunkPos> sanctuary) {
+    boolean commit(StructurePlacementGuard structures, Predicate<BlockPos> sanctuary) {
         if (blocked || writes.isEmpty()) return false;
         var bounds = TreeBoundsCatalog.actualPositions(writes.keySet(), 2,
                 new DimensionBounds(getMinBuildHeight(), getMaxBuildHeight(), 29_999_000));
@@ -106,13 +105,14 @@ final class TreePlacementBuffer implements WorldGenLevel {
         var before = new LinkedHashMap<BlockPos, BlockState>();
         for (var entry : writes.entrySet()) {
             var pos = entry.getKey();
+            // 树冠跨块时按每个实际落点核对圆边，任一命中就放弃整株。
+            if (sanctuary.test(pos)) return false;
             int x = pos.getX() >> 4, z = pos.getZ() >> 4;
             int slot = 4 + 3 * (z - cz) + x - cx;
             if (!checked[slot]) {
-                // 区域读取只接受已提供的原型区块，拒绝跨入已完成的玩家区块和圣域。
+                // 区域读取只接受已提供的原型区块，拒绝跨入已完成的玩家区块。
                 var chunk = world.getChunk(x, z, ChunkStatus.EMPTY, false);
-                if (chunk == null || chunk instanceof LevelChunk || chunk instanceof ImposterProtoChunk
-                        || sanctuary.test(chunk.getPos())) return false;
+                if (chunk == null || chunk instanceof LevelChunk || chunk instanceof ImposterProtoChunk) return false;
                 checked[slot] = true;
             }
             var old = world.getBlockState(pos);

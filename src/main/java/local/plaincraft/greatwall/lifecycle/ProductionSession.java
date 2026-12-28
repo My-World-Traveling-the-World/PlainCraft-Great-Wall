@@ -203,7 +203,8 @@ final class ProductionSession implements AutoCloseable {
             return;
         }
         var candidate = new GreatWallBiomeRuntime(
-                runtime, level.dimension().location().toString(), recipe.recipeHash(), BIOME_REGISTRY_EPOCH, server);
+                runtime, level.dimension().location().toString(), recipe.recipeHash(), BIOME_REGISTRY_EPOCH, server,
+                frozenInputs.bootstrap().sanctuaryAvoidance());
         candidate.markPackEnabled(true);
         candidate.bindIdentity(resolved.get());
         if (recipe.config().templateVersion() == WallRecipeRules.LANDMARKS)

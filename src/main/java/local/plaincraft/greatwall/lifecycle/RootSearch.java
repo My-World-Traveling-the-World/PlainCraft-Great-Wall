@@ -1013,16 +1013,9 @@ public final class RootSearch {
                 Math.toIntExact(StrictMath.round(StrictMath.sin(angle) * (1L << 30))));
     }
 
-    /** 用主轴到圣域中心的垂距核对避让范围，计入主轴偏移、走廊半宽和安全余量。 */
+    /** 旧版端口和备用方向同样只向前施工，远在背后的巨构不能淘汰可用方向。 */
     private boolean crossesSanctuary(Axis candidate) {
-        if (!sanctuaryAvoidance.active()) return false;
-        long dx = sanctuaryAvoidance.centerX() - candidate.origin().x();
-        long dz = sanctuaryAvoidance.centerZ() - candidate.origin().z();
-        long cross = Math.subtractExact(Math.multiplyExact(dx, candidate.ezQ30()),
-                Math.multiplyExact(dz, candidate.exQ30()));
-        long distanceQ30 = StrictMath.abs(cross);
-        long safeQ30 = Math.multiplyExact(Math.addExact(sanctuaryAvoidance.radiusBlocks(), 384L + 512L + 64L), 1L << 30);
-        return distanceQ30 < safeQ30;
+        return RootEndpointSite.crossesSanctuary(candidate, 0, sanctuaryAvoidance);
     }
 
     private boolean inside(int x, int z, int margin) {

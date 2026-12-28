@@ -4,6 +4,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance;
 import local.plaincraft.greatwall.compat.road.WallRoadGuard;
 import local.plaincraft.greatwall.model.WallTypes.BlockEntityIntent;
 import local.plaincraft.greatwall.model.WallTypes.ChunkWritePlan;
@@ -43,9 +44,9 @@ public final class WallPlanSupport {
         }
 
         TerrainMarkers.Ownership ownership() { return ownership; }
-        WallClearance clearance(ChunkAccess chunk, StructurePlacementGuard structures) {
+        WallClearance clearance(ChunkAccess chunk, StructurePlacementGuard structures, SanctuaryAvoidance sanctuaries) {
             if (structures != null) outline.neighbors(structures.bordersAround(plan.owner().x(), plan.owner().z()));
-            return new WallClearance(outline, plan.owner(), chunk.getMaxBuildHeight());
+            return new WallClearance(outline, plan.owner(), chunk.getMaxBuildHeight(), sanctuaries);
         }
         Set<Point3i> entityPositions() { return entityStates.keySet(); }
     }

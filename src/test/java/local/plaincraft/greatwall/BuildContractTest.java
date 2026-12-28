@@ -315,17 +315,18 @@ class BuildContractTest {
         assertTrue(backfill.contains("new WallSettlementCursor<>(plan,"));
         assertTrue(backfill.contains("return createSettlementWorld(level,chunk,key,plan,prepared,initial);"));
         assertTrue(backfill.contains("!clearance.advance(chunk, shouldYield)"));
-        assertTrue(feature.contains("prepared.clearance(chunk, WallClearance.published(server)).advance("));
+        assertTrue(feature.contains("prepared.clearance(chunk, WallClearance.published(server), WholeStructureRemoval.sanctuaries(server))"));
         assertTrue(feature.contains("WallClearance.clearEmptyNeighbor(server, world, key)"));
         for(String code:java.util.List.of(backfill,feature)) {
             assertFalse(code.contains("beforeStates"));
             assertFalse(code.contains("canReplace(current)"));
             assertFalse(code.contains("replaceable(current)"));
-            assertTrue(code.contains("existingMarker.complete()")||code.contains("marker.complete()"));
             assertTrue(code.contains("PublishedPlanPainter.preserveCompleted("));
-            assertTrue(code.contains("planHash(),plan.hash())"));
             assertTrue(code.contains("WallPlanSupport.writeMarkers(chunk,plan,complete,prepared)"));
         }
+        String painter = java.nio.file.Files.readString(java.nio.file.Path.of(root+"PublishedPlanPainter.java"));
+        assertTrue(painter.contains("preserveCompleted(forced, marker.complete(), marker.planHash(), plan.hash())"));
+        assertTrue(painter.contains("!forced && marker.complete() && WallWorldgenPlanCache.completedBeforeProtection"));
         assertTrue(backfill.contains("if (result.complete()) {"));
         assertTrue(backfill.contains("state.work.finish(key, active.hash(),"));
         assertTrue(backfill.contains("return level.setBlock(new BlockPos(p.x(),p.y(),p.z()),target,flags)"));

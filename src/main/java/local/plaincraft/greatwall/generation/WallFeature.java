@@ -36,8 +36,7 @@ public class WallFeature extends Feature<NoneFeatureConfiguration> {
 
         ChunkAccess chunk = world.getChunk(cx, cz);
         var marker = chunk.getAttached(TerrainMarkers.PRODUCTION);
-        if (marker != null && PublishedPlanPainter.preserveCompleted(false,
-                marker.complete(),marker.planHash(),plan.hash())) {
+        if (PublishedPlanPainter.preserveCompleted(server, false, marker, plan)) {
             // 已写完区块仍需恢复道路保护与玩法索引。
             WallPlanSupport.markPlannedColumns(plan);
             local.plaincraft.greatwall.lifecycle.WorldServices.onWallChunkReady(server, chunk, plan);
@@ -70,9 +69,9 @@ public class WallFeature extends Feature<NoneFeatureConfiguration> {
                 public boolean trackOnlyEntityPositions() { return true; }
                 public java.util.Set<Point3i> trackedEntityPositions() { return prepared.entityPositions(); }
                 public void finish(java.util.Set<Point3i> satisfied,boolean complete) {
-                    if (complete && (marker == null || !marker.complete())
-                            && !WholeStructureRemoval.intersectsSanctuary(server, cx * 16, cz * 16)) {
-                        prepared.clearance(chunk, WallClearance.published(server)).advance(chunk, () -> false);
+                    if (complete && (marker == null || !marker.complete())) {
+                        prepared.clearance(chunk, WallClearance.published(server), WholeStructureRemoval.sanctuaries(server))
+                                .advance(chunk, () -> false);
                     }
                     Heightmap.primeHeightmaps(chunk,EnumSet.of(Heightmap.Types.WORLD_SURFACE_WG,
                             Heightmap.Types.OCEAN_FLOOR_WG,Heightmap.Types.MOTION_BLOCKING_NO_LEAVES));
