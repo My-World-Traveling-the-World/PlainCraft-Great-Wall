@@ -36,7 +36,8 @@ public final class BlockCatalog {
         if (state.hasBlockEntity() || !state.getFluidState().isEmpty() || state.is(PROTECTED)) return false;
         return state.is(SUPPORT) || state.is(NATURAL_REPLACEABLE) || state.is(VEGETATION)
                 || state.is(BlockTags.SAND) || state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS)
-                || state.is(Blocks.SNOW) || state.is(Blocks.SNOW_BLOCK) || state.is(Blocks.VINE);
+                || state.is(Blocks.SNOW) || state.is(Blocks.SNOW_BLOCK) || state.is(Blocks.VINE)
+                || state.getBlock() instanceof net.minecraft.world.level.block.DoublePlantBlock;
     }
     private final Map<String,Flags> flags;
     private final String hash;

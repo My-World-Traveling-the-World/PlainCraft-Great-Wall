@@ -14,6 +14,61 @@ import static org.junit.jupiter.api.Assertions.*;
 class WallClearanceTest {
     private static final ChunkKey OWNER = new ChunkKey("minecraft:overworld", -95, -26);
 
+    @Test void fullGateRemovesAllElevenIntrusionsIncludingSevenBelowItsEaves() {
+        net.minecraft.SharedConstants.tryDetectVersion();
+        net.minecraft.server.Bootstrap.bootStrap();
+        var gate = local.plaincraft.greatwall.component.ImportedGateBody.compile(
+                new SiteId("fixture", SiteKind.GATE, 2), new Point3i(-1541, 88, -370),
+                net.minecraft.world.level.block.Rotation.NONE, 42);
+        var dirt = List.of(new Point3i(-1539, 82, -388), new Point3i(-1540, 78, -387),
+                new Point3i(-1539, 81, -387), new Point3i(-1540, 78, -386), new Point3i(-1540, 78, -385),
+                new Point3i(-1540, 78, -384), new Point3i(-1539, 78, -383), new Point3i(-1524, 90, -366),
+                new Point3i(-1524, 90, -365), new Point3i(-1525, 90, -364), new Point3i(-1524, 90, -364));
+        var owners = new HashMap<ChunkKey, Terrain>();
+        for (var p : dirt) {
+            var owner = new ChunkKey(OWNER.dimension(), p.x() >> 4, p.z() >> 4);
+            owners.computeIfAbsent(owner, Terrain::new).map.put(p, NATURAL);
+        }
+        owners.forEach((owner, terrain) -> {
+            var outline = new WallClearance.Outline();
+            for (var voxel : gate.voxels()) {
+                var p = voxel.pos();
+                if (p.x() >> 4 == owner.x() && p.z() >> 4 == owner.z()) outline.include(voxel);
+            }
+            assertTrue(new WallClearance(outline, owner, 640).advance(terrain, () -> false));
+            assertTrue(terrain.map.isEmpty(), terrain.map::toString);
+        });
+    }
+
+    @Test void gateClearsSuspendedDirtBetweenStoreysAndReservesAnApronAcrossChunks() {
+        int x = OWNER.x() * 16 - 1, z = OWNER.z() * 16 + 7;
+        var source = new WallClearance.Outline();
+        var adjacent = new WallClearance.Outline();
+        var here = new ChunkKey(OWNER.dimension(), OWNER.x() - 1, OWNER.z());
+        var terrain = new Terrain(here);
+        var east = new Terrain();
+        for (int y : new int[]{87, 97, 98}) {
+            var p = new Point3i(x, y, z);
+            source.include(new VoxelIntent(p, IntentKind.SOLID, Part.CORE, new BlockSpec("minecraft:oak_log", Map.of()),
+                    new SiteId("gate", SiteKind.GATE, 2), 700, true, false));
+            terrain.map.put(p, NATURAL);
+        }
+        terrain.map.put(new Point3i(x, 90, z), NATURAL);
+        terrain.map.put(new Point3i(x, 92, z), PROTECTED);
+        var guard = new StructurePlacementGuard();
+        guard.publishBorder(OWNER.x() - 1, OWNER.z(), source);
+        adjacent.neighbors(guard.bordersAround(OWNER.x(), OWNER.z()));
+        for (int d = 1; d <= 7; d++) east.fill(x + d, z, 87, 109);
+        assertTrue(new WallClearance(source, here, 640).advance(terrain, () -> false));
+        assertTrue(new WallClearance(adjacent, OWNER, 640).advance(east, () -> false));
+        assertEquals(AIR, terrain.material(x, 90, z));
+        assertEquals(PROTECTED, terrain.material(x, 92, z));
+        assertEquals(NATURAL, terrain.material(x, 97, z));
+        assertEquals(AIR, east.material(x + 2, 87, z));
+        assertEquals(AIR, east.material(x + 6, 91, z));
+        assertEquals(NATURAL, east.material(x + 7, 92, z));
+    }
+
     @Test void publishedEdgeCutsOnlyTwoNaturalColumnsAcrossTheSeamInEitherOrder() {
         int x = OWNER.x() * 16, z = OWNER.z() * 16 + 7;
         for (boolean neighborFirst : new boolean[]{true, false}) {
@@ -155,13 +210,16 @@ class WallClearanceTest {
     }
 
     private static final class Terrain implements WallClearance.Column {
+        final ChunkKey owner;
+        Terrain() { this(OWNER); }
+        Terrain(ChunkKey owner) { this.owner = owner; }
         final Map<Point3i, WallClearance.Material> map = new HashMap<>();
         void fill(int x, int z, int start, int end) {
             for (int y = start; y <= end; y++) map.put(new Point3i(x, y, z), NATURAL);
         }
         public WallClearance.Material material(int x, int y, int z) {
-            assertEquals(OWNER.x(), x >> 4);
-            assertEquals(OWNER.z(), z >> 4);
+            assertEquals(owner.x(), x >> 4);
+            assertEquals(owner.z(), z >> 4);
             return map.getOrDefault(new Point3i(x, y, z), AIR);
         }
         public void clear(int x, int y, int z) {

@@ -24,6 +24,25 @@ final class WallBiomeRoadExclusionTest {
 
     @AfterEach void reset() { WallRoadGuard.clear(); }
 
+    @Test void chunkySelectionMatchesTwoSeparatePublishedCorridors() {
+        for (int x : new int[]{-256, 256, 256}) {
+            var line = plans(OVERWORLD, new int[][]{{x, -17}, {x + 4, -17}});
+            WallRoadGuard.publishBiomeCorridor(CorridorIndex.prepare(line, OVERWORLD));
+        }
+        var actual = WallRoadGuard.publishedBiomeChunks();
+        var unique = new java.util.HashSet<Long>();
+        for (long chunk : actual) assertTrue(unique.add(chunk));
+        assertFalse(unique.contains(0L));
+        for (int z = -10; z <= 10; z++) {
+            for (int x = -25; x <= 25; x++) {
+                boolean painted = WallRoadGuard.biomeExcludesRoadBox(x * 16, z * 16, x * 16 + 15, z * 16 + 15);
+                assertEquals(painted, unique.contains((long) z << 32 | (x & 0xffffffffL)));
+            }
+        }
+        WallRoadGuard.clear();
+        assertEquals(0, WallRoadGuard.publishedBiomeChunks().length);
+    }
+
     @Test void everyQuartPhaseMatchesActualPaintingAtNegativeAndPositiveEdges() {
         var plans = plans(OVERWORLD, new int[][]{{-19, -9}, {-15, -9}});
         WallRoadGuard.publishBiomeCorridor(CorridorIndex.prepare(plans, OVERWORLD));

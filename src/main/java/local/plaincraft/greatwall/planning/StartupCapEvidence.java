@@ -116,7 +116,7 @@ public final class StartupCapEvidence {
         for (var plan : plans) {
             var attachments = new ArrayList<ImportedSamplingFootprint.Attachment>();
             for (var site : plan.sites()) {
-                if (site.state() != SiteState.PLANNED || site.id().kind() != SiteKind.GATE
+                if (site.state() != SiteState.PLANNED || !ImportedGateAccess.hasStairs(site)
                         || site.globalSQ8() >= WallRecipeRules.activeEnd(plan)) continue;
                 checkActive();
                 var survey = ImportedGateAccess.survey(site, plan.stations().stations(), plan.sites(), limits, p -> {
@@ -223,6 +223,9 @@ public final class StartupCapEvidence {
             var ribbon=missingRibbonColumns(terrain,previous);
             if(ribbon!=null)return ribbon;
         }
+        // 新墙沿站带直收。楼梯在上一步已补齐，不再为不存在的侧梯试编整段和扩采陆侧平台。
+        if (realization.templateVersion() == WallRecipeRules.AUTHORED_ACCESS)
+            return new Inspection(previous, coverage, List.of(), null);
         var first=plans.getFirst().geometry().key();
         var owners=PlanningOwnerIndex.prepare(new PlanWindow(plans),first.recipeHash(),first.dimension(),coverage);
         var provider=new PlanningColumnProvider(terrain);

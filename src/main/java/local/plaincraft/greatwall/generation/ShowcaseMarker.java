@@ -89,6 +89,8 @@ public final class ShowcaseMarker {
         WallRoadGuard.publishRect(x - 88, z - 64, x - 41, z - 54);
         // 马道原点为出生点 (-80,+123)，占地 32×11。
         WallRoadGuard.publishRect(x - 80, z + 123, x - 49, z + 133);
+        WallRoadGuard.publishRect(x - 144, z + 122, x - 113, z + 133); // 第二款马道。
+        WallRoadGuard.publishRect(x - 140, z + 84, x - 117, z + 107);   // 第一款敌台。
         // 以下展台与 startFlatShowcase() 的登记布局一致。
         WallRoadGuard.publishRect(x - 72, z + 184, x - 57, z + 199); // 烽火台 16×16。
         WallRoadGuard.publishRect(x - 88, z + 296, x - 41, z + 343); // 角楼 48×48。

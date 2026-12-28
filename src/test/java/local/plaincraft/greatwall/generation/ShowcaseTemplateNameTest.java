@@ -22,7 +22,7 @@ final class ShowcaseTemplateNameTest {
     @Test
     void everyOtherShowcaseTemplateKeepsItsOwnName() {
         for (String name : List.of("beacon.csv", "fort.csv", "stair.csv", "stair2.csv", "corner.csv",
-                "tower2.csv", "palace2.csv", "kitset.csv", "wall_module.csv", "wall_segment.csv")) {
+                "tower.csv", "tower2.csv", "palace2.csv", "kitset.csv", "wall_module.csv", "wall_segment.csv")) {
             String resource = "/assets/plaincraft-great-wall/templates/" + name;
             assertEquals(name, ShowcaseStamp.templateName(resource));
             assertFalse(ShowcaseStamp.ownsGateBlockEntityTable(ShowcaseStamp.templateName(resource)), name);

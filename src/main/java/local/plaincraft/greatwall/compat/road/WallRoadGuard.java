@@ -83,6 +83,25 @@ public final class WallRoadGuard {
         }
     }
 
+    /** 按需快照已发布的主世界群系区块，低 32 位 X，高 32 位 Z，供 Chunky 显式预生成。 */
+    public static long[] publishedBiomeChunks() {
+        var chunks = new java.util.LinkedHashSet<Long>();
+        int growth = RouteBiomeMask.BIOME_GROWTH;
+        for (var corridor : BIOME_CORRIDORS) {
+            for (var box : corridor.boxes()) {
+                // 群系列与区块边界对齐，因此直接外扩每个半开盒，再转换为闭区间。
+                int x0 = Math.floorDiv(box.minX() - growth, 16);
+                int x1 = Math.floorDiv(box.maxXExclusive() - 1 + growth, 16);
+                int z0 = Math.floorDiv(box.minZ() - growth, 16);
+                int z1 = Math.floorDiv(box.maxZExclusive() - 1 + growth, 16);
+                for (int z = z0; z <= z1; z++) {
+                    for (int x = x0; x <= x1; x++) chunks.add((long) z << 32 | (x & 0xffffffffL));
+                }
+            }
+        }
+        return chunks.stream().mapToLong(Long::longValue).toArray();
+    }
+
     /** 当前列所在四格群系单元被涂写时停铺，与实际群系写入分辨率一致。 */
     public static boolean biomeExcludesRoad(int x, int z) {
         return biomeExcludesRoad(x, z, 0);

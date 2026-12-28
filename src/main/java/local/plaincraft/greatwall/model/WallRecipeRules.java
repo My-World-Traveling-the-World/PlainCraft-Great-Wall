@@ -8,12 +8,13 @@ import local.plaincraft.greatwall.model.WallTypes.Point3i;
 public final class WallRecipeRules {
     public static final int AUTHORED = 2;
     public static final int INTACT = 3;
+    public static final int AUTHORED_ACCESS = 4;
     private static final int FIRST_LAND_FIRST_PLANNING = 2;
     // 横向找山口、按实物墙幅定高和山地变坡都会改变几何及施工凭据。
     private static final int FIRST_TERRAIN_FOLLOWING = 15;
     private static final int FIRST_GROUNDED_APPROACHES = 16;
-    // 九列梯脚可越出模板，改变实际施工区块和计划摘要，旧施工凭据不能混入新窗。
-    public static final int LAND_FIRST_PLANNING = 17;
+    // 楼位共用里程、烽火台挂接实物马道，改变了精采范围和最终落块。
+    public static final int LAND_FIRST_PLANNING = 18;
 
     private WallRecipeRules() {}
 
@@ -32,7 +33,7 @@ public final class WallRecipeRules {
     }
 
     public static boolean usesAuthoredTemplates(int version) {
-        return version == AUTHORED || version == INTACT;
+        return version == AUTHORED || version == INTACT || version == AUTHORED_ACCESS;
     }
 
     public static boolean weathers(int version) {

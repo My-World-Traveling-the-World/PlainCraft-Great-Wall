@@ -20,7 +20,7 @@ final class ProductionRecipeVersions {
     }
 
     static GenerationConfig newWorld(GreatWallConfig.Semantic parameters) {
-        return config(WallRecipeRules.LAND_FIRST_PLANNING, WallRecipeRules.INTACT, parameters.landFirstDigest());
+        return config(WallRecipeRules.LAND_FIRST_PLANNING, WallRecipeRules.AUTHORED_ACCESS, parameters.landFirstDigest());
     }
 
     static GenerationConfig config(int algorithm, int version, String parametersHash) {
@@ -49,6 +49,10 @@ final class ProductionRecipeVersions {
                 fields.put(name, new JsonPrimitive(resourceHash("/data/plaincraft_great_wall/wall_templates/v2/" + name + ".nbt")));
             }
             fields.put("paired-wall", new JsonPrimitive(resourceHash("/assets/plaincraft-great-wall/templates/wall_module.csv")));
+            if (version == WallRecipeRules.AUTHORED_ACCESS) {
+                for (String name : new String[]{"stair", "stair2"})
+                    fields.put(name, new JsonPrimitive(resourceHash("/assets/plaincraft-great-wall/templates/" + name + ".csv")));
+            }
         }
         return WorldRecipeGuard.fingerprint(fields);
     }

@@ -21,15 +21,23 @@ public record ImportedSamplingFootprint(Map<Integer, List<Bounds>> byStation) {
     public static final int RADIUS = 8;
 
     static ImportedSamplingFootprint of(SegmentPlan plan, List<Long> arcs) {
+        return of(plan, arcs, true);
+    }
+
+    static ImportedSamplingFootprint of(SegmentPlan plan, List<Long> arcs, boolean caps) {
         var entries = new HashMap<Integer, List<Bounds>>();
         long base = plan.prefix().lengthBeforeQ8();
-        for (var a : attachments(plan)) add(entries, arcs, a.sampleAt() - base, a.bounds());
+        for (var a : attachments(plan, caps)) add(entries, arcs, a.sampleAt() - base, a.bounds());
         entries.replaceAll((index, boxes) -> List.copyOf(boxes));
         return new ImportedSamplingFootprint(Map.copyOf(entries));
     }
 
     /** 取证和区块枚举共用包围盒，采到的列必须能送到实现器。 */
     public static List<Attachment> attachments(SegmentPlan plan) {
+        return attachments(plan, true);
+    }
+
+    public static List<Attachment> attachments(SegmentPlan plan, boolean caps) {
         var entries = new ArrayList<Attachment>();
         var stations = plan.stations().stations();
         if (stations.size() < 2) return List.of();
@@ -54,6 +62,7 @@ public record ImportedSamplingFootprint(Map<Integer, List<Bounds>> byStation) {
             if (frame != null) entries.add(new Attachment(center, Rasterizer.worldBounds(frame,
                     WaterGate.footprint(base + water.crossing().fromQ8(), base + water.crossing().toQ8(), center))));
         }
+        if (!caps) return List.copyOf(entries);
         var capArcs = new LinkedHashSet<CapCandidate>();
         for (var water : plan.geometry().water()) {
             // 短水门也可能因桥墩无支撑而收口，两岸的候选都要预留取证。

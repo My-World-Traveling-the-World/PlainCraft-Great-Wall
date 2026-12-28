@@ -380,6 +380,9 @@ public final class WorldServices {
         local.plaincraft.greatwall.generation.TerrainShowcase.start(level,
                 spawn.getX() + 1600, spawn.getZ() + 300);
         local.plaincraft.greatwall.generation.StairStamp.start(spawn.getX() - 64, spawn.getZ() + 128);
+        // 在相邻展位并排保留两代敌台与两款实物马道，便于逐面核对楼口和踏步。
+        local.plaincraft.greatwall.generation.ShowcaseStamp.start("stair2.csv", 32, 18, 12, 16, 6, spawn.getX() - 128, spawn.getZ() + 128);
+        local.plaincraft.greatwall.generation.ShowcaseStamp.start("tower.csv", 24, 34, 24, 12, 12, spawn.getX() - 128, spawn.getZ() + 96);
         local.plaincraft.greatwall.generation.ShowcaseStamp.start("beacon.csv", 16, 26, 16, 8, 8, spawn.getX() - 64, spawn.getZ() + 192);
         local.plaincraft.greatwall.generation.ShowcaseStamp.start("corner.csv", 48, 26, 48, 24, 24, spawn.getX() - 64, spawn.getZ() + 320);
         local.plaincraft.greatwall.generation.ShowcaseStamp.start("fort.csv", 14, 12, 14, 7, 7, spawn.getX() - 64, spawn.getZ() + 448);

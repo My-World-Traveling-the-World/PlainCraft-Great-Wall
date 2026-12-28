@@ -454,6 +454,8 @@ public final class RealizationPlanner {
         return List.copyOf(result);
     }
     public GroundExitDecision.CapVote probeCap(Input input,GroundExitDecision.Edge edge) {
+        if (templateVersion() == WallRecipeRules.AUTHORED_ACCESS)
+            return capVote(Optional.empty(), evidenceHashFor(input));
         long temporary=workingBytes(input);
         CompiledAllocation.charge(temporary);
         try { return ProtectedColumnView.indexed(input.protectedBounds(),input.columns().keySet(),
@@ -536,6 +538,7 @@ public final class RealizationPlanner {
 
     /** 预检和正式构件按同一方向、退让次序及楼址接引范围选候选。 */
     List<SiteRecord> capCandidates(SegmentPlan plan, long edge, boolean reverse) {
+        if (templateVersion() == WallRecipeRules.AUTHORED_ACCESS) return List.of();
         var stations = plan.stations().stations();
         if (edge <= 0 || stations.size() < 2 || edge < stations.getFirst().globalSQ8()
                 || edge > stations.getLast().globalSQ8()) return List.of();
@@ -601,7 +604,7 @@ public final class RealizationPlanner {
     }
 
     private List<ImportedGateAccess.Tread> gateTreads(ComponentInput candidate, Input input) {
-        if (candidate.site().id().kind() != SiteKind.GATE || !grounded()) return List.of();
+        if (!ImportedGateAccess.hasStairs(candidate.site()) || !grounded()) return List.of();
         var access = ImportedGateAccess.survey(candidate.site(), candidate.stations(), siteList(input.plans()),
                 recipe.bounds(), p -> {
                     var column = input.columns().get(p);
@@ -691,6 +694,7 @@ public final class RealizationPlanner {
     private void addCap(Input input,String wall,long s,boolean reverse,long from,long to,long terminal,List<Station> stations,
             DecayField field,List<Long> maintained,DimensionBounds bounds,Map<Point3i,ProbeResult> known,List<ComponentVoxels> components,
             List<ArcInterval> exclusions,List<CapPlacement> caps){
+        if (templateVersion() == WallRecipeRules.AUTHORED_ACCESS) return;
         if(s<=0||s<Math.max(0,from-160L*256)||s>to+160L*256||s>stations.getLast().globalSQ8())return;
         if(!(templates.get(SiteKind.END_CAP) instanceof EndCap template))throw new IllegalArgumentException("missing EndCap");
         boolean shore = seaEdge(input.plans(), s);

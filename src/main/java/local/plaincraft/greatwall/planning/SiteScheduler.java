@@ -9,11 +9,13 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import local.plaincraft.greatwall.component.ImportedSiteGeometry;
+import local.plaincraft.greatwall.component.AuthoredStair;
 import local.plaincraft.greatwall.geometry.ArcLength;
 import local.plaincraft.greatwall.geometry.DeterministicHash;
 import local.plaincraft.greatwall.geometry.FixedMath;
 import local.plaincraft.greatwall.geometry.Projection;
 import local.plaincraft.greatwall.model.WallFailure;
+import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
 /** 按全局真实里程安排站点，站点吸收保留原编号与语义里程 S。 */
@@ -25,10 +27,15 @@ public final class SiteScheduler {
 
     public SiteScheduler(WorldRecipe recipe) { this.recipe = Objects.requireNonNull(recipe); }
     boolean imported() { return ImportedSiteGeometry.enabled(recipe); }
+    boolean coordinated() { return recipe.config().templateVersion() == WallRecipeRules.AUTHORED_ACCESS; }
+
+    long firstGate(long s) { return Math.max(0, s / ((coordinated() ? 1800L : 800L) * 256) - 1); }
+    long firstFort(long s) { return Math.max(0, s / ((coordinated() ? 3600L : 4000L) * 256) - 1); }
 
     public long gatePositionQ8(long ordinal) {
         if (ordinal < 0) throw new IllegalArgumentException("negative gate ordinal");
         if (ordinal == 0) return 0;
+        if (coordinated()) return Math.multiplyExact(ordinal + (ordinal - 1) / 2, 1200L * 256);
         return Math.multiplyExact(Math.addExact(Math.multiplyExact(800, ordinal), DeterministicHash.bounded(
                 DeterministicHash.fields(recipe.seed(), "gate", ordinal), 201) - 100), 256);
     }
@@ -36,6 +43,7 @@ public final class SiteScheduler {
     public long fortPositionQ8(long ordinal) {
         if (ordinal < 0) throw new IllegalArgumentException("negative fort ordinal");
         if (ordinal == 0) return 0;
+        if (coordinated()) return Math.multiplyExact(ordinal, 3600L * 256);
         return Math.multiplyExact(Math.addExact(Math.multiplyExact(4000, ordinal), DeterministicHash.bounded(
                 DeterministicHash.fields(recipe.seed(), "fort", ordinal), 1001) - 500), 256);
     }
@@ -67,14 +75,22 @@ public final class SiteScheduler {
         long low = Math.max(0, fromQ8 - halo), high = Math.addExact(toQ8, halo);
         var sites = new ArrayList<SiteRecord>();
         for (long n = Math.max(1, low / (300 * 256)); n <= high / (300 * 256) + 1; n++) {
+            // 每四个位置留一处关口，第三处换为角楼。关口两翼的敌楼各靠近 16 格。
+            if (coordinated() && n % 4 == 0) continue;
             SiteKind kind = (n & 1) == 1 ? SiteKind.ENEMY_TOWER : SiteKind.BEACON;
-            add(sites, new SiteId(recipe.wallId(), kind, kind == SiteKind.BEACON ? n / 2 : n),
-                    Math.multiplyExact(n, 300 * 256), low, high, terminalS, geometries, prefixes);
+            long ordinal = kind == SiteKind.BEACON ? (coordinated() ? (n + 2) / 4 : n / 2) : n;
+            long distance = n * 300;
+            if (coordinated() && kind == SiteKind.ENEMY_TOWER) {
+                int flank = n % 4 == 1 ? 1 : -1;
+                if ((n - flank) % 12 != 0) distance -= 16 * flank;
+            }
+            add(sites, new SiteId(recipe.wallId(), kind, ordinal),
+                    distance * 256, low, high, terminalS, geometries, prefixes);
         }
-        for (long n = Math.max(1, Math.floorDiv(low - 100 * 256, 800 * 256)); n <= (high + 100 * 256) / (800 * 256) + 1; n++) {
+        for (long n = Math.max(1, firstGate(low)); gatePositionQ8(n) <= high; n++) {
             add(sites, new SiteId(recipe.wallId(), SiteKind.GATE, n), gatePositionQ8(n), low, high, terminalS, geometries, prefixes);
         }
-        for (long n = Math.max(0, Math.floorDiv(low - 500 * 256, 4000 * 256)); n <= (high + 500 * 256) / (4000 * 256) + 1; n++) {
+        for (long n = firstFort(low); fortPositionQ8(n) <= high; n++) {
             add(sites, new SiteId(recipe.wallId(), SiteKind.FORT, n), fortPositionQ8(n), low, high, terminalS, geometries, prefixes);
         }
         sites.sort(ORDER);
@@ -216,7 +232,9 @@ public final class SiteScheduler {
     private Bounds worldBounds(SiteId id, Frame frame) {
         // 新配方按真模板预告占地；旧配方仍保留原包围盒，避免重开时改写身份。
         if (ImportedSiteGeometry.enabled(recipe)) {
-            return ImportedSiteGeometry.layout(id, frame).boundsWithStraightWalls(0);
+            var layout = ImportedSiteGeometry.layout(id, frame);
+            if (coordinated() && id.kind() == SiteKind.BEACON) return AuthoredStair.bounds(layout, id);
+            return layout.boundsWithStraightWalls(0);
         }
         var f = footprint(id.kind());
         long minX = Long.MAX_VALUE, minZ = Long.MAX_VALUE, maxX = Long.MIN_VALUE, maxZ = Long.MIN_VALUE;

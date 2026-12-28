@@ -61,6 +61,8 @@ final class AdaptiveSiteSearch {
         this.scheduler = scheduler;
         this.obstacles = obstacles;
         this.nominal = scheduler.candidates(window, from, to);
+        // 固定关口、角楼和烽火台，再让敌楼在相邻两座楼之间选址，避免先精采后整楼淘汰。
+        if (scheduler.coordinated()) nominal.sort(java.util.Comparator.comparing(s -> s.id().kind() == SiteKind.ENEMY_TOWER));
         var byIndex = new HashMap<Long, SegmentGeometry>();
         window.segments().forEach(g -> byIndex.put(g.key().index(), g));
         var entries = new ArrayList<Owner>();
@@ -119,9 +121,20 @@ final class AdaptiveSiteSearch {
             // 同距离先向前、再向后。窗口重叠时只读名义位置所属段，重算不会换楼址。
             int offset = attempt == 0 ? 0 : ((attempt + 1) / 2) * STEP * (attempt % 2 == 1 ? 1 : -1);
             attempt++;
+            // 同批两座楼各可平移五步，最小间距仍大于两座楼含接墙段的占地之和。
+            if (scheduler.coordinated() && Math.abs(offset) > 160) return;
             long s = site.globalSQ8() + offset * 256L;
             long reach = ImportedSiteGeometry.reach(site.id()) * 256L;
             if (s - reach < owner.from || s + reach > owner.end()) return;
+            if (scheduler.coordinated() && site.id().kind() == SiteKind.ENEMY_TOWER) {
+                for (var neighbor : selected) {
+                    if (neighbor.state() == SiteState.PLANNED
+                            && Math.abs(s - neighbor.globalSQ8()) < reach + ImportedSiteGeometry.reach(neighbor.id()) * 256L) {
+                        rejection = BreakReason.CONFLICT;
+                        return;
+                    }
+                }
+            }
             for (var water : owner.geometry.water()) {
                 long local = s - owner.from;
                 if (water.classification() != WaterClass.DRY && water.crossing().fromQ8() < local + reach

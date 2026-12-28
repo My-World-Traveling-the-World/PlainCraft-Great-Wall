@@ -75,7 +75,9 @@ public final class ImportedSiteGeometry {
         return new ImportedWallLayout(asset, ImportedWallPorts.place(local, anchor, feet, rotation), rotation);
     }
 
-    public static Bounds bounds(SiteRecord site) { return layout(site).boundsWithStraightWalls(0); }
+    public static Bounds bounds(SiteRecord site) {
+        return AuthoredStair.attached(site) ? AuthoredStair.bounds(layout(site), site.id()) : layout(site).boundsWithStraightWalls(0);
+    }
 
     public static long portArc(SiteRecord site, int port) {
         return site.globalSQ8() + (port == 0 && asset(site.id()) != Asset.CHENGHAI_TOWER ? -1L : 1L)

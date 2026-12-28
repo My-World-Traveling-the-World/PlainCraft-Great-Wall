@@ -555,6 +555,7 @@ public final class PlannerScheduler implements AutoCloseable {
     public StructureObstacleIndex siteObstacles() { return siteObstacles; }
 
     boolean landFirstPlanning() { return local.plaincraft.greatwall.model.WallRecipeRules.landFirst(recipe.config()); }
+    boolean proceduralCaps() { return recipe.config().templateVersion() != local.plaincraft.greatwall.model.WallRecipeRules.AUTHORED_ACCESS; }
 
     public SegmentGeometry computeGeometryNow(long segment, NaturalTerrainOracle diagnosticOracle) {
         key(segment);

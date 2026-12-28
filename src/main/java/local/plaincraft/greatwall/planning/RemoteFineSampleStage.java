@@ -69,7 +69,7 @@ final class RemoteFineSampleStage {
 
     private static CompletableFuture<FineHeightIndex> sample(PlannerScheduler scheduler, PlannerPump pump,
             SegmentPlan plan, FineSampleCache cache, Priority priority, int lanes, PlanningRequest<?> request) {
-        var candidate = ImportedSamplePath.forSampling(plan, true);
+        var candidate = ImportedSamplePath.forSampling(plan, true, scheduler.proceduralCaps());
         if (candidate.isEmpty()) return CompletableFuture.completedFuture(FineHeightIndex.of(List.of(), true));
         var path = (ImportedSamplePath) candidate.orElseThrow();
         var targets = new LinkedHashMap<Long, WallFinePlanner.Target>();

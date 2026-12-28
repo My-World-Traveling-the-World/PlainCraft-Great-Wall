@@ -18,6 +18,10 @@ record ImportedSamplePath(SegmentKey key, List<Point2q> points, List<Long> local
     }
 
     static Optional<RoutePath> forSampling(SegmentPlan plan, boolean exact) {
+        return forSampling(plan, exact, true);
+    }
+
+    static Optional<RoutePath> forSampling(SegmentPlan plan, boolean exact, boolean caps) {
         if (plan.prefix().terminal().filter(t -> t.segment() < plan.geometry().key().index()).isPresent()) {
             // 只接纳调度器明确定义的终止空段，活动段缺站仍由 of 报错，防止吞掉坏计划。
             if (!plan.stations().stations().isEmpty() || !plan.sites().isEmpty()) {
@@ -25,7 +29,7 @@ record ImportedSamplePath(SegmentKey key, List<Point2q> points, List<Long> local
             }
             return Optional.empty();
         }
-        return Optional.of(of(plan, exact));
+        return Optional.of(of(plan, exact, caps));
     }
 
     static ImportedSamplePath of(SegmentPlan plan) {
@@ -33,6 +37,10 @@ record ImportedSamplePath(SegmentKey key, List<Point2q> points, List<Long> local
     }
 
     static ImportedSamplePath of(SegmentPlan plan, boolean exact) {
+        return of(plan, exact, true);
+    }
+
+    private static ImportedSamplePath of(SegmentPlan plan, boolean exact, boolean caps) {
         var points = new ArrayList<Point2q>();
         var arcs = new ArrayList<Long>();
         var stations = plan.stations().stations();
@@ -61,6 +69,6 @@ record ImportedSamplePath(SegmentKey key, List<Point2q> points, List<Long> local
         }
         // 附件只属于本次精采游标，不进入存档或冻结计划的编码。
         return new ImportedSamplePath(plan.geometry().key(), List.copyOf(points), List.copyOf(arcs),
-                exact ? ImportedSamplingFootprint.of(plan, arcs) : null);
+                exact ? ImportedSamplingFootprint.of(plan, arcs, caps) : null);
     }
 }

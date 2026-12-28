@@ -322,7 +322,7 @@ final class FineSampleStage {
                     // 精采依赖最终楼址和墙体占地，只消费计划，避免为它额外占一个几何名额。
                     var plan = startupPlan.apply(index);
                     if (plan == null) plan = segmentLease.own(scheduler.requirePlan(index, priority)).future();
-                    path = plan.thenApply(value -> ImportedSamplePath.forSampling(value, scheduler.landFirstPlanning()));
+                    path = plan.thenApply(value -> ImportedSamplePath.forSampling(value, scheduler.landFirstPlanning(), scheduler.proceduralCaps()));
                 } else path = segmentLease.own(scheduler.requireGeometry(index, priority)).future()
                         .<RoutePath>thenApply(geometry -> geometry)
                         .completeOnTimeout(null, 120, java.util.concurrent.TimeUnit.SECONDS)
@@ -701,12 +701,12 @@ final class FineSampleStage {
         long toQ8 = fromQ8 + arcs.get(points - 1);
         // 留出轴向余量，覆盖建筑旋转及路线偏差。
         long marginQ8 = 96L * 256L;
-        for (long ordinal = Math.max(0L, (fromQ8 - marginQ8) / (800L * 256L) - 1L); ; ordinal++) {
+        for (long ordinal = sites.firstGate(fromQ8 - marginQ8); ; ordinal++) {
             long site = sites.gatePositionQ8(ordinal);
             if (site - marginQ8 > toQ8) break;
             markWide(wide, arcs, fromQ8, site, marginQ8);
         }
-        for (long ordinal = Math.max(0L, (fromQ8 - marginQ8) / (4000L * 256L) - 1L); ; ordinal++) {
+        for (long ordinal = sites.firstFort(fromQ8 - marginQ8); ; ordinal++) {
             long site = sites.fortPositionQ8(ordinal);
             if (site - marginQ8 > toQ8) break;
             markWide(wide, arcs, fromQ8, site, marginQ8);

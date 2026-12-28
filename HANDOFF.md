@@ -1,5 +1,15 @@
 # 万里长城开发指南与交接
 
+## 2026-12-28　实物楼序、马道与群系选区
+
+13:01:17 已原位部署 `plaincraft-great-wall-0.7.156-api-standardization.jar`，4,139,076 字节，SHA-256 `53deffd828eb0c1e503e647d26fc04245aec5698443a91a1ce5878d773e9b40c`。选测 30 类 177 项通过，失败、错误和跳过均为零，正式重映射包构建通过。见 `build/verification-watchtowers-final.log`。
+
+新建普通世界启用算法 18 和模板配方 4。五种 NBT 楼体共用一条里程表，马道放进烽火台占地、地形取证和最终施工。游戏内间距按楼体尺寸与接墙空间设置。关口两翼安排敌楼的思路参考[古北口敌台资料](https://www.bjmy.gov.cn/ywdt/rdgz/mtgz/202509/t20250902_510465.html)。具体布局见[玩法](docs/guide/gameplay.md)。
+
+10:54 旧档共规划 18 座，已加载区实落 7 座。原中线几何对照得到 1 座澄海楼、16 座敌楼、8 座烽火台、6 座门楼和 2 座角楼。新位置的水面、支撑与全幅精采会继续筛选。`WallClearanceTest` 用同一门楼和原坐标覆盖 11 处浮土。`AuthoredAccessTest` 覆盖两款马道和四个朝向。
+
+长城命令由配套 Chunky AutoGen 提供，`WallRoadGuard.publishedBiomeChunks()` 返回已发布的主世界选区，低位 X、高位 Z。隔离服暂停，下一次在新世界核对实际施工和生成耗时。工作区 `_audit/R7R10客户端实测-20261228-1054/` 保存楼位表、模板图鉴、`WallReplay.java` 和 `deployment-130113` 回执。
+
 ## 2026-12-28　Q31 并发楼址调查与保护专项
 
 09:51:56 已替换 WAYFARING 启用的长城包 `plaincraft-great-wall-0.7.156-api-standardization.jar`，4,126,714 字节，SHA-256 `81618d7c5cebaee59534a1a134f94a938d0992e6e5576bf4a4910cef31185bcb`。原包与联合部署记录保存在工作区 `_audit/Q26-Q32-20261228`。JDK 21 严格离线选测 32 类 217 项通过，失败、错误及跳过均为零，正式包及 GameTest 编译通过。见 `build/q31-targeted-package.log`。本轮另跑下表的 3 个 GameTest 入口，共 11 个场景。隔离服暂停。

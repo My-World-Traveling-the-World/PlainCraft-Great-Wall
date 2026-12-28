@@ -81,7 +81,7 @@ final class PairedWallProfile {
         return states;
     }
 
-    private static BlockState parse(String text) {
+    static BlockState parse(String text) {
         int open = text.indexOf('[');
         String id = open < 0 ? text : text.substring(0, open);
         var properties = new HashMap<String, String>();

@@ -129,7 +129,8 @@ public final class CoveragePlanner {
             footprints.add(new SiteFootprint(site.globalSQ8(), footprintReach(site,b), b));
         }
         var attachments = exact ? plans.plans().stream()
-                .flatMap(plan -> java.util.stream.Stream.concat(ImportedSamplingFootprint.attachments(plan).stream(),
+                .flatMap(plan -> java.util.stream.Stream.concat(ImportedSamplingFootprint.attachments(plan,
+                                version != WallRecipeRules.AUTHORED_ACCESS).stream(),
                         supplemental.getOrDefault(plan.geometry().key().index(),List.of()).stream())).toList()
                 : List.<ImportedSamplingFootprint.Attachment>of();
         var ribbon = imported() && exact && orderedStations.size() >= 2

@@ -26,7 +26,7 @@ public final class ImportedBuildingTemplate implements ExactFootprintTemplate {
     }
 
     public ComponentVoxels compile(ComponentInput input, boolean grounded) {
-        if (!grounded || input.site().id().kind() != SiteKind.GATE) return compile(input);
+        if (!grounded || !ImportedGateAccess.hasStairs(input.site())) return compile(input);
         var evidence = input.entranceEvidence();
         var stairs = ImportedGateAccess.survey(input.site(), input.stations(), List.of(input.site()),
                 evidence.bounds(), evidence.columns()::get);
@@ -46,6 +46,7 @@ public final class ImportedBuildingTemplate implements ExactFootprintTemplate {
                         evidence.bounds(), evidence.columns()::get, treads)
                 : ImportedTowerBody.compile(layout.asset(), input.site().id(), layout.localAnchor(), layout.feet(),
                         layout.rotation(), seed, evidence.bounds(), evidence.columns()::get);
+        if (AuthoredStair.attached(input.site())) body = AuthoredStair.attach(body, input, treads);
         return ImportedBuildingGameplay.attach(body);
     }
 }

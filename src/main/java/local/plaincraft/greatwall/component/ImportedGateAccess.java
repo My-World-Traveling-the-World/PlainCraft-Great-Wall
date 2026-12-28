@@ -9,7 +9,7 @@ import local.plaincraft.greatwall.diagnostics.CompiledAllocation;
 import local.plaincraft.greatwall.generation.SurfaceProbe;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
-/** 两端模板末级在局部 x=9、103，都是九格宽的下半砖。取证和施工沿相同的九条纵线接地。 */
+/** 门楼两端各九列，烽火台马道六列或八列。按对应模板的末级标高逐列探到地表。 */
 public final class ImportedGateAccess {
     private static final int FIRST = 9;
     private static final int LEFT = 5;
@@ -21,6 +21,10 @@ public final class ImportedGateAccess {
     private static final BlockSpec AIR = new BlockSpec("minecraft:air", Map.of());
 
     private ImportedGateAccess() {}
+
+    public static boolean hasStairs(SiteRecord site) {
+        return site.id().kind() == SiteKind.GATE || AuthoredStair.attached(site);
+    }
 
     public static Point3i entrance(ImportedWallLayout layout, boolean east) {
         return layout.place(new Point3i(east ? LAST_X - FIRST : FIRST, 0, 9));
@@ -52,17 +56,23 @@ public final class ImportedGateAccess {
         var extensions = new ArrayList<Bounds>();
         var missing = new ArrayList<Bounds>();
         ImportedRibbonProjection wall = null;
+        boolean tower = AuthoredStair.attached(gate);
+        boolean wide = tower && AuthoredStair.wide(gate.id());
+        int insideRows = tower ? AuthoredStair.FOOT : FIRST;
         for (boolean east : new boolean[]{false, true}) {
-            int base = entrance(layout, east).y();
+            if (tower && east) break;
+            int base = tower ? layout.feet().y() - 15 + 1 : entrance(layout, east).y();
             int rows = 2 * (base - limits.minY());
-            for (int lane = LEFT; lane <= RIGHT; lane++) {
+            int firstLane = tower ? 2 : LEFT;
+            int lastLane = tower ? (wide ? 9 : 7) : RIGHT;
+            for (int lane = firstLane; lane <= lastLane; lane++) {
                 Point3i last = null;
                 for (int row = 1; row <= rows; row++) {
                     var p = position(layout, east, lane, row);
                     if (!inside(p, limits)) break;
                     // 出楼后直墙距梯沿一格，转弯处以实际墙幅和相邻模板为界，防止净空切入墙基。
-                    if (row > FIRST) {
-                        if (row > FIRST + ImportedSiteGeometry.STRAIGHT) {
+                    if (row > insideRows) {
+                        if (row > insideRows + ImportedSiteGeometry.STRAIGHT) {
                             if (wall == null) wall = new ImportedRibbonProjection(stations, sites);
                             var contract = wall.contract(p.x(), p.z());
                             if (contract != null && Math.abs(contract.lateralCell()) <= 5) break;
@@ -77,10 +87,11 @@ public final class ImportedGateAccess {
                         missing.add(span(p, position(layout, east, lane, end)));
                         break;
                     }
-                    // 末级顶面是 base + 0.5。奇数排补整砖，偶数排在同一方块层补下半砖。
-                    int floor = base - (row + 1) / 2;
+                    // 第二款马道的末级已是整砖，其余两种入口在半格处结束。
+                    int halfStep = row + (wide ? 1 : 0);
+                    int floor = base - (halfStep + 1) / 2;
                     int surface = column.highestNonPlantFeet();
-                    boolean slab = (row & 1) == 0;
+                    boolean slab = (halfStep & 1) == 0;
                     if (surface > floor || surface <= limits.minY() || !SurfaceProbe.supportsFoundation(column, surface)
                             || column.protectedBetween(surface, floor + 4) || (slab && column.water(floor))
                             || !column.airOrReplaceablePlant(floor + 1) || !column.airOrReplaceablePlant(floor + 2)
@@ -88,7 +99,7 @@ public final class ImportedGateAccess {
                     treads.add(new Tread(new Point3i(p.x(), floor, p.z()), surface, slab));
                 }
                 // 最后一列也可能只是接地证据。它必须随中心单元一起读入，防止相邻块判断出不同梯长。
-                if (last != null) extensions.add(span(position(layout, east, lane, FIRST + 1), last));
+                if (last != null) extensions.add(span(position(layout, east, lane, insideRows + 1), last));
             }
         }
         return new Survey(List.copyOf(treads), List.copyOf(extensions), List.copyOf(missing));
@@ -108,6 +119,10 @@ public final class ImportedGateAccess {
     }
 
     private static Point3i position(ImportedWallLayout layout, boolean east, int lane, int row) {
+        if (layout.asset() == ImportedWallTemplate.Asset.BEACON) {
+            var p = layout.place(new Point3i(AuthoredStair.FOOT - row, 0, -1 - lane));
+            return new Point3i(p.x(), 0, p.z());
+        }
         int x = FIRST - row;
         var p = layout.place(new Point3i(east ? LAST_X - x : x, 0, lane));
         return new Point3i(p.x(), 0, p.z());
