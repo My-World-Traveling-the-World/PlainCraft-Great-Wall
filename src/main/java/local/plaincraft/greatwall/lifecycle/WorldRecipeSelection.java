@@ -12,11 +12,15 @@ record WorldRecipeSelection(WorldManifest.Creation creation, GenerationConfig co
     static WorldRecipeSelection open(WorldManifest manifest, boolean initialized, long seed,
             GenerationConfig config) throws IOException {
         var saved = manifest.read();
-        // 已冻结的四版存档继续使用原模板和驻军身份，仍由建档凭证核对种子与玩家配置。
-        if (config.templateVersion() == WallRecipeRules.LANDMARKS && saved.isPresent()
-                && saved.get().config().templateVersion() == WallRecipeRules.AUTHORED_ACCESS) {
-            config = ProductionRecipeVersions.config(config.algorithmVersion(), WallRecipeRules.AUTHORED_ACCESS,
-                    config.parametersHash());
+        // 旧墙沿用建档时的选线和接墙规则。玩家配置仍取本次输入，由建档凭证核对。
+        if (config.templateVersion() == WallRecipeRules.LANDMARKS && saved.isPresent()) {
+            var prior = saved.get().config();
+            if (WallRecipeRules.hasAuthoredAccess(prior.templateVersion())
+                    && (prior.algorithmVersion() == config.algorithmVersion()
+                    || prior.algorithmVersion() == 18 && WallRecipeRules.contourRouting(config))) {
+                config = ProductionRecipeVersions.config(prior.algorithmVersion(), prior.templateVersion(),
+                        config.parametersHash());
+            }
         }
         var token = manifest.authorize(initialized, seed, WorldManifest.configHash(config), config.parametersHash());
         return new WorldRecipeSelection(token, config, saved);

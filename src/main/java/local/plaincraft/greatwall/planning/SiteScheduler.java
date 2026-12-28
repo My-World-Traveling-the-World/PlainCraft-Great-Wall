@@ -169,6 +169,10 @@ public final class SiteScheduler {
     }
 
     public List<SiteRecord> bindHeights(List<SiteRecord> provisional, StationTable heights) {
+        return bindHeights(provisional, heights, Map.of());
+    }
+
+    List<SiteRecord> bindHeights(List<SiteRecord> provisional, StationTable heights, Map<Long, Integer> window) {
         var planner = new HeightContractPlanner(recipe);
         var byId = new HashMap<SiteId, SiteRecord>(); provisional.forEach(s -> byId.put(s.id(), s));
         var result = new ArrayList<SiteRecord>();
@@ -176,7 +180,9 @@ public final class SiteScheduler {
         for (var s : provisional) {
             var reference = s.absorbedBy().map(id -> Objects.requireNonNull(byId.get(id), "missing winner")).orElse(s);
             long sampleS = Math.clamp(reference.globalSQ8(), heights.stations().getFirst().globalSQ8(), heights.stations().getLast().globalSQ8());
-            int y = planner.walkY(heights, sampleS);
+            // 跨段临海台在接引段内可能已有坡度，两段都以楼心站的最终高度登记同一座楼。
+            Integer center = reference.id().kind() == SiteKind.COAST ? window.get(reference.globalSQ8()) : null;
+            int y = center != null ? center : planner.walkY(heights, sampleS);
             var frame = new Frame(s.frame().center(), s.frame().txQ30(), s.frame().tzQ30(), y, s.frame().mirror());
             var f = footprint(reference);
             long start = reference.globalSQ8() + f.minX() * 256L, end = reference.globalSQ8() + f.maxXExclusive() * 256L;

@@ -105,10 +105,10 @@ class BiomeSurfaceBoundaryTest {
         var runtime = new GreatWallBiomeRuntime(UUID.randomUUID(), r.dimension(), h, 1, Runnable::run);
         var parent = biomes.getHolderOrThrow(Biomes.DESERT);
         runtime.bindIdentity(parent);
-        runtime.bindBuildings(biomes);
+        runtime.bindBuildings(biomes, (x, y, z, climate) -> biomes.getHolderOrThrow(Biomes.PLAINS));
         var empty = new ChunkWritePlan(key, h, h, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), h);
         runtime.refreshPrepared(empty, corridor, 1);
-        assertTrue(runtime.zones(runtime.require(key).key()).isEmpty(), "未编译的楼址不能领取到访任务");
+        assertTrue(runtime.buildingPaint(runtime.require(key).key()).zones().isEmpty(), "未编译的楼址不能领取到访任务");
         var built = new ChunkWritePlan(key, h, h, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
                 new WriteMetadata(h, 0, List.of(), Map.of(gate, DecayState.INTACT)), h);
         var mask = runtime.refreshPrepared(built, corridor, 1);
@@ -124,7 +124,33 @@ class BiomeSurfaceBoundaryTest {
         assertTrue(GreatWallBiomeWriter.intersectsPaintedBiome(chunk, -26, -42, 100, 101, parent));
         assertFalse(GreatWallBiomeWriter.paint(chunk, sampler, mask, runtime));
         runtime.release(key);
-        assertTrue(runtime.zones(mask.key()).isEmpty());
+        runtime.publishPrepared(new ChunkKey(r.dimension(), -1, -3), corridor, 1);
+        assertFalse(GreatWallBiomeWriter.paint(chunk, sampler, runtime.require(key), runtime),
+                "只有邻段掩码时不能抢先撤楼");
+        assertTrue(chunk.getNoiseBiome(-7, 16, -11).is(GATE));
+        assertTrue(chunk.getNoiseBiome(-7, 25, -11).is(GATE));
+        runtime.refreshPrepared(built, corridor, 1);
+        long revision = runtime.coverageRevision();
+        var raised = new Frame(frame.center(), frame.txQ30(), frame.tzQ30(), 119, true);
+        var moved = new SiteRecord(gate, 0, raised, new Bounds(-100, 104, -59, 13, 146, -27),
+                SiteState.PLANNED, Optional.empty(), Optional.empty());
+        var updated = new PlanWindow(List.of(new SegmentPlan(plan.geometry(), plan.prefix(), plan.stations(), List.of(moved), h)));
+        var newCorridor = CorridorIndex.prepareStartupWindow(updated, recipe);
+        runtime.refreshPrepared(built, newCorridor, 1);
+        assertTrue(runtime.coverageRevision() > revision);
+        assertTrue(GreatWallBiomeWriter.paint(chunk, sampler, runtime.require(key), runtime));
+        assertEquals(parent, chunk.getNoiseBiome(-7, 16, -11));
+        assertTrue(chunk.getNoiseBiome(-7, 25, -11).is(Biomes.PLAINS), "改高后旧屋顶应恢复天然群系");
+        assertTrue(chunk.getNoiseBiome(-7, 35, -11).is(GATE));
+        assertFalse(GreatWallBiomeWriter.intersectsPaintedBiome(chunk, -26, -42, 100, 101, parent));
+        revision = runtime.coverageRevision();
+        runtime.refreshPrepared(empty, newCorridor, 1);
+        assertTrue(runtime.coverageRevision() > revision);
+        assertTrue(GreatWallBiomeWriter.paint(chunk, sampler, runtime.require(key), runtime));
+        assertTrue(chunk.getNoiseBiome(-7, 35, -11).is(Biomes.PLAINS), "撤楼后仅有带外旧楼层也须重绘");
+        assertFalse(GreatWallBiomeWriter.paint(chunk, sampler, runtime.require(key), runtime));
+        runtime.release(key);
+        assertTrue(runtime.buildingPaint(mask.key()).zones().isEmpty());
         runtime.closeAsync().join();
     }
 

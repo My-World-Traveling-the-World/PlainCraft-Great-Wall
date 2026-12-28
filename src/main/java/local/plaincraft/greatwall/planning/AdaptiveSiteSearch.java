@@ -12,6 +12,7 @@ import local.plaincraft.greatwall.geometry.ArcLength;
 import local.plaincraft.greatwall.geometry.FixedMath;
 import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
+import local.plaincraft.greatwall.terrain.FineSampleCache;
 import local.plaincraft.greatwall.terrain.NaturalTerrainOracle;
 
 /** 水文先排除不可用里程，粗网只作筛选；整座楼逐列合格后才确定楼址。 */
@@ -128,7 +129,20 @@ final class AdaptiveSiteSearch {
             if (scheduler.coordinated() && Math.abs(offset) > 160) return;
             long s = site.globalSQ8() + offset * 256L;
             long reach = ImportedSiteGeometry.reach(site.id()) * 256L;
-            if (s - reach < owner.from || kind != SiteKind.COAST && s + reach > owner.end()) return;
+            Owner inlet = owner, outlet = owner;
+            boolean coast = kind == SiteKind.COAST && WallRecipeRules.contourRouting(recipe.config());
+            if (coast) {
+                // 临海台固定在终点前二十四格，进墙端和楼心可以分居相邻两段。
+                inlet = owners.stream().filter(o -> o.contains(s - reach)).findFirst().orElse(null);
+                outlet = owners.stream().filter(o -> o.geometry.terminal().isPresent()
+                        && o.end() == s + 24L * 256).findFirst().orElse(null);
+                if (inlet == null || outlet == null || inlet != outlet && inlet.end() != outlet.from) return;
+                if (inlet.unsafeWater(s - reach, outlet.end())
+                        || inlet != outlet && outlet.unsafeWater(s - reach, outlet.end())) {
+                    rejection = BreakReason.NO_SUPPORT;
+                    return;
+                }
+            } else if (s - reach < owner.from || kind != SiteKind.COAST && s + reach > owner.end()) return;
             if (scheduler.landmarks() && s - reach < 88L * 256) return;
             if (scheduler.landmarks() || scheduler.coordinated() && kind == SiteKind.ENEMY_TOWER) {
                 for (var neighbor : selected) {
@@ -141,7 +155,7 @@ final class AdaptiveSiteSearch {
             }
             boolean onWater = false;
             long local = s - owner.from;
-            for (var water : owner.geometry.water()) {
+            if (!coast) for (var water : owner.geometry.water()) {
                 if (aquatic(kind) && SiteScheduler.crossable(water)) {
                     if (water.crossing().fromQ8() <= local && local < water.crossing().toQ8()) onWater = true;
                     continue;
@@ -156,7 +170,7 @@ final class AdaptiveSiteSearch {
                     || box.maxXExclusive() > recipe.bounds().horizontalLimit()
                     || box.maxZExclusive() > recipe.bounds().horizontalLimit()) { rejection = BreakReason.WORLD_LIMIT; return; }
             candidate = placed;
-            points = samplePoints(placed, owner, s, reach);
+            points = samplePoints(placed, inlet, outlet, s, reach);
             probeIndex = 0; low = Integer.MAX_VALUE; high = Integer.MIN_VALUE;
         }
         var point = points.get(probeIndex);
@@ -227,6 +241,16 @@ final class AdaptiveSiteSearch {
 
     boolean needsColumns() { return requested != null; }
 
+    /** 相邻段已测过的接缝楼址逐列消耗当前裁决预算，跳过空批次的派发和回收。 */
+    boolean reuseRequested(ReferenceColumnMemo memo) {
+        long key = FineSampleCache.pack(FixedMath.floorBlock(requested.xQ8()), FixedMath.floorBlock(requested.zQ8()));
+        var known = memo.surveyed(key);
+        if (known == null) return false;
+        probes.put(requested, known);
+        requested = null;
+        return true;
+    }
+
     /** 每批只取当前候选。楼脚首排先验证水况，随后按空闲通道并行推进相邻单元排。 */
     SiteProbeBatch batch(int width, int lanes) {
         var missing = new LinkedHashSet<Point2q>();
@@ -252,7 +276,7 @@ final class AdaptiveSiteSearch {
                 }
             }
         }
-        return new SiteProbeBatch(missing, exact != null, width, lanes);
+        return new SiteProbeBatch(missing, exact != null, width, lanes, nominal.get(siteIndex).id().kind());
     }
 
     void provide(SiteProbeBatch batch) {
@@ -321,7 +345,7 @@ final class AdaptiveSiteSearch {
         owner = null; probes.clear(); roughSlopes.clear();
     }
 
-    private List<Point2q> samplePoints(SiteRecord site, Owner owner, long s, long reach) {
+    private List<Point2q> samplePoints(SiteRecord site, Owner inlet, Owner outlet, long s, long reach) {
         var box = site.bounds();
         var result = new ArrayList<Point2q>();
         // 实际正交包围盒按 12 格网格抽样，两侧接引仍检查水体和缺证。
@@ -352,11 +376,8 @@ final class AdaptiveSiteSearch {
                 result.add(center(p.x(), p.z()));
             }
         }
-        for (long edge : new long[] {s - reach, Math.min(s + reach, owner.end())}) {
-            var p = ArcLength.pointAt(owner.geometry, edge - owner.from);
-            result.add(new Point2q(FixedMath.floorBlock(p.xQ8()) * 256L + 128,
-                    FixedMath.floorBlock(p.zQ8()) * 256L + 128));
-        }
+        result.add(inlet.sample(s - reach));
+        result.add(outlet.sample(Math.min(s + reach, outlet.end())));
         return result;
     }
 
@@ -364,5 +385,14 @@ final class AdaptiveSiteSearch {
         long fullEnd() { return from + geometry.localSQ8().getLast(); }
         long end() { return geometry.terminal().map(t -> from + t.localSQ8()).orElseGet(this::fullEnd); }
         boolean contains(long s) { return s >= from && s < end(); }
+        Point2q sample(long s) {
+            var point = ArcLength.pointAt(geometry, s - from);
+            return center(FixedMath.floorBlock(point.xQ8()), FixedMath.floorBlock(point.zQ8()));
+        }
+        boolean unsafeWater(long start, long end) {
+            return geometry.water().stream().anyMatch(w -> w.classification() != WaterClass.DRY
+                    && !SiteScheduler.crossable(w) && w.crossing().fromQ8() < end - from
+                    && w.crossing().toQ8() > start - from);
+        }
     }
 }

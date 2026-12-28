@@ -7,14 +7,49 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import local.plaincraft.greatwall.generation.CoveragePlanner;
 import local.plaincraft.greatwall.model.PlanLease;
+import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** 正式全窗定高器与逐段精采输入的后台接缝回归。 */
 class RemoteConstructionWindowTest {
+    @ParameterizedTest @EnumSource(value = SiteKind.class, names = {"GATE", "PASS"})
+    void aRemoteCliffCanWithdrawThePreviousGateAndRepublishItsSegment(SiteKind kind) {
+        var base = AuthoredAccessTest.recipe(WallRecipeRules.LANDMARKS);
+        var recipe = new WorldRecipe(base.instance(), base.wallId(), base.seed(), base.dimension(), base.frozenSpawn(),
+                base.axis(), new DimensionBounds(-64, 123, base.bounds().horizontalLimit()), base.config(),
+                base.terrainHash(), base.paletteHash(), base.templatesHash(), base.recipeHash());
+        var original = plan(recipe, 0);
+        var gate = new SiteScheduler(recipe).at(new SiteId(recipe.wallId(), kind, 1),
+                1984L * 256, original.geometry(), 1984L * 256);
+        var initial = new SegmentPlan(original.geometry(), original.prefix(), original.stations(), List.of(gate), original.hash());
+        var ground = AnalyticTerrainOracle.dry(64);
+        var terrain = ImportedProductionBoundaryTest.exactIndex(initial, (x, z) -> ground);
+        var prior = WindowHeightEnvelope.solve(recipe, List.of(initial), terrain).getFirst();
+        assertEquals(SiteState.PLANNED, prior.sites().getFirst().state());
+        var current = plan(recipe, 1);
+        var cliff = samples(current, 2060, 100);
+        var update = RemoteConstructionWindow.prepare(recipe, current, index ->
+                new PlanLease<>(UUID.randomUUID(), CompletableFuture.completedFuture(prior), () -> {}),
+                p -> CompletableFuture.completedFuture(p == current ? cliff : terrain), () -> {}, 1, Runnable::run).join();
+        assertEquals(0, update.firstUpdated());
+        var removed = update.plans().getFirst().sites().getFirst();
+        assertEquals(gate.id(), removed.id());
+        assertEquals(SiteState.SUPPRESSED, removed.state());
+        assertEquals(Optional.of(BreakReason.WORLD_LIMIT), removed.reason());
+        var owners = PlanningOwnerIndex.prepare(new PlanWindow(update.plans()), recipe.recipeHash(),
+                recipe.dimension(), new CoveragePlanner(WallRecipeRules.LANDMARKS, true));
+        var corner = new ChunkKey(recipe.dimension(), Math.floorDiv(gate.bounds().minX(), 16),
+                Math.floorDiv(gate.bounds().minZ(), 16));
+        assertTrue(owners.stream().anyMatch(o -> o.owner().equals(corner)), "独占楼翼也要收到撤楼计划");
+    }
+
     @Test void cancellingTheWindowCancelsTheActualSampleAndReturnsTheNeighbourLease() {
         var recipe = AdaptiveSiteSearchTest.recipe();
         var released = new AtomicInteger();

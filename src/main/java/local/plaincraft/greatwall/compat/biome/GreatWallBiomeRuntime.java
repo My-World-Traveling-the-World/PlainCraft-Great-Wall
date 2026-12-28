@@ -21,6 +21,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeResolver;
 
 /**
  * 持有当前主世界会话的长城群系身份，并按归属区块发布走廊掩码。
@@ -55,12 +56,22 @@ public final class GreatWallBiomeRuntime {
 
     private volatile Holder<Biome> holder;
     private Map<String, Holder<Biome>> buildings = Map.of();
-    private final Map<Long, List<BuildingZone>> zones = new ConcurrentHashMap<>();
+    private BiomeResolver naturalBiomes;
+    private final Map<Long, BuildingPaint> zones = new ConcurrentHashMap<>();
 
     record BuildingZone(Bounds bounds, Holder<Biome> biome) {}
+    // 邻窗只发布了走廊时，空列表不能作为撤楼依据。只有本块施工计划能确认楼体去留。
+    record BuildingPaint(List<BuildingZone> zones, BiomeResolver natural) {
+        static final BuildingPaint UNPUBLISHED = new BuildingPaint(List.of(), null);
+    }
 
     /** 只取本次世界实际注册的群系。缺失某个楼种时，楼体仍可沿用长城大群系。 */
     public synchronized void bindBuildings(Registry<Biome> registry) {
+        bindBuildings(registry, (x, y, z, sampler) -> requireIdentity());
+    }
+
+    public synchronized void bindBuildings(Registry<Biome> registry, BiomeResolver natural) {
+        naturalBiomes = Objects.requireNonNull(natural);
         var registered = new LinkedHashMap<String, Holder<Biome>>();
         for (var name : BuildingLandmarks.names()) {
             var key = ResourceKey.create(Registries.BIOME, BIOME_ID.withPath(name));
@@ -69,8 +80,8 @@ public final class GreatWallBiomeRuntime {
         buildings = Map.copyOf(registered);
     }
 
-    List<BuildingZone> zones(RouteBiomeMask.MaskKey key) {
-        return zones.getOrDefault(((long) key.ownerX() << 32) | (key.ownerZ() & 0xffffffffL), List.of());
+    BuildingPaint buildingPaint(RouteBiomeMask.MaskKey key) {
+        return zones.getOrDefault(((long) key.ownerX() << 32) | (key.ownerZ() & 0xffffffffL), BuildingPaint.UNPUBLISHED);
     }
 
     public GreatWallBiomeRuntime(UUID session, String dimension, String recipeHash, long registryEpoch,
@@ -164,9 +175,8 @@ public final class GreatWallBiomeRuntime {
             }
         }
         long key = ownerKey(owner);
-        if (parts.isEmpty()) {
-            if (zones.remove(key) != null) coverageRevision++;
-        } else if (!parts.equals(zones.put(key, List.copyOf(parts)))) coverageRevision++;
+        var paint = new BuildingPaint(List.copyOf(parts), naturalBiomes);
+        if (!paint.equals(zones.put(key, paint))) coverageRevision++;
         return mask;
     }
 
@@ -279,6 +289,7 @@ public final class GreatWallBiomeRuntime {
                 masks.clear();
                 zones.clear();
                 buildings = Map.of();
+                naturalBiomes = null;
                 references.clear();
                 queryMasks.clear();
                 coverage = null;

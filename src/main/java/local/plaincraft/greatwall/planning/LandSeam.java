@@ -15,6 +15,7 @@ final class LandSeam {
     private final int[] stations = {0, -8, 8, -16, 16, 0, 0, 0, 0, 0, 0, 0, 0};
     private int stationCount = 5;
     private final boolean crossSeam;
+    private final boolean prune;
     private int crest = Integer.MIN_VALUE;
     private boolean mountain;
     private int lookAhead = -24;
@@ -26,9 +27,12 @@ final class LandSeam {
     private int centerGround;
     private boolean wetAhead;
 
-    LandSeam() { this(false); }
+    LandSeam() { this(false, false); }
 
-    LandSeam(boolean crossSeam) { this.crossSeam = crossSeam; }
+    LandSeam(boolean crossSeam, boolean prune) {
+        this.crossSeam = crossSeam;
+        this.prune = prune;
+    }
 
     int along() { return lookAhead != 0 ? lookAhead : stations[probe / ACROSS.length]; }
     int across() { return lookAhead != 0 ? 0 : offset() + ACROSS[probe % ACROSS.length]; }
@@ -78,12 +82,13 @@ final class LandSeam {
             high = Math.max(high, ground);
         }
         probe++;
-        // 同分候选也要完成全部取样，不能用首列累计高度与上一候选的整组高度比较。
-        if (cost <= bestCost && probe < ACROSS.length * stationCount) return false;
         // 水体和障碍仍先比较。干岸之间把高差与侧移一起计价，避免为几格高程收益绕出千格。
         long relief = high < low ? 0 : Math.max(0, (long) high - low - 8);
         long summit = high < low || wetAhead && !mountain ? 0 : Math.max(0, (long) high - valley - 20);
         long terrainCost = heightCost * 8 + Math.abs(offset()) + 16 * relief + 8 * summit;
+        // 高度代价各项只增不减。部分证据只能淘汰已不可能胜出的候选，获胜者仍须取完整截面。
+        if (probe < ACROSS.length * stationCount && (cost < bestCost
+                || cost == bestCost && (!prune || terrainCost < bestTerrainCost))) return false;
         if (cost < bestCost) {
             bestCost = cost;
             bestTerrainCost = terrainCost;
@@ -98,6 +103,7 @@ final class LandSeam {
         high = Integer.MIN_VALUE;
         // 陆上找山口限定在已保护的侧向走廊内。绕水与避障沿用更宽的岸线取证范围。
         if (bestCost == 0 && (bestTerrainCost == 0 || (!wetAhead || mountain) && offset() >= 496)) return true;
+        if (prune && bestCost == 0 && Math.abs(offset()) >= bestTerrainCost) return true;
         return ++candidate == DISTANCES.length * 2 - 1;
     }
 }

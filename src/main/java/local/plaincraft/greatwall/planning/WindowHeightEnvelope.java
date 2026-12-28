@@ -78,7 +78,7 @@ public final class WindowHeightEnvelope {
             var raw = new StationTable(stations, breaks, ZERO, plan.stations().biomeKeys());
             var table = new StationTable(stations, breaks, DeterministicHash.sha256(CanonicalCodec.stations(raw)), raw.biomeKeys());
             var bound = new ArrayList<SiteRecord>();
-            for (var site : binder.bindHeights(plan.sites(), table)) {
+            for (var site : binder.bindHeights(plan.sites(), table, solved)) {
                 if (site.state() == SiteState.PLANNED) {
                     var box = ImportedSiteGeometry.bounds(site);
                     var reason = box.maxYExclusive() > recipe.bounds().maxYExclusive() ? BreakReason.WORLD_LIMIT

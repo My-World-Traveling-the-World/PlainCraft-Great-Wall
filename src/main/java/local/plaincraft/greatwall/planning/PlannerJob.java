@@ -22,6 +22,9 @@ abstract class PlannerJob<T> {
         this.result = result;
     }
 
+    /** 短任务可少领本轮预算。未完成的游标始终留在原通道续跑。 */
+    int reservation(int limit) { return limit; }
+
     abstract boolean advance(NaturalTerrainOracle oracle, int limit);
     abstract T value();
     abstract void abandon(NaturalTerrainOracle oracle);

@@ -22,6 +22,31 @@ class LandCorridorTest {
     private static final ColumnSample WATER = AnalyticTerrainOracle.water(63, 30);
 
     @ParameterizedTest
+    @ValueSource(ints = {1016, 1024, 1032})
+    void narrowSpurUsesTheActualDistanceBetweenShiftedRows(int peak) {
+        int[] survey = new int[257];
+        java.util.Arrays.fill(survey, 64);
+        survey[peak / 8] = 164;
+        var route = new TerrainBypass(0, 0, survey);
+        var rows = new java.util.TreeMap<Integer, java.util.Set<Integer>>();
+        boolean done;
+        do {
+            int x = route.along(), z = route.across();
+            rows.computeIfAbsent(x, unused -> new java.util.HashSet<>()).add(z * 256);
+            done = route.accept(x == peak && Math.abs(z) < 116 ? 164 : 64, false, false);
+        } while (!done);
+        assertEquals(64, rows.size(), "移探针不增加粗测截面");
+        assertTrue(rows.containsKey(peak));
+        assertTrue(Math.abs(route.guideQ8(peak)) >= 140 * 256, "窄脊旁留足墙缘");
+        for (var row : rows.entrySet()) {
+            assertTrue(row.getValue().contains(route.guideQ8(row.getKey())), "引导线经过实际采样点");
+        }
+        for (int x = 8; x <= 2048; x += 8) {
+            assertTrue(Math.abs(route.guideQ8(x) - route.guideQ8(x - 8)) <= 6 * 256, "短行也满足横移上限");
+        }
+    }
+
+    @ParameterizedTest
     @CsvSource({"-1,true", "1,true", "-1,false", "1,false"})
     void sampleOnlyTheUncertainWallEdgeAndDistinguishOneBlockOfShore(int side, boolean river) {
         for (int boundary : new int[] {5, 6}) {

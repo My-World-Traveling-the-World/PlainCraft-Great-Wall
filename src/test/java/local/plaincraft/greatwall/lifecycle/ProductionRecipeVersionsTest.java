@@ -27,7 +27,7 @@ class ProductionRecipeVersionsTest {
 
     @Test void newWorldUsesRealTemplatesAndLegacyDigestRemainsIdentical() throws Exception {
         // 独立钉住正式入口，否则新算法可能只在手工构造的夹具中运行。
-        assertEquals(18, ProductionRecipeVersions.newWorld().algorithmVersion());
+        assertEquals(19, ProductionRecipeVersions.newWorld().algorithmVersion());
         assertEquals(5, ProductionRecipeVersions.newWorld().templateVersion());
         assertNotEquals(ProductionRecipeVersions.templatesHash(4), ProductionRecipeVersions.templatesHash(5));
         assertNotEquals(ProductionRecipeVersions.templatesHash(3), ProductionRecipeVersions.templatesHash(4));
@@ -58,7 +58,7 @@ class ProductionRecipeVersionsTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({"12,13", "14,15", "15,16", "16,17"})
+    @org.junit.jupiter.params.provider.CsvSource({"12,13", "14,15", "15,16", "16,17", "18,19"})
     void axisGeometryAndFineColumnsAreIsolatedByAlgorithm(int prior, int current, @TempDir Path directory) throws Exception {
         var oldRecipe = recipe(ProductionRecipeVersions.config(prior, 3, PlanningFixtures.HASH));
         var currentRecipe = recipe(ProductionRecipeVersions.config(current, 3, PlanningFixtures.HASH));
@@ -80,10 +80,13 @@ class ProductionRecipeVersionsTest {
         assertEquals(sample, local.plaincraft.greatwall.terrain.FineSampleCache.load(file, oldIdentity).get(3, 5));
     }
 
-    @Test void reopeningAnAuthoredWorldKeepsItsFrozenTemplateAndSlotKeys(@TempDir Path directory) throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"18,4", "18,5", "19,4"})
+    void reopeningAnAuthoredWorldKeepsItsFrozenTemplateAndSlotKeys(int algorithm, int version,
+            @TempDir Path directory) throws Exception {
         var manifest = new WorldManifest(directory);
         var current = ProductionRecipeVersions.newWorld();
-        var old = ProductionRecipeVersions.config(current.algorithmVersion(), 4, current.parametersHash());
+        var old = ProductionRecipeVersions.config(algorithm, version, current.parametersHash());
         var created = WorldRecipeSelection.open(manifest, false, 41, old);
         var frozen = recipe(old, created.creation().instance());
         manifest.freeze(frozen);

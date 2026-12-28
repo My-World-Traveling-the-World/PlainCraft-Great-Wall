@@ -23,6 +23,7 @@ final class LandCorridor {
     private static final int[] BANKS = {16, 24, 32, 48, 64, 96, 128, 160, 192, 224, 256, 320, 384, 448, 504,
             640, 696, 768, 832, 896, 960, 1024, 1152, 1280, 1536};
     private static final int[] NEAR = {0, -4, 4, -8, 8, -12, 12};
+    private static final int[] GENTLE = {0, -4, 4};
     private static final int[] CROSS = {0, -WING, WING, -4, 4};
     private static final int[] SURVEY = {0, -WING, WING};
     private static final int EDGE = 1600;
@@ -48,6 +49,8 @@ final class LandCorridor {
     private final int firstStation, stationStride;
     private final boolean surveyOnly;
     private final boolean crossSeam;
+    private final boolean contour;
+    private final boolean[] gentle = new boolean[LAST + 1];
 
     LandCorridor(GreatWallConfig.Semantic parameters, int start, int end) {
         this(parameters, start, end, 0, 1);
@@ -60,8 +63,14 @@ final class LandCorridor {
 
     LandCorridor(GreatWallConfig.Semantic parameters, int start, int end, int firstStation, int stationStride,
             boolean crossSeam) {
+        this(parameters, start, end, firstStation, stationStride, crossSeam, false);
+    }
+
+    LandCorridor(GreatWallConfig.Semantic parameters, int start, int end, int firstStation, int stationStride,
+            boolean crossSeam, boolean contour) {
         this.parameters = parameters;
         this.crossSeam = crossSeam;
+        this.contour = contour;
         this.firstStation = firstStation;
         this.stationStride = stationStride;
         this.surveyOnly = stationStride > 1;
@@ -81,11 +90,13 @@ final class LandCorridor {
     /** 岸线和山口一经确定就只读。分片各自保存游标，不能带走上一站的路径状态。 */
     static final class Guides {
         private final int[] left, right, bypass;
+        private final boolean[] gentle;
         private final int maximumCertifiedShore;
 
         private Guides(LandCorridor corridor) {
             left = corridor.left.clone();
             right = corridor.right.clone();
+            gentle = corridor.gentle.clone();
             maximumCertifiedShore = corridor.maximumCertifiedShore;
             bypass = corridor.bypass == null ? null : new int[LAST + 1];
             if (bypass != null) {
@@ -103,6 +114,7 @@ final class LandCorridor {
         this.guides = guides;
         System.arraycopy(guides.left, 0, left, 0, left.length);
         System.arraycopy(guides.right, 0, right, 0, right.length);
+        System.arraycopy(guides.gentle, 0, gentle, 0, gentle.length);
         maximumCertifiedShore = guides.maximumCertifiedShore;
         beginRouting();
     }
@@ -123,6 +135,15 @@ final class LandCorridor {
             return false;
         }
         if (!routing) {
+            if (contour && !surveyOnly && side == 0) {
+                // 首轮已查中线和两翼。平缓地带和同高水面只复核近线，岸线、断崖及转向处保留全部横移。
+                if (probe == 0) {
+                    ground[station] = height;
+                    gentle[station] = !obstacle;
+                } else {
+                    gentle[station] &= !obstacle && wet == wetCenter && Math.abs(height - ground[station]) <= 2;
+                }
+            }
             if (!obstacle && !wet && side == 0) {
                 lowest = Math.min(lowest, height);
                 highest = Math.max(highest, height);
@@ -210,9 +231,20 @@ final class LandCorridor {
         if (surveyOnly) return;
         spread(left);
         spread(right);
+        if (contour) {
+            var stable = gentle.clone();
+            for (int i = 0; i <= LAST; i++) {
+                for (int j = Math.max(0, i - 3); j <= Math.min(LAST, i + 3); j++) {
+                    if (!stable[j] || Math.abs(ground[j] - ground[i]) > Math.abs(j - i) * (STEP / 4)) {
+                        gentle[i] = false;
+                        break;
+                    }
+                }
+            }
+        }
         // 平原复用已有中线取证。只有存在明显起伏时才沿两侧找山口，远岸另走岸线包络。
         if ((highFill || (long) highest - lowest > 64) && Math.max(Math.abs(startQ8), Math.abs(endQ8)) <= 512 * 256) {
-            bypass = new TerrainBypass(startQ8 / 256, endQ8 / 256);
+            bypass = new TerrainBypass(startQ8 / 256, endQ8 / 256, contour ? ground : null);
             return;
         }
         beginRouting();
@@ -241,7 +273,7 @@ final class LandCorridor {
         count = columnCount = 0;
         columnIndexes.clear();
         add(Math.clamp(endQ8, low, high));
-        for (int near : NEAR) add(Math.clamp(near * 256, low, high));
+        for (int near : gentle[station] ? GENTLE : NEAR) add(Math.clamp(near * 256, low, high));
         if (crossSeam) {
             // 接缝两侧已核准的低地候选留到山肩之外。和原线同时打分，避免出缝十六格即被迫切回山体。
             int offset = station <= LAST / 2 ? startQ8 : endQ8;

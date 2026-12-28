@@ -32,19 +32,20 @@ class AdaptiveSiteSearchTest {
             var verified = new HashMap<Point2q, ColumnSample>();
             next.reuseVerified(next.result(), verified);
             assertFalse(verified.isEmpty());
-            assertTrue(parallel < serial, () -> "串行批数=" + serial + "，并行批数=" + parallel);
+            assertTrue(serial > 0);
+            assertEquals(0, parallel, "整窗复用时不派发空批次");
         }
     }
 
-    private static int surveyBatches(AdaptiveSiteSearch search, AnalyticTerrainOracle terrain,
-                                     ReferenceColumnMemo memo, int lanes) {
+    static int surveyBatches(AdaptiveSiteSearch search, AnalyticTerrainOracle terrain,
+                             ReferenceColumnMemo memo, int lanes) {
         int batches = 0;
         while (!search.done()) {
             search.advance();
-            if (!search.needsColumns()) continue;
+            if (!search.needsColumns() || search.reuseRequested(memo)) continue;
             var batch = search.batch(8, lanes);
             for (var slice : batch.slices().reversed()) {
-                while (!slice.advance(terrain, 32, memo, FineSampleCache.none())) { }
+                while (!slice.advance(terrain, slice.reservation(32), memo, FineSampleCache.none())) { }
             }
             search.provide(batch);
             batches++;
@@ -120,6 +121,8 @@ class AdaptiveSiteSearchTest {
                 .map(x -> new Point2q(x * 256L + 128, -50L * 256 + 128)).toList();
         var batch = new SiteProbeBatch(points, true, 12, 16);
         assertEquals(4, batch.slices().size(), "负坐标按实际单元宽度向下取整");
+        assertEquals(3, batch.slices().getFirst().reservation(256));
+        assertEquals(1, batch.slices().getFirst().reservation(1));
         try (var terrain = new AnalyticTerrainOracle((x, z) -> AnalyticTerrainOracle.water(63, 55), false);
              var memo = new ReferenceColumnMemo(4)) {
             memo.putIfAbsent(FineSampleCache.pack(-13, -50), AnalyticTerrainOracle.dry(64));

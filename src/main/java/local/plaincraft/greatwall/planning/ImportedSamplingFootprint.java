@@ -37,6 +37,12 @@ public record ImportedSamplingFootprint(Map<Integer, List<Bounds>> byStation) {
         return attachments(plan, true);
     }
 
+    /** 临海台进墙端可跨段，前段接缝也要用完整楼脚定高。 */
+    static boolean needsPlatform(SegmentPlan plan, SiteRecord site, long end) {
+        return site.state() == SiteState.PLANNED && (site.globalSQ8() <= end
+                || site.id().kind() == SiteKind.COAST && plan.geometry().terminal().isEmpty());
+    }
+
     public static List<Attachment> attachments(SegmentPlan plan, boolean caps) {
         var entries = new ArrayList<Attachment>();
         var stations = plan.stations().stations();
@@ -45,10 +51,11 @@ public record ImportedSamplingFootprint(Map<Integer, List<Bounds>> byStation) {
         long end = Math.min(stations.getLast().globalSQ8(),
                 local.plaincraft.greatwall.model.WallRecipeRules.activeEnd(plan));
         for (var site : plan.sites()) {
-            if (site.state() != SiteState.PLANNED || site.globalSQ8() > end) continue;
+            if (!needsPlatform(plan, site, end)) continue;
             var box = ImportedSiteGeometry.bounds(site);
-            // 地表出口检查会读楼体边界外的相邻列。
-            entries.add(new Attachment(site.globalSQ8(), new Bounds(box.minX() - 1, box.minY(), box.minZ() - 1,
+            // 附件按楼心里程归属，取样挂到段内最近站。出口检查还读相邻列。
+            entries.add(new Attachment(site.globalSQ8(), Math.clamp(site.globalSQ8(), base, end),
+                    new Bounds(box.minX() - 1, box.minY(), box.minZ() - 1,
                     box.maxXExclusive() + 1, box.maxYExclusive(), box.maxZExclusive() + 1)));
         }
         for (var water : plan.geometry().water()) {

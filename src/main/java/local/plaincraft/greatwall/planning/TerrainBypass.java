@@ -10,10 +10,14 @@ final class TerrainBypass {
     private static final int STEP = 32;
     private static final int SHIFT = 24;
     private static final int FIRST = 16;
+    private static final int SURVEY_STEP = 8;
     private static final int LAST = (2048 - 2 * FIRST) / STEP;
     private static final int HALF = 512 / SHIFT;
     private static final int WIDTH = 2 * HALF + 1;
     private final int[] offsets = new int[LAST + 1];
+    private final int[] probes = new int[LAST + 1];
+    private final int[] reach = new int[LAST + 1];
+    private final boolean contour;
     private final int[][] previous = new int[LAST + 1][WIDTH];
     private final int start, end;
     private final int[] heights = new int[WIDTH];
@@ -21,16 +25,45 @@ final class TerrainBypass {
     private final long[] costs = new long[WIDTH], priorCosts = new long[WIDTH];
     private int row, col;
 
-    TerrainBypass(int start, int end) {
+    TerrainBypass(int start, int end, int[] survey) {
         this.start = start;
         this.end = end;
+        this.contour = survey != null;
+        for (int i = 0; i <= LAST; i++) probes[i] = FIRST + i * STEP;
+        if (contour) alignCliffs(survey);
+        // 短行走不满一个横向网格时可沿等高线直行。保证两端仍有足够的完整横移步才能采用移位网格。
+        for (int i = 1; i <= LAST; i++)
+            reach[i] = reach[i - 1] + (probes[i] - probes[i - 1] >= STEP ? SHIFT : 0);
+        if (reach[LAST] < Math.abs(end - start)) {
+            for (int i = 0; i <= LAST; i++) {
+                probes[i] = FIRST + i * STEP;
+                reach[i] = i * SHIFT;
+            }
+        }
     }
 
-    int along() { return FIRST + row * STEP; }
+    /** 两行之间突起或陡落的窄脊会被等距网格跨过。把更近一行的探针移到实测极值，行数不变。 */
+    private void alignCliffs(int[] survey) {
+        int[] relief = new int[probes.length];
+        for (int i = 0; i < LAST; i++) {
+            int from = (FIRST + i * STEP) / SURVEY_STEP, to = from + STEP / SURVEY_STEP;
+            int low = Math.min(survey[from], survey[to]), high = Math.max(survey[from], survey[to]);
+            for (int j = from + 1; j < to; j++) {
+                int excess = Math.max(low - survey[j], survey[j] - high);
+                int index = j - from <= to - j ? i : i + 1;
+                if (index > 0 && index < LAST && excess > Math.max(8, relief[index])) {
+                    relief[index] = excess;
+                    probes[index] = j * SURVEY_STEP;
+                }
+            }
+        }
+    }
+
+    int along() { return probes[row]; }
     int across() { return offset(row, col); }
 
     private int offset(int row, int column) {
-        int from = row * SHIFT, to = (LAST - row) * SHIFT;
+        int from = reach[row], to = reach[LAST] - reach[row];
         return Math.clamp((column - HALF) * SHIFT, Math.max(start - from, end - to),
                 Math.min(start + from, end + to));
     }
@@ -63,33 +96,44 @@ final class TerrainBypass {
     }
 
     private void connectRows() {
+        int run = probes[row] - probes[row - 1];
+        int lateral = Math.min(SHIFT, run * SHIFT / STEP);
         for (int j = 0; j < WIDTH; j++) {
             int v = offset(row, j);
             long best = Long.MAX_VALUE;
+            if (contour) {
+                // 沿陡坎的一侧贴边会把半幅墙和接坡架空。借相邻两列评估两翼，给整幅墙留余量。
+                long shoulder = Math.max(Math.abs((long) heights[j] - heights[Math.max(0, j - 1)]),
+                        Math.abs((long) heights[j] - heights[Math.min(WIDTH - 1, j + 1)]));
+                costs[j] += 8 * shoulder * shoulder;
+            }
             for (int i = 0; i < WIDTH; i++) {
                 int delta = v - offset(row - 1, i);
-                if (Math.abs(delta) > SHIFT) continue;
+                if (Math.abs(delta) > lateral || priorCosts[i] == Long.MAX_VALUE) continue;
                 long rise = Math.abs((long) heights[j] - oldHeights[i]);
-                long excess = Math.max(0, rise - STEP / 4);
+                long excess = Math.max(0, rise - run / 4);
                 // 斜越网格时也查另外两个角，防止两端平地的连线切过山角。
                 long corner = Math.max(0, Math.max(heights[i], oldHeights[j])
                         - Math.max(heights[j], oldHeights[i]));
-                long candidate = priorCosts[i] + 4 * rise + excess * excess + Math.abs(delta) + corner * corner;
+                long candidate = priorCosts[i] + 4 * rise + (contour ? 16 : 1) * excess * excess
+                        + Math.abs(delta) + corner * corner;
                 if (candidate < best) {
                     best = candidate;
                     previous[row][j] = i;
                 }
             }
-            costs[j] += best;
+            costs[j] = best == Long.MAX_VALUE ? best : costs[j] + best;
         }
     }
 
     int guideQ8(int along) {
         if (along <= FIRST) return start * 256;
-        int index = (along - FIRST) / STEP;
-        if (index >= LAST) return end * 256;
-        int t = (along - FIRST) % STEP;
+        if (along >= probes[LAST]) return end * 256;
+        int index = java.util.Arrays.binarySearch(probes, along);
+        if (index >= 0) return offsets[index] * 256;
+        index = -index - 2;
+        int t = along - probes[index];
         return offsets[index] * 256 + Math.toIntExact(FixedMath.roundDiv(
-                (offsets[index + 1] - offsets[index]) * 256L * t, STEP));
+                (offsets[index + 1] - offsets[index]) * 256L * t, probes[index + 1] - probes[index]));
     }
 }

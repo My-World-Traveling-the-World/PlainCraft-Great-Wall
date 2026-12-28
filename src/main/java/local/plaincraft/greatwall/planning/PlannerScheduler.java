@@ -832,7 +832,8 @@ public final class PlannerScheduler implements AutoCloseable {
             }
             if (slot.job == null) continue;
             if (parked > 0) parked--;
-            int operations = cancelled ? 0 : Math.min(GreatWallConfig.get().laneBatchOperations(), credits);
+            int limit = Math.min(GreatWallConfig.get().laneBatchOperations(), credits);
+            int operations = cancelled ? 0 : slot.job.reservation(limit);
             credits -= operations;
             var job = slot.job; slot.busy = true;
             busy++;
@@ -1218,6 +1219,10 @@ public final class PlannerScheduler implements AutoCloseable {
                     else {
                         search.advance();
                         if (search.needsColumns()) {
+                            if (search.reuseRequested(referenceColumns)) {
+                                reused++;
+                                continue;
+                            }
                             batch = search.batch(oracle.cellWidth(), available);
                             return true;
                         }
@@ -1244,6 +1249,10 @@ public final class PlannerScheduler implements AutoCloseable {
             Survey(SiteProbeBatch.Cursor slice) {
                 super("SITE_SURVEY");
                 this.slice = slice;
+            }
+
+            @Override int reservation(int limit) {
+                return slice.reservation(limit);
             }
 
             @Override boolean advance(NaturalTerrainOracle oracle, int limit) {

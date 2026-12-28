@@ -17,11 +17,17 @@ import local.plaincraft.greatwall.terrain.NaturalTerrainOracle;
 /** 一批只含同一候选的缺列。各分片独占自己的结果槽，全部归还后才交给楼址游标。 */
 final class SiteProbeBatch {
     private final boolean exact;
+    private final SiteKind kind;
     private final List<Cursor> slices = new ArrayList<>();
     private final AtomicInteger firstRejected = new AtomicInteger(Integer.MAX_VALUE);
 
     SiteProbeBatch(Iterable<Point2q> points, boolean exact, int width, int lanes) {
+        this(points, exact, width, lanes, SiteKind.GATE);
+    }
+
+    SiteProbeBatch(Iterable<Point2q> points, boolean exact, int width, int lanes, SiteKind kind) {
         this.exact = exact;
+        this.kind = kind;
         var cells = new HashMap<Long, Cursor>();
         int order = 0;
         for (var point : points) {
@@ -103,6 +109,9 @@ final class SiteProbeBatch {
         int sampled() { return sampled; }
         int reused() { return index - sampled; }
 
+        // 原生列要创建、推进、交付三步。稀疏取证常每通道只有一列，不必占满整批预算。
+        int reservation(int limit) { return Math.min(limit, 3 * (targets.size() - index)); }
+
         private boolean reusePrefix(ReferenceColumnMemo memo) {
             while (index < targets.size()) {
                 var target = targets.get(index);
@@ -116,7 +125,8 @@ final class SiteProbeBatch {
 
         private boolean accept(Target target) {
             index++;
-            if (ImportedSiteHeightPolicy.usableColumn(target.sample)) return true;
+            // 批采与最终裁决使用同一种楼的水深、河床和支撑要求，避免深水关被拆成单列重试。
+            if (ImportedSiteHeightPolicy.usableColumn(target.sample, kind)) return true;
             firstRejected.accumulateAndGet(target.order, Math::min);
             return false;
         }

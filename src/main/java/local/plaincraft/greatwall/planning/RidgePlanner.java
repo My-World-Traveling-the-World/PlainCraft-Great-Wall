@@ -138,7 +138,8 @@ public final class RidgePlanner {
         c.phase = 1;
         c.start = start.start;
         c.end = start.end;
-        c.corridor = new LandCorridor(parameters, start.startOffset, start.endOffset, firstStation, stride, grounded);
+        c.corridor = new LandCorridor(parameters, start.startOffset, start.endOffset, firstStation, stride, grounded,
+                WallRecipeRules.contourRouting(recipe.config()));
         if (start.guides != null) c.corridor.resumeRouting(start.guides);
         c.searchColumns = start.searchColumns;
         c.boundaryColumns = start.boundaryColumns;
@@ -212,7 +213,8 @@ public final class RidgePlanner {
             c.seamChosen = false;
         } else {
             c.end = boundary;
-            if (landFirst) c.corridor = new LandCorridor(parameters, c.startOffset, c.seamOffset, 0, 1, grounded);
+            if (landFirst) c.corridor = new LandCorridor(parameters, c.startOffset, c.seamOffset, 0, 1, grounded,
+                    WallRecipeRules.contourRouting(recipe.config()));
             c.phase = 1;
             c.step = 1;
         }
@@ -227,7 +229,7 @@ public final class RidgePlanner {
                 if (outside.code() != FailureCode.OUT_OF_BOUNDS) throw outside;
                 return false;
             }
-        }, grounded);
+        }, grounded, WallRecipeRules.contourRouting(recipe.config()));
         if (c.seam.done()) {
             finishSeam(c, anchor);
             return;

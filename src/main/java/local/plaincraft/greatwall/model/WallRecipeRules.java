@@ -15,8 +15,9 @@ public final class WallRecipeRules {
     // 横向找山口、按实物墙幅定高和山地变坡都会改变几何及施工凭据。
     private static final int FIRST_TERRAIN_FOLLOWING = 15;
     private static final int FIRST_GROUNDED_APPROACHES = 16;
-    // 楼位共用里程、烽火台挂接实物马道，改变了精采范围和最终落块。
-    public static final int LAND_FIRST_PLANNING = 18;
+    // 沿等高线选路、临海台跨段接引共同改变了站表及施工凭证。
+    private static final int FIRST_CONTOUR_ROUTING = 19;
+    public static final int LAND_FIRST_PLANNING = FIRST_CONTOUR_ROUTING;
 
     private WallRecipeRules() {}
 
@@ -32,6 +33,10 @@ public final class WallRecipeRules {
     /** 海岸、楼口接坡和跨缝选线同时改变站表与构件，已有世界沿用原施工凭据。 */
     public static boolean groundedApproaches(WallTypes.GenerationConfig config) {
         return config.algorithmVersion() >= FIRST_GROUNDED_APPROACHES;
+    }
+
+    public static boolean contourRouting(WallTypes.GenerationConfig config) {
+        return config.algorithmVersion() >= FIRST_CONTOUR_ROUTING;
     }
 
     public static boolean usesAuthoredTemplates(int version) {

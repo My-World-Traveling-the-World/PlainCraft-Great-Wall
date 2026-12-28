@@ -3,6 +3,7 @@ package local.plaincraft.greatwall.compat.biome;
 import java.util.List;
 import java.util.Objects;
 import local.plaincraft.greatwall.component.BuildingLandmarks;
+import local.plaincraft.greatwall.compat.biome.GreatWallBiomeRuntime.BuildingPaint;
 import local.plaincraft.greatwall.compat.biome.GreatWallBiomeRuntime.BuildingZone;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
@@ -30,16 +31,16 @@ public final class GreatWallBiomeWriter {
     /** 将走廊群系写入一个归属区块；至少一个截面实际重写时返回 true。 */
     public static boolean paint(ChunkAccess chunk, Climate.Sampler sampler, RouteBiomeMask mask,
                                 Holder<Biome> identity) {
-        return paint(chunk, sampler, mask, identity, List.of());
+        return paint(chunk, sampler, mask, identity, BuildingPaint.UNPUBLISHED);
     }
 
     public static boolean paint(ChunkAccess chunk, Climate.Sampler sampler, RouteBiomeMask mask,
                                 GreatWallBiomeRuntime runtime) {
-        return paint(chunk, sampler, mask, runtime.requireIdentity(), runtime.zones(mask.key()));
+        return paint(chunk, sampler, mask, runtime.requireIdentity(), runtime.buildingPaint(mask.key()));
     }
 
     private static boolean paint(ChunkAccess chunk, Climate.Sampler sampler, RouteBiomeMask mask,
-                                 Holder<Biome> identity, List<BuildingZone> zones) {
+                                 Holder<Biome> identity, BuildingPaint buildings) {
         Objects.requireNonNull(chunk, "chunk");
         Objects.requireNonNull(sampler, "sampler");
         Objects.requireNonNull(mask, "mask");
@@ -63,7 +64,7 @@ public final class GreatWallBiomeWriter {
                 any |= columns[index] != null;
             }
         }
-        if (!any && zones.isEmpty()) return false;
+        if (!any && buildings.natural() == null) return false;
 
         int quartX = QuartPos.fromBlock(minX);
         int quartZ = QuartPos.fromBlock(minZ);
@@ -74,7 +75,7 @@ public final class GreatWallBiomeWriter {
             // 空气层也保存群系，玩家站在墙顶时通常正好在这样的截面里。
             if (section == null) continue;
             int quartY = QuartPos.fromSection(chunk.getMinSection() + sectionIndex);
-            changed |= paintSection(section, sampler, columns, identity, quartX, quartY, quartZ, zones);
+            changed |= paintSection(section, sampler, columns, identity, quartX, quartY, quartZ, buildings);
         }
         if (changed) chunk.setUnsaved(true);
         return changed;
@@ -82,21 +83,26 @@ public final class GreatWallBiomeWriter {
 
     static boolean paintSection(LevelChunkSection section, Climate.Sampler sampler, Column[] columns,
             Holder<Biome> identity, int quartX, int quartY, int quartZ) {
-        return paintSection(section, sampler, columns, identity, quartX, quartY, quartZ, List.of());
+        return paintSection(section, sampler, columns, identity, quartX, quartY, quartZ, BuildingPaint.UNPUBLISHED);
     }
 
     static boolean paintSection(LevelChunkSection section, Climate.Sampler sampler, Column[] columns,
-            Holder<Biome> identity, int quartX, int quartY, int quartZ, List<BuildingZone> zones) {
+            Holder<Biome> identity, int quartX, int quartY, int quartZ, BuildingPaint buildings) {
         PalettedContainerRO<Holder<Biome>> original = section.getBiomes();
-        var overlay = overlay(zones, quartX, quartY, quartZ);
+        var overlay = overlay(buildings.zones(), quartX, quartY, quartZ);
+        // 存档中旧楼顶可能已离开新楼体和地表带。先查调色板，普通截面仍只走高度带。
+        boolean revisit = original.maybeHas(GreatWallBiomeWriter::isBuilding);
+        boolean pending = revisit && buildings.natural() == null;
         boolean differs = false;
         for (int index = 0; index < columns.length && !differs; index++) {
             var column = columns[index];
-            if (overlay == null && (column == null || column.maxQuartYExclusive() <= quartY
+            if (!revisit && overlay == null && (column == null || column.maxQuartYExclusive() <= quartY
                     || column.minQuartY() >= quartY + 4)) continue;
             for (int dy = 0; dy < 4; dy++) {
                 var target = target(columns, identity, overlay, index, quartY + dy);
-                if (target != null && !target.equals(original.get(index % 4, dy, index / 4))) {
+                var existing = original.get(index % 4, dy, index / 4);
+                if (pending && isBuilding(existing)) continue;
+                if (target != null ? !target.equals(existing) : revisit && isBuilding(existing)) {
                     differs = true;
                     break;
                 }
@@ -107,8 +113,12 @@ public final class GreatWallBiomeWriter {
         section.fillBiomesFromNoise((x, y, z, ignored) -> {
             int localX = QuartPos.quartLocal(x), localZ = QuartPos.quartLocal(z);
             var target = target(columns, identity, overlay, localX + localZ * 4, y);
+            if (target != null && !pending) return target;
+            var existing = original.get(localX, QuartPos.quartLocal(y), localZ);
+            if (pending && isBuilding(existing)) return existing;
             if (target != null) return target;
-            return original.get(localX, QuartPos.quartLocal(y), localZ);
+            if (revisit && isBuilding(existing)) return buildings.natural().getNoiseBiome(x, y, z, sampler);
+            return existing;
         }, sampler, quartX, quartY, quartZ);
         return true;
     }
@@ -178,11 +188,15 @@ public final class GreatWallBiomeWriter {
         int last = QuartPos.fromBlock(high - 1);
         for (int quartY = QuartPos.fromBlock(low); quartY <= last; quartY++) {
             var actual = chunk.getNoiseBiome(quartX, quartY, quartZ);
-            if (identity.equals(actual) || actual.unwrapKey().filter(key ->
-                    key.location().getNamespace().equals(GreatWallBiomeRuntime.BIOME_ID.getNamespace())
-                    && BuildingLandmarks.names().contains(key.location().getPath())).isPresent()) return true;
+            if (identity.equals(actual) || isBuilding(actual)) return true;
         }
         return false;
+    }
+
+    private static boolean isBuilding(Holder<Biome> biome) {
+        return biome.unwrapKey().filter(key ->
+                key.location().getNamespace().equals(GreatWallBiomeRuntime.BIOME_ID.getNamespace())
+                && BuildingLandmarks.names().contains(key.location().getPath())).isPresent();
     }
 
     /** 无可用地表高度的哨兵值。 */

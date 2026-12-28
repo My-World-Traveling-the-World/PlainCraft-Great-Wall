@@ -60,7 +60,7 @@ final class WallTerrainProfile {
             });
         }
         for (var site : plan.sites()) {
-            if (site.state() != SiteState.PLANNED || site.globalSQ8() > end) continue;
+            if (!ImportedSamplingFootprint.needsPlatform(plan, site, end)) continue;
             var bounds = ImportedSiteGeometry.bounds(site);
             int highest = minimum;
             for (int z = bounds.minZ(); z < bounds.maxZExclusive(); z++)

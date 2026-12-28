@@ -7,8 +7,10 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.BiFunction;
 import local.plaincraft.greatwall.component.ImportedSiteGeometry;
 import local.plaincraft.greatwall.component.ImportedWallTemplate.Asset;
+import local.plaincraft.greatwall.generation.ChunkPlanCompiler;
 import local.plaincraft.greatwall.generation.CoveragePlanner;
 import local.plaincraft.greatwall.geometry.FixedMath;
 import local.plaincraft.greatwall.model.WallRecipeRules;
@@ -59,6 +61,124 @@ class LandmarkGenerationTest {
 
     private static ColumnSample water(int x) {
         return x >= 512 && x < 1152 ? AnalyticTerrainOracle.water(63, 18) : AnalyticTerrainOracle.dry(64);
+    }
+
+    @Test void supportedDeepWaterUsesTheWholeSurveyBatchForBothWaterBuildings() {
+        var g = WindowHeightEnvelopeTest.plan(RECIPE, 0).geometry();
+        var water = new WaterEvidence(new ArcInterval(512L * 256, 1152L * 256), WaterClass.NARROW,
+                640 * 256L, 640 * 256L, 63, List.of(), List.of(), H);
+        var last = new SegmentGeometry(g.key(), g.points(), g.localSQ8(), List.of(water),
+                Optional.of(new Terminal(0, 2048L * 256, TerminalKind.WORLD_LIMIT)), g.start(), g.end(), 0, 0, H);
+        var window = new GeometryWindow(List.of(last), List.of(PrefixSummaryIndex.origin()));
+        var scheduler = new SiteScheduler(RECIPE);
+        var search = new AdaptiveSiteSearch(RECIPE, scheduler, StructureObstacleIndex.empty(0), window, 0, 2048L * 256);
+        var serial = new AdaptiveSiteSearch(RECIPE, scheduler, StructureObstacleIndex.empty(0), window, 0, 2048L * 256);
+        var wet = AnalyticTerrainOracle.water(63, 18);
+        var dry = AnalyticTerrainOracle.dry(64);
+        try (var terrain = new AnalyticTerrainOracle((x, z) -> x >= 512 && x < 1152 || x >= 1880 ? wet : dry, true);
+                var memo = new ReferenceColumnMemo(65536)) {
+            int batches = AdaptiveSiteSearchTest.surveyBatches(search, terrain, memo, 16);
+            int columns = terrain.begun();
+            System.out.printf("WATER_SURVEY batches=%d columns=%d%n", batches, columns);
+            while (!serial.done()) serial.advance(terrain);
+            assertEquals(serial.result(), search.result());
+            for (var kind : List.of(SiteKind.COAST, SiteKind.SLUICE))
+                assertTrue(search.result().stream().anyMatch(s -> s.id().kind() == kind && s.state() == SiteState.PLANNED));
+            assertTrue(batches < 150, "水楼误用旱楼拒绝条件会使数千列逐个派发，实际批次 " + batches);
+        }
+    }
+
+    @Test void aCrossSegmentInletStillRequiresVerifiedSupportOnThePreviousSide() {
+        var first = WindowHeightEnvelopeTest.plan(RECIPE, 0).geometry();
+        var second = WindowHeightEnvelopeTest.plan(RECIPE, 1);
+        var gap = new WaterEvidence(new ArcInterval(2016 * 256L, 2032 * 256L), WaterClass.WIDE,
+                0, 16 * 256L, 63, List.of(), List.of(), H);
+        var previous = new SegmentGeometry(first.key(), first.points(), first.localSQ8(), List.of(gap),
+                Optional.empty(), first.start(), first.end(), 0, 0, H);
+        var g = second.geometry();
+        var last = new SegmentGeometry(g.key(), g.points(), g.localSQ8(), List.of(),
+                Optional.of(new Terminal(1, 52 * 256L, TerminalKind.WORLD_LIMIT)), g.start(), g.end(), 0, 0, H);
+        var window = new GeometryWindow(List.of(last, previous), List.of(second.prefix(), PrefixSummaryIndex.origin()));
+        var coast = survey(window, 2100, false).stream().filter(s -> s.id().kind() == SiteKind.COAST)
+                .findFirst().orElseThrow();
+        assertEquals(SiteState.SUPPRESSED, coast.state());
+        assertEquals(Optional.of(BreakReason.NO_SUPPORT), coast.reason());
+    }
+
+    @ParameterizedTest @ValueSource(ints = {8, 24, 32, 52, 96})
+    void shortLastSegmentSharesTheInletAndBuildsJustOneCoastalTower(int tail) {
+        var first = WindowHeightEnvelopeTest.plan(RECIPE, 0);
+        var second = WindowHeightEnvelopeTest.plan(RECIPE, 1);
+        var g = second.geometry();
+        var end = new Terminal(1, tail * 256L, TerminalKind.WORLD_LIMIT);
+        var last = new SegmentGeometry(g.key(), g.points(), g.localSQ8(), List.of(), Optional.of(end),
+                g.start(), g.end(), 0, 0, H);
+        var window = new GeometryWindow(List.of(first.geometry(), last), List.of(first.prefix(), second.prefix()));
+        var scheduler = new SiteScheduler(RECIPE);
+        var height = new HeightContractPlanner(RECIPE);
+        var plans = new ArrayList<SegmentPlan>();
+        var ground = AnalyticTerrainOracle.dry(64);
+        for (int i = 0; i < 2; i++) {
+            var geometry = window.segments().get(i);
+            var prefix = window.prefixes().get(i);
+            long from = prefix.lengthBeforeQ8(), to = from + geometry.localSQ8().getLast();
+            var search = new AdaptiveSiteSearch(RECIPE, scheduler, StructureObstacleIndex.empty(0), window, from, to);
+            try (var oracle = new AnalyticTerrainOracle((x, z) -> ground, true)) {
+                while (!search.done()) search.advance(oracle);
+            }
+            var sites = scheduler.select(search.result(), from, to);
+            var coast = sites.stream().filter(s -> s.id().kind() == SiteKind.COAST).findFirst().orElseThrow();
+            assertEquals(SiteState.PLANNED, coast.state(), "接缝两侧都要保留临海台");
+            assertEquals((2048L + tail - 24) * 256, coast.globalSQ8());
+            var columns = new HashMap<Point2q, ColumnSample>();
+            for (var p : height.samplePoints(geometry, prefix, sites)) columns.put(p, ground);
+            var solved = height.solveWithSites(geometry, prefix, sites, columns);
+            plans.add(new SegmentPlan(geometry, prefix, solved.stations(),
+                    scheduler.bindHeights(solved.sites(), solved.stations()), H));
+        }
+        var fine = ImportedProductionBoundaryTest.exactIndex(plans.getFirst(), (x, z) -> ground)
+                .withSupplemental(List.copyOf(ImportedProductionBoundaryTest.exactIndex(plans.getLast(), (x, z) -> ground).columns()));
+        var solved = WindowHeightEnvelope.solve(RECIPE, plans, fine);
+        var inlet = solved.getFirst().sites().stream().filter(s -> s.id().kind() == SiteKind.COAST).findFirst().orElseThrow();
+        assertTrue(solved.getLast().sites().contains(inlet), "两段应采用相同楼高和端面");
+        var coverage = new CoveragePlanner(WallRecipeRules.LANDMARKS, true);
+        var planner = ImportedProductionPlanTest.planner(RECIPE);
+        var floor = new HashSet<Integer>();
+        int towers = 0;
+        var owners = PlanningOwnerIndex.prepare(new PlanWindow(solved), RECIPE.recipeHash(), RECIPE.dimension(), coverage);
+        for (var work : owners.stream().flatMap(owner -> owner.cells().stream()).distinct().toList()) {
+            long cell = work.cell().arcCell();
+            if (cell < 30 || cell * 64 >= 2048 + tail) continue;
+            var f = new ImportedProductionPlanTest.Fixture(RECIPE, work.plan(), inlet,
+                    new PlanningColumnProvider(fine).columnsFor(work.captureOwners()));
+            var result = planner.resolve(ImportedProductionPlanTest.input(f, cell, List.of()));
+            assertTrue(result.breaks().stream().allMatch(b -> b.range().fromQ8() >= (2048L + tail) * 256),
+                    result.breaks()::toString);
+            for (var part : result.components()) {
+                assertNotEquals(SiteKind.END_CAP, part.id().kind());
+                if (part.id().kind() == SiteKind.COAST) towers++;
+                for (var voxel : part.voxels()) if (voxel.pos().z() == 0 && voxel.walkable())
+                    floor.add(voxel.pos().x());
+            }
+        }
+        assertEquals(1, towers);
+        for (int x = 2048 + tail - 100; x < 2048 + tail - 46; x++)
+            assertTrue(floor.contains(x), "接缝马道缺列 X=" + x);
+        if (tail == 52) {
+            var seam = owners.stream().filter(o -> o.owner().x() >= 125 && o.owner().x() <= 131).toList();
+            var compiler = new PlanningChunkCompiler(planner, new ChunkPlanCompiler(), fine, List.of());
+            var output = new HashMap<ChunkKey, ChunkWritePlan>();
+            assertEquals(seam.size(), compiler.compileOwners(seam, RECIPE.recipeHash(), null, 3, 2,
+                    p -> assertNull(output.put(p.owner(), p))));
+            var built = new HashSet<Integer>();
+            for (var chunk : output.values()) for (var v : chunk.voxels()) {
+                assertNotEquals(SiteKind.END_CAP, v.component().kind());
+                if (v.pos().z() == 0 && v.walkable()) built.add(v.pos().x());
+            }
+            for (int x = 2000; x <= 2053; x++) assertTrue(built.contains(x), "区块裁剪后接缝缺列 X=" + x);
+            assertTrue(output.values().stream().flatMap(p -> p.voxels().stream())
+                    .anyMatch(v -> v.component().equals(inlet.id()) && v.pos().x() == 2099));
+        }
     }
 
     @Test void surveyedSeaHasThreeClearChannelsAndEveryAdjacentWallColumnReachesTheBed() {
@@ -147,6 +267,57 @@ class LandmarkGenerationTest {
                 var block = blocks.get(layout.place(new Point3i(58, y, z)));
                 if (block != null) assertNotEquals(Part.FOUNDATION, block.part());
             }
+        }
+    }
+
+    @ParameterizedTest @ValueSource(ints = {20, 50, 100})
+    void chooseAnAccessibleContourBeforeTheCliffAndKeepAnUnavoidablePass(int rise) {
+        int direction = rise == 50 ? -1 : 1;
+        for (var mode : List.of("slope", "spur", "closed")) {
+            BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) -> {
+                int u = x - RECIPE.axis().origin().x();
+                int delta = switch (mode) {
+                    // 整段都有高差，只有侧面的自然斜坡可免去崖脚填基。
+                    case "slope" -> z * direction >= 144 ? Math.clamp((u - 1024 + rise * 2) / 4, 0, rise)
+                            : u >= 1024 ? rise : 0;
+                    // 山脊只在粗网两行之间出现，八格中线调查可提前发现。
+                    case "spur" -> u >= 1016 && u < 1032 && Math.abs(z) < 116 ? rise : 0;
+                    default -> u >= 1024 ? rise : 0;
+                };
+                return AnalyticTerrainOracle.dry(64 + delta);
+            };
+            var ridge = new RidgePlanner(RECIPE, new AnchorField(RECIPE));
+            RouteShape route;
+            int calls;
+            try (var oracle = new AnalyticTerrainOracle(terrain, true)) {
+                var cursor = ridge.begin(new SegmentKey(RECIPE.recipeHash(), RECIPE.dimension(), 0), oracle);
+                while (ridge.advance(cursor, 512) != WorkState.DONE) { }
+                route = ridge.finish(cursor);
+                calls = oracle.begun();
+            }
+            var geometry = new SegmentGeometry(route.key(), route.points(), route.localSQ8(), List.of(), Optional.empty(),
+                    route.start(), route.end(), route.searchColumns() + route.boundaryColumns(), route.degradation(), H);
+            var height = new HeightContractPlanner(RECIPE);
+            var prefix = PrefixSummaryIndex.origin();
+            var columns = new HashMap<Point2q, ColumnSample>();
+            for (var p : height.samplePoints(geometry, prefix, List.of()))
+                columns.put(p, terrain.apply(FixedMath.floorBlock(p.xQ8()), FixedMath.floorBlock(p.zQ8())));
+            var plan = new SegmentPlan(geometry, prefix, height.solve(geometry, prefix, List.of(), columns), List.of(), H);
+            var fine = ImportedProductionBoundaryTest.exactIndex(plan, terrain);
+            var solved = WindowHeightEnvelope.solve(RECIPE, List.of(plan), fine).getFirst();
+            int max = 0, previous = -1;
+            for (var station : solved.stations().stations()) {
+                var ground = fine.at(FixedMath.floorBlock(station.point().xQ8()), FixedMath.floorBlock(station.point().zQ8()));
+                max = Math.max(max, station.walkY() - ground.groundTopY() - WallGrade.NORMAL_HEIGHT);
+                if (previous >= 0) assertTrue(Math.abs(previous - station.walkY()) <= 2);
+                previous = station.walkY();
+            }
+            System.out.printf("CONTOUR mode=%s rise=%d extra=%d calls=%d length=%.2f%n",
+                    mode, rise, max, calls, route.localSQ8().getLast() / 256.0);
+            assertTrue(solved.stations().breaks().isEmpty());
+            assertEquals(2049, route.points().size());
+            assertTrue(calls < 5200, "绕行应复用原网格和断面，实际取样 " + calls);
+            assertTrue(mode.equals("closed") ? max <= rise - 4 : max <= 2, mode + " 垫高 " + max);
         }
     }
 
