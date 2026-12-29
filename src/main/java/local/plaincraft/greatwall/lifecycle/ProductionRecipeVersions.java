@@ -22,7 +22,7 @@ final class ProductionRecipeVersions {
     }
 
     static GenerationConfig newWorld(GreatWallConfig.Semantic parameters) {
-        return config(WallRecipeRules.LAND_FIRST_PLANNING, WallRecipeRules.LANTERNS_AND_BARRELS, parameters.landFirstDigest());
+        return config(WallRecipeRules.LAND_FIRST_PLANNING, WallRecipeRules.INTERIORS, parameters.landFirstDigest());
     }
 
     static GenerationConfig config(int algorithm, int version, String parametersHash) {
@@ -58,8 +58,11 @@ final class ProductionRecipeVersions {
             if (WallRecipeRules.hasLandmarks(version)) {
                 fields.put("landmarks", new JsonPrimitive(resourceHash("/data/plaincraft_great_wall/wall_templates/sites.json")));
             }
-            if (version == WallRecipeRules.LANTERNS_AND_BARRELS) {
+            if (WallRecipeRules.lanternsAndBarrels(version)) {
                 fields.put("details-v7", new JsonPrimitive(resourceHash(ImportedWallTemplate.DETAILS_V7)));
+            }
+            if (version == WallRecipeRules.INTERIORS) {
+                fields.put("details-v8", new JsonPrimitive(resourceHash(ImportedWallTemplate.DETAILS_V8)));
             }
         }
         return WorldRecipeGuard.fingerprint(fields);

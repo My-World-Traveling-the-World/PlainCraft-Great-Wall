@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>万里长城 · 云游四海三维建筑图鉴</title>
+<title>万里长城 · 云游四海三维建筑图鉴 · 模板 v5</title>
 <style>:root{
   color-scheme:light;--paper:#fcfbf7;--ink:#243c35;--faded:#69756c;--pine:#195c51;
   --rule:#dbded5;--accent:#a04731;--serif:"STSong","SimSun","Noto Serif CJK SC",serif;
@@ -224,7 +224,7 @@ dt{font-weight:600;margin-top:12px}
   <header>
     <div class="brand">
       <canvas width="120" height="120" id="seal"></canvas>
-      <div><h1>长城营造图鉴</h1><small>云游四海 · 三维建筑图鉴</small></div>
+      <div><h1>长城营造图鉴</h1><small>云游四海 · 模板 v5</small></div>
     </div>
     <div id="modes" role="group" aria-label="浏览方式">
       <button data-mode="rooms" data-icon="floor">内饰</button>
@@ -300,18 +300,18 @@ dt{font-weight:600;margin-top:12px}
 </main>
 <dialog id="guide">
   <div><h2>查看长城</h2><button id="closeGuide" data-icon="close" aria-label="关闭"></button></div>
-  <p>整墙用正式模板逐格拼接。两座角楼转向，烽燧立在墙侧。楼间距离为展示缩短，图鉴材质和水面用于示意。点楼名或缩略图查看单栋，再点整墙全景返回。</p>
+  <p>整墙按模板 v5 逐格拼接。后续版本陆续调整梯脚、灯托、木桶和室内陈设。楼间距离为展示缩短，图鉴材质和水面用于示意。点楼名或缩略图查看单栋，再点整墙全景返回。</p>
   <dl>
     <dt>旋转与平移</dt><dd>拖动旋转，右键或按住 Shift 拖动平移。双击聚焦，滚轮或双指缩放。</dd>
     <dt>切层与拾取</dt><dd>上下键逐层剖切，单击方块查看材质和坐标。Y 0 是模板底板。</dd>
     <dt>接地</dt><dd>选择贴地、抬高 3、6 或 10 格。点击梯口看接阶，拖到负数层看门洞下方。水关的示意水面可单独开关。</dd>
     <dt>屋顶</dt><dd>单独提取楼顶范围，选择檐角、正脊或檐下观察半砖与楼梯。点击外观返回整楼。</dd>
     <dt>建筑与视角</dt><dd>左右键切换建筑。1 到 4 切换轴测、正面、侧面、俯视。R 重置。</dd>
-    <dt>内饰</dt><dd>移开前墙、屋顶和相邻房间，保留原方块与坐标。点「放回整楼」即可查看这个房间在楼内的位置。</dd>
+    <dt>内饰</dt><dd>移开前墙、屋顶和相邻房间。原六类的单栋内饰含试摆家具。点「放回整楼」即可查看这个房间在楼内的位置。</dd>
     <dt>接墙</dt><dd>每个接口自带 12 列直墙。试拼向外再接 24 列，青线指向接缝。临海收尾台仅西端接墙，独立烽燧可切换至登台视角。</dd>
     <dt>战利品</dt><dd>点击箱桶编号查看自动分配的奖励表。图鉴可以反复试抽，游戏内每个容器只在首次搜刮时结算。</dd>
     <dt>夜间驻军</dt><dd>编号标出脚点，箭头表示计划的警戒方向。点选后查看守卫周边的通路与掩体。</dd>
-    <dt>建筑群系</dt><dd>青色边界标出 14 类建筑的到访范围。原六类的单栋内饰含试摆家具，整墙展示正式模板。</dd>
+    <dt>建筑群系</dt><dd>青色边界标出 14 类建筑的到访范围。</dd>
   </dl>
 </dialog>
 <script>
@@ -1777,7 +1777,7 @@ function sidebar(){
       option(label,'',()=>select(tab)).classList.add('link');
     }
     if(part.river)option(riverOn?'隐藏示意水面':'显示示意水面','',toggleRiver);
-    const note=part.original?'单栋含内饰试摆，整墙使用正式模板。':
+    const note=part.original?'单栋含内饰试摆，整墙使用模板 v5。':
       ['独立方墩，南门入内。','西侧带 12 格直墙，东侧临海收口。','两侧各含 12 格原式直墙。'][part.seams.length];
     foot=note+'尺寸按长 × 高 × 宽排列。';
   }else if(mode==='ground'){

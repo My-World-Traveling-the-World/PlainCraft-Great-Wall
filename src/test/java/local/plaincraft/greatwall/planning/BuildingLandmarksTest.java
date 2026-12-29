@@ -31,6 +31,7 @@ class BuildingLandmarksTest {
         if (asset.template(WallRecipeRules.LANTERNS_AND_BARRELS) != asset.template()) {
             checkRotatedBuilding(asset, WallRecipeRules.LANTERNS_AND_BARRELS);
         }
+        checkRotatedBuilding(asset, WallRecipeRules.INTERIORS);
     }
 
     private static void checkRotatedBuilding(Asset asset, int version) {
@@ -68,12 +69,14 @@ class BuildingLandmarksTest {
             var body = cell.components().stream().filter(c -> c.id().equals(site.id())).findFirst().orElseThrow();
             var details = asset.template(version);
             var original = asset.template().cells();
+            var expectedDetails = new HashMap<Point3i, BlockSpec>();
+            var owners = new HashSet<ChunkKey>();
             for (int i = 0; i < details.cells().size(); i++) {
                 var detail = details.cells().get(i);
-                if (detail == original.get(i)) continue;
+                if (i < original.size() && detail == original.get(i)) continue;
                 var pos = layout.place(detail.local());
-                var placed = body.voxels().stream().filter(v -> v.pos().equals(pos)).findFirst().orElseThrow();
-                assertEquals(details.state(detail, layout.rotation()), placed.state());
+                assertNull(expectedDetails.put(pos, details.state(detail, layout.rotation())));
+                owners.add(new ChunkKey(recipe.dimension(), pos.x() >> 4, pos.z() >> 4));
                 if (detail.entity() != null) {
                     assertTrue(body.blockEntities().contains(details.entityIntent(detail, pos, recipe.seed(), site.id())));
                 }
@@ -85,16 +88,24 @@ class BuildingLandmarksTest {
             var before = new HashMap<Point3i, String>();
             for (var c : cell.components()) for (var v : c.voxels())
                 before.put(v.pos(), "minecraft:air{}:fluid=minecraft:empty:be=false");
-            var owners = new HashSet<ChunkKey>();
             var compiler = new ChunkPlanCompiler().window();
             var retained = new HashSet<SpawnSlot>();
             for (var post : building.posts()) {
                 var pos = post.slot().feet();
                 assertTrue(building.zones().stream().anyMatch(zone -> includes(zone.bounds(), pos)));
-                var owner = new ChunkKey(recipe.dimension(), pos.x() >> 4, pos.z() >> 4);
-                if (owners.add(owner)) retained.addAll(compiler.compile(owner, recipe.recipeHash(), List.of(cell), before)
-                        .metadata().spawnSlots());
+                owners.add(new ChunkKey(recipe.dimension(), pos.x() >> 4, pos.z() >> 4));
             }
+            for (var owner : owners) {
+                var chunk = compiler.compile(owner, recipe.recipeHash(), List.of(cell), before);
+                retained.addAll(chunk.metadata().spawnSlots());
+                for (var voxel : chunk.voxels()) {
+                    var state = expectedDetails.remove(voxel.pos());
+                    if (state == null) continue;
+                    assertEquals(site.id(), voxel.component());
+                    assertEquals(state, voxel.state());
+                }
+            }
+            assertTrue(expectedDetails.isEmpty(), () -> "区块施工漏掉楼体细节 " + expectedDetails.keySet());
             assertEquals(Set.copyOf(body.spawnSlots()), retained);
             if (asset == Asset.ENEMY_TOWER) {
                 assertFalse(ImportedGateAccess.hasStairs(site, WallRecipeRules.AUTHORED_ACCESS));

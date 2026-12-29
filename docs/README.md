@@ -4,13 +4,17 @@
 
 ## 文档目录
 
-[整墙 3D 模型](gallery/great-wall.stl) · [下载离线彩色图鉴](https://github.com/My-World-Traveling-the-World/PlainCraft-Great-Wall/raw/refs/heads/main/docs/gallery/index.html) · [14 类建筑到访条件](integration/ftb-quests.md)
+[v8 室内陈设总览](gallery/furnishings.jpg) · [下载 v7 与 v8 室内对照图鉴](https://github.com/My-World-Traveling-the-World/PlainCraft-Great-Wall/raw/refs/heads/main/docs/gallery/furnishings.html)
+
+对照图鉴按实际方块位置绘制 22 处剖面。下载后用浏览器打开，可以拖动分隔线查看同一间屋子的改动。玻璃、植物和木纹用示意色表示，坐标为模板内的局部坐标。
+
+[v5 整墙 3D 模型](gallery/great-wall.stl) · [下载 v5 离线彩色图鉴](https://github.com/My-World-Traveling-the-World/PlainCraft-Great-Wall/raw/refs/heads/main/docs/gallery/index.html) · [14 类建筑到访条件](integration/ftb-quests.md)
 
 ### 1. 玩家与服主指南（`guide/`）
 
 - [安装指南](guide/installation.md)：运行环境、必需依赖、可选联动模组、C2ME 实验探针的版本要求与内置数据包启用方法
 - [快速上手](guide/quick-start.md)：新建世界、加载进度卡片解读与进世界后的施工补建
-- [玩法机制](guide/gameplay.md)：5 种实物楼体、直墙/斜墙与群系调色板、烽火台点燃、战利品、夜间驻军与超平坦展台
+- [玩法机制](guide/gameplay.md) 介绍 v8 的十三种实物楼体与室内陈设、登城马道二、直墙与斜墙、群系调色板、烽火台点燃、战利品、夜间驻军和超平坦展台。
 - [配置参考](guide/configuration.md)：`config/greatwall.json`、Mod Menu / 创建世界按钮、全部配置字段与配方冻结机制
 - [命令手册](guide/commands.md)：`/greatwall` 全量命令树、OP 权限等级与已禁用/受限调试子命令
 - [常见问题](guide/faq.md)：常见疑问、性能预期、存档兼容与故障自查

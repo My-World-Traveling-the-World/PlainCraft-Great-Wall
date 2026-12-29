@@ -35,6 +35,7 @@ import net.minecraft.world.level.block.state.BlockState;
 public final class ImportedWallTemplate {
     public static final String DECORATION = "templateDecoration";
     public static final String DETAILS_V7 = "/data/plaincraft_great_wall/wall_templates/details_v7.json";
+    public static final String DETAILS_V8 = "/data/plaincraft_great_wall/wall_templates/details_v8.json";
     private static final String DIRECTORY = "/data/plaincraft_great_wall/wall_templates/v2/";
     private final Point3i size;
     private final List<Cell> cells;
@@ -82,6 +83,10 @@ public final class ImportedWallTemplate {
         public boolean landmarkOnly() { return dimensions != null; }
 
         public ImportedWallTemplate template(int version) {
+            if (version == WallRecipeRules.INTERIORS) {
+                return Interiors.CACHE.computeIfAbsent(this, asset -> asset.template(WallRecipeRules.LANTERNS_AND_BARRELS)
+                        .withInteriors(asset.name, Interiors.CHANGES.get(asset.name)));
+            }
             if (version != WallRecipeRules.LANTERNS_AND_BARRELS) return template();
             return Details.CACHE.computeIfAbsent(this, asset ->
                     asset.template().withDetails(asset.name, Details.CHANGES.get(asset.name)));
@@ -105,16 +110,24 @@ public final class ImportedWallTemplate {
 
     private static final class Details {
         static final Map<Asset, ImportedWallTemplate> CACHE = new ConcurrentHashMap<>();
-        static final Map<String, List<Change>> CHANGES = load();
+        static final Map<String, List<Change>> CHANGES = loadChanges(DETAILS_V7);
+    }
 
-        private static Map<String, List<Change>> load() {
-            try (var stream = ImportedWallTemplate.class.getResourceAsStream(DETAILS_V7)) {
-                if (stream == null) throw new IOException("缺少楼体修正表");
-                var reader = new InputStreamReader(stream, StandardCharsets.UTF_8);
-                return Map.copyOf(new Gson().fromJson(reader, new TypeToken<Map<String, List<Change>>>() {}));
-            } catch (IOException failure) {
-                throw new IllegalStateException("无法装载 " + DETAILS_V7, failure);
-            }
+    private static final class Interiors {
+        static final Map<Asset, ImportedWallTemplate> CACHE = new ConcurrentHashMap<>();
+        static final Map<String, List<Change>> CHANGES = loadChanges(DETAILS_V8);
+    }
+
+    private static Map<String, List<Change>> loadChanges(String resource) {
+        try (var stream = ImportedWallTemplate.class.getResourceAsStream(resource)) {
+            if (stream == null) throw new IOException("缺少楼体修正表");
+            var reader = new InputStreamReader(stream, StandardCharsets.UTF_8);
+            var changes = new Gson().fromJson(reader, new TypeToken<Map<String, List<Change>>>() {});
+            var names = java.util.Arrays.stream(Asset.values()).map(asset -> asset.name).toList();
+            if (!names.containsAll(changes.keySet())) throw new IOException("修正表包含未知楼体");
+            return Map.copyOf(changes);
+        } catch (IOException failure) {
+            throw new IllegalStateException("无法装载 " + resource, failure);
         }
     }
 
@@ -158,16 +171,48 @@ public final class ImportedWallTemplate {
                 if (change.after() == null || !before.id().equals(change.after().id()) || cell.entity() != null) {
                     throw new IllegalStateException("模板修正状态无效: " + name + " " + cell.local());
                 }
-                var after = BlockCatalog.resolveState(change.after());
-                int index = updatedPalettes.getFirst().size();
-                for (var rotation : Rotation.values()) {
-                    updatedPalettes.get(rotation.ordinal()).add(BlockCatalog.specification(after.rotate(rotation)));
-                }
+                int index = appendState(updatedPalettes, BlockCatalog.resolveState(change.after()));
                 revised.set(i, new Cell(cell.local(), index, cell.localId(), null));
             }
         }
         if (!pending.isEmpty()) throw new IllegalStateException("模板修正缺少原格: " + name + " " + pending.keySet());
         return new ImportedWallTemplate(size, revised, updatedPalettes.stream().map(List::copyOf).toList());
+    }
+
+    /** 仅在 v7 空格追加普通方块，保留原楼体的底板、实体与本地编号。 */
+    private ImportedWallTemplate withInteriors(String name, List<Change> additions) {
+        if (additions == null) return this;
+        var occupied = new BitSet();
+        for (var cell : cells) occupied.set(cell.localId());
+        var revised = new ArrayList<Cell>(cells.size() + additions.size());
+        revised.addAll(cells);
+        var updatedPalettes = palettes.stream().map(ArrayList::new).toList();
+        for (var change : additions) {
+            var to = change.to();
+            if (change.from() != null || change.before() != null || change.after() == null || to == null
+                    || to.x() < 0 || to.x() >= size.x() || to.y() <= 0 || to.y() >= size.y()
+                    || to.z() < 0 || to.z() >= size.z()) {
+                throw new IllegalStateException("室内陈设位置无效: " + name + " " + to);
+            }
+            int localId = (to.y() * size.z() + to.z()) * size.x() + to.x();
+            var state = BlockCatalog.resolveState(change.after());
+            if (occupied.get(localId) || state.isAir() || state.hasBlockEntity() || !state.getFluidState().isEmpty()) {
+                throw new IllegalStateException("室内陈设占位冲突或状态无效: " + name + " " + to);
+            }
+            occupied.set(localId);
+            int index = updatedPalettes.getFirst().indexOf(change.after());
+            if (index < 0) index = appendState(updatedPalettes, state);
+            revised.add(new Cell(to, index, localId, null));
+        }
+        return new ImportedWallTemplate(size, revised, updatedPalettes.stream().map(List::copyOf).toList());
+    }
+
+    private static int appendState(List<ArrayList<BlockSpec>> palettes, BlockState state) {
+        int index = palettes.getFirst().size();
+        for (var rotation : Rotation.values()) {
+            palettes.get(rotation.ordinal()).add(BlockCatalog.specification(state.rotate(rotation)));
+        }
+        return index;
     }
 
     public BlockEntityIntent entityIntent(Cell cell, Point3i world, long worldSeed, SiteId site) {

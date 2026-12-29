@@ -1,18 +1,24 @@
 package local.plaincraft.greatwall.lifecycle;
 
+import com.google.gson.JsonPrimitive;
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.Map;
 import java.util.Optional;
-import java.nio.file.Path;
-import com.google.gson.JsonPrimitive;
 import local.plaincraft.greatwall.component.PairedWallProfile;
 import local.plaincraft.greatwall.geometry.CanonicalCodec;
 import local.plaincraft.greatwall.geometry.DeterministicHash;
 import local.plaincraft.greatwall.model.WallTypes.GenerationConfig;
+import local.plaincraft.greatwall.model.WallTypes.RouteShape;
 import local.plaincraft.greatwall.model.WallTypes.SegmentKey;
+import local.plaincraft.greatwall.model.WallTypes.WorkState;
 import local.plaincraft.greatwall.model.WallTypes.WorldRecipe;
 import local.plaincraft.greatwall.persistence.SegmentCacheStore;
 import local.plaincraft.greatwall.persistence.WorldManifest;
+import local.plaincraft.greatwall.planning.AnchorField;
 import local.plaincraft.greatwall.planning.PlanningFixtures;
+import local.plaincraft.greatwall.planning.RidgePlanner;
+import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -31,13 +37,15 @@ class ProductionRecipeVersionsTest {
         // 独立钉住正式入口，否则新算法可能只在手工构造的夹具中运行。
         var current = ProductionRecipeVersions.newWorld();
         assertEquals(20, current.algorithmVersion());
-        assertEquals(7, current.templateVersion());
+        assertEquals(8, current.templateVersion());
         assertEquals("d25b624d85a0c3eaf70bb8a469d8e81bfd1cac7f50252761eae82a2bec6e443d",
                 ProductionRecipeVersions.templatesHash(5), "旧地标模板摘要应与算法 19 的建档凭据相符");
         assertEquals("bdc71cb3f7e66b4c8a652092446270d4d1d3cd58bd6735c436eff8d1aaa53df7",
                 ProductionRecipeVersions.templatesHash(6), "梯脚配方重开时仍须识别原模板");
         assertEquals("d0fb53f1a1a8928ac7cb816e7ef3ab2b22a85db167031572b8532670bd4d1ccb",
-                ProductionRecipeVersions.templatesHash(7), "灯托与木桶修正表须参与新世界的配方摘要");
+                ProductionRecipeVersions.templatesHash(7), "灯托与木桶配方重开时仍须识别原模板");
+        assertEquals("bac488ef7f9ee9846d98b230eeb8de24891f5173231fe342c0c43f82292a834d",
+                ProductionRecipeVersions.templatesHash(8), "室内陈设配方须同时包含 v7 与 v8 修正表");
         assertNotEquals(ProductionRecipeVersions.templatesHash(4), ProductionRecipeVersions.templatesHash(5));
         assertNotEquals(ProductionRecipeVersions.templatesHash(3), ProductionRecipeVersions.templatesHash(4));
         assertEquals(1, WorldBootstrap.defaultConfig().templateVersion());
@@ -48,8 +56,29 @@ class ProductionRecipeVersionsTest {
         assertNotEquals(ProductionRecipeVersions.templatesHash(2), ProductionRecipeVersions.templatesHash(3));
     }
 
+    @Test void interiorDetailsKeepTheSameRouteAcrossTheRidge() throws Exception {
+        var current = ProductionRecipeVersions.newWorld();
+        var previous = ProductionRecipeVersions.config(20, 7, current.parametersHash());
+        var before = route(recipe(previous));
+        var after = route(recipe(current));
+        assertNotEquals(before.key(), after.key());
+        assertEquals(before.points(), after.points());
+        assertEquals(before.localSQ8(), after.localSQ8());
+        assertEquals(before.searchColumns(), after.searchColumns());
+        assertEquals(before.boundaryColumns(), after.boundaryColumns());
+    }
+
+    private static RouteShape route(WorldRecipe recipe) {
+        var planner = new RidgePlanner(recipe, new AnchorField(recipe));
+        try (var terrain = AnalyticTerrainOracle.ridge(false)) {
+            var cursor = planner.begin(new SegmentKey(recipe.recipeHash(), recipe.dimension(), 0), terrain);
+            while (planner.advance(cursor, 64) != WorkState.DONE) { }
+            return planner.finish(cursor);
+        }
+    }
+
     @ParameterizedTest
-    @CsvSource({"11,3,3", "19,5,6", "20,5,6", "20,6,7"})
+    @CsvSource({"11,3,3", "19,5,6", "20,5,6", "20,6,7", "20,7,8"})
     void changedRouteOrTemplateCannotReuseFrozenGeometry(int oldAlgorithm, int oldTemplate, int currentTemplate,
             @TempDir Path directory) throws Exception {
         var oldConfig = ProductionRecipeVersions.config(oldAlgorithm, oldTemplate, PlanningFixtures.HASH);
@@ -84,7 +113,7 @@ class ProductionRecipeVersionsTest {
         var currentCache = new SegmentCacheStore(directory.resolve("segments"), currentRecipe);
         assertTrue(currentCache.readGeometry(new SegmentKey(currentRecipe.recipeHash(), currentRecipe.dimension(), 4)).isEmpty());
         var file = directory.resolve("fine.bin");
-        var sample = local.plaincraft.greatwall.terrain.AnalyticTerrainOracle.dry(70);
+        var sample = AnalyticTerrainOracle.dry(70);
         var oldIdentity = oldRecipe.recipeHash() + '|' + oldRecipe.terrainHash() + '|' + oldRecipe.dimension();
         var currentIdentity = currentRecipe.recipeHash() + '|' + currentRecipe.terrainHash() + '|' + currentRecipe.dimension();
         var fine = local.plaincraft.greatwall.terrain.FineSampleCache.load(file, oldIdentity);
@@ -94,7 +123,7 @@ class ProductionRecipeVersionsTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"18,4", "18,5", "19,4", "19,5", "20,6", "20,7"})
+    @CsvSource({"18,4", "18,5", "19,4", "19,5", "20,6", "20,7", "20,8"})
     void reopeningAnAuthoredWorldKeepsItsFrozenTemplateAndSlotKeys(int algorithm, int version,
             @TempDir Path directory) throws Exception {
         var manifest = new WorldManifest(directory);
@@ -106,17 +135,19 @@ class ProductionRecipeVersionsTest {
         var opened = WorldRecipeSelection.open(manifest, true, 41, current);
         assertEquals(old, opened.config());
         assertEquals(frozen, opened.saved().orElseThrow());
+        assertEquals(frozen.templatesHash(), ProductionRecipeVersions.templatesHash(opened.config().templateVersion()));
     }
 
-    private static WorldRecipe recipe(GenerationConfig config) {
+    private static WorldRecipe recipe(GenerationConfig config) throws IOException {
         return recipe(config, PlanningFixtures.recipe(41).instance());
     }
 
-    private static WorldRecipe recipe(GenerationConfig config, java.util.UUID instance) {
+    private static WorldRecipe recipe(GenerationConfig config, java.util.UUID instance) throws IOException {
         var base = PlanningFixtures.recipe(41);
         var raw = new WorldRecipe(instance, base.wallId(), base.seed(), base.dimension(),
                 base.frozenSpawn(), base.axis(), base.bounds(), config,
-                base.terrainHash(), base.paletteHash(), base.templatesHash(), base.recipeHash());
+                base.terrainHash(), base.paletteHash(), ProductionRecipeVersions.templatesHash(config.templateVersion()),
+                base.recipeHash());
         var hash = DeterministicHash.sha256(CanonicalCodec.recipe(raw));
         return new WorldRecipe(raw.instance(), hash, raw.seed(), raw.dimension(), raw.frozenSpawn(),
                 raw.axis(), raw.bounds(), config, raw.terrainHash(), raw.paletteHash(), raw.templatesHash(), hash);

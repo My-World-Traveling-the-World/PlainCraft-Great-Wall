@@ -6,6 +6,7 @@ import java.util.HashMap;
 import local.plaincraft.greatwall.component.ImportedWallLayout;
 import local.plaincraft.greatwall.component.ImportedWallTemplate.Asset;
 import local.plaincraft.greatwall.model.WallRecipeRules;
+import local.plaincraft.greatwall.model.WallTypes.IntentKind;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
 import local.plaincraft.greatwall.model.WallTypes.VoxelIntent;
 import net.minecraft.SharedConstants;
@@ -29,7 +30,11 @@ class ImportedShowcaseTest {
     void eachExhibitWritesItsRealBuildingAndAttachedWalls(Asset asset) {
         var feet = new Point3i(-400, -45, asset.ordinal() * 160);
         var plot = ImportedShowcase.plot(asset, 0, 0);
-        var plan = ImportedShowcase.compile(asset, feet, 42, WallRecipeRules.LANTERNS_AND_BARRELS);
+        var previous = ImportedShowcase.compile(asset, feet, 42, WallRecipeRules.LANTERNS_AND_BARRELS);
+        var plan = ImportedShowcase.compile(asset, feet, 42, WallRecipeRules.INTERIORS);
+        assertEquals(previous.bounds(), plan.bounds());
+        assertEquals(previous.requiredRoutes(), plan.requiredRoutes());
+        assertEquals(previous.blockEntities(), plan.blockEntities());
         var writes = new HashMap<Point3i, VoxelIntent>();
         for (int cursor = 0; cursor < plan.voxels().size();) {
             int next = ImportedShowcase.writeSlice(plan, cursor, v -> assertNull(writes.put(v.pos(), v)));
@@ -54,7 +59,12 @@ class ImportedShowcaseTest {
             case SIGNAL -> 5972;
         };
         int arms = asset == Asset.CHENGHAI_TOWER || asset == Asset.COAST ? 1 : 2;
-        assertEquals(building + 678 * 6 * arms, writes.size());
+        int additions = asset.template(WallRecipeRules.INTERIORS).cells().size() - asset.template().cells().size();
+        assertEquals(building + 678 * 6 * arms + additions, writes.size());
+        for (var original : previous.voxels()) {
+            if (original.kind() == IntentKind.SOLID) assertEquals(original, writes.get(original.pos()));
+            else assertFalse(writes.containsKey(original.pos()), "新陈设占用了原展位净空");
+        }
         assertTrue(writes.keySet().stream().allMatch(p -> p.x() >= plot.minX() && p.x() <= plot.maxX()
                 && p.z() >= plot.minZ() && p.z() <= plot.maxZ()));
         if (asset == Asset.BEACON) {
@@ -97,7 +107,7 @@ class ImportedShowcaseTest {
         assertEquals(0, first.completed());
         first.save(root, 0b00101);
         var reopened = ImportedShowcaseReceipt.open(root, false, -42, 90, 100).orElseThrow();
-        assertEquals(new ImportedShowcaseReceipt(-42, 10, 20, 0b00101, 7), reopened);
+        assertEquals(new ImportedShowcaseReceipt(-42, 10, 20, 0b00101, 8), reopened);
         assertTrue(reopened.contains(0));
         assertTrue(reopened.contains(2));
         assertFalse(reopened.contains(1));
@@ -113,7 +123,11 @@ class ImportedShowcaseTest {
         assertEquals("42 10 20 3\n", Files.readString(file));
         var feet = new Point3i(-400, -45, 0);
         var old = ImportedShowcase.compile(Asset.GATE, feet, 42, saved.templateVersion());
-        var current = ImportedShowcase.compile(Asset.GATE, feet, 42, WallRecipeRules.LANTERNS_AND_BARRELS);
+        Files.writeString(file, "42 10 20 1 7\n");
+        var v7 = ImportedShowcaseReceipt.open(root, false, 42, 0, 0).orElseThrow().save(root, 3);
+        assertEquals(7, v7.templateVersion());
+        assertEquals("42 10 20 3 7\n", Files.readString(file));
+        var current = ImportedShowcase.compile(Asset.GATE, feet, 42, v7.templateVersion());
         assertEquals(old.requiredRoutes(), current.requiredRoutes());
         assertEquals(old.blockEntities().size(), current.blockEntities().size());
         assertEquals(2, old.blockEntities().stream().filter(e -> !current.blockEntities().contains(e)).count());

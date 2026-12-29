@@ -20,7 +20,15 @@
 
 ## 🏯 长城三维图鉴
 
-从澄海楼出发，沿城墙穿过关城和三孔水关，一直走到临海收尾台。图鉴按方块原尺寸拼接 14 类建筑，用两座角楼转向，缩短楼间的直墙以便同屏浏览。
+**楼内陈设 · v8**　澄海楼的大堂里摆上了海防沙盘，门楼西厢设了验牒案，水关边可以找到量水尺和备缆轴。下载图鉴后点选楼名，拖动分隔线，对照 13 座楼里的 22 处新陈设。
+
+[![澄海楼、门楼、水关等处的 22 幅室内剖面](docs/gallery/furnishings.jpg)](docs/gallery/furnishings.jpg)
+
+[下载 v7 与 v8 室内对照图鉴](https://github.com/My-World-Traveling-the-World/PlainCraft-Great-Wall/raw/refs/heads/main/docs/gallery/furnishings.html) · [逐楼查看陈设](docs/guide/gameplay.md)
+
+### 沿墙看楼台
+
+从澄海楼出发，沿城墙穿过关城和三孔水关，一直走到临海收尾台。图鉴按模板 v5 的原尺寸拼接 14 类建筑，用两座角楼转向，缩短楼间的直墙以便同屏浏览。部分房间展示设计时的试摆家具。新世界的室内陈设见 [v8 楼体说明](docs/guide/gameplay.md)。
 
 [![整墙三维预览，点击在 GitHub 旋转查看](docs/gallery/preview.jpg)](docs/gallery/great-wall.stl)
 
