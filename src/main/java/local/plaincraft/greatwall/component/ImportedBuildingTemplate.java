@@ -49,10 +49,10 @@ public final class ImportedBuildingTemplate implements ExactFootprintTemplate {
         boolean landmarks = WallRecipeRules.hasLandmarks(version);
         var body = layout.asset() == ImportedWallTemplate.Asset.GATE
                 ? ImportedGateBody.compileInternal(input.site().id(), layout.feet(), layout.rotation(), seed,
-                        evidence.bounds(), evidence.columns()::get, treads, landmarks)
+                        evidence.bounds(), evidence.columns()::get, treads, version)
                 : ImportedTowerBody.compile(layout.asset(), input.site().id(), layout.localAnchor(), layout.feet(),
                         layout.rotation(), seed, evidence.bounds(), evidence.columns()::get,
-                        AuthoredStair.attached(input.site()) ? List.of() : treads, landmarks);
+                        AuthoredStair.attached(input.site()) ? List.of() : treads, version);
         if (AuthoredStair.attached(input.site())) body = AuthoredStair.attach(body, layout, evidence, treads, landmarks);
         return ImportedBuildingGameplay.attach(body, landmarks ? BuildingLandmarks.of(input.site()) : null);
     }

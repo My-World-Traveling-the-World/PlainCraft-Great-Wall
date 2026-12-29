@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 import local.plaincraft.greatwall.diagnostics.WalkwayCollisionCheck;
 import local.plaincraft.greatwall.model.WallTypes.BlockSpec;
 import local.plaincraft.greatwall.model.WallTypes.Bounds;
@@ -30,12 +31,15 @@ public final class ImportedGateGeometry {
         this.walkRoute = List.copyOf(walkRoute);
     }
 
-    private static class Holder {
-        // 同一模板只做一次碰撞取证，避免每个门楼站点或区块重复搜路。
-        private static final ImportedGateGeometry INSTANCE = inspect(ImportedWallTemplate.Asset.GATE.template());
+    private static final ConcurrentHashMap<ImportedWallTemplate, ImportedGateGeometry> CACHE = new ConcurrentHashMap<>();
+
+    public static ImportedGateGeometry gate() {
+        return gate(ImportedWallTemplate.Asset.GATE.template());
     }
 
-    public static ImportedGateGeometry gate() { return Holder.INSTANCE; }
+    static ImportedGateGeometry gate(ImportedWallTemplate template) {
+        return CACHE.computeIfAbsent(template, ImportedGateGeometry::inspect);
+    }
 
     public List<Point3i> walkRoute() { return walkRoute; }
     public Bounds roadVoid() { return ROAD_VOID; }

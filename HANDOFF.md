@@ -1,5 +1,19 @@
 # 万里长城开发指南与交接
 
+## 2026-12-29　楼体灯托、木桶与分片调查
+
+WAYFARING 启用包已按模组 ID 匹配替换，回读摘要与下方正式包一致。实测时新建世界才能看到 v7 修正。核对关城、营寨、临海台的吊灯，水关和门楼的木桶，敌楼南灶及楼体接墙处。
+
+基于 `31518f5c`。新建普通主世界使用算法 20 和模板配方 v7。八座楼体共 18 格修正，首次读取时复用稀疏模板，仅替换对应体素并按原版方块状态生成四个方向。新建超平坦展位在凭据末尾记录模板号，旧四字段凭据按原位置续建和重画。[修正表](src/main/resources/data/plaincraft_great_wall/wall_templates/details_v7.json)
+
+- v5、v6、v7 模板摘要依次为 `d25b624d85a0c3eaf70bb8a469d8e81bfd1cac7f50252761eae82a2bec6e443d`、`bdc71cb3f7e66b4c8a652092446270d4d1d3cd58bd6735c436eff8d1aaa53df7`、`d0fb53f1a1a8928ac7cb816e7ef3ab2b22a85db167031572b8532670bd4d1ccb`。修正表参与 v7 摘要。移动的七只木桶按新位置生成本地编号与战利品种子，楼层、朝向、实体内容和战利品表类别一致。
+- 离线检查覆盖 13 座楼体和马道二共 403,281 格。关城、营寨、临海台分别调整 4、4、2 处木托，原版支撑失败 10 → 0。门楼、敌楼、角楼、烽火台和水关的六面封闭木桶 7 → 0，敌楼南灶的熄灭营火随底桶移动。核对 58 个驻军点、82 格箱子、265 格木桶、马道 512 处半格踏面和 13 条接墙路线摘要。
+- 容器在 4.5 格内有站姿射线直接命中的数量从 318 增至 326。澄海楼另有 20 只柱头装饰桶待实机核实，西廊的一只木桶在翻开竹活板门后可以选中。正式读取入口的 v5、v6 结果逐项匹配原始模板，v7 逐项匹配独立修正副本。见 `build/verification-wall-1229-v7-details/` 和制作工作区 `../_audit/巨构V2/制作/十二轮/长城细节/报告.md`。
+- Q31 使用两条 `OracleLane` 和解析地形对照。两个游标直接启动同一列时实采两次。经 `SiteProbeBatch.Dispatch` 调度后，后批等待时开列数为零。两批同查两列，前批成功共读两次，前批失败或取消共读三次，最后均交付两列。`WallFinePlannerTest` 复核调查列由精采接手后仅入缓存一次。
+- 本机已启用 C2ME 与 `plaincraft-c2me-runtime-qos/build/c2me-qos-patched.jar`、构建报告及十一轮部署记录对应，SHA-256 为 `05973805eb3a5e7e1c885043973b1a45c8c807fb17feda196ba9416d79b141e8`。与旧包逐项比较，差异限于嵌套的 `c2me-fabric-base`，诊断编译所用 RxJava 和 Reactive Streams 两份接口字节一致。`gradle/local-inputs.json` 已登记当前整包摘要。
+- JDK 21.0.5、Gradle 9.4.1，`--offline --dependency-verification=strict --max-workers=2 --no-build-cache`。旧锁定包和本机启用包分别复测同一组 70 类 674 项，两轮失败、错误、跳过均为零，含 Q31 六类 74 项。日志为 `build/verification-wall-1229-v7.log`、`build/verification-wall-1229-v7-current.log`。第二轮强制重编主源码、JUnit 与 GameTest 源码，再执行定向 JUnit、`remapJar verifyReleaseArtifacts`。
+- 两轮正式包相同，`build/libs/plaincraft-great-wall-0.7.156-api-standardization.jar` 共 2,679,532 字节，SHA-256 `569e35aaaf8888ff6cfc23752029d70fcfc1343b0205c45fbc1d6cad1c16725b`。正式包中 13 份 NBT 逐项匹配原来源清单，`details_v7.json` 与候选表的 SHA-256 均为 `67673bee1e70ec3f0c47402ea275fa2b0f90a3354faa837c66286585cef45227`。实机开桶、灯光传播及重开补建待后续核对。
+
 ## 2026-12-29　山口选线、梯脚接地与加载施工
 
 基于 `1eae9f7b0b`。新建普通主世界采用算法 20 和模板配方 v6，沿用十四类建筑。算法 18、19 与模板 v4、v5 的四种已有组合按建档配置重开。启动顺序为河流就绪、长城持久化计划并发布保护、道路开始规划。长城随区块加载施工。[玩法说明](docs/guide/gameplay.md)

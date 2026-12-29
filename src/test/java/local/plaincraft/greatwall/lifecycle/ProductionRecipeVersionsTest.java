@@ -31,10 +31,13 @@ class ProductionRecipeVersionsTest {
         // 独立钉住正式入口，否则新算法可能只在手工构造的夹具中运行。
         var current = ProductionRecipeVersions.newWorld();
         assertEquals(20, current.algorithmVersion());
-        assertEquals(6, current.templateVersion());
+        assertEquals(7, current.templateVersion());
         assertEquals("d25b624d85a0c3eaf70bb8a469d8e81bfd1cac7f50252761eae82a2bec6e443d",
                 ProductionRecipeVersions.templatesHash(5), "旧地标模板摘要应与算法 19 的建档凭据相符");
-        assertNotEquals(ProductionRecipeVersions.templatesHash(5), ProductionRecipeVersions.templatesHash(6));
+        assertEquals("bdc71cb3f7e66b4c8a652092446270d4d1d3cd58bd6735c436eff8d1aaa53df7",
+                ProductionRecipeVersions.templatesHash(6), "梯脚配方重开时仍须识别原模板");
+        assertEquals("d0fb53f1a1a8928ac7cb816e7ef3ab2b22a85db167031572b8532670bd4d1ccb",
+                ProductionRecipeVersions.templatesHash(7), "灯托与木桶修正表须参与新世界的配方摘要");
         assertNotEquals(ProductionRecipeVersions.templatesHash(4), ProductionRecipeVersions.templatesHash(5));
         assertNotEquals(ProductionRecipeVersions.templatesHash(3), ProductionRecipeVersions.templatesHash(4));
         assertEquals(1, WorldBootstrap.defaultConfig().templateVersion());
@@ -46,7 +49,7 @@ class ProductionRecipeVersionsTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"11,3,3", "19,5,6", "20,5,6"})
+    @CsvSource({"11,3,3", "19,5,6", "20,5,6", "20,6,7"})
     void changedRouteOrTemplateCannotReuseFrozenGeometry(int oldAlgorithm, int oldTemplate, int currentTemplate,
             @TempDir Path directory) throws Exception {
         var oldConfig = ProductionRecipeVersions.config(oldAlgorithm, oldTemplate, PlanningFixtures.HASH);
@@ -91,7 +94,7 @@ class ProductionRecipeVersionsTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"18,4", "18,5", "19,4", "19,5", "20,6"})
+    @CsvSource({"18,4", "18,5", "19,4", "19,5", "20,6", "20,7"})
     void reopeningAnAuthoredWorldKeepsItsFrozenTemplateAndSlotKeys(int algorithm, int version,
             @TempDir Path directory) throws Exception {
         var manifest = new WorldManifest(directory);

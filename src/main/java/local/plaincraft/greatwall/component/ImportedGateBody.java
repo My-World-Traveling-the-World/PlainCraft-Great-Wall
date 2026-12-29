@@ -8,6 +8,7 @@ import java.util.function.Function;
 import local.plaincraft.greatwall.diagnostics.CompiledAllocation;
 import local.plaincraft.greatwall.generation.SurfaceProbe;
 import local.plaincraft.greatwall.model.WallFailure;
+import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import net.minecraft.world.level.block.Rotation;
 
@@ -25,21 +26,22 @@ public final class ImportedGateBody {
 
     public static ComponentVoxels compile(SiteId site, Point3i wallFeet, Rotation rotation, long worldSeed) {
         // 离线核对模板本体时没有地形，不假造平地证据把它当作施工结果。
-        return compileInternal(site, wallFeet, rotation, worldSeed, null, null, List.of(), true);
+        return compileInternal(site, wallFeet, rotation, worldSeed, null, null, List.of(), WallRecipeRules.GROUNDED_STAIRS);
     }
 
     public static ComponentVoxels compileOnTerrain(SiteId site, Point3i wallFeet, Rotation rotation, long worldSeed,
             DimensionBounds limits, Function<Point3i, SurfaceProbe.ColumnView> columns) {
         return compileInternal(site, wallFeet, rotation, worldSeed,
-                java.util.Objects.requireNonNull(limits), java.util.Objects.requireNonNull(columns), List.of(), true);
+                java.util.Objects.requireNonNull(limits), java.util.Objects.requireNonNull(columns), List.of(),
+                WallRecipeRules.GROUNDED_STAIRS);
     }
 
     static ComponentVoxels compileInternal(SiteId site, Point3i wallFeet, Rotation rotation, long worldSeed,
             DimensionBounds limits, Function<Point3i, SurfaceProbe.ColumnView> columns,
-            List<ImportedGateAccess.Tread> treads, boolean byColumn) {
+            List<ImportedGateAccess.Tread> treads, int version) {
         if (site.kind() != SiteKind.GATE) throw new IllegalArgumentException("门楼本体只接受 GATE 站点");
-        var geometry = ImportedGateGeometry.gate();
-        var template = ImportedWallTemplate.Asset.GATE.template();
+        var template = ImportedWallTemplate.Asset.GATE.template(version);
+        var geometry = ImportedGateGeometry.gate(template);
         var walk = geometry.walkRoute();
         var road = geometry.roadVoid();
         int roadVolume = (road.maxXExclusive() - road.minX()) * (road.maxYExclusive() - road.minY())
@@ -84,7 +86,7 @@ public final class ImportedGateBody {
             }
             // 只延长真底板的列；把地下的实际落块也纳入构件包络及后续区块证明。
             base = Math.min(base, Foundation.PROFILE.append(voxels, site, p -> geometry.place(p, wallFeet, rotation),
-                    rotation, limits, columns, byColumn));
+                    rotation, limits, columns, WallRecipeRules.hasLandmarks(version)));
         }
         var bounds = new Bounds(Math.min(a.x(), b.x()), base, Math.min(a.z(), b.z()),
                 Math.max(a.x(), b.x()) + 1, b.y() + 1, Math.max(a.z(), b.z()) + 1);

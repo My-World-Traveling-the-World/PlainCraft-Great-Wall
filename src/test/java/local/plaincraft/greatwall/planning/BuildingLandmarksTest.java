@@ -27,7 +27,13 @@ class BuildingLandmarksTest {
 
     @ParameterizedTest @EnumSource(Asset.class)
     void rotatedPostsSurviveRealTemplateAndOwnerArbitration(Asset asset) {
-        int version = WallRecipeRules.LANDMARKS;
+        checkRotatedBuilding(asset, WallRecipeRules.LANDMARKS);
+        if (asset.template(WallRecipeRules.LANTERNS_AND_BARRELS) != asset.template()) {
+            checkRotatedBuilding(asset, WallRecipeRules.LANTERNS_AND_BARRELS);
+        }
+    }
+
+    private static void checkRotatedBuilding(Asset asset, int version) {
         var recipe = AuthoredAccessTest.recipe(version);
         int expected = switch (asset) {
             case BEACON, ENEMY_TOWER -> 3;
@@ -60,6 +66,18 @@ class BuildingLandmarksTest {
             var cell = ImportedProductionPlanTest.planner(recipe).resolve(
                     ImportedProductionPlanTest.input(f, site.globalSQ8() / (64 * 256), List.of()));
             var body = cell.components().stream().filter(c -> c.id().equals(site.id())).findFirst().orElseThrow();
+            var details = asset.template(version);
+            var original = asset.template().cells();
+            for (int i = 0; i < details.cells().size(); i++) {
+                var detail = details.cells().get(i);
+                if (detail == original.get(i)) continue;
+                var pos = layout.place(detail.local());
+                var placed = body.voxels().stream().filter(v -> v.pos().equals(pos)).findFirst().orElseThrow();
+                assertEquals(details.state(detail, layout.rotation()), placed.state());
+                if (detail.entity() != null) {
+                    assertTrue(body.blockEntities().contains(details.entityIntent(detail, pos, recipe.seed(), site.id())));
+                }
+            }
             var corridor = CorridorIndex.prepareStartupWindow(new PlanWindow(List.of(plan)), recipe);
             var building = corridor.building(site.id());
             assertEquals(BuildingLandmarks.of(site), building);

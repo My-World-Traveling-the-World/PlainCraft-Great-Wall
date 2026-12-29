@@ -13,6 +13,8 @@ public final class WallRecipeRules {
     public static final int LANDMARKS = 5;
     /** 敌楼转身平台和烽火台梯脚纳入地形定高及续阶。 */
     public static final int GROUNDED_STAIRS = 6;
+    /** 调整悬灯托座和遮挡木桶，已冻结的世界沿用原坐标和容器收据。 */
+    public static final int LANTERNS_AND_BARRELS = 7;
     private static final int FIRST_LAND_FIRST_PLANNING = 2;
     // 横向找山口、按实物墙幅定高和山地变坡都会改变几何及施工凭据。
     private static final int FIRST_TERRAIN_FOLLOWING = 15;
@@ -59,7 +61,7 @@ public final class WallRecipeRules {
     }
 
     public static boolean groundedStairs(int version) {
-        return version == GROUNDED_STAIRS;
+        return version == GROUNDED_STAIRS || version == LANTERNS_AND_BARRELS;
     }
 
     public static boolean weathers(int version) {

@@ -13,6 +13,7 @@ import local.plaincraft.greatwall.diagnostics.CompiledAllocation;
 import local.plaincraft.greatwall.diagnostics.WalkwayCollisionCheck;
 import local.plaincraft.greatwall.generation.SurfaceProbe;
 import local.plaincraft.greatwall.model.WallFailure;
+import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.BlockCatalog;
 import net.minecraft.core.BlockPos;
@@ -31,27 +32,36 @@ public final class ImportedTowerBody {
 
     private static final class Profiles {
         // 模板、地基和碰撞证据只取一次，避免每个区块重扫整座塔楼。
-        static final Map<Asset, Profile> CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+        static final Map<ImportedWallTemplate, Profile> CACHE = new java.util.concurrent.ConcurrentHashMap<>();
     }
 
     private record Profile(ImportedTemplateFoundation foundation, List<Point3i> route) {}
 
     /** 让定高与施工共用同一套承重列。楼檐、拱顶和院外空地不参与地坪取高。 */
     public static Iterable<Point3i> foundationColumns(Asset asset) {
-        return Profiles.CACHE.computeIfAbsent(asset, ImportedTowerBody::inspect).foundation().bottom().keySet();
+        return foundationColumns(asset, WallRecipeRules.GROUNDED_STAIRS);
+    }
+
+    public static Iterable<Point3i> foundationColumns(Asset asset, int version) {
+        return profile(asset, asset.template(version)).foundation().bottom().keySet();
+    }
+
+    private static Profile profile(Asset asset, ImportedWallTemplate template) {
+        return Profiles.CACHE.computeIfAbsent(template, current -> inspect(asset, current));
     }
 
     public static ComponentVoxels compile(Asset asset, SiteId site, Point3i localAnchor, Point3i worldAnchor,
             Rotation rotation, long seed, DimensionBounds limits, Function<Point3i, SurfaceProbe.ColumnView> columns) {
-        return compile(asset, site, localAnchor, worldAnchor, rotation, seed, limits, columns, List.of(), true);
+        return compile(asset, site, localAnchor, worldAnchor, rotation, seed, limits, columns, List.of(),
+                WallRecipeRules.GROUNDED_STAIRS);
     }
 
     static ComponentVoxels compile(Asset asset, SiteId site, Point3i localAnchor, Point3i worldAnchor,
             Rotation rotation, long seed, DimensionBounds limits, Function<Point3i, SurfaceProbe.ColumnView> columns,
-            List<ImportedGateAccess.Tread> treads, boolean byColumn) {
+            List<ImportedGateAccess.Tread> treads, int version) {
         if (asset == Asset.GATE) throw new IllegalArgumentException("门楼有独立穿行净空，应使用门楼本体编译器");
-        var template = asset.template();
-        var profile = Profiles.CACHE.computeIfAbsent(asset, ImportedTowerBody::inspect);
+        var template = asset.template(version);
+        var profile = profile(asset, template);
         Function<Point3i, Point3i> place = local -> ImportedWallPorts.place(local, localAnchor, worldAnchor, rotation);
         var size = template.size();
         var a = place.apply(new Point3i(0, 0, 0));
@@ -95,7 +105,7 @@ public final class ImportedTowerBody {
             }
         }
         int lowest = limits == null ? a.y() : Math.min(a.y(), profile.foundation().append(voxels, site,
-                place::apply, rotation, limits, columns, byColumn));
+                place::apply, rotation, limits, columns, WallRecipeRules.hasLandmarks(version)));
         var bounds = new Bounds(Math.min(a.x(), b.x()), lowest, Math.min(a.z(), b.z()),
                 Math.max(a.x(), b.x()) + 1, b.y() + 1, Math.max(a.z(), b.z()) + 1);
         if (!treads.isEmpty()) bounds = ImportedGateAccess.append(voxels, site, bounds, treads, profile.foundation());
@@ -103,8 +113,7 @@ public final class ImportedTowerBody {
                 List.of(profile.route().stream().map(place).toList()));
     }
 
-    private static Profile inspect(Asset asset) {
-        var template = asset.template();
+    private static Profile inspect(Asset asset, ImportedWallTemplate template) {
         var ports = ImportedWallPorts.of(asset);
         var start = ports.getFirst().feet();
         var end = asset == Asset.COAST ? new Point3i(38, 15, 14) : ports.getLast().feet();

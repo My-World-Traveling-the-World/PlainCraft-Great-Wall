@@ -4,7 +4,7 @@
 
 ## 1. 十三种实物楼体、登城马道二与沿线分布
 
-新建普通主世界使用模板配方 v6（`GROUNDED_STAIRS`）。十三种楼体位于 `data/plaincraft_great_wall/wall_templates/v2/`，登城马道二位于 `assets/plaincraft-great-wall/templates/stair2.csv`。里程沿墙中线量取，每 3,600 格重复一轮。下表为调整地形前的位置，双箱按两格计数。[整墙三维模型](../gallery/great-wall.stl) · [彩色离线图鉴](https://github.com/My-World-Traveling-the-World/PlainCraft-Great-Wall/raw/refs/heads/main/docs/gallery/index.html)
+新建普通主世界使用模板配方 v7（`LANTERNS_AND_BARRELS`）。十三种楼体位于 `data/plaincraft_great_wall/wall_templates/v2/`，登城马道二位于 `assets/plaincraft-great-wall/templates/stair2.csv`。里程沿墙中线量取，每 3,600 格重复一轮。下表为调整地形前的位置，双箱按两格计数。[整墙三维模型](../gallery/great-wall.stl) · [彩色离线图鉴](https://github.com/My-World-Traveling-the-World/PlainCraft-Great-Wall/raw/refs/heads/main/docs/gallery/index.html)
 
 | 模板标识 | 中文名称 | 尺寸 (`X × Y × Z`) | 非空气方块数 | 方块实体 / 战利品容器 | 分布规律（弧长距离） |
 | --- | --- | --- | ---: | ---: | --- |
@@ -25,6 +25,7 @@
 
 - **自适应选址**。先排关口、角楼、烽火台，再以 32 格步长在前后 160 格内找能接墙的楼址。地形、水域和接墙空间可能减少最终楼数。
 - **有限墙收尾**。新建世界的临海台固定在终点前 24 格。末段较短时，规划器把上一段的进墙端和末段楼脚合在一起检查，两段共用同一座台和同一接墙高度。缺少可靠支撑时仍保留原有收口规则。
+- **灯托与木桶**。v7 调整关城、驻军营寨与临海台的十处木托，让悬灯有平整的挂点。门楼、敌楼、角楼、烽火台和水关合计挪开七只木桶，露出原先被围住的七只桶。敌楼南灶的熄灭营火随底桶一起移动。旧世界按建档配方续建。
 - **登城**。烽火台内侧的登城马道二保留 8 格净宽，定高时查到末级外的第一排落脚点，两道栏墙和外侧收边跟着末级延伸。门楼两翼各宽 9 格，外侧接矮墙。敌楼北口有 2 × 2 转身平台，左右各接 2 格宽的楼梯，西侧在凸台前折向外。天然脊顶与门槛齐平时保留地面，向两侧低处继续铺梯。每向外一格下降半格，各列分别贴地收尾。普通墙边留 2 格，楼台边留 4 格，入口和踏步边留 6 格。
 - **主动预生成**。装有配套 Chunky AutoGen 时，权限等级 2 的玩家可在主世界执行 `/greatwall chunky`。命令取已发布的长城群系走廊，包含楼体外扩范围，跳过已有完整区块。进度和取消分别用 `/greatwall chunky status`、`/greatwall chunky cancel`。平时按自然区块加载施工。
 - **地基与门洞**。门楼按五格宽门洞和两翼踏步定高。关城、驻军营寨和独立烽燧按实际楼脚、通道与梯口定高，院外空地单独处理。其余楼体参考 5 × 5 天然地表的中位数，允许局部高点嵌入墙基最多 5 格。底板逐列向下延续到承重面，例如马道用圆石，角楼保留石头、磨制安山岩与凝灰岩砖的分界。石砖半砖下用石砖承重，关城门洞保留通行空间，两端按实际地面续接半格台阶。
@@ -111,7 +112,7 @@
 
 - `ImportedShowcase` 会在出生点西侧（`spawnX - 400`, `spawnZ + 160 * ordinal`）按每刻最多 `4000` 方块的速度铺设 13 座实物楼体与各自 `24` 格直墙接缝展示区，并向 `WallRoadGuard` 发布矩形保护范围。
 - 登城马道二与烽火台共用展位、接墙开口和完工记录。从地面可以沿八格宽的踏步登上烽火台。
-- 完整保存世界后，`ImportedShowcaseReceipt` 记录十三处展位的完工状态。重进世界时只续建未完工的展位。需要重画全部展位时使用 `/greatwall restamp`。
+- 新建展区使用 v7，`ImportedShowcaseReceipt` 保存模板版本和十三处展位的完工状态。重进世界时只续建未完工的展位。`/greatwall restamp` 按首次建档的布局重画展位，旧展区沿用原来的灯托和木桶位置。
 
 ## 7. 快捷键说明
 

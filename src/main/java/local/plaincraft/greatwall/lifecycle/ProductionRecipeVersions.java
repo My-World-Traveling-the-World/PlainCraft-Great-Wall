@@ -5,6 +5,7 @@ import com.google.gson.JsonPrimitive;
 import java.io.IOException;
 import java.util.Locale;
 import java.util.TreeMap;
+import local.plaincraft.greatwall.component.ImportedWallTemplate;
 import local.plaincraft.greatwall.component.ImportedWallTemplate.Asset;
 import local.plaincraft.greatwall.component.PairedWallProfile;
 import local.plaincraft.greatwall.config.GreatWallConfig;
@@ -21,7 +22,7 @@ final class ProductionRecipeVersions {
     }
 
     static GenerationConfig newWorld(GreatWallConfig.Semantic parameters) {
-        return config(WallRecipeRules.LAND_FIRST_PLANNING, WallRecipeRules.GROUNDED_STAIRS, parameters.landFirstDigest());
+        return config(WallRecipeRules.LAND_FIRST_PLANNING, WallRecipeRules.LANTERNS_AND_BARRELS, parameters.landFirstDigest());
     }
 
     static GenerationConfig config(int algorithm, int version, String parametersHash) {
@@ -56,6 +57,9 @@ final class ProductionRecipeVersions {
             }
             if (WallRecipeRules.hasLandmarks(version)) {
                 fields.put("landmarks", new JsonPrimitive(resourceHash("/data/plaincraft_great_wall/wall_templates/sites.json")));
+            }
+            if (version == WallRecipeRules.LANTERNS_AND_BARRELS) {
+                fields.put("details-v7", new JsonPrimitive(resourceHash(ImportedWallTemplate.DETAILS_V7)));
             }
         }
         return WorldRecipeGuard.fingerprint(fields);

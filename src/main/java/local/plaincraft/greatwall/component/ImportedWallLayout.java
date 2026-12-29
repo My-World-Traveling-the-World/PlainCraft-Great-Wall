@@ -3,6 +3,7 @@ package local.plaincraft.greatwall.component;
 import java.util.List;
 import java.util.Objects;
 import local.plaincraft.greatwall.component.ImportedWallTemplate.Asset;
+import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.Bounds;
 import local.plaincraft.greatwall.model.WallTypes.ComponentVoxels;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
@@ -56,17 +57,22 @@ public record ImportedWallLayout(Asset asset, Point3i feet, Rotation rotation) {
     }
 
     public ComponentVoxels compileStraight(SiteId site, long seed, int length) {
-        var body = compileBody(site, seed);
+        return compileStraight(site, seed, length, WallRecipeRules.GROUNDED_STAIRS);
+    }
+
+    public ComponentVoxels compileStraight(SiteId site, long seed, int length, int version) {
+        var body = compileBody(site, seed, version);
         if (asset == Asset.BEACON) body = AuthoredStair.attach(body, this, null, List.of(), true);
         return ImportedWallSeam.attach(body, ports(), length);
     }
 
-    private ComponentVoxels compileBody(SiteId site, long seed) {
-        if (!size().equals(asset.template().size())) {
+    private ComponentVoxels compileBody(SiteId site, long seed, int version) {
+        if (!size().equals(asset.template(version).size())) {
             throw new IllegalStateException("实物模板尺寸与预告的占地不符: " + asset);
         }
-        return asset == Asset.GATE ? ImportedGateBody.compile(site, feet, rotation, seed)
-                : ImportedTowerBody.compile(asset, site, localAnchor(), feet, rotation, seed, null, null);
+        return asset == Asset.GATE
+                ? ImportedGateBody.compileInternal(site, feet, rotation, seed, null, null, List.of(), version)
+                : ImportedTowerBody.compile(asset, site, localAnchor(), feet, rotation, seed, null, null, List.of(), version);
     }
 
     private Point3i size() {

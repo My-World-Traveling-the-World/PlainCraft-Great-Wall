@@ -1,0 +1,422 @@
+{
+  "beacon": [
+    {
+      "from": {
+        "x": 29,
+        "y": 24,
+        "z": 9
+      },
+      "to": {
+        "x": 28,
+        "y": 24,
+        "z": 9
+      },
+      "before": {
+        "id": "minecraft:barrel",
+        "properties": {
+          "facing": "west",
+          "open": "false"
+        }
+      }
+    }
+  ],
+  "camp": [
+    {
+      "from": {
+        "x": 61,
+        "y": 4,
+        "z": 9
+      },
+      "before": {
+        "id": "minecraft:oak_stairs",
+        "properties": {
+          "facing": "north",
+          "half": "top",
+          "shape": "straight",
+          "waterlogged": "false"
+        }
+      },
+      "after": {
+        "id": "minecraft:oak_stairs",
+        "properties": {
+          "facing": "north",
+          "half": "bottom",
+          "shape": "straight",
+          "waterlogged": "false"
+        }
+      }
+    },
+    {
+      "from": {
+        "x": 67,
+        "y": 4,
+        "z": 9
+      },
+      "before": {
+        "id": "minecraft:oak_stairs",
+        "properties": {
+          "facing": "north",
+          "half": "top",
+          "shape": "straight",
+          "waterlogged": "false"
+        }
+      },
+      "after": {
+        "id": "minecraft:oak_stairs",
+        "properties": {
+          "facing": "north",
+          "half": "bottom",
+          "shape": "straight",
+          "waterlogged": "false"
+        }
+      }
+    },
+    {
+      "from": {
+        "x": 40,
+        "y": 6,
+        "z": 9
+      },
+      "before": {
+        "id": "minecraft:spruce_stairs",
+        "properties": {
+          "facing": "north",
+          "half": "top",
+          "shape": "straight",
+          "waterlogged": "false"
+        }
+      },
+      "after": {
+        "id": "minecraft:spruce_stairs",
+        "properties": {
+          "facing": "north",
+          "half": "bottom",
+          "shape": "straight",
+          "waterlogged": "false"
+        }
+      }
+    },
+    {
+      "from": {
+        "x": 48,
+        "y": 6,
+        "z": 9
+      },
+      "before": {
+        "id": "minecraft:spruce_stairs",
+        "properties": {
+          "facing": "north",
+          "half": "top",
+          "shape": "straight",
+          "waterlogged": "false"
+        }
+      },
+      "after": {
+        "id": "minecraft:spruce_stairs",
+        "properties": {
+          "facing": "north",
+          "half": "bottom",
+          "shape": "straight",
+          "waterlogged": "false"
+        }
+      }
+    }
+  ],
+  "coast": [
+    {
+      "from": {
+        "x": 24,
+        "y": 18,
+        "z": 18
+      },
+      "before": {
+        "id": "minecraft:spruce_stairs",
+        "properties": {
+          "facing": "south",
+          "half": "top",
+          "shape": "straight",
+          "waterlogged": "false"
+        }
+      },
+      "after": {
+        "id": "minecraft:spruce_stairs",
+        "properties": {
+          "facing": "south",
+          "half": "bottom",
+          "shape": "straight",
+          "waterlogged": "false"
+        }
+      }
+    },
+    {
+      "from": {
+        "x": 28,
+        "y": 18,
+        "z": 18
+      },
+      "before": {
+        "id": "minecraft:spruce_stairs",
+        "properties": {
+          "facing": "south",
+          "half": "top",
+          "shape": "straight",
+          "waterlogged": "false"
+        }
+      },
+      "after": {
+        "id": "minecraft:spruce_stairs",
+        "properties": {
+          "facing": "south",
+          "half": "bottom",
+          "shape": "straight",
+          "waterlogged": "false"
+        }
+      }
+    }
+  ],
+  "corner_tower": [
+    {
+      "from": {
+        "x": 25,
+        "y": 15,
+        "z": 25
+      },
+      "to": {
+        "x": 24,
+        "y": 15,
+        "z": 25
+      },
+      "before": {
+        "id": "minecraft:barrel",
+        "properties": {
+          "facing": "up",
+          "open": "false"
+        }
+      }
+    }
+  ],
+  "enemy_tower": [
+    {
+      "from": {
+        "x": 33,
+        "y": 15,
+        "z": 22
+      },
+      "to": {
+        "x": 36,
+        "y": 15,
+        "z": 23
+      },
+      "before": {
+        "id": "minecraft:barrel",
+        "properties": {
+          "facing": "up",
+          "open": "false"
+        }
+      }
+    },
+    {
+      "from": {
+        "x": 33,
+        "y": 16,
+        "z": 22
+      },
+      "to": {
+        "x": 36,
+        "y": 16,
+        "z": 23
+      },
+      "before": {
+        "id": "minecraft:campfire",
+        "properties": {
+          "facing": "south",
+          "lit": "false",
+          "signal_fire": "false",
+          "waterlogged": "false"
+        }
+      }
+    }
+  ],
+  "gate": [
+    {
+      "from": {
+        "x": 48,
+        "y": 16,
+        "z": 10
+      },
+      "to": {
+        "x": 50,
+        "y": 16,
+        "z": 10
+      },
+      "before": {
+        "id": "minecraft:barrel",
+        "properties": {
+          "facing": "north",
+          "open": "false"
+        }
+      }
+    },
+    {
+      "from": {
+        "x": 47,
+        "y": 17,
+        "z": 18
+      },
+      "to": {
+        "x": 48,
+        "y": 17,
+        "z": 11
+      },
+      "before": {
+        "id": "minecraft:barrel",
+        "properties": {
+          "facing": "east",
+          "open": "false"
+        }
+      }
+    }
+  ],
+  "pass": [
+    {
+      "from": {
+        "x": 77,
+        "y": 4,
+        "z": 22
+      },
+      "before": {
+        "id": "minecraft:oak_stairs",
+        "properties": {
+          "facing": "north",
+          "half": "top",
+          "shape": "straight",
+          "waterlogged": "false"
+        }
+      },
+      "after": {
+        "id": "minecraft:oak_stairs",
+        "properties": {
+          "facing": "north",
+          "half": "bottom",
+          "shape": "straight",
+          "waterlogged": "false"
+        }
+      }
+    },
+    {
+      "from": {
+        "x": 83,
+        "y": 4,
+        "z": 22
+      },
+      "before": {
+        "id": "minecraft:oak_stairs",
+        "properties": {
+          "facing": "north",
+          "half": "top",
+          "shape": "straight",
+          "waterlogged": "false"
+        }
+      },
+      "after": {
+        "id": "minecraft:oak_stairs",
+        "properties": {
+          "facing": "north",
+          "half": "bottom",
+          "shape": "straight",
+          "waterlogged": "false"
+        }
+      }
+    },
+    {
+      "from": {
+        "x": 54,
+        "y": 26,
+        "z": 58
+      },
+      "before": {
+        "id": "minecraft:spruce_stairs",
+        "properties": {
+          "facing": "north",
+          "half": "top",
+          "shape": "straight",
+          "waterlogged": "false"
+        }
+      },
+      "after": {
+        "id": "minecraft:spruce_stairs",
+        "properties": {
+          "facing": "north",
+          "half": "bottom",
+          "shape": "straight",
+          "waterlogged": "false"
+        }
+      }
+    },
+    {
+      "from": {
+        "x": 62,
+        "y": 26,
+        "z": 58
+      },
+      "before": {
+        "id": "minecraft:spruce_stairs",
+        "properties": {
+          "facing": "north",
+          "half": "top",
+          "shape": "straight",
+          "waterlogged": "false"
+        }
+      },
+      "after": {
+        "id": "minecraft:spruce_stairs",
+        "properties": {
+          "facing": "north",
+          "half": "bottom",
+          "shape": "straight",
+          "waterlogged": "false"
+        }
+      }
+    }
+  ],
+  "water": [
+    {
+      "from": {
+        "x": 26,
+        "y": 15,
+        "z": 7
+      },
+      "to": {
+        "x": 28,
+        "y": 15,
+        "z": 6
+      },
+      "before": {
+        "id": "minecraft:barrel",
+        "properties": {
+          "facing": "south",
+          "open": "false"
+        }
+      }
+    },
+    {
+      "from": {
+        "x": 62,
+        "y": 15,
+        "z": 7
+      },
+      "to": {
+        "x": 64,
+        "y": 15,
+        "z": 6
+      },
+      "before": {
+        "id": "minecraft:barrel",
+        "properties": {
+          "facing": "south",
+          "open": "false"
+        }
+      }
+    }
+  ]
+}

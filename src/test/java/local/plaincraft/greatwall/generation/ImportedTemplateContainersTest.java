@@ -1,5 +1,6 @@
 package local.plaincraft.greatwall.generation;
 
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -13,11 +14,18 @@ import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.model.WallTypes.BlockSpec;
 import local.plaincraft.greatwall.geometry.CanonicalCodec;
 import local.plaincraft.greatwall.model.WallFailure;
+import local.plaincraft.greatwall.terrain.BlockCatalog;
 import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Rotation;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ImportedTemplateContainersTest {
@@ -26,15 +34,16 @@ class ImportedTemplateContainersTest {
         Bootstrap.bootStrap();
     }
 
-    @Test void allRealTemplatesGiveEveryChestAndBarrelASeedWithoutCopyingSampleStock() {
+    @ParameterizedTest @ValueSource(ints = {5, 6, 7})
+    void allRealTemplatesGiveEveryChestAndBarrelASeedWithoutCopyingSampleStock(int version) {
         // 用实物数量防空转：漏掉整个模板或一类容器都不能只靠循环内部的断言放行。
         int[] solids = {37522, 19812, 9253, 9119, 117425, 90400, 10104, 16552, 28892, 17156, 27709, 10261, 5972};
         int[] entities = {44, 73, 23, 52, 439, 114, 21, 33, 58, 13, 68, 13, 15};
         int[] containers = {18, 21, 4, 25, 142, 44, 11, 16, 17, 7, 32, 4, 6};
         var allSeeds = new HashSet<Long>();
         for (Asset asset : Asset.values()) {
-            var template = asset.template();
-            assertSame(template, asset.template());
+            var template = asset.template(version);
+            assertSame(template, asset.template(version));
             assertEquals(solids[asset.ordinal()], template.cells().size());
             int entityCount = 0, containerCount = 0;
             var site = new SiteId("fixture-wall", SiteKind.GATE, asset.ordinal());
@@ -56,6 +65,66 @@ class ImportedTemplateContainersTest {
             assertEquals(containers[asset.ordinal()], containerCount);
         }
         assertEquals(347, allSeeds.size());
+    }
+
+    @Test void correctedDetailsAreIsolatedFromFrozenTemplatesAndOpenTheSevenSealedBarrels() {
+        int supports = 0, barrels = 0, fires = 0, sealedBefore = 0, sealedAfter = 0;
+        for (var asset : Asset.values()) {
+            var original = asset.template(6);
+            var revised = asset.template(7);
+            assertSame(original, asset.template(5));
+            assertSame(original, asset.template());
+            sealedBefore += sealedBarrels(original);
+            sealedAfter += sealedBarrels(revised);
+            assertEquals(original.cells().size(), revised.cells().size());
+            for (int i = 0; i < original.cells().size(); i++) {
+                var old = original.cells().get(i);
+                var cell = revised.cells().get(i);
+                if (cell.equals(old)) continue;
+                assertEquals(old.entity(), cell.entity());
+                var before = original.state(old, Rotation.NONE);
+                var after = revised.state(cell, Rotation.NONE);
+                var p = cell.local();
+                assertEquals((p.y() * revised.size().z() + p.z()) * revised.size().x() + p.x(), cell.localId());
+                if (old.local().equals(p)) {
+                    assertEquals(before.id(), after.id());
+                    assertFalse(BlockCatalog.resolveState(before).isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.DOWN));
+                    assertTrue(BlockCatalog.resolveState(after).isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.DOWN));
+                    supports++;
+                } else {
+                    assertEquals(old.local().y(), p.y());
+                    assertEquals(before, after);
+                    switch (after.id()) {
+                        case "minecraft:barrel" -> barrels++;
+                        case "minecraft:campfire" -> {
+                            assertEquals("false", after.properties().get("lit"));
+                            fires++;
+                        }
+                        default -> fail("意外移动的模板格 " + p);
+                    }
+                }
+            }
+        }
+        assertEquals(10, supports);
+        assertEquals(7, barrels);
+        assertEquals(1, fires);
+        assertEquals(7, sealedBefore);
+        assertEquals(0, sealedAfter);
+    }
+
+    private static long sealedBarrels(ImportedWallTemplate template) {
+        var blocks = new HashMap<Point3i, BlockSpec>();
+        for (var cell : template.cells()) assertNull(blocks.put(cell.local(), template.state(cell, Rotation.NONE)));
+        return template.cells().stream().filter(c -> blocks.get(c.local()).id().equals("minecraft:barrel"))
+                .filter(c -> {
+                    var p = c.local();
+                    for (var d : Direction.values()) {
+                        var neighbor = blocks.get(new Point3i(p.x() + d.getStepX(), p.y() + d.getStepY(), p.z() + d.getStepZ()));
+                        if (neighbor == null || !Block.isShapeFullBlock(BlockCatalog.resolveState(neighbor)
+                                .getShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO))) return false;
+                    }
+                    return true;
+                }).count();
     }
 
     @Test void cornerTurnRotatesStairStateAndBothWallEndsTogether() {

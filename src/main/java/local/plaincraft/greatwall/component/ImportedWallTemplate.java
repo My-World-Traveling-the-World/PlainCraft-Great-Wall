@@ -1,13 +1,20 @@
 package local.plaincraft.greatwall.component;
 
+import com.google.gson.Gson;
+import com.google.gson.reflect.TypeToken;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 import local.plaincraft.greatwall.gameplay.TemplateLoot;
+import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.BlockEntityIntent;
 import local.plaincraft.greatwall.model.WallTypes.BlockSpec;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
@@ -27,6 +34,7 @@ import net.minecraft.world.level.block.state.BlockState;
 /** 冻结已核验的实心模板和装饰；净空、地基及接墙规则由构件规划单独决定。 */
 public final class ImportedWallTemplate {
     public static final String DECORATION = "templateDecoration";
+    public static final String DETAILS_V7 = "/data/plaincraft_great_wall/wall_templates/details_v7.json";
     private static final String DIRECTORY = "/data/plaincraft_great_wall/wall_templates/v2/";
     private final Point3i size;
     private final List<Cell> cells;
@@ -73,6 +81,12 @@ public final class ImportedWallTemplate {
         public SiteKind kind() { return kind; }
         public boolean landmarkOnly() { return dimensions != null; }
 
+        public ImportedWallTemplate template(int version) {
+            if (version != WallRecipeRules.LANTERNS_AND_BARRELS) return template();
+            return Details.CACHE.computeIfAbsent(this, asset ->
+                    asset.template().withDetails(asset.name, Details.CHANGES.get(asset.name)));
+        }
+
         public ImportedWallTemplate template() {
             var current = loaded;
             if (current != null) return current;
@@ -87,6 +101,23 @@ public final class ImportedWallTemplate {
     public record Entity(String type, String decoration) {}
     public record Cell(Point3i local, int state, int localId, Entity entity) {}
 
+    private record Change(Point3i from, Point3i to, BlockSpec before, BlockSpec after) {}
+
+    private static final class Details {
+        static final Map<Asset, ImportedWallTemplate> CACHE = new ConcurrentHashMap<>();
+        static final Map<String, List<Change>> CHANGES = load();
+
+        private static Map<String, List<Change>> load() {
+            try (var stream = ImportedWallTemplate.class.getResourceAsStream(DETAILS_V7)) {
+                if (stream == null) throw new IOException("缺少楼体修正表");
+                var reader = new InputStreamReader(stream, StandardCharsets.UTF_8);
+                return Map.copyOf(new Gson().fromJson(reader, new TypeToken<Map<String, List<Change>>>() {}));
+            } catch (IOException failure) {
+                throw new IllegalStateException("无法装载 " + DETAILS_V7, failure);
+            }
+        }
+    }
+
     private ImportedWallTemplate(Point3i size, List<Cell> cells, List<List<BlockSpec>> palettes) {
         this.size = size;
         this.cells = List.copyOf(cells);
@@ -96,6 +127,48 @@ public final class ImportedWallTemplate {
     public Point3i size() { return size; }
     public List<Cell> cells() { return cells; }
     public BlockSpec state(Cell cell, Rotation rotation) { return palettes.get(rotation.ordinal()).get(cell.state()); }
+
+    /** 复用原始模板的体素及方块实体。仅在首次加载 v7 时替换有修正的格子。 */
+    private ImportedWallTemplate withDetails(String name, List<Change> changes) {
+        if (changes == null) return this;
+        var pending = changes.stream().collect(Collectors.toMap(Change::from, Function.identity()));
+        var occupied = new BitSet();
+        for (var cell : cells) occupied.set(cell.localId());
+        var revised = new ArrayList<>(cells);
+        var updatedPalettes = palettes.stream().map(ArrayList::new).toList();
+        for (int i = 0; i < cells.size(); i++) {
+            var cell = cells.get(i);
+            var change = pending.remove(cell.local());
+            if (change == null) continue;
+            var before = BlockCatalog.specification(BlockCatalog.resolveState(change.before()));
+            if (!state(cell, Rotation.NONE).equals(before) || cell.local().y() == 0) {
+                throw new IllegalStateException("模板修正的原格与实物不符: " + name + " " + cell.local());
+            }
+            if (change.to() != null) {
+                // 只允许同层移入原有空格。实体跟随方块，收据与战利品种子按新位置计算。
+                var to = change.to();
+                int localId = (to.y() * size.z() + to.z()) * size.x() + to.x();
+                if (change.after() != null || to.y() != cell.local().y() || to.x() < 0 || to.x() >= size.x()
+                        || to.z() < 0 || to.z() >= size.z() || occupied.get(localId)) {
+                    throw new IllegalStateException("模板修正目标无效: " + name + " " + to);
+                }
+                occupied.set(localId);
+                revised.set(i, new Cell(to, cell.state(), localId, cell.entity()));
+            } else {
+                if (change.after() == null || !before.id().equals(change.after().id()) || cell.entity() != null) {
+                    throw new IllegalStateException("模板修正状态无效: " + name + " " + cell.local());
+                }
+                var after = BlockCatalog.resolveState(change.after());
+                int index = updatedPalettes.getFirst().size();
+                for (var rotation : Rotation.values()) {
+                    updatedPalettes.get(rotation.ordinal()).add(BlockCatalog.specification(after.rotate(rotation)));
+                }
+                revised.set(i, new Cell(cell.local(), index, cell.localId(), null));
+            }
+        }
+        if (!pending.isEmpty()) throw new IllegalStateException("模板修正缺少原格: " + name + " " + pending.keySet());
+        return new ImportedWallTemplate(size, revised, updatedPalettes.stream().map(List::copyOf).toList());
+    }
 
     public BlockEntityIntent entityIntent(Cell cell, Point3i world, long worldSeed, SiteId site) {
         if (cell.entity() == null) throw new IllegalArgumentException("模板格没有方块实体: " + cell.local());

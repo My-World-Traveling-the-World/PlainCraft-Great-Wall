@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import local.plaincraft.greatwall.component.ImportedWallLayout;
 import local.plaincraft.greatwall.component.ImportedWallTemplate.Asset;
+import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
 import local.plaincraft.greatwall.model.WallTypes.VoxelIntent;
 import net.minecraft.SharedConstants;
@@ -28,7 +29,7 @@ class ImportedShowcaseTest {
     void eachExhibitWritesItsRealBuildingAndAttachedWalls(Asset asset) {
         var feet = new Point3i(-400, -45, asset.ordinal() * 160);
         var plot = ImportedShowcase.plot(asset, 0, 0);
-        var plan = ImportedShowcase.compile(asset, feet, 42);
+        var plan = ImportedShowcase.compile(asset, feet, 42, WallRecipeRules.LANTERNS_AND_BARRELS);
         var writes = new HashMap<Point3i, VoxelIntent>();
         for (int cursor = 0; cursor < plan.voxels().size();) {
             int next = ImportedShowcase.writeSlice(plan, cursor, v -> assertNull(writes.put(v.pos(), v)));
@@ -96,10 +97,27 @@ class ImportedShowcaseTest {
         assertEquals(0, first.completed());
         first.save(root, 0b00101);
         var reopened = ImportedShowcaseReceipt.open(root, false, -42, 90, 100).orElseThrow();
-        assertEquals(new ImportedShowcaseReceipt(-42, 10, 20, 0b00101), reopened);
+        assertEquals(new ImportedShowcaseReceipt(-42, 10, 20, 0b00101, 7), reopened);
         assertTrue(reopened.contains(0));
         assertTrue(reopened.contains(2));
         assertFalse(reopened.contains(1));
         assertThrows(java.io.IOException.class, () -> ImportedShowcaseReceipt.open(root, false, 42, 10, 20));
+    }
+
+    @Test void oldWorkshopRetainsItsBarrelLayoutOnResumeAndRestamp(@TempDir Path root) throws Exception {
+        var file = root.resolve("greatwall/imported-showcase-v2.txt");
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "42 10 20 1\n");
+        var saved = ImportedShowcaseReceipt.open(root, false, 42, 0, 0).orElseThrow().save(root, 3);
+        assertEquals(6, saved.templateVersion());
+        assertEquals("42 10 20 3\n", Files.readString(file));
+        var feet = new Point3i(-400, -45, 0);
+        var old = ImportedShowcase.compile(Asset.GATE, feet, 42, saved.templateVersion());
+        var current = ImportedShowcase.compile(Asset.GATE, feet, 42, WallRecipeRules.LANTERNS_AND_BARRELS);
+        assertEquals(old.requiredRoutes(), current.requiredRoutes());
+        assertEquals(old.blockEntities().size(), current.blockEntities().size());
+        assertEquals(2, old.blockEntities().stream().filter(e -> !current.blockEntities().contains(e)).count());
+        Files.writeString(file, "42 10 20 3 99\n");
+        assertThrows(java.io.IOException.class, () -> ImportedShowcaseReceipt.open(root, false, 42, 0, 0));
     }
 }

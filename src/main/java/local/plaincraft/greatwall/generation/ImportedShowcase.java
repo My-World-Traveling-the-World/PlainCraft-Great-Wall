@@ -68,7 +68,7 @@ public final class ImportedShowcase {
                 // 用生成器的地表，不把重开时已有的楼顶当作地基。
                 int base = flat.getBaseHeight(x, z, Heightmap.Types.WORLD_SURFACE_WG, level,
                         level.getChunkSource().randomState());
-                var work = new Work(level, asset, new Point3i(x, base + 15, z), rect);
+                var work = new Work(level, asset, new Point3i(x, base + 15, z), rect, receipt.templateVersion());
                 work.completed = receipt.contains(asset.ordinal());
                 work.finished = work.completed;
                 session.workByAsset.put(asset, work);
@@ -89,9 +89,9 @@ public final class ImportedShowcase {
                 box.maxXExclusive() - 1, box.maxZExclusive() - 1);
     }
 
-    static ComponentVoxels compile(Asset asset, Point3i feet, long seed) {
+    static ComponentVoxels compile(Asset asset, Point3i feet, long seed, int templateVersion) {
         var site = new SiteId(RECEIPT, asset.kind(), asset.ordinal());
-        return new ImportedWallLayout(asset, feet, Rotation.NONE).compileStraight(site, seed, WALL_RUN);
+        return new ImportedWallLayout(asset, feet, Rotation.NONE).compileStraight(site, seed, WALL_RUN, templateVersion);
     }
 
     static int writeSlice(ComponentVoxels component, int cursor, Consumer<VoxelIntent> write) {
@@ -155,6 +155,7 @@ public final class ImportedShowcase {
         final Asset asset;
         final Point3i feet;
         final Plot rect;
+        final int templateVersion;
         final Map<BlockSpec, BlockState> palette = new HashMap<>();
         ComponentVoxels component;
         CompletableFuture<ComponentVoxels> compiling;
@@ -164,8 +165,9 @@ public final class ImportedShowcase {
         boolean finished;
         boolean completed;
 
-        Work(ServerLevel level, Asset asset, Point3i feet, Plot rect) {
+        Work(ServerLevel level, Asset asset, Point3i feet, Plot rect, int templateVersion) {
             this.level = level; this.asset = asset; this.feet = feet; this.rect = rect;
+            this.templateVersion = templateVersion;
         }
 
         void advance() {
@@ -183,7 +185,7 @@ public final class ImportedShowcase {
                     if (compiling == null) {
                         long seed = level.getSeed();
                         // 大模板的摘要和体素编译不接触世界，放到后台；主线程只写限额内方块。
-                        compiling = CompletableFuture.supplyAsync(() -> compile(asset, feet, seed),
+                        compiling = CompletableFuture.supplyAsync(() -> compile(asset, feet, seed, templateVersion),
                                 net.minecraft.Util.backgroundExecutor());
                     }
                     if (!compiling.isDone()) return;

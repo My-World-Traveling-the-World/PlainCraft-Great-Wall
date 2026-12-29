@@ -74,7 +74,7 @@ final class ImportedSiteHeightPolicy {
             if (site.id().kind() == SiteKind.PASS || site.id().kind() == SiteKind.CAMP || site.id().kind() == SiteKind.SIGNAL) {
                 var layout = ImportedSiteGeometry.layout(site);
                 int floor = ImportedGateAccess.stairBase(site, config.templateVersion(), surface);
-                for (var p : ImportedTowerBody.foundationColumns(layout.asset())) {
+                for (var p : ImportedTowerBody.foundationColumns(layout.asset(), config.templateVersion())) {
                     boolean wall = switch (site.id().kind()) {
                         case PASS -> p.x() < 12 || p.x() > 104;
                         case CAMP -> p.z() > 40;

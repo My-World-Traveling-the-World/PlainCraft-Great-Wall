@@ -6,21 +6,114 @@ import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.OptionalInt;
+import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import local.plaincraft.greatwall.model.WallTypes.ColumnSample;
 import local.plaincraft.greatwall.model.WallTypes.Point2q;
 import local.plaincraft.greatwall.model.WallTypes.Quality;
 import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
 import local.plaincraft.greatwall.terrain.FineSampleCache;
+import local.plaincraft.greatwall.terrain.OracleLane;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class SiteSurveyDispatchTest {
     private static final Point2q A = new Point2q(-128, 128);
+    private static final Point2q ALSO_A = new Point2q(-1, 1);
     private static final Point2q B = new Point2q(128, 128);
     private static final Point2q C = new Point2q(384, 128);
     private final ArrayDeque<Runnable> pump = new ArrayDeque<>();
     private final ReferenceColumnMemo memo = new ReferenceColumnMemo(8);
     private final SiteProbeBatch.Dispatch dispatch = new SiteProbeBatch.Dispatch(pump::addLast, memo);
+
+    @Test void uncoordinatedLanesBothBeginBeforeTheSameColumnCanBeReused() throws Exception {
+        var session = UUID.randomUUID();
+        var first = slice(A);
+        var next = slice(ALSO_A);
+        try (var left = new OracleLane(session, 0, PlanningFixtures.HASH, () -> AnalyticTerrainOracle.ridge(true));
+             var right = new OracleLane(session, 1, PlanningFixtures.HASH, () -> AnalyticTerrainOracle.ridge(true))) {
+            // 对照组直接推进两个游标，均只开列，任一游标交付前另一条通道已进入同一方块。
+            var a = left.submit(oracle -> first.advance(oracle, 1, memo, FineSampleCache.none()));
+            var b = right.submit(oracle -> next.advance(oracle, 1, memo, FineSampleCache.none()));
+            assertFalse(a.get(5, TimeUnit.SECONDS));
+            assertFalse(b.get(5, TimeUnit.SECONDS));
+            assertNull(memo.surveyed(FineSampleCache.pack(-1, 0)));
+            CompletableFuture.allOf(finishOn(left, first), finishOn(right, next)).get(5, TimeUnit.SECONDS);
+            assertEquals(2, first.sampled() + next.sampled());
+        }
+    }
+
+    enum OwnerExit { SUCCESS, FAILURE, CANCEL }
+
+    @ParameterizedTest
+    @EnumSource(OwnerExit.class)
+    void adjacentSurveysShareOnlyFinishedColumnsAcrossOracleLanes(OwnerExit exit) throws Exception {
+        var session = UUID.randomUUID();
+        var first = slice(A, B);
+        var adjacent = new SiteProbeBatch(List.of(ALSO_A, B), true, 4, 1);
+        var next = adjacent.slices().getFirst();
+        var reads = new AtomicInteger();
+        var failure = new IllegalStateException("第二列取证失败");
+        var request = new PlanningRequest<Void>();
+        var resume = new CompletableFuture<Void>();
+        try (var planner = new PlannerPump(Thread::new);
+             var left = new OracleLane(session, 0, PlanningFixtures.HASH, () -> new AnalyticTerrainOracle((x, z) -> {
+                 assertFalse(Thread.holdsLock(memo));
+                 reads.incrementAndGet();
+                 if (exit == OwnerExit.FAILURE && x == 0) throw failure;
+                 return AnalyticTerrainOracle.dry(75);
+             }, true));
+             var right = new OracleLane(session, 1, PlanningFixtures.HASH, () -> new AnalyticTerrainOracle((x, z) -> {
+                 assertFalse(Thread.holdsLock(memo));
+                 reads.incrementAndGet();
+                 return AnalyticTerrainOracle.dry(75);
+             }, true))) {
+            var shared = new SiteProbeBatch.Dispatch(planner, memo);
+            // 首列切片让出预算，续跑由推进线程调度，两个采样通道都无需等待对方。
+            var owner = planner.submit(() -> shared.submit(first, request, cursor ->
+                    request.track(resume.thenCompose(ignored -> finishOn(left, cursor))))).get(5, TimeUnit.SECONDS);
+            assertFalse(left.submit(oracle -> first.advance(oracle, 1, memo, FineSampleCache.none()))
+                    .get(5, TimeUnit.SECONDS));
+            var waiting = planner.submit(() -> shared.submit(next, new PlanningRequest<>(),
+                    cursor -> finishOn(right, cursor))).get(5, TimeUnit.SECONDS);
+            assertFalse(waiting.isDone());
+            assertEquals(0, right.submit(oracle -> ((AnalyticTerrainOracle) oracle).begun()).get(5, TimeUnit.SECONDS));
+            if (exit == OwnerExit.CANCEL) {
+                assertTrue(request.cancel(false));
+                left.submit(oracle -> { first.abandon(oracle); return null; }).get(5, TimeUnit.SECONDS);
+            }
+            resume.complete(null);
+            if (exit == OwnerExit.SUCCESS) {
+                owner.get(5, TimeUnit.SECONDS);
+            } else {
+                var error = assertThrows(CompletionException.class, () -> owner.orTimeout(5, TimeUnit.SECONDS).join());
+                if (exit == OwnerExit.FAILURE) assertSame(failure, error.getCause());
+                else assertInstanceOf(CancellationException.class, error.getCause());
+            }
+            waiting.get(5, TimeUnit.SECONDS);
+            assertEquals(exit == OwnerExit.SUCCESS ? 2 : 3, reads.get());
+            assertEquals(first.sampled(), next.reused());
+            assertEquals(2, first.sampled() + next.sampled());
+            var columns = new HashMap<Point2q, ColumnSample>();
+            adjacent.copyInto(columns);
+            assertEquals(2, columns.size());
+            assertSame(memo.surveyed(FineSampleCache.pack(-1, 0)), columns.get(ALSO_A));
+            assertSame(memo.surveyed(FineSampleCache.pack(0, 0)), columns.get(B));
+            assertTrue(memo.isEmpty(), "调查证据须由获选后的精采步骤提交");
+        }
+    }
+
+    private CompletableFuture<Void> finishOn(OracleLane lane, SiteProbeBatch.Cursor cursor) {
+        return lane.submit(oracle -> {
+            assertTrue(cursor.advance(oracle, 16, memo, FineSampleCache.none()));
+            return null;
+        });
+    }
 
     @Test void overlappingSlicesWaitWithoutClaimingOtherColumnsOrLanes() {
         var first = slice(A, B);
