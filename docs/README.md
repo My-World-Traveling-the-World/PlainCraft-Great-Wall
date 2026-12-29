@@ -8,7 +8,7 @@
 
 对照图鉴按实际方块位置绘制 22 处剖面。下载后用浏览器打开，可以拖动分隔线查看同一间屋子的改动。玻璃、植物和木纹用示意色表示，坐标为模板内的局部坐标。
 
-[v9 整墙 3D 模型](gallery/great-wall.stl) · [下载 v9 离线彩色图鉴](https://github.com/My-World-Traveling-the-World/PlainCraft-Great-Wall/raw/refs/heads/main/index.html) · [15 类建筑到访条件](integration/ftb-quests.md)
+[v10 整墙 3D 模型](gallery/great-wall.stl) · [下载 v10 离线彩色图鉴](https://github.com/My-World-Traveling-the-World/PlainCraft-Great-Wall/raw/refs/heads/main/index.html) · [15 类建筑到访条件](integration/ftb-quests.md)
 
 ### 1. 玩家与服主指南（`guide/`）
 

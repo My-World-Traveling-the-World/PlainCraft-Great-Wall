@@ -7,7 +7,7 @@
 
 ## 按建筑到访
 
-使用 v9 的新世界中，启用内置群系包 `great_wall_biome` 即可按建筑设置 FTB Quests 自带的 `biome` 任务。已经使用 Paxi 提供长城主群系和 `registration_zero` 的整合包，可以运行 `gradlew landmarkPack`，将 `build/distributions/great_wall_landmarks.zip` 放入 `config/paxi/datapacks/` 与主群系包一起加载。补充包提供 15 个建筑群系、对应的 Lithostitched 注册和群系标签。
+在 v9 和 v10 的新世界中，启用内置群系包 `great_wall_biome` 即可按建筑设置 FTB Quests 自带的 `biome` 任务。已经使用 Paxi 提供长城主群系和 `registration_zero` 的整合包，可以运行 `gradlew landmarkPack`，将 `build/distributions/great_wall_landmarks.zip` 放入 `config/paxi/datapacks/` 与主群系包一起加载。补充包提供 15 个建筑群系、对应的 Lithostitched 注册和群系标签。
 
 | 目标 | 群系 ID |
 | --- | --- |

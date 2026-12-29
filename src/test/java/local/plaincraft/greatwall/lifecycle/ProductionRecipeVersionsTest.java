@@ -37,7 +37,8 @@ class ProductionRecipeVersionsTest {
         // 独立钉住正式入口，否则新算法可能只在手工构造的夹具中运行。
         var current = ProductionRecipeVersions.newWorld();
         assertEquals(20, current.algorithmVersion());
-        assertEquals(9, current.templateVersion());
+        assertEquals(10, current.templateVersion());
+        assertNotEquals(ProductionRecipeVersions.templatesHash(9), ProductionRecipeVersions.templatesHash(10));
         assertNotEquals(ProductionRecipeVersions.templatesHash(8), ProductionRecipeVersions.templatesHash(9));
         assertEquals("d25b624d85a0c3eaf70bb8a469d8e81bfd1cac7f50252761eae82a2bec6e443d",
                 ProductionRecipeVersions.templatesHash(5), "旧地标模板摘要应与算法 19 的建档凭据相符");

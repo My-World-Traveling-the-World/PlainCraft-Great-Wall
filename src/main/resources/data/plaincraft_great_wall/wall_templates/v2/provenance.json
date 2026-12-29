@@ -344,5 +344,17 @@
     "non_air": 18805,
     "block_entities": 4,
     "loot_containers": 4
+  },
+  "post_house_v10.nbt": {
+    "source": "云游四海 · 军驿院两翼马道、歇山瓦脊与侧门",
+    "sha256": "91152dfb2a5a47f38af42dd3dea9f2f6e94e4bd52d9effa5c9559f6a141bc0c9",
+    "size_xyz": [
+      65,
+      18,
+      54
+    ],
+    "non_air": 23809,
+    "block_entities": 4,
+    "loot_containers": 4
   }
 }

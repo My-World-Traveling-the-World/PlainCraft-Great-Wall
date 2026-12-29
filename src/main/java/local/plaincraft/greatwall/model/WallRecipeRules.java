@@ -19,6 +19,8 @@ public final class WallRecipeRules {
     public static final int INTERIORS = 8;
     /** 军驿院与铺房隔巡轮换，保留既有墙身及里程。 */
     public static final int POST_HOUSE = 9;
+    /** 军驿院两翼楼梯、侧门和院内六组屋面。 */
+    public static final int POST_HOUSE_STAIRS = 10;
     private static final int FIRST_LAND_FIRST_PLANNING = 2;
     // 横向找山口、按实物墙幅定高和山地变坡都会改变几何及施工凭据。
     private static final int FIRST_TERRAIN_FOLLOWING = 15;
@@ -73,7 +75,11 @@ public final class WallRecipeRules {
     }
 
     public static boolean interiors(int version) {
-        return version == INTERIORS || version == POST_HOUSE;
+        return version == INTERIORS || postHouse(version);
+    }
+
+    public static boolean postHouse(int version) {
+        return version == POST_HOUSE || version == POST_HOUSE_STAIRS;
     }
 
     public static boolean weathers(int version) {

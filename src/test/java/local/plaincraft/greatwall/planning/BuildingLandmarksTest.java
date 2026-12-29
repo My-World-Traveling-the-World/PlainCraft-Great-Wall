@@ -29,6 +29,7 @@ class BuildingLandmarksTest {
     void rotatedPostsSurviveRealTemplateAndOwnerArbitration(Asset asset) {
         if (asset == Asset.POST_HOUSE) {
             checkRotatedBuilding(asset, WallRecipeRules.POST_HOUSE);
+            checkRotatedBuilding(asset, WallRecipeRules.POST_HOUSE_STAIRS);
             return;
         }
         checkRotatedBuilding(asset, WallRecipeRules.LANDMARKS);

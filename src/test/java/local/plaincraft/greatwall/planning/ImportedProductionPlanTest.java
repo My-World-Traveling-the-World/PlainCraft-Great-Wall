@@ -130,9 +130,10 @@ class ImportedProductionPlanTest {
             var body = components.get(f.site().id());
             assertNotNull(body, "必须走正式实现器生成整座楼，不能用独立模板编译器冒充接线");
             int courtyard = asset == Asset.PASS ? 11 * 19 : 0;
-            assertEquals(asset.template().cells().size() + courtyard, body.voxels().stream()
+            var template = asset.template(f.recipe().config().templateVersion());
+            assertEquals(template.cells().size() + courtyard, body.voxels().stream()
                     .filter(v -> v.kind() == IntentKind.SOLID && v.part() != Part.FOUNDATION).count());
-            assertEquals(asset.template().cells().stream().filter(c -> c.entity() != null).count(), body.blockEntities().size());
+            assertEquals(template.cells().stream().filter(c -> c.entity() != null).count(), body.blockEntities().size());
             if (asset == Asset.ENEMY_TOWER) {
                 assertEquals(3, body.spawnSlots().size(), "替换楼体不能丢掉三个驻军点");
                 assertEquals(3, body.spawnSlots().stream().map(SpawnSlot::feet).distinct().count());
@@ -251,7 +252,7 @@ class ImportedProductionPlanTest {
     }
 
     static Fixture fixture(Asset asset, int rotation) {
-        if (asset == Asset.POST_HOUSE) return fixture(asset, rotation, 9);
+        if (asset == Asset.POST_HOUSE) return fixture(asset, rotation, 10);
         return fixture(asset, rotation, asset.landmarkOnly() ? 5 : 2);
     }
     // 同一冻结几何可切到当前模板版本对拍判据，避免所有新守卫仍只覆盖旧模板。

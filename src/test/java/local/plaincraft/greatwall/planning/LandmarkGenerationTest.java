@@ -24,12 +24,12 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class LandmarkGenerationTest {
-    private static final WorldRecipe RECIPE = AuthoredAccessTest.recipe(WallRecipeRules.POST_HOUSE);
+    private static final WorldRecipe RECIPE = AuthoredAccessTest.recipe(WallRecipeRules.POST_HOUSE_STAIRS);
     private static final String H = PlanningFixtures.HASH;
 
     @BeforeAll static void bootstrap() { ImportedProductionPlanTest.bootstrap(); }
 
-    @ParameterizedTest @ValueSource(ints = {8, 9})
+    @ParameterizedTest @ValueSource(ints = {8, 9, 10})
     void firstFlankAlternatesWithoutMovingExistingPatrolSlots(int version) {
         var recipe = AuthoredAccessTest.recipe(version);
         var segment = WindowHeightEnvelopeTest.plan(recipe, 0).geometry();
@@ -285,11 +285,11 @@ class LandmarkGenerationTest {
     @ParameterizedTest @ValueSource(ints = {0, 3, 6, 10})
     void postHouseHasFiveIndependentLandingLanes(int rise) {
         for (int turn = 0; turn < 4; turn++) {
-            var source = ImportedProductionPlanTest.fixture(Asset.POST_HOUSE, turn, WallRecipeRules.POST_HOUSE);
+            var source = ImportedProductionPlanTest.fixture(Asset.POST_HOUSE, turn, WallRecipeRules.POST_HOUSE_STAIRS);
             var layout = ImportedSiteGeometry.layout(source.site());
             var base = layout.place(new Point3i(32, 0, 53)).y();
             var survey = ImportedGateAccess.survey(source.site(), source.plan().stations().stations(),
-                    List.of(source.site()), WallRecipeRules.POST_HOUSE, RECIPE.bounds(),
+                    List.of(source.site()), WallRecipeRules.POST_HOUSE_STAIRS, RECIPE.bounds(),
                     p -> new PlanningColumnView(p.x(), p.z(), AnalyticTerrainOracle.dry(base - rise)));
             assertTrue(survey.missing().isEmpty());
             var steps = new HashMap<Point3i, Boolean>();

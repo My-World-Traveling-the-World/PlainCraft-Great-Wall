@@ -26,6 +26,37 @@ class ImportedShowcaseTest {
         Bootstrap.bootStrap();
     }
 
+    @Test void bothPostHouseFlightsDescendFromTheWallToTheCourtyard() {
+        var feet = new Point3i(-400, 88, 0);
+        var layout = new ImportedWallLayout(Asset.POST_HOUSE, feet, Rotation.NONE);
+        var plan = ImportedShowcase.compile(Asset.POST_HOUSE, feet, 42, WallRecipeRules.POST_HOUSE_STAIRS);
+        var blocks = new HashMap<Point3i, VoxelIntent>();
+        for (var v : plan.voxels()) {
+            if (v.kind() == IntentKind.SOLID) assertNull(blocks.put(v.pos(), v));
+        }
+        // 每跑三列各下 28 个半格，再从侧门转入南侧横巷。
+        for (int first : new int[]{1, 61}) {
+            for (int x = first; x < first + 3; x++) {
+                for (int z = 9; z <= 44; z++) {
+                    int step = Math.clamp(z - 10, 0, 28);
+                    int y = 14 - step / 2;
+                    var floor = blocks.get(layout.place(new Point3i(x, y, z)));
+                    assertNotNull(floor);
+                    assertEquals(step % 2 == 1, floor.state().id().endsWith("_slab"));
+                    for (int dy = 1; dy <= 2; dy++) {
+                        assertFalse(blocks.containsKey(layout.place(new Point3i(x, y + dy, z))));
+                    }
+                }
+            }
+        }
+        for (int x = 1; x < 64; x++) {
+            assertTrue(blocks.containsKey(layout.place(new Point3i(x, 0, 42))));
+            for (int y = 1; y <= 2; y++) {
+                assertFalse(blocks.containsKey(layout.place(new Point3i(x, y, 42))));
+            }
+        }
+    }
+
     @ParameterizedTest @EnumSource(Asset.class)
     void eachExhibitWritesItsRealBuildingAndAttachedWalls(Asset asset) {
         var feet = new Point3i(-400, -45, asset.ordinal() * 160);
@@ -108,7 +139,7 @@ class ImportedShowcaseTest {
         assertEquals(0, first.completed());
         first.save(root, 0b00101);
         var reopened = ImportedShowcaseReceipt.open(root, false, -42, 90, 100).orElseThrow();
-        assertEquals(new ImportedShowcaseReceipt(-42, 10, 20, 0b00101, 9), reopened);
+        assertEquals(new ImportedShowcaseReceipt(-42, 10, 20, 0b00101, 10), reopened);
         assertTrue(reopened.contains(0));
         assertTrue(reopened.contains(2));
         assertFalse(reopened.contains(1));

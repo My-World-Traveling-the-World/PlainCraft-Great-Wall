@@ -23,7 +23,7 @@ final class ProductionRecipeVersions {
     }
 
     static GenerationConfig newWorld(GreatWallConfig.Semantic parameters) {
-        return config(WallRecipeRules.LAND_FIRST_PLANNING, WallRecipeRules.POST_HOUSE, parameters.landFirstDigest());
+        return config(WallRecipeRules.LAND_FIRST_PLANNING, WallRecipeRules.POST_HOUSE_STAIRS, parameters.landFirstDigest());
     }
 
     static GenerationConfig config(int algorithm, int version, String parametersHash) {
@@ -50,7 +50,7 @@ final class ProductionRecipeVersions {
             for (var asset : Asset.values()) {
                 if (!asset.available(version)) continue;
                 String name = asset.name().toLowerCase(Locale.ROOT);
-                fields.put(name, new JsonPrimitive(resourceHash("/data/plaincraft_great_wall/wall_templates/v2/" + name + ".nbt")));
+                fields.put(name, new JsonPrimitive(resourceHash("/data/plaincraft_great_wall/wall_templates/v2/" + asset.resourceName(version) + ".nbt")));
             }
             fields.put("paired-wall", new JsonPrimitive(PairedWallProfile.fingerprint()));
             if (WallRecipeRules.hasAuthoredAccess(version)) {
@@ -62,7 +62,7 @@ final class ProductionRecipeVersions {
             if (WallRecipeRules.lanternsAndBarrels(version)) {
                 fields.put("details-v7", new JsonPrimitive(resourceHash(ImportedWallTemplate.DETAILS_V7)));
             }
-            if (version == WallRecipeRules.POST_HOUSE) {
+            if (WallRecipeRules.postHouse(version)) {
                 fields.put("sites-v9", new JsonPrimitive(resourceHash(BuildingLandmarks.SITES_V9)));
             }
             if (WallRecipeRules.interiors(version)) {

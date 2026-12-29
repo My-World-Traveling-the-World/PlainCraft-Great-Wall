@@ -84,11 +84,16 @@ public final class ImportedWallTemplate {
         public boolean landmarkOnly() { return dimensions != null; }
 
         public boolean available(int version) {
-            if (this == POST_HOUSE) return version == WallRecipeRules.POST_HOUSE;
+            if (this == POST_HOUSE) return WallRecipeRules.postHouse(version);
             return !landmarkOnly() || WallRecipeRules.hasLandmarks(version);
         }
 
+        public String resourceName(int version) {
+            return this == POST_HOUSE && version == WallRecipeRules.POST_HOUSE_STAIRS ? "post_house_v10" : name;
+        }
+
         public ImportedWallTemplate template(int version) {
+            if (this == POST_HOUSE && version == WallRecipeRules.POST_HOUSE_STAIRS) return PostHouseStairs.INSTANCE;
             if (WallRecipeRules.interiors(version)) {
                 return Interiors.CACHE.computeIfAbsent(this, asset -> asset.template(WallRecipeRules.LANTERNS_AND_BARRELS)
                         .withInteriors(asset.name, Interiors.CHANGES.get(asset.name)));
@@ -117,6 +122,11 @@ public final class ImportedWallTemplate {
     private static final class Details {
         static final Map<Asset, ImportedWallTemplate> CACHE = new ConcurrentHashMap<>();
         static final Map<String, List<Change>> CHANGES = loadChanges(DETAILS_V7);
+    }
+
+    private static final class PostHouseStairs {
+        static final ImportedWallTemplate INSTANCE = read(Asset.POST_HOUSE.resourceName(WallRecipeRules.POST_HOUSE_STAIRS),
+                ImportedWallTemplate::runtimeLanternEntity);
     }
 
     private static final class Interiors {
