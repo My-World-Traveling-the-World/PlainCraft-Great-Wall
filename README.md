@@ -26,6 +26,14 @@
 
 [下载 v7 与 v8 室内对照图鉴](https://github.com/My-World-Traveling-the-World/PlainCraft-Great-Wall/raw/refs/heads/main/docs/gallery/furnishings.html) · [逐楼查看陈设](docs/guide/gameplay.md)
 
+### 军驿院 · 独立设计稿
+
+南门迎接补给车队，西厢设医舍，东厢存粮，北堂登记文书、安排轮休。南侧两间棚屋分别用于换马和修理马具。下载单页图鉴可以旋转院落、逐层查看五座房舍。当前游戏使用的楼台清单见[楼体与分布](docs/guide/gameplay.md)。
+
+[![军驿院五座房舍与中庭](docs/gallery/post-house.png)](docs/gallery/post-house.png)
+
+[下载军驿院独立三维设计稿](https://github.com/My-World-Traveling-the-World/PlainCraft-Great-Wall/raw/refs/heads/main/docs/gallery/post-house.html)
+
 ### 沿墙看楼台
 
 从澄海楼出发，沿城墙穿过关城和三孔水关，一直走到临海收尾台。图鉴按模板 v5 的原尺寸拼接 14 类建筑，用两座角楼转向，缩短楼间的直墙以便同屏浏览。部分房间展示设计时的试摆家具。新世界的室内陈设见 [v8 楼体说明](docs/guide/gameplay.md)。
