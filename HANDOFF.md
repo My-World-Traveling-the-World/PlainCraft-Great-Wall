@@ -13,10 +13,11 @@
 ### 版本与构建核对
 
 - `ProductionRecipeVersionsTest` 的 16 项覆盖新世界入口、五种版本组合重开、旧模板摘要和跨版本缓存隔离。v5 模板摘要为 `d25b624d85a0c3eaf70bb8a469d8e81bfd1cac7f50252761eae82a2bec6e443d`。
-- 世界生成 API 的开发包更新后，首次严格校验在 `testClasspathBridge` 拒绝未登记的 POM。最终输入的开发包 SHA-256 为 `847a7356e3def94011d7195fd685c4f817d682daec69ac1cc0c4695c8b869362`。与 `193f592d84` 比对，Loom 的 45 个文件中仅规划与河流监听相关的五个类有差异。公开签名和描述符与两版开发包及当前编译契约一致。已登记 `847a7356e3` 的精确 JAR 内容摘要与无依赖 POM 摘要。
+- 世界生成 API 首次更新时，严格校验在 `testClasspathBridge` 拒绝未登记的 POM。首轮开发包 `847a7356e3` 与 `193f592d84` 的 Loom 派生包相比，45 个文件中仅规划与河流监听相关的五个类有差异。公开签名和描述符与当时的编译契约一致。
+- 前置仓固定开发契约的归档时间及顺序后，`named` 与 `devmod` 的 SHA-256 前缀分别为 `61a4c074f741`、`2c6ccf2a7fcc`，两包的 43 个类逐项一致。新旧 Loom 派生包的 45 个文件逐项一致，POM 仅版本号变化。已登记 `2c6ccf2a7f` 的精确内容及 POM 摘要。河流 `streams-plan-api.jar` 的 SHA-256 为 `6fc37f13c316ef105912bdd597445c99853b97daf659462ec5e18de7c1429fbd`。JDK 21 严格离线复测启动、互操作和版本契约等 37 类 232 项全通过，重映射正式包与下列摘要一致。见 `build/verification-wall-1229-repro-compile.log` 和 `build/verification-wall-1229-repro.log`。
 - `tools/Test-StartupVerifier.ps1` 合成日志检查 17/17 通过，见 `build/verification-wall-1229-startup.log`。`build/verification-wall-1229-v6-compile.log` 记录客户端、JUnit 与 GameTest 源码编译。夜间驻军、容器首次打开、山口施工与重开接缝待实机复核。
 - JDK 21.0.5、Gradle 9.4.1，`--offline --dependency-verification=strict --max-workers=2 --no-build-cache`。`build/verification-wall-1229-v6.log` 记录定向重跑 150 类 1,161 项，失败、错误、跳过均为零。逐份复核 `build/test-results/test/`，本轮修改的 14 个测试类共 215 项，上轮 X04 选取的 63 类共 544 项，两组均计入总数。构建前后复核 47 份改动输入和 4 份前置构件的摘要。
-- `remapJar verifyReleaseArtifacts` 通过。`build/libs/plaincraft-great-wall-0.7.156-api-standardization.jar` 共 2,673,539 字节，SHA-256 `202f70d32c8a90f22024066e1f36972b9742c410e09d7a9390eaa0d79f9b441f`。核对包内十四类建筑及对应群系。正式包和 `build/devlibs/` 中的源码包均与 `build/release/verifyReleaseArtifacts.json` 一致。
+- `remapJar verifyReleaseArtifacts` 通过。`build/libs/plaincraft-great-wall-0.7.156-api-standardization.jar` 共 2,673,539 字节，SHA-256 `202f70d32c8a90f22024066e1f36972b9742c410e09d7a9390eaa0d79f9b441f`。核对包内十四类建筑及对应群系。正式包和 `build/devlibs/` 中的源码包均与 `build/release/verifyReleaseArtifacts.json` 一致。 已按 Fabric ID 替换 WAYFARING 启用包，回读 SHA-256 一致。
 
 ## 2026-12-29　X04 施工保护重复查询
 
