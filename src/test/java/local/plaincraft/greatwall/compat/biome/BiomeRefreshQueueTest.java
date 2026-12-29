@@ -41,6 +41,25 @@ class BiomeRefreshQueueTest {
         assertEquals(0, queue.advance(2, () -> false, refreshed::add));
     }
 
+    @Test void unloadedAndReplacedArrivalsDoNotSpendTheNextTicksBudget() {
+        var queue = new BiomeRefreshQueue<Object>();
+        for (int i = 0; i < 10_000; i++) {
+            var old = new Object();
+            queue.loaded(i, old);
+            queue.unloaded(i, old);
+            queue.loaded(-1, new Object());
+        }
+        var current = new Object();
+        queue.loaded(-1, current);
+        assertFalse(queue.isLoaded(0));
+        assertTrue(queue.isLoaded(-1));
+        var checks = new AtomicInteger();
+        var refreshed = new ArrayList<Object>();
+        assertEquals(1, queue.advance(1, () -> checks.incrementAndGet() > 1, refreshed::add));
+        assertEquals(java.util.List.of(current), refreshed);
+        assertEquals(0, queue.advance(1, () -> false, refreshed::add));
+    }
+
     @Test void failureKeepsTheChunkRetryableAndDoesNotConsumeTheNextChunk() {
         var queue = new BiomeRefreshQueue<String>();
         queue.loaded(1, "failed");

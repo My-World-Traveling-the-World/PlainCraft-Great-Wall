@@ -26,7 +26,7 @@ public final class ImportedGateAccess {
 
     public static boolean hasStairs(SiteRecord site, int version) {
         return site.id().kind() == SiteKind.GATE || AuthoredStair.attached(site)
-                || version == WallRecipeRules.LANDMARKS && switch (site.id().kind()) {
+                || WallRecipeRules.hasLandmarks(version) && switch (site.id().kind()) {
                     case ENEMY_TOWER, PASS, CAMP, SIGNAL -> true;
                     default -> false;
                 };
@@ -52,12 +52,13 @@ public final class ImportedGateAccess {
     }
 
     /** 台基可以嵌进坡面，洞内和楼梯不能埋住。只看实际入口和踏步上方，排除模板矩形的空角。 */
-    public static int stairBase(SiteRecord site, ToIntFunction<Point3i> surface) {
+    public static int stairBase(SiteRecord site, int version, ToIntFunction<Point3i> surface) {
         var layout = ImportedSiteGeometry.layout(site);
+        boolean grounded = WallRecipeRules.groundedStairs(version);
         int base = Integer.MIN_VALUE;
         if (site.id().kind() == SiteKind.ENEMY_TOWER) {
-            // 两格宽的北口转入三格宽的楼梯。再往上已高过墙基可嵌入坡面的五层。
-            for (int x = 65; x <= 66; x++) for (int z = 7; z <= 8; z++)
+            // v6 起定高覆盖北口外两格深的转身平台，v5 只取靠门一排。
+            for (int x = 65; x <= 66; x++) for (int z = grounded ? 6 : 7; z <= 8; z++)
                 base = Math.max(base, surface.applyAsInt(layout.place(new Point3i(x, 0, z))));
             for (int x = 66; x >= 59; x--) for (int z = 9; z <= 11; z++) {
                 int rise = Math.max(0, 63 - x);
@@ -65,7 +66,8 @@ public final class ImportedGateAccess {
             }
         } else if (AuthoredStair.attached(site)) {
             for (int lane = AuthoredStair.FIRST_LANE; lane <= AuthoredStair.LAST_LANE; lane++) {
-                for (int x = 31; x >= 21; x--) {
+                // 第 31 列是模板末级，第 32 列是八格宽的第一排落脚点。
+                for (int x = grounded ? 32 : 31; x >= 21; x--) {
                     var p = layout.place(AuthoredStair.local(x, 0, lane));
                     base = Math.max(base, surface.applyAsInt(p) - (32 - x) / 2);
                 }
@@ -192,7 +194,8 @@ public final class ImportedGateAccess {
         var missing = new ArrayList<Bounds>();
         ImportedRibbonProjection wall = null;
         int base = layout.place(new Point3i(0, 0, 0)).y();
-        boolean edging = version == WallRecipeRules.LANDMARKS;
+        boolean edging = WallRecipeRules.hasLandmarks(version);
+        boolean grounded = WallRecipeRules.groundedStairs(version);
         for (var exit : exits(layout)) {
             int insideRows = exit.insideRows;
             var ends = new HashMap<Integer, Integer>();
@@ -204,7 +207,7 @@ public final class ImportedGateAccess {
                 var source = edging ? exit.foot(lane) : null;
                 Point3i last = null;
                 int placed = -1;
-                // 第零排只用于敌楼的两格深平台。贴地时这里已是天然地面，无需额外加阶。
+                // 第零排只用于敌楼的两格深平台。
                 for (int row = exit.startHalf == 0 ? 0 : 1; row <= rows; row++) {
                     // 西梯在 X49、50 折向北，外沿不能穿过两列转弯踏步或重复写入墙角。
                     if (!step && exit == Exit.TOWER_WEST && row >= 15 && row <= 17) continue;
@@ -232,10 +235,15 @@ public final class ImportedGateAccess {
                     int floor = base + Math.floorDiv(top - 1, 2);
                     int surface = column.highestNonPlantFeet();
                     boolean slab = (top & 1) != 0;
-                    if (surface > floor || surface <= limits.minY() || !SurfaceProbe.supportsFoundation(column, surface)
-                            || column.protectedBetween(surface, floor + (step ? 4 : 1)) || (slab && column.water(floor))) break;
+                    boolean naturalLanding = grounded && step && row == 0 && surface == floor + 1;
+                    if ((surface > floor && !naturalLanding) || surface <= limits.minY()
+                            || !SurfaceProbe.supportsFoundation(column, surface)
+                            || column.protectedBetween(Math.min(surface, floor), floor + (step ? 4 : 1))
+                            || (slab && column.water(floor))) break;
                     if (step && (!column.airOrReplaceablePlant(floor + 1) || !column.airOrReplaceablePlant(floor + 2)
                             || !column.airOrReplaceablePlant(floor + 3))) break;
+                    // 天然平台与门槛齐平时保留原地面，仍要探查转身后第一排是否临崖。
+                    if (naturalLanding) continue;
                     int bottom = row <= exit.arch && exit.arch > 0 ? floor : surface;
                     treads.add(new Tread(new Point3i(p.x(), floor, p.z()), bottom, slab, strip.face(), source));
                     placed = row;

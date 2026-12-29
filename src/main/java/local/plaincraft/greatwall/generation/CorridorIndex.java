@@ -35,7 +35,7 @@ public final class CorridorIndex {
 
     /** 只在发布窗口投影一次楼体坐标；区块须再按实际编译成功的构件领取。 */
     public static CorridorIndex prepareStartupWindow(PlanWindow plans, WorldRecipe recipe) {
-        if (recipe.config().templateVersion() != WallRecipeRules.LANDMARKS)
+        if (!WallRecipeRules.hasLandmarks(recipe.config().templateVersion()))
             return prepareStartupWindow(plans, recipe.dimension());
         var buildings = new HashMap<SiteId, BuildingLandmarks>();
         for (var plan : plans.plans()) for (var site : plan.sites()) {

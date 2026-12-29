@@ -1,8 +1,8 @@
 package local.plaincraft.greatwall.compat.biome;
 
-import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -13,7 +13,8 @@ import java.util.function.Consumer;
  */
 public final class BiomeRefreshQueue<T> {
     private final ConcurrentHashMap<Long, Entry<T>> loaded = new ConcurrentHashMap<>();
-    private final ArrayDeque<Entry<T>> arrivals = new ArrayDeque<>();
+    // 保持加载顺序，卸载或同坐标换块时立即释放尚未轮到的旧实例。
+    private final LinkedHashSet<Entry<T>> arrivals = new LinkedHashSet<>();
     private Iterator<Entry<T>> scanning = Collections.emptyIterator();
     private long revision = Long.MIN_VALUE;
     private long completed;
@@ -26,12 +27,14 @@ public final class BiomeRefreshQueue<T> {
 
     public void loaded(long key, T value) {
         var entry = new Entry<>(key, value);
-        loaded.put(key, entry);
-        arrivals.addLast(entry);
+        var previous = loaded.put(key, entry);
+        if (previous != null) arrivals.remove(previous);
+        arrivals.add(entry);
     }
 
     public void unloaded(long key, T value) {
-        loaded.computeIfPresent(key, (ignored, current) -> current.value == value ? null : current);
+        var current = loaded.get(key);
+        if (current != null && current.value == value && loaded.remove(key, current)) arrivals.remove(current);
     }
 
     /** 每刻至多四块，并在每次处理前检查预算；回调失败的区块留待后续重试。 */
@@ -42,7 +45,7 @@ public final class BiomeRefreshQueue<T> {
         }
         int checked = 0;
         while (checked < 4 && !yield.getAsBoolean()) {
-            var entry = arrivals.pollFirst();
+            var entry = arrivals.isEmpty() ? null : arrivals.removeFirst();
             if (entry == null) {
                 if (!scanning.hasNext()) break;
                 entry = scanning.next();
@@ -51,7 +54,7 @@ public final class BiomeRefreshQueue<T> {
             try {
                 refresh.accept(entry.value);
             } catch (RuntimeException failure) {
-                arrivals.addLast(entry);
+                if (loaded.get(entry.key) == entry) arrivals.add(entry);
                 throw failure;
             }
             entry.revision = currentRevision;

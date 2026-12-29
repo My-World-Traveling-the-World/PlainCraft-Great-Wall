@@ -25,6 +25,7 @@ public final class RidgePlanner {
             new Point2q(-48, 0), new Point2q(0, 48), new Point2q(0, -48),
             new Point2q(32, 32), new Point2q(32, -32), new Point2q(-32, 32), new Point2q(-32, -32));
     private static final String ZERO = "0".repeat(64);
+    private static final double MAX_LATERAL_RATIO = StrictMath.tan(StrictMath.toRadians(40));
     private static final int[] SEAM_OFFSETS = {0, -16, 16, -32, 32, -64, 64};
     private final WorldRecipe recipe;
     private final GreatWallConfig.Semantic parameters;
@@ -138,14 +139,18 @@ public final class RidgePlanner {
         c.phase = 1;
         c.start = start.start;
         c.end = start.end;
-        c.corridor = new LandCorridor(parameters, start.startOffset, start.endOffset, firstStation, stride, grounded,
-                WallRecipeRules.contourRouting(recipe.config()));
+        c.corridor = corridor(start.startOffset, start.endOffset, firstStation, stride);
         if (start.guides != null) c.corridor.resumeRouting(start.guides);
         c.searchColumns = start.searchColumns;
         c.boundaryColumns = start.boundaryColumns;
         c.logicalColumns = c.searchColumns + c.boundaryColumns;
         c.seamColumns = start.evidence;
         return c;
+    }
+
+    private LandCorridor corridor(int start, int end, int firstStation, int stride) {
+        return new LandCorridor(parameters, start, end, firstStation, stride, grounded,
+                WallRecipeRules.contourRouting(recipe.config()), WallRecipeRules.narrowPassRouting(recipe.config()));
     }
 
     public RouteShape finish(Cursor cursor) {
@@ -213,8 +218,7 @@ public final class RidgePlanner {
             c.seamChosen = false;
         } else {
             c.end = boundary;
-            if (landFirst) c.corridor = new LandCorridor(parameters, c.startOffset, c.seamOffset, 0, 1, grounded,
-                    WallRecipeRules.contourRouting(recipe.config()));
+            if (landFirst) c.corridor = corridor(c.startOffset, c.seamOffset, 0, 1);
             c.phase = 1;
             c.step = 1;
         }
@@ -485,7 +489,7 @@ public final class RidgePlanner {
         long dx = b.xQ8() - a.xQ8(), dz = b.zQ8() - a.zQ8();
         double forward = dx * (double) recipe.axis().exQ30() + dz * (double) recipe.axis().ezQ30();
         double side = -dx * (double) recipe.axis().ezQ30() + dz * (double) recipe.axis().exQ30();
-        return forward > 0 && StrictMath.abs(side) <= forward * StrictMath.tan(StrictMath.toRadians(40));
+        return forward > 0 && StrictMath.abs(side) <= forward * MAX_LATERAL_RATIO;
     }
 
     private void prepareCurve(Cursor c) {
@@ -538,7 +542,7 @@ public final class RidgePlanner {
         double max = StrictMath.max(StrictMath.abs(qc), StrictMath.abs(qa + qb + qc));
         double root = qa == 0 ? -1 : -qb / (2 * qa);
         if (root > 0 && root < 1) max = StrictMath.max(max, StrictMath.abs((qa * root + qb) * root + qc));
-        return max <= 256 * StrictMath.tan(StrictMath.toRadians(40));
+        return max <= 256 * MAX_LATERAL_RATIO;
     }
 
     private void emitPoint(Cursor c) {

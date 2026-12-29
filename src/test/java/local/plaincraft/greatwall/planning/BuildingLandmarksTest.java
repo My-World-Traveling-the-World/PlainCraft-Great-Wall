@@ -95,8 +95,8 @@ class BuildingLandmarksTest {
 
     @ParameterizedTest @ValueSource(ints = {0, 3, 6, 10, 16})
     void enemyStepsTurnBeforeTheButtressAndReachTheGround(int lift) {
-        var recipe = AuthoredAccessTest.recipe(WallRecipeRules.LANDMARKS);
-        var source = ImportedProductionPlanTest.fixture(Asset.ENEMY_TOWER, 0, WallRecipeRules.LANDMARKS);
+        var recipe = AuthoredAccessTest.recipe(WallRecipeRules.GROUNDED_STAIRS);
+        var source = ImportedProductionPlanTest.fixture(Asset.ENEMY_TOWER, 0, WallRecipeRules.GROUNDED_STAIRS);
         var site = source.site();
         var layout = ImportedSiteGeometry.layout(site);
         int base = layout.place(new Point3i(65, 0, 8)).y();
@@ -136,10 +136,58 @@ class BuildingLandmarksTest {
         }
     }
 
+    @ParameterizedTest @EnumSource(value = Asset.class, names = {"BEACON", "ENEMY_TOWER"})
+    void ridgeAtTheLandingKeepsEveryLaneConnectedToTheLowerGround(Asset asset) {
+        var recipe = AuthoredAccessTest.recipe(WallRecipeRules.GROUNDED_STAIRS);
+        var source = ImportedProductionPlanTest.fixture(asset, 1, WallRecipeRules.GROUNDED_STAIRS);
+        var layout = ImportedSiteGeometry.layout(source.site());
+        var columns = new HashMap<>(source.columns());
+        // 在马道末级外或敌楼转身平台的外排横置一条高四格的窄脊，两侧仍为 Y64。
+        for (int lane = 0; lane < (asset == Asset.BEACON ? 8 : 2); lane++) {
+            var p = layout.place(asset == Asset.BEACON ? new Point3i(11, 0, -3 - lane) : new Point3i(65 + lane, 0, 6));
+            columns.put(new Point3i(p.x(), 0, p.z()), new PlanningColumnView(p.x(), p.z(), AnalyticTerrainOracle.dry(68)));
+        }
+        var terrain = ImportedProductionBoundaryTest.exactIndex(source.plan(), (x, z) -> {
+            var c = columns.get(new Point3i(x, 0, z));
+            return AnalyticTerrainOracle.dry(c == null ? 64 : c.highestNonPlantFeet());
+        });
+        var legacy = AuthoredAccessTest.recipe(WallRecipeRules.LANDMARKS);
+        var oldPlan = WindowHeightEnvelope.solve(legacy, List.of(source.plan()), terrain).getFirst();
+        assertEquals(64 + WallGrade.BODY_HEIGHT, oldPlan.sites().getFirst().frame().walkY());
+        var plan = WindowHeightEnvelope.solve(recipe, List.of(source.plan()), terrain).getFirst();
+        var site = plan.sites().getFirst();
+        assertEquals(68 + WallGrade.BODY_HEIGHT, site.frame().walkY());
+        var fixture = new ImportedProductionPlanTest.Fixture(recipe, plan, site, columns);
+        var cell = ImportedProductionPlanTest.planner(recipe).resolve(ImportedProductionPlanTest.input(fixture, 8, List.of()));
+        var body = cell.components().stream().filter(c -> c.id().equals(site.id())).findFirst().orElseThrow();
+        // 只核对梯脚以下的续阶，模板上层还含驻军脚下的可走踏步。
+        var steps = new HashSet<Point3i>();
+        for (var v : body.voxels()) if (v.part() == Part.STAIR && v.walkable() && v.pos().y() <= 68) steps.add(v.pos());
+        var expected = new HashSet<Point3i>();
+        var solved = ImportedSiteGeometry.layout(site);
+        if (asset == Asset.BEACON) {
+            for (int z = -10; z <= -3; z++) for (int row = 1; row <= 9; row++)
+                expected.add(solved.place(new Point3i(12 - row, -row / 2, z)));
+        } else {
+            // 即使由别处抬到同一高度，v5 仍在天然平台收口，只有靠门一排的两跑各八级。
+            var oldAccess = ImportedGateAccess.survey(site, plan.stations().stations(), plan.sites(),
+                    WallRecipeRules.LANDMARKS, legacy.bounds(), columns::get);
+            assertTrue(oldAccess.missing().isEmpty());
+            assertEquals(16, oldAccess.treads().stream().filter(t -> t.face() == ImportedGateAccess.Face.STEP).count());
+            // 外排的第零级由天然脊顶承重，内排补齐平台，左右都要继续下行。
+            for (int z = 6; z <= 7; z++) for (int row = z == 6 ? 1 : 0; row <= 7; row++) {
+                int y = -1 - row / 2;
+                expected.add(solved.place(new Point3i(65 - row, y, z)));
+                expected.add(solved.place(new Point3i(66 + row, y, z)));
+            }
+        }
+        assertEquals(expected, steps);
+    }
+
     @ParameterizedTest @ValueSource(ints = {0, 1, 2, 3})
     void mountedStairExtendsItsCobbledBaseAndBothCappedSides(int rotation) {
-        var recipe = AuthoredAccessTest.recipe(WallRecipeRules.LANDMARKS);
-        var source = ImportedProductionPlanTest.fixture(Asset.BEACON, rotation, WallRecipeRules.LANDMARKS);
+        var recipe = AuthoredAccessTest.recipe(WallRecipeRules.GROUNDED_STAIRS);
+        var source = ImportedProductionPlanTest.fixture(Asset.BEACON, rotation, WallRecipeRules.GROUNDED_STAIRS);
         var p = source.plan();
         var site = new SiteScheduler(recipe).bindHeights(List.of(source.site()), p.stations()).getFirst();
         var plan = new SegmentPlan(p.geometry(), p.prefix(), p.stations(), List.of(site), p.hash());

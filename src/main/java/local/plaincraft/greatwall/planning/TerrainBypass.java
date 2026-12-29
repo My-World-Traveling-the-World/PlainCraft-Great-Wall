@@ -18,6 +18,7 @@ final class TerrainBypass {
     private final int[] probes = new int[LAST + 1];
     private final int[] reach = new int[LAST + 1];
     private final boolean contour;
+    private final boolean narrowPasses;
     private final int[][] previous = new int[LAST + 1][WIDTH];
     private final int start, end;
     private final int[] heights = new int[WIDTH];
@@ -25,10 +26,11 @@ final class TerrainBypass {
     private final long[] costs = new long[WIDTH], priorCosts = new long[WIDTH];
     private int row, col;
 
-    TerrainBypass(int start, int end, int[] survey) {
+    TerrainBypass(int start, int end, int[] survey, boolean narrowPasses) {
         this.start = start;
         this.end = end;
         this.contour = survey != null;
+        this.narrowPasses = narrowPasses;
         for (int i = 0; i <= LAST; i++) probes[i] = FIRST + i * STEP;
         if (contour) alignCliffs(survey);
         // 短行走不满一个横向网格时可沿等高线直行。保证两端仍有足够的完整横移步才能采用移位网格。
@@ -98,18 +100,29 @@ final class TerrainBypass {
     private void connectRows() {
         int run = probes[row] - probes[row - 1];
         int lateral = Math.min(SHIFT, run * SHIFT / STEP);
+        int first = 0;
         for (int j = 0; j < WIDTH; j++) {
             int v = offset(row, j);
             long best = Long.MAX_VALUE;
             if (contour) {
-                // 沿陡坎的一侧贴边会把半幅墙和接坡架空。借相邻两列评估两翼，给整幅墙留余量。
-                long shoulder = Math.max(Math.abs((long) heights[j] - heights[Math.max(0, j - 1)]),
-                        Math.abs((long) heights[j] - heights[Math.min(WIDTH - 1, j + 1)]));
+                long left = (long) heights[Math.max(0, j - 1)] - heights[j];
+                long right = (long) heights[Math.min(WIDTH - 1, j + 1)] - heights[j];
+                long shoulder = Math.max(Math.abs(left), Math.abs(right));
+                // 山口两侧共同抬高的部分按五格墙缘估算，单侧陡坎仍计全额。实际墙幅由八格截面复核。
+                long valley = Math.min(left, right);
+                if (narrowPasses && valley > 0) {
+                    int span = Math.min(v - offset(row, j - 1), offset(row, j + 1) - v);
+                    if (span > LandCorridor.WALL_EDGE)
+                        shoulder = shoulder - valley + Math.ceilDiv(valley * LandCorridor.WALL_EDGE, span);
+                }
                 costs[j] += 8 * shoulder * shoulder;
             }
-            for (int i = 0; i < WIDTH; i++) {
+            // 两行横坐标都单调，左端只向前移。接缝夹紧后同列仍按原顺序逐一比较山角。
+            while (first < WIDTH && offset(row - 1, first) < v - lateral) first++;
+            for (int i = first; i < WIDTH; i++) {
                 int delta = v - offset(row - 1, i);
-                if (Math.abs(delta) > lateral || priorCosts[i] == Long.MAX_VALUE) continue;
+                if (delta < -lateral) break;
+                if (priorCosts[i] == Long.MAX_VALUE) continue;
                 long rise = Math.abs((long) heights[j] - oldHeights[i]);
                 long excess = Math.max(0, rise - run / 4);
                 // 斜越网格时也查另外两个角，防止两端平地的连线切过山角。

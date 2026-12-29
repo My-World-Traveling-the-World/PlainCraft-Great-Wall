@@ -4,7 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Set;
+import local.plaincraft.greatwall.generation.TerrainMarkers;
 import local.plaincraft.greatwall.model.WallTypes.DecayState;
+import local.plaincraft.greatwall.model.WallTypes.Point3i;
 import org.junit.jupiter.api.Test;
 
 /** 驻军允许的距离和夜间时段均按实际边界判定。 */
@@ -26,6 +29,20 @@ class GarrisonControllerPolicyTest {
         assertFalse(GarrisonController.landed(false, false, false));
         assertFalse(GarrisonController.landed(true, true, false));
         assertFalse(GarrisonController.landed(true, false, false));
+    }
+
+    @Test void onlyTheCurrentUntouchedFloorCanTriggerALookup() {
+        var feet = new Point3i(-16, 72, 0);
+        var floor = new Point3i(-16, 71, 0);
+        var adjacent = new Point3i(-15, 71, 0);
+        var ownership = new TerrainMarkers.Ownership(7L, Set.of(floor), Set.of());
+        assertTrue(GarrisonController.ownsFloor(feet, 7L, ownership, null));
+        assertTrue(GarrisonController.ownsFloor(feet, 7L, ownership, Set.of(adjacent)));
+        assertFalse(GarrisonController.ownsFloor(feet, 7L, ownership, Set.of(floor)));
+        assertFalse(GarrisonController.ownsFloor(feet, 7L, ownership, Set.of(feet)));
+        assertFalse(GarrisonController.ownsFloor(feet, 8L, ownership, null));
+        assertFalse(GarrisonController.ownsFloor(feet, 7L, null, null));
+        assertFalse(GarrisonController.ownsFloor(new Point3i(-15, 72, 0), 7L, ownership, null));
     }
 
     @Test void theNightWindowIsRespected() {

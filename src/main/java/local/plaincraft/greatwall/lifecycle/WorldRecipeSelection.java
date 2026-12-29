@@ -13,11 +13,11 @@ record WorldRecipeSelection(WorldManifest.Creation creation, GenerationConfig co
             GenerationConfig config) throws IOException {
         var saved = manifest.read();
         // 旧墙沿用建档时的选线和接墙规则。玩家配置仍取本次输入，由建档凭证核对。
-        if (config.templateVersion() == WallRecipeRules.LANDMARKS && saved.isPresent()) {
+        if (WallRecipeRules.hasLandmarks(config.templateVersion()) && saved.isPresent()) {
             var prior = saved.get().config();
             if (WallRecipeRules.hasAuthoredAccess(prior.templateVersion())
-                    && (prior.algorithmVersion() == config.algorithmVersion()
-                    || prior.algorithmVersion() == 18 && WallRecipeRules.contourRouting(config))) {
+                    && prior.templateVersion() <= config.templateVersion()
+                    && prior.algorithmVersion() >= 18 && prior.algorithmVersion() <= config.algorithmVersion()) {
                 config = ProductionRecipeVersions.config(prior.algorithmVersion(), prior.templateVersion(),
                         config.parametersHash());
             }

@@ -46,7 +46,7 @@ public final class ImportedBuildingTemplate implements ExactFootprintTemplate {
         if (evidence.source() != GroundEntranceContract.Source.DURABLE_T0) {
             throw new IllegalArgumentException("正式建筑必须使用已冻结的施工前地表");
         }
-        boolean landmarks = version == WallRecipeRules.LANDMARKS;
+        boolean landmarks = WallRecipeRules.hasLandmarks(version);
         var body = layout.asset() == ImportedWallTemplate.Asset.GATE
                 ? ImportedGateBody.compileInternal(input.site().id(), layout.feet(), layout.rotation(), seed,
                         evidence.bounds(), evidence.columns()::get, treads, landmarks)

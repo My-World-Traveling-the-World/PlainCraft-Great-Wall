@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.function.Predicate;
+import local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance;
 import local.plaincraft.greatwall.model.WallTypes.DimensionBounds;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -96,17 +97,18 @@ final class TreePlacementBuffer implements WorldGenLevel {
         return true;
     }
 
-    boolean commit(StructurePlacementGuard structures, Predicate<BlockPos> sanctuary) {
+    boolean commit(StructurePlacementGuard structures, SanctuaryAvoidance sanctuaries) {
         if (blocked || writes.isEmpty()) return false;
         var bounds = TreeBoundsCatalog.actualPositions(writes.keySet(), 2,
                 new DimensionBounds(getMinBuildHeight(), getMaxBuildHeight(), 29_999_000));
         if (structures.intersects(bounds, 0)) return false;
+        // 复用整株真实写集的包围盒，树冠可能超出树根所在区块。包围盒命中时仍逐点判定。
+        boolean checkSanctuaries = sanctuaries.intersects(bounds);
         var checked = new boolean[9];
         var before = new LinkedHashMap<BlockPos, BlockState>();
         for (var entry : writes.entrySet()) {
             var pos = entry.getKey();
-            // 树冠跨块时按每个实际落点核对圆边，任一命中就放弃整株。
-            if (sanctuary.test(pos)) return false;
+            if (checkSanctuaries && sanctuaries.contains(pos.getX(), pos.getZ())) return false;
             int x = pos.getX() >> 4, z = pos.getZ() >> 4;
             int slot = 4 + 3 * (z - cz) + x - cx;
             if (!checked[slot]) {

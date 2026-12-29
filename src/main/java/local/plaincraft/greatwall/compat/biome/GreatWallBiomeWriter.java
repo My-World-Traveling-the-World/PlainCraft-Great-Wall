@@ -55,6 +55,7 @@ public final class GreatWallBiomeWriter {
 
         // 为区块内 4×4 个群系列分别记录四格高度带。
         var columns = new Column[16];
+        boolean checkSanctuaries = sanctuaries.intersects(minX, minZ, minX + 16, minZ + 16);
         int protectedColumns = 0;
         boolean any = false;
         for (int localQuartZ = 0; localQuartZ < 4; localQuartZ++) {
@@ -63,7 +64,7 @@ public final class GreatWallBiomeWriter {
                 int blockZ = minZ + localQuartZ * 4;
                 int index = localQuartX + localQuartZ * 4;
                 // 群系以四格为最小写入单元。接触圆边的整列也要保留原值，包括楼体覆盖与撤楼恢复。
-                if (sanctuaries.intersects(blockX, blockZ, blockX + 4, blockZ + 4)) {
+                if (checkSanctuaries && sanctuaries.intersects(blockX, blockZ, blockX + 4, blockZ + 4)) {
                     protectedColumns |= 1 << index;
                     continue;
                 }

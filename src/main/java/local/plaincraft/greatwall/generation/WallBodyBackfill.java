@@ -30,8 +30,6 @@ public final class WallBodyBackfill {
             System.getProperty("greatwall.backfillPeakTimings", "off"));
     /** 没有可续建工作时节流，避免每刻重扫候选队列。 */
     private static final int DRAIN_INTERVAL_TICKS = 10;
-    /** 仅实际施工失败才占重试次数。 */
-    private static final int MAX_ATTEMPTS = 3;
 
     /** 计划先落盘再发布。重开后从同一存档补读尚未进入缓存的计划。 */
     public interface PlanStore {
@@ -347,7 +345,6 @@ public final class WallBodyBackfill {
         State state = STATES.get(level);
         if (state == null) return;
         state.work.unload(key);
-        state.attempts.remove(key);
     }
 
     /** 只处理当前已加载的漏建块，不向区块管理器发起生成请求。 */
@@ -408,7 +405,6 @@ public final class WallBodyBackfill {
             synchronized (state.work) {
                 if (session.get(key) == plan) {
                     state.work.unload(key);
-                    state.attempts.remove(key);
                     FORCE_REPAIR.remove(key);
                 }
             }
@@ -445,11 +441,7 @@ public final class WallBodyBackfill {
                 written = result.written();
                 TOTAL_BLOCKS.addAndGet(written);
                 if (result.complete()) {
-                    if (!state.work.finish(key, active.hash(), () -> {
-                        var plan = WallWorldgenPlanCache.peek(level, key);
-                        return plan != null && active.hash().equals(plan.hash());
-                    })) return;
-                    state.attempts.remove(key);
+                    if (!state.work.finish(key, active.hash(), () -> active.current(level))) return;
                     FORCE_REPAIR.remove(key);
                     HINTS.record(key);
                     // 已有进展时下一刻可选新块；只有等区块或读盘时才节流。
@@ -459,12 +451,12 @@ public final class WallBodyBackfill {
                                 state.repairs, state.work.pending.size(), state.work.completed.size());
                     }
                 } else {
-                    recordBackfillFailure(state, key);
+                    recordBackfillFailure(level, state, active);
                 }
             }
         } catch (RuntimeException failure) {
             GreatWallMod.LOGGER.warn("[GreatWall:施工] 补建事务异常 owner={},{}", key.x(), key.z(), failure);
-            recordBackfillFailure(state, key);
+            recordBackfillFailure(level, state, active);
         } finally {
             if (cursor.terminal()) {
                 state.active = null;
@@ -476,12 +468,11 @@ public final class WallBodyBackfill {
         }
     }
 
-    private static void recordBackfillFailure(State state, ChunkKey key) {
-        if (state.attempts.merge(key, 1, Integer::sum) < MAX_ATTEMPTS) return;
-        state.work.pending.remove(key);
-        state.attempts.remove(key);
+    private static void recordBackfillFailure(ServerLevel level, State state, ActiveBackfill active) {
+        var key = active.key();
+        if (!state.work.recordFailure(key, active.hash(), () -> active.current(level))) return;
         GreatWallMod.LOGGER.warn("[GreatWall:施工] 补建重试耗尽，未记录完成 owner={},{} attempts={}",
-                key.x(), key.z(), MAX_ATTEMPTS);
+                key.x(), key.z(), LoadedWallRepairs.MAX_ATTEMPTS);
     }
 
     /** 预热阶段先按计划登记墙体占地，使道路在实际落块前就能避让。 */
@@ -655,7 +646,12 @@ public final class WallBodyBackfill {
     private static volatile java.nio.file.Path installedRoot;
 
     /** 带上原计划的标识，因为完工台账必须登记实际落块的版本。 */
-    private record ActiveBackfill(ChunkKey key, String hash, WallSettlementCursor<BlockState> cursor) {}
+    private record ActiveBackfill(ChunkKey key, String hash, WallSettlementCursor<BlockState> cursor) {
+        boolean current(ServerLevel level) {
+            var plan = WallWorldgenPlanCache.peek(level, key);
+            return plan != null && hash.equals(plan.hash());
+        }
+    }
 
     private static final class State {
         final LoadedWallRepairs work;
@@ -669,7 +665,6 @@ public final class WallBodyBackfill {
         volatile boolean inventoryReady;
         /** 从完工提示恢复、等待区块加载后核验的记录。 */
         final Set<ChunkKey> doneHint = ConcurrentHashMap.newKeySet();
-        final Map<ChunkKey, Integer> attempts = new ConcurrentHashMap<>();
         ActiveBackfill active;
         int tick;
         int repairs;

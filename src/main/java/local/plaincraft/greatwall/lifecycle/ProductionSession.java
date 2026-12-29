@@ -207,7 +207,7 @@ final class ProductionSession implements AutoCloseable {
                 frozenInputs.bootstrap().sanctuaryAvoidance());
         candidate.markPackEnabled(true);
         candidate.bindIdentity(resolved.get());
-        if (recipe.config().templateVersion() == WallRecipeRules.LANDMARKS)
+        if (WallRecipeRules.hasLandmarks(recipe.config().templateVersion()))
             candidate.bindBuildings(lookup, level.getChunkSource().getGenerator().getBiomeSource());
         biomeRuntime = candidate;
         GreatWallMod.LOGGER.info("[GreatWall:biome] identity {} bound; dedicated biome mode ON session={}",

@@ -20,6 +20,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
 import local.plaincraft.greatwall.model.WallTypes.SiteId;
 import local.plaincraft.greatwall.model.WallTypes.SiteKind;
@@ -133,6 +134,38 @@ class GarrisonLedgerTest {
         assertEquals(1, consumed.get());
         assertEquals(1, births.get());
         assertEquals(1, journal.sequence());
+    }
+
+    @Test void synchronousJoinListenerSharesTheBirthInProgress() throws Exception {
+        var births = new AtomicInteger();
+        var nested = new AtomicReference<CompletionStage<OptionalLong>>();
+        var first = ledger.reserve(SLOT, () -> {
+            births.incrementAndGet();
+            nested.set(ledger.reserve(SLOT, () -> {
+                births.incrementAndGet();
+                return true;
+            }, () -> fail("回调仍在首次入世过程中")));
+            return true;
+        }, () -> fail("首次没有消费记录"));
+        runCallback();
+        runCallback();
+        assertEquals(1, births.get(), "同步加载回调不得再触发一次入世");
+        assertEquals(OptionalLong.of(1), await(first));
+        assertEquals(await(first), await(nested.get()));
+        assertEquals(List.of(1L), confirmed);
+    }
+
+    @Test void recoveryBlocksImmediateRetryFromTheCanceledLookup() throws Exception {
+        var pending = ledger.reserve(SLOT, () -> fail("落地凭据已接管"), () -> fail("首次没有消费记录"));
+        var retry = pending.thenCompose(ignored -> ledger.reserve(SLOT,
+                () -> fail("补账期间不得重生"), () -> fail("补账期间无需查账")));
+        await(journal.flush());
+        ledger.recover(SLOT);
+        assertEquals(0, ledger.reservations(), "通知预约取消时补账必须已接管该槽位");
+        assertTrue(await(retry).isEmpty());
+        runCallback();
+        runCallback();
+        assertEquals(List.of(1L), confirmed);
     }
 
     @Test void landedEvidenceOverridesAnOlderEmptyLookupAndReplaysIdempotently() throws Exception {

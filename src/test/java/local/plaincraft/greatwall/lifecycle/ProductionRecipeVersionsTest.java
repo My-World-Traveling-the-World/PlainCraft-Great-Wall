@@ -15,6 +15,8 @@ import local.plaincraft.greatwall.persistence.WorldManifest;
 import local.plaincraft.greatwall.planning.PlanningFixtures;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** 分别核对生产默认版本和历史版本读取。 */
@@ -27,8 +29,12 @@ class ProductionRecipeVersionsTest {
 
     @Test void newWorldUsesRealTemplatesAndLegacyDigestRemainsIdentical() throws Exception {
         // 独立钉住正式入口，否则新算法可能只在手工构造的夹具中运行。
-        assertEquals(19, ProductionRecipeVersions.newWorld().algorithmVersion());
-        assertEquals(5, ProductionRecipeVersions.newWorld().templateVersion());
+        var current = ProductionRecipeVersions.newWorld();
+        assertEquals(20, current.algorithmVersion());
+        assertEquals(6, current.templateVersion());
+        assertEquals("d25b624d85a0c3eaf70bb8a469d8e81bfd1cac7f50252761eae82a2bec6e443d",
+                ProductionRecipeVersions.templatesHash(5), "旧地标模板摘要应与算法 19 的建档凭据相符");
+        assertNotEquals(ProductionRecipeVersions.templatesHash(5), ProductionRecipeVersions.templatesHash(6));
         assertNotEquals(ProductionRecipeVersions.templatesHash(4), ProductionRecipeVersions.templatesHash(5));
         assertNotEquals(ProductionRecipeVersions.templatesHash(3), ProductionRecipeVersions.templatesHash(4));
         assertEquals(1, WorldBootstrap.defaultConfig().templateVersion());
@@ -39,10 +45,14 @@ class ProductionRecipeVersionsTest {
         assertNotEquals(ProductionRecipeVersions.templatesHash(2), ProductionRecipeVersions.templatesHash(3));
     }
 
-    @Test void sharedSeamsCannotReuseIndependentShoreGeometry(@TempDir Path directory) throws Exception {
-        var oldConfig = ProductionRecipeVersions.config(11, 3, PlanningFixtures.HASH);
+    @ParameterizedTest
+    @CsvSource({"11,3,3", "19,5,6", "20,5,6"})
+    void changedRouteOrTemplateCannotReuseFrozenGeometry(int oldAlgorithm, int oldTemplate, int currentTemplate,
+            @TempDir Path directory) throws Exception {
+        var oldConfig = ProductionRecipeVersions.config(oldAlgorithm, oldTemplate, PlanningFixtures.HASH);
         var currentConfig = ProductionRecipeVersions.config(
-                ProductionRecipeVersions.newWorld().algorithmVersion(), 3, PlanningFixtures.HASH);
+                ProductionRecipeVersions.newWorld().algorithmVersion(), currentTemplate, PlanningFixtures.HASH);
+        assertNotEquals(WorldManifest.configHash(oldConfig), WorldManifest.configHash(currentConfig));
         var oldRecipe = recipe(oldConfig);
         var currentRecipe = recipe(currentConfig);
         assertNotEquals(oldRecipe.recipeHash(), currentRecipe.recipeHash());
@@ -57,8 +67,8 @@ class ProductionRecipeVersionsTest {
                 "新配方不混用旧接缝，也不删除旧证据");
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({"12,13", "14,15", "15,16", "16,17", "18,19"})
+    @ParameterizedTest
+    @CsvSource({"12,13", "14,15", "15,16", "16,17", "18,19", "19,20"})
     void axisGeometryAndFineColumnsAreIsolatedByAlgorithm(int prior, int current, @TempDir Path directory) throws Exception {
         var oldRecipe = recipe(ProductionRecipeVersions.config(prior, 3, PlanningFixtures.HASH));
         var currentRecipe = recipe(ProductionRecipeVersions.config(current, 3, PlanningFixtures.HASH));
@@ -80,8 +90,8 @@ class ProductionRecipeVersionsTest {
         assertEquals(sample, local.plaincraft.greatwall.terrain.FineSampleCache.load(file, oldIdentity).get(3, 5));
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({"18,4", "18,5", "19,4"})
+    @ParameterizedTest
+    @CsvSource({"18,4", "18,5", "19,4", "19,5", "20,6"})
     void reopeningAnAuthoredWorldKeepsItsFrozenTemplateAndSlotKeys(int algorithm, int version,
             @TempDir Path directory) throws Exception {
         var manifest = new WorldManifest(directory);

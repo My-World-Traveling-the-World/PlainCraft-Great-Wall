@@ -48,4 +48,36 @@ class LoadedWallRepairsTest {
         assertTrue(work.pending.isEmpty());
         assertTrue(work.retry(key), "重新加载时缺少完成章，必须重新检查");
     }
+
+    @Test void oldFailuresCannotExhaustTheReplacementPlansRetries() {
+        loaded.add(key);
+        work.published(key, "v1");
+        assertFalse(work.recordFailure(key, "v1", () -> true));
+        assertFalse(work.recordFailure(key, "v1", () -> true));
+        work.published(key, "v2");
+        assertFalse(work.recordFailure(key, "v1", () -> false), "旧版最后一次失败晚于新计划发布");
+        assertEquals(Set.of(key), work.pending);
+        assertFalse(work.recordFailure(key, "v2", () -> true));
+        work.published(key, "v2");
+        assertFalse(work.recordFailure(key, "v2", () -> true));
+        assertEquals(Set.of(key), work.pending);
+        assertTrue(work.recordFailure(key, "v2", () -> true), "同版重复发布不重置重试次数");
+        assertTrue(work.pending.isEmpty());
+        assertFalse(work.completed.contains(key));
+    }
+
+    @Test void unloadAndCompletionClearPartialFailureCounts() {
+        loaded.add(key);
+        work.published(key, "v1");
+        assertFalse(work.recordFailure(key, "v1", () -> true));
+        assertFalse(work.recordFailure(key, "v1", () -> true));
+        work.unload(key);
+        assertTrue(work.retry(key));
+        assertFalse(work.recordFailure(key, "v1", () -> true));
+        assertFalse(work.recordFailure(key, "v1", () -> true));
+        assertTrue(work.finish(key, "v1", () -> true));
+        assertTrue(work.retry(key));
+        assertFalse(work.recordFailure(key, "v1", () -> true));
+        assertEquals(Set.of(key), work.pending);
+    }
 }

@@ -53,7 +53,7 @@ public final class WindowHeightEnvelope {
             var levelArms = new ArrayList<ArcInterval>();
             if (grounded) {
                 // 水关拱脚贴水面。两岸坡度由同一个纵坡求解器处理，旧版短跨的填基不再叠到水关上。
-                if (recipe.config().templateVersion() != WallRecipeRules.LANDMARKS)
+                if (!WallRecipeRules.hasLandmarks(recipe.config().templateVersion()))
                     WallGrade.alignBanks(stations, terrain, heights);
                 for (var plan : sorted)
                     levelArms.addAll(SeaShore.levelArms(plan.geometry(), plan.prefix().lengthBeforeQ8()));

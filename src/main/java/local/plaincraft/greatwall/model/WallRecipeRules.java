@@ -11,13 +11,16 @@ public final class WallRecipeRules {
     public static final int AUTHORED_ACCESS = 4;
     /** 敌楼外梯、楼内驻军及楼体到访区改变了施工计划。 */
     public static final int LANDMARKS = 5;
+    /** 敌楼转身平台和烽火台梯脚纳入地形定高及续阶。 */
+    public static final int GROUNDED_STAIRS = 6;
     private static final int FIRST_LAND_FIRST_PLANNING = 2;
     // 横向找山口、按实物墙幅定高和山地变坡都会改变几何及施工凭据。
     private static final int FIRST_TERRAIN_FOLLOWING = 15;
     private static final int FIRST_GROUNDED_APPROACHES = 16;
     // 沿等高线选路、临海台跨段接引共同改变了站表及施工凭证。
     private static final int FIRST_CONTOUR_ROUTING = 19;
-    public static final int LAND_FIRST_PLANNING = FIRST_CONTOUR_ROUTING;
+    private static final int FIRST_NARROW_PASS_ROUTING = 20;
+    public static final int LAND_FIRST_PLANNING = FIRST_NARROW_PASS_ROUTING;
 
     private WallRecipeRules() {}
 
@@ -39,12 +42,24 @@ public final class WallRecipeRules {
         return config.algorithmVersion() >= FIRST_CONTOUR_ROUTING;
     }
 
+    public static boolean narrowPassRouting(WallTypes.GenerationConfig config) {
+        return config.algorithmVersion() >= FIRST_NARROW_PASS_ROUTING;
+    }
+
     public static boolean usesAuthoredTemplates(int version) {
         return version == AUTHORED || version == INTACT || hasAuthoredAccess(version);
     }
 
     public static boolean hasAuthoredAccess(int version) {
-        return version == AUTHORED_ACCESS || version == LANDMARKS;
+        return version == AUTHORED_ACCESS || hasLandmarks(version);
+    }
+
+    public static boolean hasLandmarks(int version) {
+        return version == LANDMARKS || groundedStairs(version);
+    }
+
+    public static boolean groundedStairs(int version) {
+        return version == GROUNDED_STAIRS;
     }
 
     public static boolean weathers(int version) {

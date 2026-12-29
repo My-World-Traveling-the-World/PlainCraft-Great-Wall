@@ -127,10 +127,8 @@ public final class GarrisonController implements AutoCloseable {
             SpawnSlot slot = slots.get(index);
             if (!ownsSite(slot.site())) continue;
             examined++;
-            var state = sites.realized(slot);
             Point3i feet = slot.feet();
-            if (level.getChunkSource().getChunkNow(feet.x() >> 4, feet.z() >> 4) == null) continue;
-            if (!allowedAt(feet, state)) continue;
+            if (!allowedAt(feet, sites.realized(slot)) || spawnChunk(slot) == null) continue;
             reserve(slot);
             reservedThisPass++;
         }
@@ -184,10 +182,8 @@ public final class GarrisonController implements AutoCloseable {
     private boolean spawn(SpawnSlot slot, GarrisonLedger.Slot identity) {
         if (closed || alive.size() >= MAX_LIVE_AND_RESERVED || !sites.pending(slot)) return false;
         var feet = slot.feet();
-        var chunk = level.getChunkSource().getChunkNow(feet.x() >> 4, feet.z() >> 4);
-        // 区块可读时，独立保存的实体数据可能尚未返回。等待原版实体加载，避免抢先占用旧实体身份。
-        if (chunk == null || !level.areEntitiesLoaded(chunk.getPos().toLong())
-                || level.getEntity(identity.entity()) != null || !canStandAt(chunk, slot)) return false;
+        var chunk = spawnChunk(slot);
+        if (chunk == null || level.getEntity(identity.entity()) != null || !canStandAt(chunk, slot)) return false;
         EntityType<?> type = EntityType.byString(slot.entityType()).orElse(null);
         if (type == null || !(type.create(level) instanceof Mob mob)) return false;
         mob.setUUID(identity.entity());
@@ -233,19 +229,31 @@ public final class GarrisonController implements AutoCloseable {
         return true;
     }
 
-    /** 脚点的所有权、净空和规则以回到服务端线程后的真实现场为准。 */
-    private boolean canStandAt(LevelChunk chunk, SpawnSlot slot) {
+    /** 轮询先排除当前无法落地的槽位，避免反复查账。异步查询返回后再核实一次。 */
+    private LevelChunk spawnChunk(SpawnSlot slot) {
         var feet = slot.feet();
-        if (feet.y() <= level.getMinBuildHeight() || feet.y() + 1 >= level.getMaxBuildHeight()) return false;
+        if (feet.y() <= level.getMinBuildHeight() || feet.y() + 1 >= level.getMaxBuildHeight()) return null;
+        var chunk = level.getChunkSource().getChunkNow(feet.x() >> 4, feet.z() >> 4);
+        // 区块可读时，独立保存的实体数据可能尚未返回。
+        if (chunk == null || !level.areEntitiesLoaded(chunk.getPos().toLong())) return null;
         var marker = chunk.getAttached(TerrainMarkers.PRODUCTION);
         if (marker == null || !marker.complete() || !recipe.recipeHash().equals(marker.recipe())
-                || !marker.spawnSlots().contains(slot)) return false;
+                || !marker.spawnSlots().contains(slot)) return null;
+        return ownsFloor(feet, marker.gateRevision(), chunk.getAttached(TerrainMarkers.OWNERSHIP),
+                chunk.getAttached(TerrainMarkers.TOMBSTONES)) ? chunk : null;
+    }
+
+    static boolean ownsFloor(Point3i feet, long revision, TerrainMarkers.Ownership ownership, Set<Point3i> tombstones) {
+        if (ownership == null || ownership.revision() != revision) return false;
         var floor = new Point3i(feet.x(), feet.y() - 1, feet.z());
-        var ownership = chunk.getAttached(TerrainMarkers.OWNERSHIP);
-        if (ownership == null || ownership.revision() != marker.gateRevision()
-                || !ownership.mask().contains(floor)) return false;
-        var tombstones = chunk.getAttached(TerrainMarkers.TOMBSTONES);
-        if (tombstones != null && (tombstones.contains(floor) || tombstones.contains(feet))) return false;
+        return ownership.mask().contains(floor)
+                && (tombstones == null || !tombstones.contains(floor) && !tombstones.contains(feet));
+    }
+
+    /** 碰撞形状只在查账通过后读取，复核当前楼况、玩家距离和刷怪规则。 */
+    private boolean canStandAt(LevelChunk chunk, SpawnSlot slot) {
+        var feet = slot.feet();
+        var marker = chunk.getAttached(TerrainMarkers.PRODUCTION);
         var pos = new BlockPos(feet.x(), feet.y(), feet.z());
         var atFeet = chunk.getBlockState(pos);
         var head = chunk.getBlockState(pos.above());
@@ -302,7 +310,7 @@ public final class GarrisonController implements AutoCloseable {
     private boolean ownsSite(SiteId site) {
         return recipe.wallId().equals(site.wallId())
                 && (site.kind() == SiteKind.ENEMY_TOWER || site.kind() == SiteKind.FORT
-                || recipe.config().templateVersion() == WallRecipeRules.LANDMARKS
+                || WallRecipeRules.hasLandmarks(recipe.config().templateVersion())
                 && site.kind().building());
     }
 

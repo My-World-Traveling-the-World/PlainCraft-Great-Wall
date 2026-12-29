@@ -1,5 +1,7 @@
 package local.plaincraft.greatwall.generation;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BooleanSupplier;
@@ -8,10 +10,14 @@ import local.plaincraft.greatwall.model.WallTypes.ChunkKey;
 
 /** 计划目录保留整条墙；只有已加载且仍需施工的区块参与每刻调度。 */
 final class LoadedWallRepairs {
+    static final int MAX_ATTEMPTS = 3;
+    private record Failures(String hash, int count) {}
+
     final Set<ChunkKey> owners = ConcurrentHashMap.newKeySet();
     final Set<ChunkKey> pending = ConcurrentHashMap.newKeySet();
     final BackfillCandidateSelection candidates = new BackfillCandidateSelection();
     final BackfillCompletions completed = new BackfillCompletions();
+    private final Map<ChunkKey, Failures> failures = new HashMap<>();
     private final Predicate<ChunkKey> loaded;
 
     LoadedWallRepairs(Predicate<ChunkKey> loaded) {
@@ -36,13 +42,30 @@ final class LoadedWallRepairs {
     synchronized boolean finish(ChunkKey key, String hash, BooleanSupplier current) {
         if (!current.getAsBoolean()) return false;
         owners.add(key);
-        pending.remove(key);
-        candidates.ready(key);
+        clearPending(key);
         completed.record(key, hash);
         return true;
     }
 
+    /** 仅当本次失败耗尽当前计划重试次数时返回 true。迟到的失败不能移除新待办。 */
+    synchronized boolean recordFailure(ChunkKey key, String hash, BooleanSupplier current) {
+        if (!pending.contains(key) || !current.getAsBoolean()) return false;
+        var previous = failures.get(key);
+        int count = previous != null && hash.equals(previous.hash()) ? previous.count() + 1 : 1;
+        if (count < MAX_ATTEMPTS) {
+            failures.put(key, new Failures(hash, count));
+            return false;
+        }
+        clearPending(key);
+        return true;
+    }
+
     synchronized void unload(ChunkKey key) {
+        clearPending(key);
+    }
+
+    private void clearPending(ChunkKey key) {
+        failures.remove(key);
         pending.remove(key);
         candidates.ready(key);
     }

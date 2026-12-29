@@ -27,7 +27,7 @@ class LandCorridorTest {
         int[] survey = new int[257];
         java.util.Arrays.fill(survey, 64);
         survey[peak / 8] = 164;
-        var route = new TerrainBypass(0, 0, survey);
+        var route = new TerrainBypass(0, 0, survey, true);
         var rows = new java.util.TreeMap<Integer, java.util.Set<Integer>>();
         boolean done;
         do {

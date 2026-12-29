@@ -9,6 +9,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.MappedRegistry;
@@ -72,7 +73,7 @@ class WallLandscapingTest {
         var tree = buffer();
         assertTrue(oak.place(tree, null, tree.getRandom(), ROOT));
         assertEquals(0, writeCount);
-        assertTrue(tree.commit(structures, pos -> false));
+        assertTrue(tree.commit(structures, new SanctuaryAvoidance(-8000, 512, 2600)));
         assertTrue(placed.get(ROOT).is(Blocks.OAK_LOG));
         assertTrue(tickCount > 0);
         assertTrue(placed.entrySet().stream().anyMatch(entry -> entry.getKey().getX() >= 16
@@ -85,23 +86,41 @@ class WallLandscapingTest {
     @Test void adjacentProtectedPassageAndSanctuaryBlockTheWholeTree() {
         var tree = buffer();
         assertTrue(oak.place(tree, null, tree.getRandom(), ROOT));
-        assertFalse(tree.commit(structures, pos -> pos.getX() >= 16));
+        // 树根所在区块不受保护，东邻整块由快照注入，越界树叶仍然阻止整株写入。
+        var injected = new SanctuaryAvoidance(List.of(new SanctuaryAvoidance.Circle(24, 8, 1, true)));
+        assertFalse(injected.intersects(0, 0, 16, 16));
+        assertFalse(tree.commit(structures, injected));
         structures.mark(1, 0, new long[] {0, 0, 1L << 2, 0});
-        assertFalse(tree.commit(structures, pos -> false));
+        assertFalse(tree.commit(structures, SanctuaryAvoidance.none()));
         assertEquals(0, writeCount);
         assertEquals(0, tickCount);
+    }
+
+    @Test void onlyActualLeavesInsideTheClosedCircleBlockAnOverlappingCanopyBox() {
+        var tree = buffer();
+        var leaf = ROOT.east().above(4);
+        assertTrue(tree.setBlock(ROOT, Blocks.OAK_LOG.defaultBlockState(), 2));
+        assertTrue(tree.setBlock(leaf, Blocks.OAK_LEAVES.defaultBlockState(), 2));
+        var tangent = new SanctuaryAvoidance(leaf.getX() + 1024, leaf.getZ(), 1024);
+        assertFalse(tree.commit(structures, tangent));
+        assertEquals(0, writeCount);
+        // 包围盒的两格余量仍然相交，但叶片已经离开闭圆一格。
+        var outside = new SanctuaryAvoidance(leaf.getX() + 1025, leaf.getZ(), 1024);
+        assertTrue(outside.intersects(leaf.getX(), leaf.getZ(), leaf.getX() + 3, leaf.getZ() + 3));
+        assertTrue(tree.commit(structures, outside));
+        assertEquals(2, writeCount);
     }
 
     @Test void outOfRegionAndPartialWritesLeaveNoTree() {
         var tree = buffer();
         assertTrue(tree.setBlock(ROOT, Blocks.OAK_LOG.defaultBlockState(), 2));
         assertFalse(tree.setBlock(ROOT.east(17), Blocks.OAK_LEAVES.defaultBlockState(), 2));
-        assertFalse(tree.commit(structures, pos -> false));
+        assertFalse(tree.commit(structures, SanctuaryAvoidance.none()));
         assertEquals(0, writeCount);
         tree = buffer();
         assertTrue(oak.place(tree, null, tree.getRandom(), ROOT));
         failAt = 3;
-        assertFalse(tree.commit(structures, pos -> false));
+        assertFalse(tree.commit(structures, SanctuaryAvoidance.none()));
         assertTrue(writeCount > failAt);
         assertEquals(0, tickCount);
         assertTrue(placed.entrySet().stream().allMatch(entry -> entry.getValue() == original(entry.getKey())));

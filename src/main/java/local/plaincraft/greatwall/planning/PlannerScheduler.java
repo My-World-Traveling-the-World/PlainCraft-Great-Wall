@@ -705,7 +705,7 @@ public final class PlannerScheduler implements AutoCloseable {
 
     private SegmentGeometry geometry(RouteShape route, List<WaterEvidence> water, int hydroColumns, boolean last,
             List<local.plaincraft.greatwall.planning.OceanRouteScan.OceanRun> seas) {
-        if (recipe.config().templateVersion() == local.plaincraft.greatwall.model.WallRecipeRules.LANDMARKS)
+        if (local.plaincraft.greatwall.model.WallRecipeRules.hasLandmarks(recipe.config().templateVersion()))
             water = water.stream().map(SiteScheduler::continuousCrossing).toList();
         // 历史配方按首个海面截断；新配方以真实水段局部收口，计划终点只受长度/世界边界限制。
         Optional<Terminal> terminal = usesLocalWaterBreaks ? Optional.empty() : OceanRouteScan
@@ -762,8 +762,15 @@ public final class PlannerScheduler implements AutoCloseable {
         progress.put(job.id, new JobProgress(job.id, job.phase, 0, 1, true));
         job.result.whenComplete((value, failure) -> {
             if (!job.result.isCancelled() || closed()) return;
-            try { pump.execute(this::dispatch); }
-            catch (RejectedExecutionException stopped) { /* 关闭过程统一排空原通道。 */ }
+            try {
+                pump.execute(() -> {
+                    // 未派发的任务没有游标，取消后直接出队，避免为清理任务等待预算或初始化通道。
+                    if (pending.remove(job)) {
+                        activeJobs.remove(job.id);
+                        progress.remove(job.id);
+                    } else dispatch();
+                });
+            } catch (RejectedExecutionException stopped) { /* 关闭过程统一排空原通道。 */ }
         });
         dispatch();
     }

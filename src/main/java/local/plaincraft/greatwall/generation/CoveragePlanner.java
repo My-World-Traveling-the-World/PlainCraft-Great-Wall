@@ -132,7 +132,7 @@ public final class CoveragePlanner {
         if (exact) for (var plan : plans.plans()) {
             attachments.addAll(ImportedSamplingFootprint.attachments(plan, !WallRecipeRules.hasAuthoredAccess(version)));
             attachments.addAll(supplemental.getOrDefault(plan.geometry().key().index(), List.of()));
-            if (version != WallRecipeRules.LANDMARKS) continue;
+            if (!WallRecipeRules.hasLandmarks(version)) continue;
             // 终态定高可能撤掉整楼。两翼独占的区块也要收到修订计划，才能撤销旧到访区。
             // 只扩展发布归属，不为被撤楼址补采地形，失败重试仍能从已冻结的撤楼记录恢复。
             for (var site : plan.sites()) {

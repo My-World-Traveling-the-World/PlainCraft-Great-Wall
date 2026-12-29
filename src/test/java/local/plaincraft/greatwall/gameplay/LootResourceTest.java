@@ -20,6 +20,9 @@ import local.plaincraft.greatwall.model.WallTypes.SiteKind;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.flag.FeatureElement;
+import net.minecraft.world.flag.FeatureFlagSet;
+import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Rotation;
 import org.junit.jupiter.api.Test;
@@ -172,6 +175,23 @@ class LootResourceTest {
         assertFalse(ModTreasure.eligible(mod, Items.PIG_SPAWN_EGG, true));
         assertFalse(ModTreasure.eligible(mod, Items.COMMAND_BLOCK, true));
         assertFalse(ModTreasure.eligible(ResourceLocation.parse("minecraft:golden_apple"), Items.GOLDEN_APPLE, true));
+    }
+
+    @Test
+    void treasureRollsOnlySeeEnabledItemsAndReloadDropsThePreviousPool() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        FeatureElement optional = () -> FeatureFlagSet.of(FeatureFlags.BUNDLE);
+        var sorted = List.<FeatureElement>of(Items.GOLDEN_APPLE, optional, Items.ENCHANTED_GOLDEN_APPLE);
+        var pools = ModTreasure.enabledPools(sorted);
+        var vanilla = pools.apply(FeatureFlags.VANILLA_SET);
+        assertEquals(List.of(Items.GOLDEN_APPLE, Items.ENCHANTED_GOLDEN_APPLE), vanilla);
+        assertEquals(sorted, pools.apply(FeatureFlagSet.of(FeatureFlags.VANILLA, FeatureFlags.BUNDLE)));
+        assertSame(vanilla, pools.apply(FeatureFlagSet.of(FeatureFlags.VANILLA)));
+
+        var reloaded = ModTreasure.enabledPools(List.of(optional));
+        assertTrue(reloaded.apply(FeatureFlags.VANILLA_SET).isEmpty());
+        assertTrue(ModTreasure.enabledPools(List.of()).apply(FeatureFlags.VANILLA_SET).isEmpty());
     }
 
     @Test

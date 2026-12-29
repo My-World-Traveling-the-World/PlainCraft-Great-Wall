@@ -169,6 +169,7 @@ final class WallClearance {
 
     private final Outline outline;
     private final SanctuaryAvoidance sanctuaries;
+    private final boolean checkSanctuaries;
     private final int originX, originZ, ceiling;
     private int index, floor = EMPTY, nextY, top, interior;
     private boolean clearing;
@@ -183,6 +184,8 @@ final class WallClearance {
         this.originZ = key.z() * 16;
         this.ceiling = ceiling;
         this.sanctuaries = sanctuaries;
+        // 邻块只提供楼顶轮廓，清障始终写本块。跨刻恢复沿用同一次整块排除结果。
+        this.checkSanctuaries = sanctuaries.intersects(originX, originZ, originX + 16, originZ + 16);
     }
 
     boolean advance(ChunkAccess chunk, BooleanSupplier shouldYield) {
@@ -220,7 +223,7 @@ final class WallClearance {
             if (shouldYield.getAsBoolean()) return false;
             int x = originX + (index & 15), z = originZ + (index >> 4);
             if (floor == EMPTY) {
-                floor = sanctuaries.contains(x, z) ? EMPTY : outline.floor(index);
+                floor = checkSanctuaries && sanctuaries.contains(x, z) ? EMPTY : outline.floor(index);
                 if (floor == EMPTY) {
                     index++;
                     continue;

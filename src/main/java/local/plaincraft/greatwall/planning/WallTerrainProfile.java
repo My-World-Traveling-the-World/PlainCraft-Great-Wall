@@ -33,7 +33,7 @@ final class WallTerrainProfile {
             targets[i] = WallGrade.target(required(terrain, x, z), grounded, plan.sites(), arc[i]);
         }
         if (stations.size() < 2) return targets;
-        if (recipe.config().templateVersion() == WallRecipeRules.LANDMARKS)
+        if (WallRecipeRules.hasLandmarks(recipe.config().templateVersion()))
             trimSteepFill(targets, arc, end, stations, terrain);
         var ribbon = new ImportedRibbonFootprint(stations, plan.sites());
         long last = Math.min(end, arc[arc.length - 1]);
@@ -70,7 +70,7 @@ final class WallTerrainProfile {
                     p -> WallGrade.surface(required(terrain, p.x(), p.z())));
             long extent = ImportedSiteGeometry.extent(site.id()) * 256L;
             for (int i = 0; i < arc.length; i++) {
-                if (recipe.config().templateVersion() == WallRecipeRules.LANDMARKS)
+                if (WallRecipeRules.hasLandmarks(recipe.config().templateVersion()))
                     targets[i] = WallGrade.approach(targets[i], platform, site, arc[i]);
                 if (!WallGrade.levelAt(site, arc[i], grounded)) continue;
                 // 楼内站线只供投影，楼外直墙仍须由真实墙幅复核。

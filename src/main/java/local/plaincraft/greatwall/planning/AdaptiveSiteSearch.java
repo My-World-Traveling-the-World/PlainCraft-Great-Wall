@@ -211,7 +211,7 @@ final class AdaptiveSiteSearch {
         int foot = Math.min(west, east);
         int base = Math.max(west, east);
         int firstPort = footprintCount + 2;
-        if (recipe.config().templateVersion() == WallRecipeRules.LANDMARKS) {
+        if (WallRecipeRules.hasLandmarks(recipe.config().templateVersion())) {
             // 两个洞口和券洞中央都要接地。仅梯脚等高时也不能放过门前深沟。
             for (int i = 0; i < 3; i++) {
                 int door = height(firstPort++);
@@ -363,7 +363,7 @@ final class AdaptiveSiteSearch {
                 var foot = ImportedGateAccess.entrance(layout, east);
                 result.add(center(foot.x(), foot.z()));
             }
-            if (recipe.config().templateVersion() == WallRecipeRules.LANDMARKS) {
+            if (WallRecipeRules.hasLandmarks(recipe.config().templateVersion())) {
                 for (int z : new int[]{0, 16, 31}) {
                     var door = layout.place(new Point3i(56, 0, z));
                     result.add(center(door.x(), door.z()));

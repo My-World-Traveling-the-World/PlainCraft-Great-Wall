@@ -28,7 +28,7 @@ public final class SiteScheduler {
     public SiteScheduler(WorldRecipe recipe) { this.recipe = Objects.requireNonNull(recipe); }
     boolean imported() { return ImportedSiteGeometry.enabled(recipe); }
     boolean coordinated() { return WallRecipeRules.hasAuthoredAccess(recipe.config().templateVersion()); }
-    boolean landmarks() { return recipe.config().templateVersion() == WallRecipeRules.LANDMARKS; }
+    boolean landmarks() { return WallRecipeRules.hasLandmarks(recipe.config().templateVersion()); }
 
     /** 一巡三千六百格。主关两翼留敌台，铺房、烽燧、营寨和堡楼穿插在各段之间。 */
     private static SiteKind flank(long n) {

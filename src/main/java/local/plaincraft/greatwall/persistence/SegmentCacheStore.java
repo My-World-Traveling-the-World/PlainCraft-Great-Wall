@@ -10,6 +10,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.zip.CRC32C;
+import java.util.zip.CheckedOutputStream;
 import java.util.zip.DeflaterOutputStream;
 import java.util.zip.InflaterInputStream;
 import local.plaincraft.greatwall.geometry.CanonicalCodec;
@@ -34,71 +35,62 @@ public final class SegmentCacheStore {
 
     public Optional<SegmentGeometry> readGeometry(SegmentKey key) throws IOException {
         checkKey(key);
-        var bytes = readSlot(slot(key.index(), "geometry"), key.index(), 2 * MIB);
-        if (bytes.isEmpty()) return Optional.empty();
-        try {
-            var value = CanonicalCodec.readGeometry(bytes.get());
+        return readSlot(slot(key.index(), "geometry"), key.index(), 2 * MIB, (bytes, hash) -> {
+            var value = CanonicalCodec.readGeometry(bytes);
+            checkHash(value.hash(), hash);
             if (!value.key().equals(key)) throw new IOException("geometry key mismatch");
-            return Optional.of(value);
-        } catch (IOException malformed) { corrupt(); return Optional.empty(); }
+            return value;
+        });
     }
 
     public Optional<SegmentPlan> readPlan(SegmentKey key) throws IOException {
         checkKey(key);
-        var bytes = readSlot(slot(key.index(), "plan"), key.index(), 4 * MIB);
-        if (bytes.isEmpty()) return Optional.empty();
-        try {
-            var value = CanonicalCodec.readPlan(bytes.get());
+        return readSlot(slot(key.index(), "plan"), key.index(), 4 * MIB, (bytes, hash) -> {
+            var value = CanonicalCodec.readPlan(bytes);
+            checkHash(value.hash(), hash);
             if (!value.geometry().key().equals(key)) throw new IOException("plan key mismatch");
-            return Optional.of(value);
-        } catch (IOException malformed) { corrupt(); return Optional.empty(); }
+            return value;
+        });
     }
 
     public void writeGeometry(SegmentGeometry value) throws IOException {
         checkKey(value.key());
-        byte[] bytes = CanonicalCodec.geometry(value);
-        checkHash(bytes, value.hash());
-        writeSlot(slot(value.key().index(), "geometry"), value.key().index(), bytes);
+        long index = value.key().index();
+        writeSlot(slot(index, "geometry"), index, CanonicalCodec.geometry(value), value.hash());
     }
 
     public void writePlan(SegmentPlan value) throws IOException {
         checkKey(value.geometry().key());
-        byte[] bytes = CanonicalCodec.plan(value);
-        checkHash(bytes, value.hash());
-        writeSlot(slot(value.geometry().key().index(), "plan"), value.geometry().key().index(), bytes);
+        long index = value.geometry().key().index();
+        writeSlot(slot(index, "plan"), index, CanonicalCodec.plan(value), value.hash());
     }
 
     public Optional<PrefixSummary> readPrefix(long index, String recipeHash) throws IOException {
         checkRecipe(recipeHash);
         if (index < 0 || index % 256 != 0) throw new IllegalArgumentException("prefix checkpoint must be 256-aligned");
         if (index == 0) return Optional.of(PrefixSummaryIndex.origin());
-        if (readPrefixPayload(index).isEmpty()) return Optional.empty();
-        // 从最近的较早检查点开始回放。检查点自身先经槽位摘要核验，再逐段重放后续区间并对照途经的检查点。
-        long from = Math.max(0L, index - 256L);
-        // 起始点使用空摘要，分段零之前没有持久化检查点载荷。
-        var prefix = PrefixSummaryIndex.origin();
-        if (from > 0) {
-            var start = readPrefixPayload(from);
-            if (start.isEmpty()) return Optional.empty();
-            prefix = start.get();
-            if (prefix.beforeSegment() != from) { corrupt(); return Optional.empty(); }
-        }
+        var target = readPrefixPayload(index);
+        if (target.isEmpty()) return Optional.empty();
+        // 磁盘队列串行读写，从相邻检查点回放一个完整区间，最后对照已读出的目标摘要。
+        long from = index - 256L;
+        var start = from == 0 ? Optional.of(PrefixSummaryIndex.origin()) : readPrefixPayload(from);
+        if (start.isEmpty()) return Optional.empty();
+        var prefix = start.get();
         for (long segment = from; segment < index; segment++) {
+            if (prefix.terminal().isPresent()) return Optional.empty();
             var geometry = readGeometry(new SegmentKey(recipeHash, recipe.dimension(), segment));
-            if (geometry.isEmpty() || prefix.terminal().isPresent()) return Optional.empty();
-            prefix = PrefixSummaryIndex.reduce(prefix, geometry.get());
-            if (prefix.beforeSegment() % 256 == 0 && prefix.beforeSegment() > from) {
-                var persisted = readPrefixPayload(prefix.beforeSegment());
-                if (persisted.isEmpty() || !persisted.get().equals(prefix)) { corrupt(); return Optional.empty(); }
-            }
+            if (geometry.isEmpty()) return Optional.empty();
+            try { prefix = PrefixSummaryIndex.reduce(prefix, geometry.get()); }
+            catch (ArithmeticException overflow) { corrupt(); return Optional.empty(); }
         }
-        return Optional.of(prefix);
+        if (!target.get().equals(prefix)) { corrupt(); return Optional.empty(); }
+        return target;
     }
 
     public void writePrefix(PrefixSummary value, String recipeHash) throws IOException {
         checkRecipe(recipeHash);
         if (value.beforeSegment() % 256 != 0) throw new IllegalArgumentException("checkpoint must be 256-aligned");
-        writeSlot(prefixSlot(value.beforeSegment()), value.beforeSegment(), CanonicalCodec.prefix(value));
+        writeSlot(prefixSlot(value.beforeSegment()), value.beforeSegment(), CanonicalCodec.prefix(value), null);
     }
 
     /** 先撤销未按当前结构避让的草稿，再记录本次实扫身份；中断后重试仍会重新核对。 */
@@ -149,16 +141,21 @@ public final class SegmentCacheStore {
     public String recipeHash() { return recipe.recipeHash(); }
 
     private Optional<PrefixSummary> readPrefixPayload(long index) throws IOException {
-        var bytes = readSlot(prefixSlot(index), index, 4096);
-        if (bytes.isEmpty()) return Optional.empty();
-        try {
-            var value = CanonicalCodec.readPrefix(bytes.get());
+        return readSlot(prefixSlot(index), index, 4096, (bytes, hash) -> {
+            // 前缀的 proofHash 对应累计链，不能代替本槽原文的摘要。
+            checkHash(DeterministicHash.sha256(bytes), hash);
+            var value = CanonicalCodec.readPrefix(bytes);
             if (value.beforeSegment() != index) throw new IOException("checkpoint index mismatch");
-            return Optional.of(value);
-        } catch (IOException malformed) { corrupt(); return Optional.empty(); }
+            return value;
+        });
     }
 
-    private Optional<byte[]> readSlot(Path slot, long index, int limit) throws IOException {
+    /** 几何和计划解码时已计算原文摘要，直接与指针及包头核对。 */
+    @FunctionalInterface private interface SlotDecoder<T> {
+        T decode(byte[] bytes, String hash) throws IOException;
+    }
+
+    private <T> Optional<T> readSlot(Path slot, long index, int limit, SlotDecoder<T> decoder) throws IOException {
         byte[] pointer;
         try {
             if (Files.size(checked(slot)) != 64) { corrupt(); return Optional.empty(); }
@@ -188,31 +185,33 @@ public final class SegmentCacheStore {
             String payloadHash = HexFormat.of().formatHex(in.readNBytes(32));
             if (rawLength < 0 || rawLength > limit || compressedLength < 0 || compressedLength > limit + 1024
                     || compressedLength != in.available() || !hash.equals(payloadHash)) throw new IOException("cache length/hash mismatch");
-            byte[] compressed = in.readNBytes(compressedLength);
-            var crc32 = new CRC32C(); crc32.update(compressed);
+            int offset = envelope.length - compressedLength;
+            var crc32 = new CRC32C(); crc32.update(envelope, offset, compressedLength);
             if (crc32.getValue() != crc) throw new IOException("cache CRC32C mismatch");
             byte[] raw;
-            try (var inflater = new InflaterInputStream(new ByteArrayInputStream(compressed))) {
+            try (var inflater = new InflaterInputStream(new ByteArrayInputStream(envelope, offset, compressedLength))) {
                 raw = inflater.readNBytes(rawLength + 1);
             }
-            if (raw.length != rawLength || !DeterministicHash.sha256(raw).equals(payloadHash)) throw new IOException("cache payload mismatch");
-            return Optional.of(raw);
+            if (raw.length != rawLength) throw new IOException("cache payload length mismatch");
+            return Optional.of(decoder.decode(raw, payloadHash));
         } catch (IOException | IllegalArgumentException malformed) { corrupt(); return Optional.empty(); }
     }
 
-    private void writeSlot(Path slot, long index, byte[] raw) throws IOException {
+    private void writeSlot(Path slot, long index, byte[] raw, String expectedHash) throws IOException {
         String hash = DeterministicHash.sha256(raw);
+        if (expectedHash != null) checkHash(hash, expectedHash);
+        var crc = new CRC32C();
         var compressedBuffer = new ByteArrayOutputStream();
-        try (var deflate = new DeflaterOutputStream(compressedBuffer)) { deflate.write(raw); }
-        byte[] compressed = compressedBuffer.toByteArray();
-        var crc = new CRC32C(); crc.update(compressed);
+        try (var deflate = new DeflaterOutputStream(new CheckedOutputStream(compressedBuffer, crc))) {
+            deflate.write(raw);
+        }
         var buffer = new ByteArrayOutputStream();
         try (var out = new DataOutputStream(buffer)) {
             out.writeInt(0x50475731); out.writeInt(1); out.writeInt(recipe.config().algorithmVersion()); out.writeLong(recipe.seed());
             byte[] dim = recipe.dimension().getBytes(StandardCharsets.UTF_8);
             out.writeInt(dim.length); out.write(dim); out.write(HexFormat.of().parseHex(recipe.recipeHash())); out.writeLong(index);
-            out.writeInt(raw.length); out.writeInt(compressed.length); out.writeLong(crc.getValue());
-            out.write(HexFormat.of().parseHex(hash)); out.write(compressed);
+            out.writeInt(raw.length); out.writeInt(compressedBuffer.size()); out.writeLong(crc.getValue());
+            out.write(HexFormat.of().parseHex(hash)); compressedBuffer.writeTo(out);
         }
         atomicWrite(blob(slot, index, hash), buffer.toByteArray());
         atomicWrite(slot, hash.getBytes(StandardCharsets.US_ASCII));
@@ -255,8 +254,8 @@ public final class SegmentCacheStore {
         checkRecipe(key.recipeHash());
         if (!recipe.dimension().equals(key.dimension())) throw new IllegalArgumentException("cache dimension mismatch");
     }
-    private static void checkHash(byte[] bytes, String hash) {
-        if (!DeterministicHash.sha256(bytes).equals(hash)) throw new IllegalArgumentException("unverified canonical hash");
+    private static void checkHash(String actual, String expected) {
+        if (!actual.equals(expected)) throw new IllegalArgumentException("unverified canonical hash");
     }
     private void corrupt() { diagnostics.merge("corrupt", 1L, Math::addExact); }
 }

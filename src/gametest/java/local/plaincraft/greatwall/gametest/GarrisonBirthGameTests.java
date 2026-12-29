@@ -137,6 +137,8 @@ public final class GarrisonBirthGameTests implements FabricGameTest {
         var fixture = new Fixture(helper);
         var floor = fixture.feet.below();
         fixture.chunk.setBlockState(floor, Blocks.STONE.defaultBlockState(), false);
+        for (int i = 0; i < 40; i++) fixture.controller.tick();
+        helper.assertTrue(fixture.log.lookups == 0, "连续两轮应在查账前跳过已被替换的地板");
         var result = fixture.controller.reserve(fixture.request()).toCompletableFuture();
         helper.succeedWhen(() -> {
             helper.assertTrue(result.isDone(), "等待查账及现场复核");

@@ -95,4 +95,27 @@ class SanctuaryStructureAvoidanceTest {
         assertFalse(new SanctuaryAvoidance(0, 0, 2600)
                 .intersects(new Bounds(2500, 0, 2500, 2510, 10, 2510)));
     }
+
+    @Test void wholeChunkAndCanopyScreenMatchAnExhaustiveColumnScanAlongBothPerimeters() {
+        // 跨过区块坐标零点，覆盖非整块对齐的圆心、快照角和闭圆相切。
+        for (boolean injected : new boolean[]{false, true}) {
+            var areas = new SanctuaryAvoidance(java.util.List.of(
+                    new SanctuaryAvoidance.Circle(-2603, 9, 2600, injected),
+                    new SanctuaryAvoidance.Circle(1029, -7, 1024, injected)));
+            for (int z = -160; z <= 160; z += 16) {
+                for (int x = -32; x <= 16; x += 16) {
+                    checkBox(areas, x, z, 16, 16);
+                    checkBox(areas, x + 9, z - 5, 15, 21);
+                    checkBox(areas, x + 3, z + 5, 27, 9);
+                }
+            }
+        }
+    }
+
+    private static void checkBox(SanctuaryAvoidance areas, int x, int z, int width, int depth) {
+        boolean touched = false;
+        for (int i = x; i < x + width; i++)
+            for (int j = z; j < z + depth; j++) touched |= areas.contains(i, j);
+        assertEquals(touched, areas.intersects(x, z, x + width, z + depth));
+    }
 }

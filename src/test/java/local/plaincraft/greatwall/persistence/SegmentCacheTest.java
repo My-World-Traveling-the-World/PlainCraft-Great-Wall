@@ -3,13 +3,17 @@ package local.plaincraft.greatwall.persistence;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import local.plaincraft.greatwall.geometry.CanonicalCodec;
+import local.plaincraft.greatwall.geometry.DeterministicHash;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.planning.PlanningFixtures;
 import local.plaincraft.greatwall.planning.PrefixSummaryIndex;
@@ -74,6 +78,51 @@ class SegmentCacheTest {
         assertEquals(value, cache.readGeometry(value.key()).orElseThrow());
     }
 
+    @Test void matchingPointerAndHeaderStillRequireTheActualGeometryAndPlanHashes() throws Exception {
+        var recipe = PlanningFixtures.recipe(13);
+        var cache = new SegmentCacheStore(directory, recipe);
+        var geometry = PlanningFixtures.geometry(recipe, 0, Optional.empty());
+        var empty = new StationTable(List.of(), List.of(), PlanningFixtures.HASH);
+        var stations = new StationTable(List.of(), List.of(), CanonicalCodec.hashStations(empty));
+        var draft = new SegmentPlan(geometry, PrefixSummaryIndex.origin(), stations, List.of(), PlanningFixtures.HASH);
+        var plan = new SegmentPlan(geometry, draft.prefix(), stations, List.of(),
+                DeterministicHash.sha256(CanonicalCodec.plan(draft)));
+        cache.writeGeometry(geometry);
+        cache.writePlan(plan);
+        assertThrows(IllegalArgumentException.class, () -> cache.writePlan(draft));
+        assertEquals(plan, cache.readPlan(geometry.key()).orElseThrow());
+
+        // 仅替换指针与包头摘要，压缩体和 CRC 均仍有效。
+        Path volume = directory.resolve(recipe.recipeHash())
+                .resolve(DeterministicHash.sha256(recipe.dimension().getBytes(StandardCharsets.UTF_8))).resolve("volume_0");
+        for (String kind : List.of("geometry", "plan")) {
+            Path pointer = volume.resolve("segment_0." + kind);
+            byte[] envelope = Files.readAllBytes(volume.resolve("segment_0_" + Files.readString(pointer) + ".bin"));
+            int hashOffset = rawLengthOffset(recipe) + 2 * Integer.BYTES + Long.BYTES;
+            ByteBuffer.wrap(envelope).position(hashOffset).put(HexFormat.of().parseHex(PlanningFixtures.HASH));
+            Files.write(volume.resolve("segment_0_" + PlanningFixtures.HASH + ".bin"), envelope);
+            Files.writeString(pointer, PlanningFixtures.HASH);
+            if (kind.equals("geometry")) assertTrue(cache.readGeometry(geometry.key()).isEmpty());
+            else assertTrue(cache.readPlan(geometry.key()).isEmpty());
+        }
+        assertEquals(2, cache.corruptCount());
+        cache.writeGeometry(geometry);
+        cache.writePlan(plan);
+        var reopened = new SegmentCacheStore(directory, recipe);
+        assertEquals(geometry, reopened.readGeometry(geometry.key()).orElseThrow());
+        assertEquals(plan, reopened.readPlan(geometry.key()).orElseThrow());
+    }
+
+    @Test void overflowingCheckpointLengthFallsBackToRecomputation() throws Exception {
+        var recipe = PlanningFixtures.recipe(14);
+        var cache = new SegmentCacheStore(directory, recipe);
+        cache.writePrefix(new PrefixSummary(256, Long.MAX_VALUE, Optional.empty(), PlanningFixtures.HASH), recipe.recipeHash());
+        cache.writePrefix(new PrefixSummary(512, Long.MAX_VALUE, Optional.empty(), PlanningFixtures.HASH), recipe.recipeHash());
+        cache.writeGeometry(PlanningFixtures.geometry(recipe, 256, Optional.empty()));
+        assertTrue(cache.readPrefix(512, recipe.recipeHash()).isEmpty());
+        assertEquals(1, cache.corruptCount());
+    }
+
     @Test void invalidPrefixCannotSkipGap() throws Exception {
         var recipe = PlanningFixtures.recipe(0);
         var cache = new SegmentCacheStore(directory.resolve("cache"), recipe);
@@ -100,12 +149,15 @@ class SegmentCacheTest {
         Path blob;
         try (var files = Files.walk(directory.resolve("cache"))) { blob = files.filter(p -> p.toString().endsWith(".bin")).findFirst().orElseThrow(); }
         byte[] bytes = Files.readAllBytes(blob);
-        int rawLengthOffset = 4 + 4 + 4 + 8 + 4 + recipe.dimension().getBytes(java.nio.charset.StandardCharsets.UTF_8).length + 32 + 8;
-        ByteBuffer.wrap(bytes).putInt(rawLengthOffset, Integer.MAX_VALUE);
+        ByteBuffer.wrap(bytes).putInt(rawLengthOffset(recipe), Integer.MAX_VALUE);
         Files.write(blob, bytes);
         assertTrue(cache.readGeometry(value.key()).isEmpty());
         assertThrows(IllegalArgumentException.class, () -> cache.invalidate(0, 4097, recipe.recipeHash()));
         assertThrows(IllegalArgumentException.class, () -> cache.readGeometry(new SegmentKey(PlanningFixtures.HASH, recipe.dimension(), 0)));
+    }
+
+    private static int rawLengthOffset(WorldRecipe recipe) {
+        return 4 + 4 + 4 + 8 + 4 + recipe.dimension().getBytes(StandardCharsets.UTF_8).length + 32 + 8;
     }
 
     @Test void parallelVolumeWritersCannotLoseBlobs() throws Exception {

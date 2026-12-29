@@ -74,9 +74,12 @@ final class GarrisonLedger implements AutoCloseable {
             journal.lookup(CONSUMED, slot.key()).thenAcceptAsync(found -> {
                 // 关闭和查询失败可能来自日志线程，服务端拿到预约后才能继续。
                 synchronized (this) {
+                    if (reserved.get(id) != result) return;
+                    // 实体加入监听器可以同步重入预约。落地结束前仍由原请求占有槽位。
+                    boolean spawned = found.isEmpty() && spawn.getAsBoolean();
                     if (!reserved.remove(id, result)) return;
                     if (found.isPresent()) alreadyConsumed.run();
-                    else if (spawn.getAsBoolean()) {
+                    else if (spawned) {
                         commit(slot, result);
                         return;
                     }
@@ -102,7 +105,6 @@ final class GarrisonLedger implements AutoCloseable {
         if (closed) return;
         var id = slot.entity();
         var pending = reserved.remove(id);
-        if (pending != null) pending.complete(OptionalLong.empty());
         var active = writing.get(id);
         // 实体可能先于原区块加载，后到的脚点用于在回执时清除区块凭据。
         if (active != null) {
@@ -112,6 +114,8 @@ final class GarrisonLedger implements AutoCloseable {
         } else {
             commit(slot, new CompletableFuture<>());
         }
+        // 取消通知可以同步触发重试，须先由补账接管该槽位。
+        if (pending != null) pending.complete(OptionalLong.empty());
     }
 
     private void commit(Slot slot, CompletableFuture<OptionalLong> result) {

@@ -69,11 +69,11 @@ final class ImportedSiteHeightPolicy {
             int entrance = ImportedGateAccess.requiredBase(ImportedSiteGeometry.layout(site), surface);
             return Math.max(entrance + WallGrade.BODY_HEIGHT, highest + 1);
         }
-        if (config.templateVersion() == WallRecipeRules.LANDMARKS) {
+        if (WallRecipeRules.hasLandmarks(config.templateVersion())) {
             // 关城后院比前墙窄，烽燧与主墙之间也有空地。院外山包不能抬升整座楼。
             if (site.id().kind() == SiteKind.PASS || site.id().kind() == SiteKind.CAMP || site.id().kind() == SiteKind.SIGNAL) {
                 var layout = ImportedSiteGeometry.layout(site);
-                int floor = ImportedGateAccess.stairBase(site, surface);
+                int floor = ImportedGateAccess.stairBase(site, config.templateVersion(), surface);
                 for (var p : ImportedTowerBody.foundationColumns(layout.asset())) {
                     boolean wall = switch (site.id().kind()) {
                         case PASS -> p.x() < 12 || p.x() > 104;
@@ -100,7 +100,7 @@ final class ImportedSiteHeightPolicy {
             }
             java.util.Arrays.sort(samples);
             int base = Math.max(samples[samples.length / 2], highest - WallGrade.BASE_ALLOWANCE);
-            return Math.max(base, ImportedGateAccess.stairBase(site, surface)) + WallGrade.BODY_HEIGHT;
+            return Math.max(base, ImportedGateAccess.stairBase(site, config.templateVersion(), surface)) + WallGrade.BODY_HEIGHT;
         }
         return Math.addExact(highest, WallGrade.BODY_HEIGHT);
     }

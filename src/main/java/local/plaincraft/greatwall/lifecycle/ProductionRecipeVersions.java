@@ -21,7 +21,7 @@ final class ProductionRecipeVersions {
     }
 
     static GenerationConfig newWorld(GreatWallConfig.Semantic parameters) {
-        return config(WallRecipeRules.LAND_FIRST_PLANNING, WallRecipeRules.LANDMARKS, parameters.landFirstDigest());
+        return config(WallRecipeRules.LAND_FIRST_PLANNING, WallRecipeRules.GROUNDED_STAIRS, parameters.landFirstDigest());
     }
 
     static GenerationConfig config(int algorithm, int version, String parametersHash) {
@@ -46,7 +46,7 @@ final class ProductionRecipeVersions {
         // 楼体、墙身和附属马道分别参与配方，任一内容变化都会使旧的编译缓存失效。
         if (WallRecipeRules.usesAuthoredTemplates(version)) {
             for (var asset : Asset.values()) {
-                if (asset.landmarkOnly() && version != WallRecipeRules.LANDMARKS) continue;
+                if (asset.landmarkOnly() && !WallRecipeRules.hasLandmarks(version)) continue;
                 String name = asset.name().toLowerCase(Locale.ROOT);
                 fields.put(name, new JsonPrimitive(resourceHash("/data/plaincraft_great_wall/wall_templates/v2/" + name + ".nbt")));
             }
@@ -54,7 +54,7 @@ final class ProductionRecipeVersions {
             if (WallRecipeRules.hasAuthoredAccess(version)) {
                 fields.put("stair2", new JsonPrimitive(resourceHash("/assets/plaincraft-great-wall/templates/stair2.csv")));
             }
-            if (version == WallRecipeRules.LANDMARKS) {
+            if (WallRecipeRules.hasLandmarks(version)) {
                 fields.put("landmarks", new JsonPrimitive(resourceHash("/data/plaincraft_great_wall/wall_templates/sites.json")));
             }
         }

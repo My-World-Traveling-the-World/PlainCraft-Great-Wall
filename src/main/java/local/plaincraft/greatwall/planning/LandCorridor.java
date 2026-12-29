@@ -17,7 +17,7 @@ final class LandCorridor {
     // 只改变候选顺序，不放宽转向上限和水体判定。
     private static final int BANK_PULL_WEIGHT = 128;
     private static final int WING = 8;
-    private static final int WALL_EDGE = 5;
+    static final int WALL_EDGE = 5;
     // 宽水绕行允许走出旧的 512 格侧向边界。这里只扩大可证据化的采样走廊，
     // 不改变水体判定，也不把缺证列直接当作可施工陆地。
     private static final int[] BANKS = {16, 24, 32, 48, 64, 96, 128, 160, 192, 224, 256, 320, 384, 448, 504,
@@ -50,6 +50,7 @@ final class LandCorridor {
     private final boolean surveyOnly;
     private final boolean crossSeam;
     private final boolean contour;
+    private final boolean narrowPasses;
     private final boolean[] gentle = new boolean[LAST + 1];
 
     LandCorridor(GreatWallConfig.Semantic parameters, int start, int end) {
@@ -63,14 +64,15 @@ final class LandCorridor {
 
     LandCorridor(GreatWallConfig.Semantic parameters, int start, int end, int firstStation, int stationStride,
             boolean crossSeam) {
-        this(parameters, start, end, firstStation, stationStride, crossSeam, false);
+        this(parameters, start, end, firstStation, stationStride, crossSeam, false, false);
     }
 
     LandCorridor(GreatWallConfig.Semantic parameters, int start, int end, int firstStation, int stationStride,
-            boolean crossSeam, boolean contour) {
+            boolean crossSeam, boolean contour, boolean narrowPasses) {
         this.parameters = parameters;
         this.crossSeam = crossSeam;
         this.contour = contour;
+        this.narrowPasses = narrowPasses;
         this.firstStation = firstStation;
         this.stationStride = stationStride;
         this.surveyOnly = stationStride > 1;
@@ -244,7 +246,7 @@ final class LandCorridor {
         }
         // 平原复用已有中线取证。只有存在明显起伏时才沿两侧找山口，远岸另走岸线包络。
         if ((highFill || (long) highest - lowest > 64) && Math.max(Math.abs(startQ8), Math.abs(endQ8)) <= 512 * 256) {
-            bypass = new TerrainBypass(startQ8 / 256, endQ8 / 256, contour ? ground : null);
+            bypass = new TerrainBypass(startQ8 / 256, endQ8 / 256, contour ? ground : null, narrowPasses);
             return;
         }
         beginRouting();

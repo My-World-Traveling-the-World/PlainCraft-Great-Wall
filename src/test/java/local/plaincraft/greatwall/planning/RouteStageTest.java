@@ -9,10 +9,13 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiFunction;
+import local.plaincraft.greatwall.geometry.FixedMath;
 import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class RouteStageTest {
     private final ArrayDeque<PlannerJob<?>> queue = new ArrayDeque<>();
@@ -147,6 +150,37 @@ class RouteStageTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {20, 50, 100})
+    void narrowPassFitsTheWholeWallAndFrozenRoutesKeepTheirAlignment(int rise) {
+        int pass = rise == 50 ? -240 : 240;
+        var plain = AnalyticTerrainOracle.dry(64);
+        var peak = AnalyticTerrainOracle.dry(64 + rise);
+        for (int algorithm : new int[]{19, WallRecipeRules.LAND_FIRST_PLANNING}) {
+            var recipe = productionRecipe(algorithm);
+            var origin = recipe.axis().origin();
+            // 平坦山口宽 25 格，左右相距中心 24 格的粗网列都落在崖顶。
+            BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) -> {
+                int u = x - origin.x(), v = z - origin.z();
+                return u >= 848 && u <= 1104 && Math.abs(v - pass) > 12 ? peak : plain;
+            };
+            var serial = start(recipe, 1);
+            int calls = sampleLast(terrain);
+            assertTrue(calls < 5200);
+            var parallel = start(recipe, 4);
+            int parallelCalls = 0;
+            while (!queue.isEmpty()) parallelCalls += sampleLast(terrain);
+            assertEquals(calls, parallelCalls);
+            assertEquals(serial.join(), parallel.join());
+            var route = serial.join();
+            for (int u = 848; u <= 1104; u++) {
+                int across = FixedMath.floorBlock(route.points().get(u).zQ8()) - origin.z();
+                if (algorithm == 19) assertEquals(0, across, "旧配方保留原中轴");
+                else assertTrue(Math.abs(across - pass) + 5 <= 12, "墙缘撞上高崖 u=" + u + " v=" + across);
+            }
+        }
+    }
+
     @Test void farBankKeepsPreviousStationGuidance() {
         var recipe = productionRecipe();
         int startX = recipe.axis().origin().x();
@@ -183,9 +217,13 @@ class RouteStageTest {
     }
 
     private static WorldRecipe productionRecipe() {
+        return productionRecipe(WallRecipeRules.LAND_FIRST_PLANNING);
+    }
+
+    private static WorldRecipe productionRecipe(int algorithm) {
         var r = AdaptiveSiteSearchTest.recipe();
         var c = r.config();
-        var config = new GenerationConfig(WallRecipeRules.LAND_FIRST_PLANNING, c.templateVersion(),
+        var config = new GenerationConfig(algorithm, c.templateVersion(),
                 c.segmentBlocks(), c.stationBlocks(), c.columnBudget(), c.carrierAmplitude(),
                 c.corridorHalfWidth(), c.segmentBytes(), c.terrainBytes(), c.compiledBytes(), c.parametersHash());
         return new WorldRecipe(r.instance(), r.wallId(), r.seed(), r.dimension(), r.frozenSpawn(), r.axis(),

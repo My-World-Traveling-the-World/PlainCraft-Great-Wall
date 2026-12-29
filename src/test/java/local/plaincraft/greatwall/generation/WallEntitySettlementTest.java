@@ -118,6 +118,15 @@ class WallEntitySettlementTest {
         assertEquals(3, chunk.writes);
         assertSame(first, chunk.getBlockEntityNbt(pos(entities.getFirst().pos())));
         assertEquals(originalTag, first);
+
+        // 模拟开空后重新存盘，原版会移除延迟抽取字段，重试只剩持久收据可用。
+        assertTrue(first.contains("LootTable"));
+        first.remove("LootTable");
+        first.remove("LootTableSeed");
+        first.remove("plaincraft_great_wall");
+        assertEquals(0, WallPlanSupport.writeBlockEntities(chunk, plan, prepared.ownership().mask()));
+        assertEquals(3, chunk.writes);
+        assertFalse(chunk.getBlockEntityNbt(pos(entities.getFirst().pos())).contains("LootTable"));
     }
 
     private static ChunkWritePlan plan(int count) {

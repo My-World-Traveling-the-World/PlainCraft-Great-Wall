@@ -24,6 +24,32 @@ import org.junit.jupiter.params.provider.ValueSource;
 class PlannerSchedulerTest {
     @TempDir Path directory;
 
+    @Test void cancellingQueuedSlicesReleasesThemWithoutAnotherTickOrNativeInitialization() throws Exception {
+        var recipe = PlanningFixtures.recipe(0);
+        var opened = new AtomicInteger();
+        try (var scheduler = new PlannerScheduler(recipe, () -> {
+            opened.incrementAndGet();
+            return AnalyticTerrainOracle.ridge(true);
+        }, new SegmentCacheStore(directory.resolve("queued-cancel"), recipe), Runnable::run)) {
+            scheduler.tick(new SliceBudget(1, System.nanoTime() - 1));
+            var cached = List.of(new WallFinePlanner.Target(0, 0, 0));
+            scheduler.referenceColumns().putIfAbsent(0L, AnalyticTerrainOracle.dry(64));
+            var queued = scheduler.requireSupplementalColumns(List.of(
+                    new WallFinePlanner.Target(1, 0, 0), new WallFinePlanner.Target(2, 0, 0)), Priority.PLAYER);
+            // 命中列也要经过推进器，借此等前面的入队和取消回调各自完成。
+            scheduler.requireSupplementalColumns(cached, Priority.PLAYER).get(5, TimeUnit.SECONDS);
+            assertEquals(2, scheduler.progress().size());
+            assertTrue(queued.cancel(false));
+            scheduler.requireSupplementalColumns(cached, Priority.PLAYER).get(5, TimeUnit.SECONDS);
+            assertTrue(scheduler.progress().isEmpty(), "未取得通道的切片应在取消时直接出队");
+            scheduler.tick(new SliceBudget(128, System.nanoTime() + TimeUnit.SECONDS.toNanos(5)));
+            scheduler.requireSupplementalColumns(cached, Priority.PLAYER).get(5, TimeUnit.SECONDS);
+            scheduler.close();
+            scheduler.drain().get(5, TimeUnit.SECONDS);
+            assertEquals(0, opened.get());
+        }
+    }
+
     @Test void frozenColumnsAllowAContractWithoutNativeInitializationOrSamplingCredits() throws Exception {
         var recipe = PlanningFixtures.recipe(0);
         var cache = new SegmentCacheStore(directory.resolve("cpu-contract/cache"), recipe);

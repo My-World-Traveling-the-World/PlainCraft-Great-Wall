@@ -33,9 +33,11 @@ final class PlannedBlockEntityNbt {
 
     static CompoundTag encode(BlockEntityIntent entity) {
         var fields = entity.fields();
-        var tag = new CompoundTag();
         String decoration = fields.get(DECORATION);
-        if (decoration != null) {
+        CompoundTag tag;
+        if (decoration == null || decoration.equals("{}")) {
+            tag = new CompoundTag();
+        } else {
             try {
                 tag = TagParser.parseTag(decoration);
             } catch (CommandSyntaxException failure) {
