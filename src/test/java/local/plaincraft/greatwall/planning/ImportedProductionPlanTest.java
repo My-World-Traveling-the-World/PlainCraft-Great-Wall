@@ -251,6 +251,7 @@ class ImportedProductionPlanTest {
     }
 
     static Fixture fixture(Asset asset, int rotation) {
+        if (asset == Asset.POST_HOUSE) return fixture(asset, rotation, 9);
         return fixture(asset, rotation, asset.landmarkOnly() ? 5 : 2);
     }
     // 同一冻结几何可切到当前模板版本对拍判据，避免所有新守卫仍只覆盖旧模板。

@@ -71,7 +71,8 @@ final class ImportedSiteHeightPolicy {
         }
         if (WallRecipeRules.hasLandmarks(config.templateVersion())) {
             // 关城后院比前墙窄，烽燧与主墙之间也有空地。院外山包不能抬升整座楼。
-            if (site.id().kind() == SiteKind.PASS || site.id().kind() == SiteKind.CAMP || site.id().kind() == SiteKind.SIGNAL) {
+            if (site.id().kind() == SiteKind.PASS || site.id().kind() == SiteKind.CAMP
+                    || site.id().kind() == SiteKind.SIGNAL || site.id().kind() == SiteKind.POST_HOUSE) {
                 var layout = ImportedSiteGeometry.layout(site);
                 int floor = ImportedGateAccess.stairBase(site, config.templateVersion(), surface);
                 for (var p : ImportedTowerBody.foundationColumns(layout.asset(), config.templateVersion())) {

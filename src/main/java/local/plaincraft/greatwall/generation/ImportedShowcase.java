@@ -61,6 +61,7 @@ public final class ImportedShowcase {
             // 超平坦跳过普通选线和采样冻结，按实际展位范围逐座核对。
             var sanctuaries = SanctuaryAvoidance.of(level);
             for (var asset : Asset.values()) {
+                if (!asset.available(receipt.templateVersion())) continue;
                 var rect = plot(asset, receipt.x(), receipt.z());
                 if (sanctuaries.intersects(rect.minX(), rect.minZ(), rect.maxX() + 1, rect.maxZ() + 1)) continue;
                 WallRoadGuard.publishRect(rect.minX(), rect.minZ(), rect.maxX(), rect.maxZ());

@@ -18,31 +18,25 @@
 
 </div>
 
-## 🏯 长城三维图鉴
+## 🏯 长城营造图鉴 · v9
 
-**楼内陈设 · v8**　澄海楼的大堂里摆上了海防沙盘，门楼西厢设了验牒案，水关边可以找到量水尺和备缆轴。下载图鉴后点选楼名，拖动分隔线，对照 13 座楼里的 22 处新陈设。
+从澄海楼出发，沿马道穿过角楼、关城和水关，走到临海收尾台。沿线共有 **14 种楼体和登城马道二**，军驿院与小型铺房在两巡之间轮换。
 
-[![澄海楼、门楼、水关等处的 22 幅室内剖面](docs/gallery/furnishings.jpg)](docs/gallery/furnishings.jpg)
+[![从澄海楼到临海台的整墙全景，点击旋转查看](docs/gallery/preview.jpg)](docs/gallery/great-wall.stl)
 
-[下载 v7 与 v8 室内对照图鉴](https://github.com/My-World-Traveling-the-World/PlainCraft-Great-Wall/raw/refs/heads/main/docs/gallery/furnishings.html) · [逐楼查看陈设](docs/guide/gameplay.md)
+**[在 GitHub 旋转查看整墙](docs/gallery/great-wall.stl)** · **[下载彩色三维图鉴](https://github.com/My-World-Traveling-the-World/PlainCraft-Great-Wall/raw/refs/heads/main/index.html)** · [楼位与尺寸](docs/guide/gameplay.md) · [到访群系](docs/integration/ftb-quests.md)
 
-### 军驿院 · 独立设计稿
+下载根目录 `index.html`，用浏览器打开即可离线查看。左侧选楼，右侧旋转模型。滚轮缩放，拖动高度滑块逐层剖切。整墙全景按一格一个方块拼接，缩短了楼间直墙。点「陈设对照」可拖动分隔线，比较早期 13 座楼的 22 处室内改动。
 
-南门迎接补给车队，西厢设医舍，东厢存粮，北堂登记文书、安排轮休。南侧两间棚屋分别用于换马和修理马具。下载单页图鉴可以旋转院落、逐层查看五座房舍。当前游戏使用的楼台清单见[楼体与分布](docs/guide/gameplay.md)。
+### 🐎 军驿院 · 沿墙换马，入院歇脚
 
-[![军驿院五座房舍与中庭](docs/gallery/post-house.png)](docs/gallery/post-house.png)
+南门后是药圃与辘轳井。西厢医舍的诊榻间隔着木屏，东厢粮房用木台垫高粮袋。北堂登记文书，南侧两间棚屋备草、修具。墙顶通道从院后穿过。院内设四个驻军点和四只可搜刮的木桶。
 
-[下载军驿院独立三维设计稿](https://github.com/My-World-Traveling-the-World/PlainCraft-Great-Wall/raw/refs/heads/main/docs/gallery/post-house.html)
+| 从墙上看中庭 | 从南门看接地梯 |
+| --- | --- |
+| [![军驿院鸟瞰](docs/gallery/post-house.png)](docs/gallery/post-house.png) | [![抬升十格后的南门](docs/gallery/post-house-stairs.jpg)](docs/gallery/post-house-stairs.jpg) |
 
-### 沿墙看楼台
-
-从澄海楼出发，沿城墙穿过关城和三孔水关，一直走到临海收尾台。图鉴按模板 v5 的原尺寸拼接 14 类建筑，用两座角楼转向，缩短楼间的直墙以便同屏浏览。部分房间展示设计时的试摆家具。新世界的室内陈设见 [v8 楼体说明](docs/guide/gameplay.md)。
-
-[![整墙三维预览，点击在 GitHub 旋转查看](docs/gallery/preview.jpg)](docs/gallery/great-wall.stl)
-
-**[在 GitHub 旋转查看整墙](docs/gallery/great-wall.stl)** · **[下载彩色交互图鉴](https://github.com/My-World-Traveling-the-World/PlainCraft-Great-Wall/raw/refs/heads/main/docs/gallery/index.html)** · [楼台尺寸与分布](docs/guide/gameplay.md) · [到访群系 ID](docs/integration/ftb-quests.md)
-
-点击上图即可在 GitHub 查看建筑外形。下载 HTML 后用浏览器打开，左侧选楼，右侧查看整墙或单栋。拖动可旋转，滚轮可缩放，拉动高度滑块能逐层查看门洞和内饰。驻军、战利品、到访群系和台阶接地都能单独查看。
+在「军驿院 → 接地」切换贴地、抬高 3 格、6 格、10 格。五列踏步每排下降半格，两侧矮墙跟到最后一级。游戏里每列按实地高度收口，脚下沿用对应底板的材质。图鉴用平整地面展示落差。
 
 ---
 
@@ -53,17 +47,17 @@
 | 状态 | 模块 | 说明 |
 | --- | --- | --- |
 | ✅ 已实现 | 陆地优先与贴地选线 | 新建主世界提前识别陡崖和窄脊，优先沿等高线找到缓坡或低山口，确需翻越时再抬高墙基。普通缓坡按每 4 格升降 1 格，受限山地最多每 2 格升降 1 格，楼台保持水平。有限长城从出生点向两侧展开。选线和施工按实际布局避让黄金树圣域（半径 2,600 格）与圣名之城（半径 1,024 格），含地形快照注入的完整区块，支持分别安装或合装。 |
-| ✅ 已实现 | 十三种楼台与登城马道二 | 沿墙约每 300 格预留一处楼位，门楼、关城和角楼每 1,200 格依次出现。烽火台内侧接八格宽的登城马道二，独立烽燧立在主墙一侧。有限墙末段较短时，临海收尾台可跨段接墙。[楼台和接墙规则](docs/guide/gameplay.md) |
+| ✅ 已实现 | 十四种楼台与登城马道二 | 沿墙约每 300 格预留一处楼位，门楼、关城和角楼每 1,200 格依次出现。烽火台内侧接八格宽的登城马道二，独立烽燧立在主墙一侧。有限墙末段较短时，临海收尾台可跨段接墙。[楼台和接墙规则](docs/guide/gameplay.md) |
 | ✅ 已实现 | 烽火点燃与 WAL 台账 | 玩家使用打火石、火焰弹或火把点燃主世界未浸水的站点篝火后记入永久预写日志（`HistoryJournal`），同一台只计一次；支持断线恢复与补记。 |
 | ✅ 已实现 | 模板容器战利品 | 楼体内的箱子、陷阱箱、木桶按所在楼层高度自动绑定 `armory` / `supplies` / `ordinary` 战利品表并冻结确定性种子，保留原版延迟生成。 |
 | ✅ 已实现 | 夜间一次性驻军 | 夜间（`13000–23000` tick）距最近非旁观玩家 `24–64` 格、非和平难度且 `doMobSpawning=true` 时，按 20 刻轮询（2 ms 预算）在完好/微损站点槽位生成掠夺者驻军，全局在场+预留上限 64，每槽位永久仅消费一次。 |
-| ✅ 已实现 | 超平坦实物展台 | 新建超平坦世界时在出生点西侧依次铺设十三座正式楼台和接墙直段。登城马道二与烽火台共用展位。 |
+| ✅ 已实现 | 超平坦实物展台 | 新建超平坦世界时在出生点西侧依次铺设十四座正式楼台和接墙直段。登城马道二与烽火台共用展位。 |
 | ✅ 已实现 | 严格串行跨模组联动 | 通过 `roadweaver_api`（`>=1.2.0`）订阅河流就绪、发布长城就绪与 `WallRoadApi` 占地保护、注册 `WallPreviewProvider`（`"great_wall"` 方块级远景）；合装启动严格遵循 **河流 → 长城 → 道路** 串行顺序。 |
 | ✅ 已实现 | 配置界面与指令树 | 支持 `config/greatwall.json`、Mod Menu + Cloth Config 界面及创建世界界面按钮；提供 `/greatwall` 系列只读诊断、查询与重绘命令（**无任何快捷键绑定**）。 |
 | ✅ 已实现 | FTB Quests 任务类型 | 安装可选依赖 `ftbquests` 时注册 `plaincraft_great_wall:beacon_count`（累计台数）与 `plaincraft_great_wall:beacon_specific`（指定台号）两种自定义任务类型，经 `WallBeaconApi` 每 20 刻轮询及登录核对。**本模组不内置任务章节或奖励配置**。 |
 | 🧪 待实机 | 无限长城远端续建（W21） | 默认开局预热 **4 段（8192 格）**。无限模式按玩家位置预取下一段，跨段定高、精采补列、编译、保护发布和补建已接通，实际远段落块和重开待验证。 |
 | ✅ 已实现 | 跨水墙与水关 | 优先沿低起伏陆地走。选线穿过有承重水底的水域时，以水面定高，墙基和关墩下填至水底，三孔水关保留通水空间。 |
-| 🧪 待实机 | 专用长城群系（`great_wall_biome`） | 新建世界可启用内置数据包，依赖 Lithostitched。14 类建筑各有独立群系 ID，普通墙线使用主群系。远段改高或撤楼后，旧到访区随区块刷新。[FTB 到访任务](docs/integration/ftb-quests.md) |
+| 🧪 待实机 | 专用长城群系（`great_wall_biome`） | 新建世界可启用内置数据包，依赖 Lithostitched。15 类建筑各有独立群系 ID，普通墙线使用主群系。远段改高或撤楼后，旧到访区随区块刷新。[FTB 到访任务](docs/integration/ftb-quests.md) |
 | 🛤️ 道路联动 | 长城群系范围停铺 | 道路按实际群系范围保留保护缺口，范围外继续铺设。门洞自动协商已按维护者要求取消。 |
 | 🏯 长城优先 | 普通建筑整座取消与清理 | 标准结构整座包围盒碰到长城保护范围时停止落块，已经落地的构件分刻整座清理，未加载部分随存档续办。普通建筑不参与规划避让，墙高按天然地表确定。触及任一巨构保护区的结构整座保留。真实落块验证及部署进度见 [交接](HANDOFF.md)。 |
 | 📋 计划中 | 客户端 3D 调试覆盖层 | `GreatWallDebugClient` 与 `OverlayRenderer` 未在 `GreatWallClient` 生产入口中初始化；`/greatwall debug view` 当前不会在标准客户端自动渲染线框。 |

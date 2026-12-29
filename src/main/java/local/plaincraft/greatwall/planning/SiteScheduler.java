@@ -31,7 +31,11 @@ public final class SiteScheduler {
     boolean landmarks() { return WallRecipeRules.hasLandmarks(recipe.config().templateVersion()); }
 
     /** 一巡三千六百格。主关两翼留敌台，铺房、烽燧、营寨和堡楼穿插在各段之间。 */
-    private static SiteKind flank(long n) {
+    private SiteKind flank(long n) {
+        // 每两巡的第一处侧楼改作军驿院，保留下一巡的铺房与两侧烽火台。
+        if (recipe.config().templateVersion() == WallRecipeRules.POST_HOUSE && n % 24 == 1) {
+            return SiteKind.POST_HOUSE;
+        }
         return switch ((int) (n % 12)) {
             case 1 -> SiteKind.LODGE;
             case 3 -> SiteKind.OUTPOST;
@@ -286,7 +290,7 @@ public final class SiteScheduler {
             case SLUICE -> 5;
             case FORT -> 4;
             case GATE, PASS -> 3;
-            case BEACON, ENEMY_TOWER, CAMP, LODGE, SIGNAL, OUTPOST, BASTION -> 2;
+            case BEACON, ENEMY_TOWER, CAMP, LODGE, SIGNAL, POST_HOUSE, OUTPOST, BASTION -> 2;
             default -> 1;
         };
     }

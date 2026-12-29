@@ -26,7 +26,8 @@ class ImportedSiteHeightTest {
             var recipe = boundedRecipe(f.recipe());
             int platform = terrain + extra + 15;
             var old = f.plan().geometry();
-            var geometry = geometry(recipe, old, platform);
+            // 军驿院的最高点就是墙垛。只抬高待验楼址，段端自身仍须留出墙顶三格。
+            var geometry = geometry(recipe, old, Math.min(platform, recipe.bounds().maxYExclusive() - 3));
             var planner = new HeightContractPlanner(recipe);
             var columns = new HashMap<Point2q, ColumnSample>();
             for (var p : planner.samplePoints(geometry, f.plan().prefix(), List.of(f.site())))

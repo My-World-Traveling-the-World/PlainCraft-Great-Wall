@@ -27,7 +27,7 @@ public final class ImportedGateAccess {
     public static boolean hasStairs(SiteRecord site, int version) {
         return site.id().kind() == SiteKind.GATE || AuthoredStair.attached(site)
                 || WallRecipeRules.hasLandmarks(version) && switch (site.id().kind()) {
-                    case ENEMY_TOWER, PASS, CAMP, SIGNAL -> true;
+                    case ENEMY_TOWER, PASS, CAMP, SIGNAL, POST_HOUSE -> true;
                     default -> false;
                 };
     }
@@ -114,7 +114,8 @@ public final class ImportedGateAccess {
         PASS_SOUTH(55, 86, 0, 7, 11, 2, 1, 9),
         PASS_NORTH(54, 12, 0, 9, 12, 2, -1, 11),
         CAMP(42, 1, 0, 5, 1, 2, -1, 0),
-        SIGNAL(11, 36, 0, 3, 0, 2, 1, 0);
+        SIGNAL(11, 36, 0, 3, 0, 2, 1, 0),
+        POST_HOUSE(30, 53, 0, 5, 0, 2, 1, 0);
 
         private final int x, z, dx, width, insideRows, startHalf, dz, arch;
 
@@ -181,6 +182,7 @@ public final class ImportedGateAccess {
             case PASS -> List.of(Exit.PASS_SOUTH, Exit.PASS_NORTH);
             case CAMP -> List.of(Exit.CAMP);
             case SIGNAL -> List.of(Exit.SIGNAL);
+            case POST_HOUSE -> List.of(Exit.POST_HOUSE);
             default -> List.of();
         };
     }

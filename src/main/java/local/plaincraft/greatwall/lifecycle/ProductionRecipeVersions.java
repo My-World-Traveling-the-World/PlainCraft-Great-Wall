@@ -5,6 +5,7 @@ import com.google.gson.JsonPrimitive;
 import java.io.IOException;
 import java.util.Locale;
 import java.util.TreeMap;
+import local.plaincraft.greatwall.component.BuildingLandmarks;
 import local.plaincraft.greatwall.component.ImportedWallTemplate;
 import local.plaincraft.greatwall.component.ImportedWallTemplate.Asset;
 import local.plaincraft.greatwall.component.PairedWallProfile;
@@ -22,7 +23,7 @@ final class ProductionRecipeVersions {
     }
 
     static GenerationConfig newWorld(GreatWallConfig.Semantic parameters) {
-        return config(WallRecipeRules.LAND_FIRST_PLANNING, WallRecipeRules.INTERIORS, parameters.landFirstDigest());
+        return config(WallRecipeRules.LAND_FIRST_PLANNING, WallRecipeRules.POST_HOUSE, parameters.landFirstDigest());
     }
 
     static GenerationConfig config(int algorithm, int version, String parametersHash) {
@@ -47,7 +48,7 @@ final class ProductionRecipeVersions {
         // 楼体、墙身和附属马道分别参与配方，任一内容变化都会使旧的编译缓存失效。
         if (WallRecipeRules.usesAuthoredTemplates(version)) {
             for (var asset : Asset.values()) {
-                if (asset.landmarkOnly() && !WallRecipeRules.hasLandmarks(version)) continue;
+                if (!asset.available(version)) continue;
                 String name = asset.name().toLowerCase(Locale.ROOT);
                 fields.put(name, new JsonPrimitive(resourceHash("/data/plaincraft_great_wall/wall_templates/v2/" + name + ".nbt")));
             }
@@ -61,7 +62,10 @@ final class ProductionRecipeVersions {
             if (WallRecipeRules.lanternsAndBarrels(version)) {
                 fields.put("details-v7", new JsonPrimitive(resourceHash(ImportedWallTemplate.DETAILS_V7)));
             }
-            if (version == WallRecipeRules.INTERIORS) {
+            if (version == WallRecipeRules.POST_HOUSE) {
+                fields.put("sites-v9", new JsonPrimitive(resourceHash(BuildingLandmarks.SITES_V9)));
+            }
+            if (WallRecipeRules.interiors(version)) {
                 fields.put("details-v8", new JsonPrimitive(resourceHash(ImportedWallTemplate.DETAILS_V8)));
             }
         }

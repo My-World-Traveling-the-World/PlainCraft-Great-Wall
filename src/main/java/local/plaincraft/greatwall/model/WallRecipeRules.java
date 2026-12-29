@@ -17,6 +17,8 @@ public final class WallRecipeRules {
     public static final int LANTERNS_AND_BARRELS = 7;
     /** 在 v7 楼体的室内空格增设陈设。 */
     public static final int INTERIORS = 8;
+    /** 军驿院与铺房隔巡轮换，保留既有墙身及里程。 */
+    public static final int POST_HOUSE = 9;
     private static final int FIRST_LAND_FIRST_PLANNING = 2;
     // 横向找山口、按实物墙幅定高和山地变坡都会改变几何及施工凭据。
     private static final int FIRST_TERRAIN_FOLLOWING = 15;
@@ -67,7 +69,11 @@ public final class WallRecipeRules {
     }
 
     public static boolean lanternsAndBarrels(int version) {
-        return version == LANTERNS_AND_BARRELS || version == INTERIORS;
+        return version == LANTERNS_AND_BARRELS || interiors(version);
+    }
+
+    public static boolean interiors(int version) {
+        return version == INTERIORS || version == POST_HOUSE;
     }
 
     public static boolean weathers(int version) {

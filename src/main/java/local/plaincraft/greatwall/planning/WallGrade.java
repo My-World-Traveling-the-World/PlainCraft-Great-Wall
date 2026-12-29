@@ -42,7 +42,7 @@ final class WallGrade {
     /** 门楼外的正交直墙仍长二十四格，端面外四格后即可沿直线接坡。 */
     private static long levelRadius(SiteRecord site, boolean grounded) {
         int flat = grounded && switch (site.id().kind()) {
-            case GATE, PASS, CAMP, SIGNAL, COAST, SLUICE -> true;
+            case GATE, PASS, CAMP, SIGNAL, POST_HOUSE, COAST, SLUICE -> true;
             default -> false;
         } ? 4 : ImportedSiteGeometry.STRAIGHT;
         return (ImportedSiteGeometry.extent(site.id()) + flat) * 256L;

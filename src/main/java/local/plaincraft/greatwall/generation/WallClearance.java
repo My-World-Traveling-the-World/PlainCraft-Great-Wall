@@ -56,7 +56,7 @@ final class WallClearance {
                 boolean approach = voxel.part() == Part.STAIR || voxel.part() == Part.PARAPET;
                 int reach = switch (voxel.component().kind()) {
                     case GATE, PASS -> ENTRANCE;
-                    case FORT, BEACON, ENEMY_TOWER, SIGNAL, OUTPOST, CAMP, COAST, SLUICE, BASTION, LODGE ->
+                    case FORT, BEACON, ENEMY_TOWER, SIGNAL, POST_HOUSE, OUTPOST, CAMP, COAST, SLUICE, BASTION, LODGE ->
                             approach ? ENTRANCE : YARD;
                     default -> 0;
                 };

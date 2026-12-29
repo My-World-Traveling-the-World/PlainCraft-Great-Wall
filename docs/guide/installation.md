@@ -41,7 +41,7 @@
 
 - **为什么默认关闭**：启用该数据包会向主世界引入 `plaincraft_great_wall:great_wall` 群系（借助 Lithostitched），这会改变世界生成资源指纹；若默认开启，会导致此前未开启该包的旧存档全部因 `RECIPE_MISMATCH` 无法加载。
 - **如何启用**：在“创建新世界 → 数据包（Data Packs）”界面中，将内置的 `great_wall_biome` 数据包从可用列表移至已选列表即可。
-- **建筑到访**。内置完整包包含主群系和 14 类建筑群系。已经用 Paxi 加载主群系的整合包可叠加 `great_wall_landmarks.zip`。关闭群系功能时，墙线与建筑仍按模板生成，原地形群系继续生效。[建筑群系及补充包](../integration/ftb-quests.md)
+- **建筑到访**。内置完整包包含主群系和 15 类建筑群系。已经用 Paxi 加载主群系的整合包可叠加 `great_wall_landmarks.zip`。关闭群系功能时，墙线与建筑仍按模板生成，原地形群系继续生效。[建筑群系及补充包](../integration/ftb-quests.md)
 
 ## 安装步骤
 

@@ -181,6 +181,7 @@ tasks.named('processResources') {
     // 到访区沿用长城群系的气候和注册方式，门前、屋顶不长树。
     def wall = 'resourcepacks/great_wall_biome/data/plaincraft_great_wall'
     def sites = new groovy.json.JsonSlurper().parse(file('src/main/resources/data/plaincraft_great_wall/wall_templates/sites.json'))
+    sites.putAll(new groovy.json.JsonSlurper().parse(file('src/main/resources/data/plaincraft_great_wall/wall_templates/sites_v9.json')))
     def excludedFeature = 'minecraft:trees_plains'
     inputs.property 'landmarkExcludedFeature', excludedFeature
     sites.keySet().each { name ->

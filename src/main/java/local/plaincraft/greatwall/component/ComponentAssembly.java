@@ -322,7 +322,7 @@ final class ComponentAssembly {
         return switch (kind) {
             case FORT, PASS, COAST -> 800;
             case GATE, WATER_GATE, SLUICE -> 700;
-            case ENEMY_TOWER, BEACON, BASTION, CAMP, OUTPOST, LODGE, SIGNAL -> 600;
+            case ENEMY_TOWER, BEACON, BASTION, CAMP, OUTPOST, LODGE, SIGNAL, POST_HOUSE -> 600;
             case RAMP, END_CAP -> 550; case WALL -> 400;
         };
     }

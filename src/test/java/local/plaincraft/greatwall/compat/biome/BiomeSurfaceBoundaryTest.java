@@ -96,7 +96,7 @@ class BiomeSurfaceBoundaryTest {
     @Test void landmarkPackDecodesEveryBuildingAndRegistersItsOwnIdentity() throws IOException {
         var ops = VanillaRegistries.createLookup().createSerializationContext(JsonOps.INSTANCE);
         String root = "/resourcepacks/great_wall_biome/data/plaincraft_great_wall/";
-        assertEquals(14, BuildingLandmarks.names().size());
+        assertEquals(15, BuildingLandmarks.names().size());
         for (var name : BuildingLandmarks.names()) {
             try (var biome = getClass().getResourceAsStream(root + "worldgen/biome/" + name + ".json");
                  var registration = getClass().getResourceAsStream(root + "lithostitched/biome_injector/"

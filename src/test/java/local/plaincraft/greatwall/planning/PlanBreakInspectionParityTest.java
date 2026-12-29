@@ -18,7 +18,7 @@ class PlanBreakInspectionParityTest {
 
     @ParameterizedTest @EnumSource(Asset.class)
     void currentTemplateBuildingsAndTheirProtectedRejectionsMatchTheCellUnion(Asset asset) {
-        int version = asset.landmarkOnly() ? local.plaincraft.greatwall.model.WallRecipeRules.LANDMARKS : 3;
+        int version = asset.landmarkOnly() ? local.plaincraft.greatwall.model.WallRecipeRules.POST_HOUSE : 3;
         var f=ImportedProductionPlanTest.fixture(asset,asset.ordinal()%4,version);
         assertEquals(SiteState.PLANNED,f.site().state());
         var index=ImportedProductionBoundaryTest.exactIndex(f.plan(),(x,z)->AnalyticTerrainOracle.dry(64));

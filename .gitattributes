@@ -1,5 +1,6 @@
 # Frozen world recipes hash these resources verbatim.
 src/main/resources/data/plaincraft_great_wall/wall_templates/details_v*.json text eol=lf
+src/main/resources/data/plaincraft_great_wall/wall_templates/sites_v*.json text eol=lf
 
 # Preserve the exact bytes covered by this audit's evidence checksums.
 docs/evidence/s1b/cross-cell/** -text whitespace=cr-at-eol

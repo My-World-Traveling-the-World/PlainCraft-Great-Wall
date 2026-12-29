@@ -25,7 +25,7 @@ public final class ImportedSiteGeometry {
             // 澄海楼只有一个接头，只能作起点；后续堡垒站用两头成直角的角楼。
             case FORT -> id.ordinal() == 0 ? Asset.CHENGHAI_TOWER : Asset.CORNER_TOWER;
             case SLUICE -> Asset.WATER;
-            case PASS, OUTPOST, BASTION, COAST, CAMP, LODGE, SIGNAL -> Asset.valueOf(id.kind().name());
+            case PASS, OUTPOST, BASTION, COAST, CAMP, LODGE, SIGNAL, POST_HOUSE -> Asset.valueOf(id.kind().name());
             default -> throw new IllegalArgumentException("不是实物建筑站点: " + id);
         };
     }

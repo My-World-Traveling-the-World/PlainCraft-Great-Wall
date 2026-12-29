@@ -2,6 +2,11 @@
 
 > 本系列完整构建号后缀为 `-api-standardization`。日期对应版本提交或本地构建记录，发布与下载状态以实际发布页为准。
 
+## 2026-12-29 · 模板 v9
+
+- 新世界增加军驿院和四处驻军、四只补给木桶，院门逐列补阶。沿用旧世界的楼体排布与建档摘要。
+- 群系补充包增加 `plaincraft_great_wall:post_house`。根目录[离线图鉴](index.html)合并整墙、单栋、接地与陈设对照。
+
 ## 0.7.156 开发版 · 2026-12-28
 
 - 新建世界采用算法 19。遇到高崖优先沿等高线绕行，利用已有地形取样识别窄脊，找不到合适绕行路线时接坡翻越。优化接缝选址和水关、临海台的分批取样。
@@ -10,7 +15,7 @@
 - 新建主世界启用楼体配方 v5。原五座楼台和登城马道二之外，新增关城、小型敌台、水关、直通堡楼、临海收尾台、驻军营寨、小型铺房和独立烽燧。
 - 14 类建筑各有独立到访群系，共 58 个驻军点。箱桶按楼层与类型抽取补给、军械和日用品，额外可抽矿物、附魔书和已加载模组中的珍品。
 - 关城门洞留空，入口台阶随地面逐列延伸，楼基按底层材质下填。长城通过已探明水底的水段时保留三孔水关，普通墙身填至水底。
-- 增加 [GitHub 整墙模型](docs/gallery/great-wall.stl) 和 [离线三维图鉴](https://github.com/My-World-Traveling-the-World/PlainCraft-Great-Wall/raw/refs/heads/main/docs/gallery/index.html)。
+- 增加 [GitHub 整墙模型](docs/gallery/great-wall.stl) 和 [离线三维图鉴](https://github.com/My-World-Traveling-the-World/PlainCraft-Great-Wall/raw/refs/heads/main/index.html)。
 - 烽火台统一接八格宽的马道，门楼保留原有双侧踏步。
 - 修正正式门楼外侧的孤石与内侧墙根缺口。楼台之间按原墙体的四列循环砌筑。
 - 超平坦展示十三处正式楼台，马道并入烽火台展位。移除旧参考展台、独立门楼及其专用的 `/greatwall lowergate` 命令。

@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.BiFunction;
+import local.plaincraft.greatwall.component.ImportedGateAccess;
 import local.plaincraft.greatwall.component.ImportedSiteGeometry;
 import local.plaincraft.greatwall.component.ImportedWallTemplate.Asset;
 import local.plaincraft.greatwall.generation.ChunkPlanCompiler;
@@ -23,10 +24,21 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class LandmarkGenerationTest {
-    private static final WorldRecipe RECIPE = AuthoredAccessTest.recipe(WallRecipeRules.LANDMARKS);
+    private static final WorldRecipe RECIPE = AuthoredAccessTest.recipe(WallRecipeRules.POST_HOUSE);
     private static final String H = PlanningFixtures.HASH;
 
     @BeforeAll static void bootstrap() { ImportedProductionPlanTest.bootstrap(); }
+
+    @ParameterizedTest @ValueSource(ints = {8, 9})
+    void firstFlankAlternatesWithoutMovingExistingPatrolSlots(int version) {
+        var recipe = AuthoredAccessTest.recipe(version);
+        var segment = WindowHeightEnvelopeTest.plan(recipe, 0).geometry();
+        var window = new GeometryWindow(List.of(segment), List.of(PrefixSummaryIndex.origin()));
+        var first = new SiteScheduler(recipe).schedule(window, 0, 2048L * 256).stream()
+                .filter(site -> site.globalSQ8() == 300L * 256).findFirst().orElseThrow();
+        assertEquals(version == 8 ? SiteKind.LODGE : SiteKind.POST_HOUSE, first.id().kind());
+        assertEquals(SiteState.PLANNED, first.state());
+    }
 
     @Test void aCompleteDryPatrolUsesAllLandBuildingsAndClosesAtTheLastColumn() {
         var first = WindowHeightEnvelopeTest.plan(RECIPE, 0).geometry();
@@ -243,9 +255,9 @@ class LandmarkGenerationTest {
                 p -> p.equals(hill) ? 164 : p.equals(arch) ? 68 : 64));
     }
 
-    @ParameterizedTest @EnumSource(value = Asset.class, names = {"PASS", "CAMP", "SIGNAL"})
+    @ParameterizedTest @EnumSource(value = Asset.class, names = {"PASS", "CAMP", "SIGNAL", "POST_HOUSE"})
     void stairsJoinNaturalGroundAndNeverPillarThePass(Asset asset) {
-        var source = ImportedProductionPlanTest.fixture(asset, 0);
+        var source = ImportedProductionPlanTest.fixture(asset, 0, RECIPE.config().templateVersion());
         var layout = ImportedSiteGeometry.layout(source.site());
         var base = layout.place(new Point3i(0,0,0)).y();
         var ground = AnalyticTerrainOracle.dry(base - 10);
@@ -259,13 +271,38 @@ class LandmarkGenerationTest {
         var body = cell.components().stream().filter(c -> c.id().equals(source.site().id())).findFirst().orElseThrow();
         var blocks = new HashMap<Point3i,VoxelIntent>();
         for (var v : body.voxels()) assertNull(blocks.put(v.pos(), v), v.pos()::toString);
-        int width = asset == Asset.PASS ? 16 : asset == Asset.CAMP ? 5 : 3;
+        int width = asset == Asset.PASS ? 16 : asset == Asset.SIGNAL ? 3 : 5;
         assertEquals(width * 21, body.voxels().stream().filter(v -> v.walkable() && v.part() == Part.STAIR).count());
         if (asset == Asset.PASS) {
             for (int z = 1; z <= 95; z++) for (int y = -10; y < 0; y++) {
                 if (z >= 12 && z < 53 || z > 71 && z <= 86) continue;
                 var block = blocks.get(layout.place(new Point3i(58, y, z)));
                 if (block != null) assertNotEquals(Part.FOUNDATION, block.part());
+            }
+        }
+    }
+
+    @ParameterizedTest @ValueSource(ints = {0, 3, 6, 10})
+    void postHouseHasFiveIndependentLandingLanes(int rise) {
+        for (int turn = 0; turn < 4; turn++) {
+            var source = ImportedProductionPlanTest.fixture(Asset.POST_HOUSE, turn, WallRecipeRules.POST_HOUSE);
+            var layout = ImportedSiteGeometry.layout(source.site());
+            var base = layout.place(new Point3i(32, 0, 53)).y();
+            var survey = ImportedGateAccess.survey(source.site(), source.plan().stations().stations(),
+                    List.of(source.site()), WallRecipeRules.POST_HOUSE, RECIPE.bounds(),
+                    p -> new PlanningColumnView(p.x(), p.z(), AnalyticTerrainOracle.dry(base - rise)));
+            assertTrue(survey.missing().isEmpty());
+            var steps = new HashMap<Point3i, Boolean>();
+            for (var tread : survey.treads()) {
+                assertNull(steps.put(tread.floor(), tread.slab()));
+            }
+            assertEquals(7 * (rise * 2 + 1), steps.size());
+            for (int row = 1; row <= 2 * rise + 1; row++) {
+                for (int x = 29; x <= 35; x++) {
+                    int edge = x == 29 || x == 35 ? 1 : 0;
+                    var pos = layout.place(new Point3i(x, edge - row / 2, 53 + row));
+                    assertEquals(row % 2 == 1, steps.get(pos), pos::toString);
+                }
             }
         }
     }

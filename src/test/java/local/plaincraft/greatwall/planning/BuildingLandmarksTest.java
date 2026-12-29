@@ -27,6 +27,10 @@ class BuildingLandmarksTest {
 
     @ParameterizedTest @EnumSource(Asset.class)
     void rotatedPostsSurviveRealTemplateAndOwnerArbitration(Asset asset) {
+        if (asset == Asset.POST_HOUSE) {
+            checkRotatedBuilding(asset, WallRecipeRules.POST_HOUSE);
+            return;
+        }
         checkRotatedBuilding(asset, WallRecipeRules.LANDMARKS);
         if (asset.template(WallRecipeRules.LANTERNS_AND_BARRELS) != asset.template()) {
             checkRotatedBuilding(asset, WallRecipeRules.LANTERNS_AND_BARRELS);
@@ -38,7 +42,7 @@ class BuildingLandmarksTest {
         var recipe = AuthoredAccessTest.recipe(version);
         int expected = switch (asset) {
             case BEACON, ENEMY_TOWER -> 3;
-            case GATE -> 4;
+            case GATE, POST_HOUSE -> 4;
             case CHENGHAI_TOWER -> 6;
             case CORNER_TOWER -> 2;
             case PASS -> 14;
@@ -314,8 +318,8 @@ class BuildingLandmarksTest {
 
     @ParameterizedTest @EnumSource(Asset.class)
     void highCornerCannotRaiseAnEntireTower(Asset asset) {
-        var recipe = AuthoredAccessTest.recipe(WallRecipeRules.LANDMARKS);
-        var site = ImportedProductionPlanTest.fixture(asset, 0, WallRecipeRules.LANDMARKS).site();
+        var recipe = AuthoredAccessTest.recipe(WallRecipeRules.POST_HOUSE);
+        var site = ImportedProductionPlanTest.fixture(asset, 0, WallRecipeRules.POST_HOUSE).site();
         var corner = ImportedSiteGeometry.layout(site).place(new Point3i(0, 0, 0));
         assertEquals(79, ImportedSiteHeightPolicy.platform(site, 69, recipe.config(),
                 p -> p.x() == corner.x() && p.z() == corner.z() ? 69 : 64));

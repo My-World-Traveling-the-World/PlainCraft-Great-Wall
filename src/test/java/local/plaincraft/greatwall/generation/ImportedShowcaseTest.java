@@ -30,8 +30,8 @@ class ImportedShowcaseTest {
     void eachExhibitWritesItsRealBuildingAndAttachedWalls(Asset asset) {
         var feet = new Point3i(-400, -45, asset.ordinal() * 160);
         var plot = ImportedShowcase.plot(asset, 0, 0);
-        var previous = ImportedShowcase.compile(asset, feet, 42, WallRecipeRules.LANTERNS_AND_BARRELS);
-        var plan = ImportedShowcase.compile(asset, feet, 42, WallRecipeRules.INTERIORS);
+        var previous = ImportedShowcase.compile(asset, feet, 42, asset == Asset.POST_HOUSE ? 9 : WallRecipeRules.LANTERNS_AND_BARRELS);
+        var plan = ImportedShowcase.compile(asset, feet, 42, WallRecipeRules.POST_HOUSE);
         assertEquals(previous.bounds(), plan.bounds());
         assertEquals(previous.requiredRoutes(), plan.requiredRoutes());
         assertEquals(previous.blockEntities(), plan.blockEntities());
@@ -57,9 +57,10 @@ class ImportedShowcaseTest {
             case CAMP -> 27709;
             case LODGE -> 10261;
             case SIGNAL -> 5972;
+            case POST_HOUSE -> 18805;
         };
         int arms = asset == Asset.CHENGHAI_TOWER || asset == Asset.COAST ? 1 : 2;
-        int additions = asset.template(WallRecipeRules.INTERIORS).cells().size() - asset.template().cells().size();
+        int additions = asset.template(WallRecipeRules.POST_HOUSE).cells().size() - asset.template().cells().size();
         assertEquals(building + 678 * 6 * arms + additions, writes.size());
         for (var original : previous.voxels()) {
             if (original.kind() == IntentKind.SOLID) assertEquals(original, writes.get(original.pos()));
@@ -107,7 +108,7 @@ class ImportedShowcaseTest {
         assertEquals(0, first.completed());
         first.save(root, 0b00101);
         var reopened = ImportedShowcaseReceipt.open(root, false, -42, 90, 100).orElseThrow();
-        assertEquals(new ImportedShowcaseReceipt(-42, 10, 20, 0b00101, 8), reopened);
+        assertEquals(new ImportedShowcaseReceipt(-42, 10, 20, 0b00101, 9), reopened);
         assertTrue(reopened.contains(0));
         assertTrue(reopened.contains(2));
         assertFalse(reopened.contains(1));

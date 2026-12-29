@@ -117,6 +117,7 @@ class ImportedWallSeamTest {
             case CAMP -> ends(88, 46);
             case LODGE -> ends(42, 13);
             case SIGNAL -> ends(24, 5);
+            case POST_HOUSE -> ends(64, 5);
         };
     }
 

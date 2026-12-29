@@ -25,7 +25,7 @@ public final class S2TemplateSet {
         templates.put(SiteKind.WALL, new ImportedRibbonSection(seed));
         var building = new ImportedBuildingTemplate(seed, version);
         for (var asset : ImportedWallTemplate.Asset.values())
-            if (!asset.landmarkOnly() || WallRecipeRules.hasLandmarks(version)) templates.put(asset.kind(), building);
+            if (asset.available(version)) templates.put(asset.kind(), building);
         return Map.copyOf(templates);
     }
 }

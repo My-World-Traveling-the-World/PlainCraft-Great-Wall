@@ -1,0 +1,11 @@
+{
+  "post_house": {
+    "areas": [[5, 0, 11, 59, 17, 53]],
+    "posts": [
+      {"feet": [32, 1, 24], "kind": "pillager", "facing": "south"},
+      {"feet": [42, 1, 26], "kind": "pillager", "facing": "west"},
+      {"feet": [19, 1, 34], "kind": "vindicator", "facing": "east"},
+      {"feet": [38, 1, 19], "kind": "vindicator", "facing": "south"}
+    ]
+  }
+}

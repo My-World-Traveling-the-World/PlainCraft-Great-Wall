@@ -19,7 +19,7 @@ public final class WallTypes {
 
     public enum SiteKind {
         ENEMY_TOWER, BEACON, GATE, FORT, WATER_GATE, END_CAP, RAMP, WALL,
-        PASS, OUTPOST, SLUICE, BASTION, COAST, CAMP, LODGE, SIGNAL;
+        PASS, OUTPOST, SLUICE, BASTION, COAST, CAMP, LODGE, SIGNAL, POST_HOUSE;
 
         /** 历史窄河水门仍是程序化构件，三孔水关有独立的实物楼位。 */
         public boolean building() {

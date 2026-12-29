@@ -51,7 +51,8 @@ public final class ImportedWallTemplate {
         COAST("coast", SiteKind.COAST, 47, 34, 29, 14),
         CAMP("camp", SiteKind.CAMP, 89, 28, 52, 46),
         LODGE("lodge", SiteKind.LODGE, 43, 28, 19, 13),
-        SIGNAL("signal", SiteKind.SIGNAL, 25, 23, 37, 5);
+        SIGNAL("signal", SiteKind.SIGNAL, 25, 23, 37, 5),
+        POST_HOUSE("post_house", SiteKind.POST_HOUSE, 65, 18, 54, 5);
 
         private final String name;
         private volatile ImportedWallTemplate loaded;
@@ -82,8 +83,13 @@ public final class ImportedWallTemplate {
         public SiteKind kind() { return kind; }
         public boolean landmarkOnly() { return dimensions != null; }
 
+        public boolean available(int version) {
+            if (this == POST_HOUSE) return version == WallRecipeRules.POST_HOUSE;
+            return !landmarkOnly() || WallRecipeRules.hasLandmarks(version);
+        }
+
         public ImportedWallTemplate template(int version) {
-            if (version == WallRecipeRules.INTERIORS) {
+            if (WallRecipeRules.interiors(version)) {
                 return Interiors.CACHE.computeIfAbsent(this, asset -> asset.template(WallRecipeRules.LANTERNS_AND_BARRELS)
                         .withInteriors(asset.name, Interiors.CHANGES.get(asset.name)));
             }

@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -19,11 +20,17 @@ public record BuildingLandmarks(List<Zone> zones, List<Post> posts) {
     public record Post(SpawnSlot slot, Direction facing) {}
     private record LocalPost(int[] feet, String kind, String facing) {}
     private record Template(List<int[]> areas, List<LocalPost> posts) {}
+    public static final String SITES_V9 = "/data/plaincraft_great_wall/wall_templates/sites_v9.json";
     private static final Map<String, Template> TEMPLATES = read();
 
     private static Map<String, Template> read() {
-        try (var stream = BuildingLandmarks.class.getResourceAsStream(
-                "/data/plaincraft_great_wall/wall_templates/sites.json")) {
+        var sites = new HashMap<>(load("/data/plaincraft_great_wall/wall_templates/sites.json"));
+        sites.putAll(load(SITES_V9));
+        return Map.copyOf(sites);
+    }
+
+    private static Map<String, Template> load(String resource) {
+        try (var stream = BuildingLandmarks.class.getResourceAsStream(resource)) {
             if (stream == null) throw new IOException("缺少楼体到访区及驻军配置");
             var reader = new InputStreamReader(stream, StandardCharsets.UTF_8);
             var type = new TypeToken<Map<String, Template>>() {};
