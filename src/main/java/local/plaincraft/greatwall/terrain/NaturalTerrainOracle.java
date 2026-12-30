@@ -11,6 +11,10 @@ public interface NaturalTerrainOracle extends AutoCloseable {
     interface ColumnCursor { boolean done(); }
     /** 同一横向噪声单元内的精采列共用扫描结果。独立逐列实现按一格分组。 */
     default int cellWidth() { return 1; }
+    /** 仅供水域粗网提名走廊，不能用于河床认证或落块。 */
+    default int estimatedWaterSurface(ColumnSample sample) {
+        return sample.waterTopY().orElse(sample.groundTopY());
+    }
     ColumnCursor begin(int x, int z, SampleKind kind);
     /** 选线按单列索取完整天然证据；不区分稀疏请求的实现沿用正式采样。 */
     default ColumnCursor beginRoute(int x, int z) { return begin(x, z, SampleKind.REFERENCE); }

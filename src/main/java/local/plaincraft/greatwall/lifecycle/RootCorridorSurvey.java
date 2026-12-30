@@ -11,6 +11,7 @@ import local.plaincraft.greatwall.model.WallTypes.DimensionBounds;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
 import local.plaincraft.greatwall.model.WallTypes.Quality;
 import local.plaincraft.greatwall.planning.AnchorField;
+import local.plaincraft.greatwall.terrain.WaterBiome;
 
 /** 从已通过出生区和圣域筛选的方向中，复查实际水面、沿岸余量及远端。 */
 final class RootCorridorSurvey {
@@ -24,6 +25,8 @@ final class RootCorridorSurvey {
     private final long length;
     private final int[] along;
     private final int directions;
+    private final int oceanBreakBlocks;
+    private MacroLandSurvey.WaterCost water;
     private Axis start;
     private final int[] center, upper;
     private int column, run;
@@ -31,7 +34,13 @@ final class RootCorridorSurvey {
 
     RootCorridorSurvey(List<RootEndpointSite> trials, RootAxisWindow window, Point3i spawn,
                        DimensionBounds bounds, MacroRiverWater rivers) {
+        this(trials, window, spawn, bounds, rivers, 0);
+    }
+
+    RootCorridorSurvey(List<RootEndpointSite> trials, RootAxisWindow window, Point3i spawn,
+                       DimensionBounds bounds, MacroRiverWater rivers, int oceanBreakBlocks) {
         this.trials = trials;
+        this.oceanBreakBlocks = oceanBreakBlocks;
         this.spawn = spawn;
         this.rivers = rivers;
         this.limit = bounds.horizontalLimit();
@@ -56,6 +65,7 @@ final class RootCorridorSurvey {
 
     private void selectAxis() {
         start = WallRecipeRules.centerFiniteAxis(trials.get(costs.size()).midpoint, length, WallRecipeRules.INTACT);
+        if (oceanBreakBlocks > 0) water = new MacroLandSurvey.WaterCost(oceanBreakBlocks);
     }
 
     boolean done() { return costs.size() == directions; }
@@ -88,16 +98,25 @@ final class RootCorridorSurvey {
         if (unknown) penalty += 1_000_000;
         int surface = unknown ? spawn.y() : sample.waterTopY().orElse(sample.groundTopY());
         if (column % ACROSS.length == 0) {
-            run = unsafe ? run + 1 : 0;
-            penalty += 128L * run;
+            if (water == null) {
+                run = unsafe ? run + 1 : 0;
+                penalty += 128L * run;
+            } else {
+                boolean ocean = !unknown && sample.waterTopY().isPresent()
+                        && WaterBiome.from(sample.biomeKey()) == WaterBiome.OCEAN;
+                water.center(spanTwice(station), unsafe, ocean);
+            }
             center[station] = upper[station] = surface;
         } else {
-            if (unsafe) penalty += 24;
+            if (unsafe) {
+                if (water == null) penalty += 24;
+                else water.wing(spanTwice(station));
+            }
             upper[station] = Math.max(upper[station], surface);
             penalty += Math.abs((long) surface - center[station]);
         }
         if (++column < size()) return false;
-        long cost = penalty + terrainCost();
+        long cost = penalty + terrainCost() + (water == null ? 0 : water.cost());
         int rank = costs.size();
         while (rank > 0 && cost < costs.get(rank - 1)) rank--;
         if (rank < costs.size()) trials.add(rank, trials.remove(costs.size()));
@@ -108,6 +127,10 @@ final class RootCorridorSurvey {
         penalty = 0;
         if (!done()) selectAxis();
         return tryEndpoint;
+    }
+
+    private int spanTwice(int station) {
+        return along[Math.min(along.length - 1, station + 1)] - along[Math.max(0, station - 1)];
     }
 
     /** 双向估算两翼高地抬升后的谷地填高。接缝旁的加密站只按实际距离计算坡长。 */

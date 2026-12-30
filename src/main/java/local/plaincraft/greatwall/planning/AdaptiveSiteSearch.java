@@ -22,6 +22,8 @@ final class AdaptiveSiteSearch {
     private final SiteScheduler scheduler;
     private final StructureObstacleIndex obstacles;
     private final List<SiteRecord> nominal;
+    private final Map<Long, ArcInterval> channels;
+    private final boolean waterPass;
     private final List<Owner> owners;
     private final List<SiteRecord> selected = new ArrayList<>();
     private final Map<Point2q, ColumnSample> probes = new HashMap<>();
@@ -61,7 +63,10 @@ final class AdaptiveSiteSearch {
         this.grounded = WallRecipeRules.groundedApproaches(recipe.config());
         this.scheduler = scheduler;
         this.obstacles = obstacles;
-        this.nominal = scheduler.candidates(window, from, to);
+        this.waterPass = WallRecipeRules.waterPassRouting(recipe.config());
+        var proposals = scheduler.proposals(window, from, to);
+        this.nominal = proposals.sites();
+        this.channels = proposals.channels();
         // 固定关口、角楼和烽火台，再让敌楼在相邻两座楼之间选址，避免先精采后整楼淘汰。
         if (scheduler.landmarks()) nominal.sort(java.util.Comparator.comparingInt(
                 (SiteRecord s) -> SiteScheduler.priority(s.id().kind())).reversed());
@@ -112,7 +117,7 @@ final class AdaptiveSiteSearch {
         if (exact != null) { advanceExact(); return; }
         if (candidate == null) {
             var kind = site.id().kind();
-            if (attempt > 2 * RADIUS / STEP || kind == SiteKind.COAST && attempt > 0) {
+            if (attempt > 2 * searchRadius(kind) / STEP || kind == SiteKind.COAST && attempt > 0) {
                 // 粗网起伏是真实起伏的下界，已经不可能胜出的备选不用再做整面精采。
                 while (!roughSlopes.isEmpty()) {
                     var next = roughSlopes.removeFirst();
@@ -122,23 +127,27 @@ final class AdaptiveSiteSearch {
                         SiteState.SUPPRESSED, Optional.empty(), Optional.of(rejection)) : best.site());
                 return;
             }
-            // 同距离先向前、再向后。窗口重叠时只读名义位置所属段，重算不会换楼址。
+            // 同距离先向前、再向后。陆上楼址仍留在名义段内，水关按完整水道复核。
             int offset = attempt == 0 ? 0 : ((attempt + 1) / 2) * STEP * (attempt % 2 == 1 ? 1 : -1);
             attempt++;
-            // 同批两座楼各可平移五步，最小间距仍大于两座楼含接墙段的占地之和。
-            if (scheduler.coordinated() && Math.abs(offset) > 160) return;
             long s = site.globalSQ8() + offset * 256L;
             long reach = ImportedSiteGeometry.reach(site.id()) * 256L;
-            Owner inlet = owner, outlet = owner;
+            Owner inlet = owner, outlet = owner, center = owner;
             boolean coast = kind == SiteKind.COAST && WallRecipeRules.contourRouting(recipe.config());
-            if (coast) {
-                // 临海台固定在终点前二十四格，进墙端和楼心可以分居相邻两段。
-                inlet = owners.stream().filter(o -> o.contains(s - reach)).findFirst().orElse(null);
-                outlet = owners.stream().filter(o -> o.geometry.terminal().isPresent()
-                        && o.end() == s + 24L * 256).findFirst().orElse(null);
-                if (inlet == null || outlet == null || inlet != outlet && inlet.end() != outlet.from) return;
-                if (inlet.unsafeWater(s - reach, outlet.end())
-                        || inlet != outlet && outlet.unsafeWater(s - reach, outlet.end())) {
+            boolean sluice = waterPass && kind == SiteKind.SLUICE;
+            if (coast || sluice) {
+                if (sluice) {
+                    var run = channels.get(site.globalSQ8());
+                    if (s < run.fromQ8() || s >= run.toQ8()) return;
+                    center = ownerAt(s);
+                }
+                long end = coast ? s + 24L * 256 : s + reach;
+                inlet = ownerAt(s - reach);
+                outlet = ownerAt(end - 1);
+                if (center == null || inlet == null || outlet == null || inlet != outlet && inlet.end() != outlet.from) return;
+                if (coast && (outlet.geometry.terminal().isEmpty() || outlet.end() != end)) return;
+                if (inlet.unsafeWater(s - reach, end, waterPass)
+                        || inlet != outlet && outlet.unsafeWater(s - reach, end, waterPass)) {
                     rejection = BreakReason.NO_SUPPORT;
                     return;
                 }
@@ -153,9 +162,9 @@ final class AdaptiveSiteSearch {
                     }
                 }
             }
-            boolean onWater = false;
+            boolean onWater = sluice;
             long local = s - owner.from;
-            if (!coast) for (var water : owner.geometry.water()) {
+            if (!coast && !sluice) for (var water : owner.geometry.water()) {
                 if (aquatic(kind) && SiteScheduler.crossable(water)) {
                     if (water.crossing().fromQ8() <= local && local < water.crossing().toQ8()) onWater = true;
                     continue;
@@ -164,7 +173,7 @@ final class AdaptiveSiteSearch {
                         && water.crossing().toQ8() > local - reach) { rejection = BreakReason.NO_SUPPORT; return; }
             }
             if (kind == SiteKind.SLUICE && !onWater) return;
-            var placed = scheduler.at(site.id(), s, owner.geometry, s - owner.from);
+            var placed = scheduler.at(site.id(), s, center.geometry, s - center.from);
             var box = ImportedSiteGeometry.bounds(placed);
             if (box.minX() < -recipe.bounds().horizontalLimit() || box.minZ() < -recipe.bounds().horizontalLimit()
                     || box.maxXExclusive() > recipe.bounds().horizontalLimit()
@@ -191,6 +200,19 @@ final class AdaptiveSiteSearch {
             roughSlopes.add(option);
             roughSlopes.sort(java.util.Comparator.comparingInt(Choice::relief).thenComparingInt(Choice::order));
         }
+    }
+
+    private Owner ownerAt(long s) {
+        for (var entry : owners) if (entry.contains(s)) return entry;
+        return null;
+    }
+
+    private int searchRadius(SiteKind kind) {
+        if (!scheduler.coordinated()) return RADIUS;
+        // 岸边的主关与营寨可能要让出水关两侧的整段接引。优先近位，最多再试到相邻楼位附近。
+        if (waterPass && (kind == SiteKind.PASS || kind == SiteKind.GATE || kind == SiteKind.CAMP)
+                && (!owner.geometry.water().isEmpty() || owner.geometry.terminal().isPresent())) return 320;
+        return 160;
     }
 
     /** 两端梯脚较低的一侧决定需要续多少级。先比较梯口与接墙高差，再为入围楼址做整面复查。 */
@@ -389,9 +411,10 @@ final class AdaptiveSiteSearch {
             var point = ArcLength.pointAt(geometry, s - from);
             return center(FixedMath.floorBlock(point.xQ8()), FixedMath.floorBlock(point.zQ8()));
         }
-        boolean unsafeWater(long start, long end) {
+        boolean unsafeWater(long start, long end, boolean waterPass) {
             return geometry.water().stream().anyMatch(w -> w.classification() != WaterClass.DRY
-                    && !SiteScheduler.crossable(w) && w.crossing().fromQ8() < end - from
+                    && (!SiteScheduler.crossable(w) || waterPass && w.classification() == WaterClass.WIDE)
+                    && w.crossing().fromQ8() < end - from
                     && w.crossing().toQ8() > start - from);
         }
     }

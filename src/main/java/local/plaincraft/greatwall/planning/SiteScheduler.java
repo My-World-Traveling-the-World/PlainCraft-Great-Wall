@@ -71,6 +71,12 @@ public final class SiteScheduler {
     }
 
     List<SiteRecord> candidates(GeometryWindow window, long fromQ8, long toQ8) {
+        return proposals(window, fromQ8, toQ8).sites();
+    }
+
+    record Proposals(List<SiteRecord> sites, Map<Long, ArcInterval> channels) {}
+
+    Proposals proposals(GeometryWindow window, long fromQ8, long toQ8) {
         if (fromQ8 < 0 || toQ8 <= fromQ8 || toQ8 - fromQ8 > 5L * 4096 * 256) throw new IllegalArgumentException("bounded schedule interval required");
         var geometries = new HashMap<Long, SegmentGeometry>();
         var prefixes = new HashMap<Long, PrefixSummary>();
@@ -92,6 +98,7 @@ public final class SiteScheduler {
                 : ImportedSiteGeometry.enabled(recipe) ? 512L * 256 : 256L * 256;
         long low = Math.max(0, fromQ8 - halo), high = Math.addExact(toQ8, halo);
         var sites = new ArrayList<SiteRecord>();
+        Map<Long, ArcInterval> channels = Map.of();
         for (long n = Math.max(1, low / (300 * 256)); n <= high / (300 * 256) + 1; n++) {
             // 每四个位置留一处关口，第三处换为角楼。关口两翼的敌楼各靠近 16 格。
             if (coordinated() && n % 4 == 0) continue;
@@ -118,27 +125,17 @@ public final class SiteScheduler {
             if (terminalS != Long.MAX_VALUE && terminalS > 256L * 256)
                 add(sites, new SiteId(recipe.wallId(), SiteKind.COAST, 0), terminalS - 24L * 256,
                         low, high, terminalS, geometries, prefixes);
-            for (var g : window.segments()) {
-                long start = prefixes.get(g.key().index()).lengthBeforeQ8();
-                long end = Math.min(start + g.localSQ8().getLast(), terminalS);
-                for (var w : g.water()) {
-                    if (!crossable(w)) continue;
-                    long left = Math.max(start, start + w.crossing().fromQ8());
-                    long right = Math.min(end, start + w.crossing().toQ8());
-                    // 极窄水沟沿用连续墙基。宽水每约九百六十格留一座三孔水关。
-                    long span = right - left;
-                    if (span < 12L * 256) continue;
-                    int count = Math.max(1, Math.toIntExact((span + 480L * 256) / (960L * 256)));
-                    for (int i = 0; i < count; i++) {
-                        long s = left + (2L * i + 1) * span / (2 * count);
-                        add(sites, new SiteId(recipe.wallId(), SiteKind.SLUICE, s), s,
-                                low, high, terminalS, geometries, prefixes);
-                    }
-                }
+            if (WallRecipeRules.waterPassRouting(recipe.config())) {
+                channels = SluiceLayout.positions(window.segments(), prefixes, terminalS);
+                for (long s : channels.keySet())
+                    add(sites, new SiteId(recipe.wallId(), SiteKind.SLUICE, s), s, low, high, terminalS, geometries, prefixes);
+            } else {
+                for (long s : SluiceLayout.legacyPositions(window.segments(), prefixes, terminalS))
+                    add(sites, new SiteId(recipe.wallId(), SiteKind.SLUICE, s), s, low, high, terminalS, geometries, prefixes);
             }
         }
         sites.sort(ORDER);
-        return sites;
+        return new Proposals(sites, channels);
     }
 
     /** 已核实海床的宽水段沿用连续水墙施工，保留实测宽度。缺测和缺支撑的诊断继续交给收口逻辑。 */
@@ -168,6 +165,9 @@ public final class SiteScheduler {
         for (var s : resolved) if (s.absorbedBy().filter(included::contains).isPresent()) included.add(s.id());
         for (var s : resolved) if (included.contains(s.id()) && selected.stream().noneMatch(v -> v.id().equals(s.id()))) selected.add(s);
         selected.sort(ORDER);
+        // 密集汊河可能提出几十座互斥的水关。只在超出存档容量时丢弃已淘汰的水关诊断。
+        if (selected.size() > 64 && WallRecipeRules.waterPassRouting(recipe.config()))
+            selected.removeIf(s -> s.id().kind() == SiteKind.SLUICE && s.state() == SiteState.SUPPRESSED);
         if (selected.size() > 64) throw new WallFailure(FailureCode.BUDGET_EXHAUSTED, "more than 64 sites per plan");
         return List.copyOf(selected);
     }
@@ -184,8 +184,10 @@ public final class SiteScheduler {
         for (var s : provisional) {
             var reference = s.absorbedBy().map(id -> Objects.requireNonNull(byId.get(id), "missing winner")).orElse(s);
             long sampleS = Math.clamp(reference.globalSQ8(), heights.stations().getFirst().globalSQ8(), heights.stations().getLast().globalSQ8());
-            // 跨段临海台在接引段内可能已有坡度，两段都以楼心站的最终高度登记同一座楼。
-            Integer center = reference.id().kind() == SiteKind.COAST ? window.get(reference.globalSQ8()) : null;
+            // 跨段楼台在接引段内可能已有坡度，两段都以楼心站的最终高度登记同一座楼。
+            boolean shared = reference.id().kind() == SiteKind.COAST
+                    || reference.id().kind() == SiteKind.SLUICE && WallRecipeRules.waterPassRouting(recipe.config());
+            Integer center = shared ? window.get(reference.globalSQ8()) : null;
             int y = center != null ? center : planner.walkY(heights, sampleS);
             var frame = new Frame(s.frame().center(), s.frame().txQ30(), s.frame().tzQ30(), y, s.frame().mirror());
             var f = footprint(reference);

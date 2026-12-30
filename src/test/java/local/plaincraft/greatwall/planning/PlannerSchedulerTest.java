@@ -5,11 +5,14 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.OptionalInt;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import local.plaincraft.greatwall.config.GreatWallConfig;
 import local.plaincraft.greatwall.geometry.CanonicalCodec;
 import local.plaincraft.greatwall.model.PlanLease;
 import local.plaincraft.greatwall.model.WallFailure;
+import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.persistence.SegmentCacheStore;
 import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
@@ -19,6 +22,7 @@ import local.plaincraft.greatwall.terrain.OracleLane;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class PlannerSchedulerTest {
@@ -487,18 +491,61 @@ class PlannerSchedulerTest {
         }
     }
 
-    @Test void parallelStartupHydrologyMatchesTheSequentialGeometry() throws Exception {
+    private static WorldRecipe hydrologyRecipe(int algorithm, int template, String parametersHash) {
         var base = PlanningFixtures.recipe(37);
         var c = base.config();
-        var config = new GenerationConfig(local.plaincraft.greatwall.model.WallRecipeRules.LAND_FIRST_PLANNING,
-                local.plaincraft.greatwall.model.WallRecipeRules.INTACT, c.segmentBlocks(), c.stationBlocks(),
+        var config = new GenerationConfig(algorithm, template, c.segmentBlocks(), c.stationBlocks(),
                 c.columnBudget(), c.carrierAmplitude(), c.corridorHalfWidth(), c.segmentBytes(), c.terrainBytes(),
-                c.compiledBytes(), c.parametersHash());
+                c.compiledBytes(), parametersHash);
         var draft = new WorldRecipe(base.instance(), base.wallId(), base.seed(), base.dimension(), base.frozenSpawn(),
                 base.axis(), base.bounds(), config, base.terrainHash(), base.paletteHash(), base.templatesHash(), base.recipeHash());
         String hash = local.plaincraft.greatwall.geometry.DeterministicHash.sha256(CanonicalCodec.recipe(draft));
-        var recipe = new WorldRecipe(base.instance(), hash, base.seed(), base.dimension(), base.frozenSpawn(),
+        return new WorldRecipe(base.instance(), hash, base.seed(), base.dimension(), base.frozenSpawn(),
                 base.axis(), base.bounds(), config, base.terrainHash(), base.paletteHash(), base.templatesHash(), hash);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"20,512,NARROW", "21,512,WIDE", "21,2048,NARROW"})
+    void landmarkGeometryRetainsTheConfiguredOceanDecisionButCrossesTheRiver(int algorithm, int limit,
+            WaterClass expectedSea) throws Exception {
+        ImportedProductionPlanTest.bootstrap();
+        var config = new GreatWallConfig();
+        config.setOceanBreakLengthBlocks(limit);
+        var settings = new GreatWallConfig.WorldSettings(config.semantic(), config.unlimitedPrewarmBlocks());
+        var recipe = hydrologyRecipe(algorithm, WallRecipeRules.WORKSTATIONS, settings.parameters().landFirstDigest());
+        var sea = new ColumnSample(30, OptionalInt.of(63), OptionalInt.of(30), "pack:deep_sea",
+                Quality.REFERENCE, false, AnalyticTerrainOracle.stoneSupport());
+        var river = AnalyticTerrainOracle.water(63, 30);
+        var dry = AnalyticTerrainOracle.dry(64);
+        var lanes = new ArrayList<OracleLane>();
+        // 横贯走廊的两片水域相接，规划器无法从侧面绕开。
+        for (int i = 0; i < 4; i++) lanes.add(new OracleLane(recipe.instance(), i, recipe.terrainHash(),
+                () -> new AnalyticTerrainOracle((x, z) -> {
+                    if (x < 1350 || x >= 2550) return dry;
+                    return x < 1950 ? sea : river;
+                }, true)));
+        var cache = new SegmentCacheStore(directory.resolve("ocean-limit"), recipe);
+        try (var io = Executors.newSingleThreadExecutor();
+             var scheduler = new PlannerScheduler(recipe, lanes, cache, io, settings);
+             var lease = scheduler.requireGeometry(0, Priority.PLAYER)) {
+            scheduler.startupPump();
+            var geometry = lease.future().get(30, TimeUnit.SECONDS);
+            assertTrue(geometry.terminal().isEmpty(), "宽海只能局部收口，对岸仍要续建");
+            assertEquals(List.of(expectedSea, WaterClass.NARROW),
+                    geometry.water().stream().map(WaterEvidence::classification).toList());
+            assertTrue(geometry.water().stream().allMatch(w -> w.channelWidthQ8() > 512L * 256));
+            var window = new GeometryWindow(List.of(geometry), List.of(PrefixSummaryIndex.origin()));
+            var seaRange = geometry.water().getFirst().crossing();
+            var candidates = new SiteScheduler(recipe).candidates(window, 0, geometry.localSQ8().getLast());
+            var gates = candidates.stream().filter(s -> s.id().kind() == SiteKind.SLUICE).toList();
+            assertTrue(gates.stream().anyMatch(s -> s.globalSQ8() >= seaRange.toQ8()), "河道保留水关");
+            assertEquals(expectedSea == WaterClass.NARROW,
+                    gates.stream().anyMatch(s -> s.globalSQ8() < seaRange.toQ8()), "超限海段不得抢占楼位");
+        }
+    }
+
+    @Test void parallelStartupHydrologyMatchesTheSequentialGeometry() throws Exception {
+        var recipe = hydrologyRecipe(WallRecipeRules.LAND_FIRST_PLANNING, WallRecipeRules.INTACT, PlanningFixtures.HASH);
         // 窄河与跨段水面同时出现。四通道的取证顺序可以变化，几何、河床分类和逻辑列数必须一致。
         java.util.function.Supplier<AnalyticTerrainOracle> terrain = () -> new AnalyticTerrainOracle((x, z) ->
                 x >= 1210 && x < 1230 || x >= 3010 && x < 3080

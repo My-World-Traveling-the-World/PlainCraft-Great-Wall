@@ -16,6 +16,8 @@ final class LandSeam {
     private int stationCount = 5;
     private final boolean crossSeam;
     private final boolean prune;
+    private final int oceanLimit;
+    private int offshore;
     private int crest = Integer.MIN_VALUE;
     private boolean mountain;
     private int lookAhead = -24;
@@ -30,11 +32,19 @@ final class LandSeam {
     LandSeam() { this(false, false); }
 
     LandSeam(boolean crossSeam, boolean prune) {
-        this.crossSeam = crossSeam;
-        this.prune = prune;
+        this(crossSeam, prune, 0);
     }
 
-    int along() { return lookAhead != 0 ? lookAhead : stations[probe / ACROSS.length]; }
+    LandSeam(boolean crossSeam, boolean prune, int oceanLimit) {
+        this.crossSeam = crossSeam;
+        this.prune = prune;
+        this.oceanLimit = oceanLimit;
+    }
+
+    int along() {
+        if (offshore != 0) return offshore;
+        return lookAhead != 0 ? lookAhead : stations[probe / ACROSS.length];
+    }
     int across() { return lookAhead != 0 ? 0 : offset() + ACROSS[probe % ACROSS.length]; }
     int result() { return best; }
 
@@ -44,6 +54,20 @@ final class LandSeam {
     }
 
     boolean accept(int ground, boolean blocked, boolean wet) {
+        return accept(ground, blocked, wet, false);
+    }
+
+    boolean accept(int ground, boolean blocked, boolean wet, boolean ocean) {
+        // 缝心在海上时才各看半个阈值之外的一列。仅用于择岸，最终长度由逐列水文裁决。
+        if (offshore != 0) {
+            if (offshore < 0 && ocean) offshore = -offshore;
+            else {
+                if (offshore > 0 && ocean) heightCost += 1024;
+                offshore = 0;
+                probe++;
+            }
+            return false;
+        }
         if (lookAhead != 0) {
             // 每侧只记最近的一处。候选再多也不用把整条远端中线重复采样。
             wetAhead |= wet;
@@ -68,18 +92,26 @@ final class LandSeam {
             } else lookAhead += lookAhead < 0 ? -8 : 8;
             return false;
         }
-        // 一处建筑优先级高于整条湿带，一处中线入水高于全部侧列。
+        // 硬障碍单独比较。短水段与抬升、侧移同价竞争，避免一个湿点强迫两段一起爬山。
         if (blocked) cost += OBSTACLE_COST;
         if (wet) {
-            if (mountain && probe >= 5 * ACROSS.length) heightCost += probe % ACROSS.length == 0 ? 6 : 1;
+            if (oceanLimit > 0 || mountain && probe >= 5 * ACROSS.length)
+                heightCost += probe % ACROSS.length == 0 ? 6 : 1;
             else cost += probe % ACROSS.length == 0 ? CENTER_COST : 1;
         }
         // 两侧岸线都干燥时，以同一绝对锚点的中心地形为基准，保证邻段方向选择一致。
         if (candidate == 0 && probe == 0) centerGround = ground;
-        if (wetAhead && !mountain && probe % ACROSS.length == 0) heightCost += Math.abs((long) ground - centerGround);
-        if (!blocked && !wet) {
+        if (wetAhead && !mountain && probe % ACROSS.length == 0) {
+            long rise = (long) ground - centerGround;
+            heightCost += oceanLimit > 0 ? Math.max(0, rise) : Math.abs(rise);
+        }
+        if (!blocked && (!wet || oceanLimit > 0)) {
             low = Math.min(low, ground);
             high = Math.max(high, ground);
+        }
+        if (probe == 0 && oceanLimit > 0 && ocean) {
+            offshore = -(oceanLimit / 2 + 1);
+            return false;
         }
         probe++;
         // 水体和障碍仍先比较。干岸之间把高差与侧移一起计价，避免为几格高程收益绕出千格。

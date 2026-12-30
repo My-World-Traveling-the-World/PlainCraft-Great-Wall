@@ -14,8 +14,10 @@ import local.plaincraft.greatwall.generation.CoveragePlanner;
 import local.plaincraft.greatwall.generation.SurfaceProbe;
 import local.plaincraft.greatwall.geometry.ArcLength;
 import local.plaincraft.greatwall.geometry.FixedMath;
+import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
+import local.plaincraft.greatwall.terrain.HydrologyClassifier;
 import local.plaincraft.greatwall.terrain.RealizationPlanner;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
@@ -107,6 +109,80 @@ class ImportedProductionPlanTest {
         assertTrue(placed.stream().anyMatch(v -> v.pos().x() < 176));
         assertTrue(placed.stream().anyMatch(v -> v.pos().x() > 231));
         assertFalse(placed.stream().anyMatch(v -> v.pos().x() >= 176 && v.pos().x() < 231));
+    }
+
+    @Test void measuredOceanOverTheLimitLeavesTwelveBlocksOfWallOnEachShore() {
+        var recipe = AuthoredAccessTest.recipe(WallRecipeRules.WORKSTATIONS);
+        var original = WindowHeightEnvelopeTest.plan(recipe, 0);
+        var g = original.geometry();
+        var sea = new WaterEvidence(new ArcInterval(512L * 256, 1025L * 256), WaterClass.WIDE,
+                513L * 256, 513L * 256, 63, List.of(), List.of(), H);
+        var geometry = new SegmentGeometry(g.key(), g.points(), g.localSQ8(), List.of(sea), g.terminal(),
+                g.start(), g.end(), 0, 0, H);
+        var plan = new SegmentPlan(geometry, original.prefix(), original.stations(), List.of(), H);
+        var wet = AnalyticTerrainOracle.water(63, 30);
+        var dry = AnalyticTerrainOracle.dry(64);
+        var index = ImportedProductionBoundaryTest.exactIndex(plan, (x, z) -> x >= 512 && x < 1025 ? wet : dry);
+        var solved = WindowHeightEnvelope.solve(recipe, List.of(plan), index).getFirst();
+        var coverage = new CoveragePlanner(recipe.config().templateVersion(), true)
+                .prepareOwners(new PlanWindow(List.of(solved)));
+        var provider = new PlanningColumnProvider(index);
+        var planner = planner(recipe);
+        var walk = new HashSet<Integer>();
+        var gap = new ArcInterval(524L * 256, 1013L * 256);
+        for (long cell : List.of(7L, 8L, 12L, 15L, 16L)) {
+            var key = new CellKey(recipe.recipeHash(), recipe.dimension(), cell);
+            var fixture = new Fixture(recipe, solved, null, provider.columnsFor(coverage.forCell(key)));
+            var built = planner.resolve(input(fixture, cell, List.of()));
+            assertTrue(built.breaks().stream().anyMatch(b -> b.reason() == BreakReason.RIVER_WIDE
+                    && b.range().equals(gap)), built.breaks()::toString);
+            for (var component : built.components()) for (var voxel : component.voxels())
+                if (voxel.walkable() && voxel.pos().z() == 0) walk.add(voxel.pos().x());
+        }
+        for (int x = 511; x < 524; x++) assertTrue(walk.contains(x), "进海端缺列 " + x);
+        for (int x = 1013; x <= 1025; x++) assertTrue(walk.contains(x), "出海端缺列 " + x);
+        assertTrue(walk.stream().noneMatch(x -> x >= 524 && x < 1013), "中央断口仍有马道");
+    }
+
+    @Test void overlappingOceanSurveysLeaveNoFalseShoreAtTheSeamOrEitherSurveyEdge() {
+        var recipe = AuthoredAccessTest.recipe(WallRecipeRules.WORKSTATIONS);
+        var routes = new ArrayList<RouteShape>();
+        for (int i = 0; i < 2; i++) {
+            var g = WindowHeightEnvelopeTest.plan(recipe, i).geometry();
+            var points = new ArrayList<Point2q>();
+            for (int x = 2048 * i; x <= 2048 * (i + 1); x++) points.add(new Point2q(x * 256L + 128, 128));
+            routes.add(new RouteShape(g.key(), points, ArcLength.accumulate(points), g.start(), g.end(), 0, 0, 0, H));
+        }
+        var sea = new ColumnSample(30, java.util.OptionalInt.of(63), java.util.OptionalInt.of(30),
+                "minecraft:ocean", Quality.REFERENCE, false, AnalyticTerrainOracle.stoneSupport());
+        var classifier = HydrologyClassifier.withOceanCrossingLimit(512, 0);
+        var plans = new ArrayList<SegmentPlan>();
+        try (var oracle = new AnalyticTerrainOracle((x, z) -> x >= 1100 && x < 3000 ? sea : AnalyticTerrainOracle.dry(64), true)) {
+            for (int i = 0; i < 2; i++) {
+                var route = routes.get(i);
+                var neighborhood = new RouteNeighborhood(route, i == 0 ? Optional.empty() : Optional.of(routes.getFirst()),
+                        i == 0 ? Optional.of(routes.getLast()) : Optional.empty());
+                var cursor = classifier.begin(neighborhood, oracle, 24000, true);
+                while (!cursor.done()) classifier.advance(cursor, 256);
+                var water = classifier.finish(cursor);
+                assertEquals(1, water.size());
+                assertEquals(WaterClass.WIDE, water.getFirst().classification());
+                assertTrue(water.getFirst().crossingSpanQ8() < 1900L * 256, "两个窗口只能各看到一侧海岸");
+                var g = new SegmentGeometry(route.key(), route.points(), route.localSQ8(), water, Optional.empty(),
+                        route.start(), route.end(), 0, 0, H);
+                var original = WindowHeightEnvelopeTest.plan(recipe, i);
+                plans.add(new SegmentPlan(g, original.prefix(), original.stations(), List.of(), H));
+            }
+        }
+        var planner = planner(recipe);
+        var window = new PlanWindow(plans);
+        var gap = new BreakInterval(new ArcInterval(1112L * 256, 2988L * 256), BreakReason.RIVER_WIDE, BreakScope.PLANNED);
+        for (long cell : List.of(23L, 24L, 31L, 32L, 39L, 40L)) {
+            var key = new CellKey(recipe.recipeHash(), recipe.dimension(), cell);
+            var built = planner.resolve(new RealizationPlanner.Input(key, window, Map.of(), Map.of(), List.of(), Map.of(), 0, H));
+            assertEquals(List.of(gap), built.breaks());
+            assertTrue(built.components().isEmpty(), "海中虚构了入水墙或端帽 " + cell);
+        }
     }
 
     @ParameterizedTest @EnumSource(Asset.class)

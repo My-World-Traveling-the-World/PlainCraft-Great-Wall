@@ -290,6 +290,10 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
         return cursor;
     }
 
+    @Override public int estimatedWaterSurface(ColumnSample sample) {
+        return Math.max(sample.groundTopY(), sample.waterTopY().orElse(settings.seaLevel()));
+    }
+
     private ColumnSample coarseSample(int qx, int qz) {
         int ground = coarseHeight(randomState.router().initialDensityWithoutJaggedness(), bounds,
                 noise.getCellHeight(), qx, qz);

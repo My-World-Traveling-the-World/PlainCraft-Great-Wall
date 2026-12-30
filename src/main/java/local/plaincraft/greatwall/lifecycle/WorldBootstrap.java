@@ -18,6 +18,7 @@ import local.plaincraft.greatwall.config.GreatWallConfig;
 import local.plaincraft.greatwall.geometry.CanonicalCodec;
 import local.plaincraft.greatwall.geometry.DeterministicHash;
 import local.plaincraft.greatwall.model.WallFailure;
+import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.persistence.SegmentCacheStore;
 import local.plaincraft.greatwall.persistence.WorldManifest;
@@ -248,8 +249,9 @@ public final class WorldBootstrap implements AutoCloseable {
                         } else {
                             var search = new RootSearch(spawn.get("chosen"), inputs.bounds(), earlyDomain.snapshot(),
                                     inputs.foundation(), inputs.structures() != null, inputs.sanctuaryAvoidance(),
-                                    local.plaincraft.greatwall.model.WallRecipeRules.landFirst(authorization.config()),
-                                    rootWindow, inputs.riverWater());
+                                    WallRecipeRules.landFirst(authorization.config()), rootWindow, inputs.riverWater(),
+                                    WallRecipeRules.waterPassRouting(authorization.config())
+                                            ? settings.parameters().oceanBreakLengthBlocks() : 0);
                             rootSearchStartedAt = System.nanoTime();
                             advance(search, lanes.getFirst(), authorization, inputs);
                         }

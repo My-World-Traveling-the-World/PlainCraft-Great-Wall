@@ -197,6 +197,39 @@ class RouteStageTest {
         assertEquals(serial.join(), parallel.join());
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {0, 4, 32})
+    void aShortLakeCompetesWithFlatBanksAndCliffsOnTheSameTerrain(int bankRise) {
+        var origin = productionRecipe().axis().origin();
+        var plain = AnalyticTerrainOracle.dry(64);
+        var bank = AnalyticTerrainOracle.dry(64 + bankRise);
+        var water = AnalyticTerrainOracle.water(64, 18);
+        BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) -> {
+            int u = x - origin.x();
+            if (u < 896 || u >= 1056) return plain;
+            return Math.abs(z - origin.z()) < 60 ? water : bank;
+        };
+        for (int algorithm : new int[]{20, 21}) {
+            var recipe = productionRecipe(algorithm);
+            var serial = start(recipe, 1);
+            sampleLast(terrain);
+            var parallel = start(recipe, 4);
+            while (!queue.isEmpty()) sampleLast(terrain);
+            assertEquals(serial.join(), parallel.join());
+            int wet = 0, highest = 0;
+            for (var p : serial.join().points()) {
+                var column = terrain.apply(FixedMath.floorBlock(p.xQ8()), FixedMath.floorBlock(p.zQ8()));
+                if (column.waterTopY().isPresent()) wet++;
+                highest = Math.max(highest, WallGrade.surface(column));
+            }
+            System.out.printf("water-pass algorithm=%d bankRise=%d wet=%d highest=%d%n", algorithm, bankRise, wet, highest);
+            if (algorithm == 21 && bankRise == 32) {
+                assertEquals(160, wet);
+                assertEquals(64, highest);
+            } else assertEquals(0, wet);
+        }
+    }
+
     @Test void cancellingSecondSurveyReleasesAllCandidateJobs() {
         var route = start(4);
         while (!queue.isEmpty() && !queue.getLast().phase.equals("ROUTE_CANDIDATES")) finishLast();

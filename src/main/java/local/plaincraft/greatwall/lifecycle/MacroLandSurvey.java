@@ -10,7 +10,7 @@ import local.plaincraft.greatwall.terrain.WaterBiome;
 
 /** 在出生点周围共享稀疏网格，按整条有限墙或无限墙的预热窗口比较候选方向。 */
 final class MacroLandSurvey {
-    private record Cell(boolean wet, int height) {}
+    private record Cell(boolean wet, boolean ocean, int height, boolean surfaceKnown) {}
     private final Point3i center;
     private final DimensionBounds bounds;
     private final int radius, step, cells, firstDistance, lastDistance;
@@ -18,6 +18,7 @@ final class MacroLandSurvey {
     private int index, sampleCount;
     private NaturalTerrainOracle.ColumnCursor column;
     private final MacroRiverWater rivers;
+    private final int oceanBreakBlocks;
     MacroLandSurvey(Point3i center, DimensionBounds bounds, long length) {
         this(center, bounds, length, MacroRiverWater.NONE);
     }
@@ -25,7 +26,12 @@ final class MacroLandSurvey {
         this(center, bounds, new RootAxisWindow(length, 0), rivers, 0);
     }
     MacroLandSurvey(Point3i center, DimensionBounds bounds, RootAxisWindow window, MacroRiverWater rivers, int outerRing) {
+        this(center, bounds, window, rivers, outerRing, 0);
+    }
+    MacroLandSurvey(Point3i center, DimensionBounds bounds, RootAxisWindow window, MacroRiverWater rivers, int outerRing,
+                    int oceanBreakBlocks) {
         this.rivers = rivers;
+        this.oceanBreakBlocks = oceanBreakBlocks;
         this.center = center; this.bounds = bounds;
         firstDistance = -Math.toIntExact(window.wallLength() / 2);
         lastDistance = window.wallLength() > 0
@@ -68,8 +74,14 @@ final class MacroLandSurvey {
     }
 
     private void accept(RootSearch.ColumnKey key, ColumnSample sample) {
-        samples[index] = new Cell(sample.upperCensored() || sample.waterTopY().isPresent()
-                || waterBiome(sample.biomeKey()) || rivers.wet(center, key.x(), key.z()), sample.groundTopY());
+        var biome = WaterBiome.from(sample.biomeKey());
+        boolean wet = sample.upperCensored() || sample.waterTopY().isPresent()
+                || biome != WaterBiome.LAND || rivers.wet(center, key.x(), key.z());
+        // 密度网可能只看到海床。水位未知时保留水域提示，算坡度时用两岸已知的地表。
+        if (!sample.upperCensored() || oceanBreakBlocks == 0) {
+            samples[index] = new Cell(wet, biome == WaterBiome.OCEAN, sample.waterTopY().orElse(sample.groundTopY()),
+                    !wet || sample.waterTopY().isPresent());
+        }
         sampleCount++;
         index++;
     }
@@ -99,8 +111,9 @@ final class MacroLandSurvey {
     long score(Axis axis) {
         if (!done()) throw new IllegalStateException("宏观选线尚未完成");
         // 每个方向在入围时评分一次，排序直接读候选中保存的分数。
-        int previousDistance = firstDistance, wetRun = 0;
+        int previousDistance = firstDistance, previousStation = firstDistance, wetRun = 0;
         Cell previous = null;
+        var water = oceanBreakBlocks > 0 ? new WaterCost(oceanBreakBlocks) : null;
         long cost = 0;
         // 同一网格同时比较累积起伏与陡坡。零星过水有代价，不能为躲一处浅水而跨过连续山峰。
         for (int d = firstDistance; ; d = Math.min(lastDistance, d + step)) {
@@ -109,24 +122,59 @@ final class MacroLandSurvey {
             var sample = sample(Math.toIntExact(FixedMath.roundDiv(x, step)),
                     Math.toIntExact(FixedMath.roundDiv(z, step)));
             if (sample == null) cost += 1_000_000;
-            if (sample == null || sample.wet()) {
-                cost += 128L * ++wetRun;
+            if (water == null) {
+                wetRun = sample == null || sample.wet() ? wetRun + 1 : 0;
+                cost += 128L * wetRun;
             } else {
-                wetRun = 0;
-                if (previous != null && !previous.wet()) {
+                int spanTwice = Math.min(lastDistance, d + step) - previousStation;
+                water.center(spanTwice, sample != null && sample.wet(), sample != null && sample.ocean());
+                previousStation = d;
+            }
+            if (sample != null && (!sample.wet() || water != null && sample.surfaceKnown())) {
+                if (previous != null) {
                     long rise = Math.abs((long) sample.height() - previous.height());
                     long excess = Math.max(0, rise - (d - previousDistance) / 4);
                     cost += rise + 4 * excess;
                 }
+                previous = sample;
+                previousDistance = d;
+            } else if (water == null || sample == null) {
+                previous = null;
             }
-            previous = sample;
-            previousDistance = d;
             if (d == lastDistance) break;
         }
-        return -cost;
+        return -cost - (water == null ? 0 : water.cost());
     }
     private Cell sample(int gx, int gz) {
         if (gx < -cells || gx > cells || gz < -cells || gz > cells) return null;
         return samples[(gx + cells) * (2 * cells + 1) + gz + cells];
+    }
+
+    /** 以相邻站中点为界，长度按半格累计，接缝两侧加密不会重复计入整段水面。 */
+    static final class WaterCost {
+        private final int oceanLimitTwice;
+        private int oceanRunTwice;
+        private int longestOceanTwice;
+        private long weightedLength;
+
+        WaterCost(int oceanBreakBlocks) {
+            oceanLimitTwice = 2 * oceanBreakBlocks;
+        }
+
+        void center(int spanTwice, boolean wet, boolean ocean) {
+            if (wet) weightedLength += 4L * spanTwice;
+            // 稀疏网格的孤立海洋点只能推测过水，需连续两站才增加长海代价。
+            if (ocean && oceanRunTwice > 0) longestOceanTwice = Math.max(longestOceanTwice, oceanRunTwice + spanTwice);
+            oceanRunTwice = ocean ? oceanRunTwice + spanTwice : 0;
+        }
+
+        void wing(int spanTwice) { weightedLength += spanTwice; }
+
+        long cost() {
+            // 中线每八格、单翼每三十二格相当于一格高差。宽海另计一次收口及超出的距离。
+            long crossing = Math.ceilDiv(weightedLength, 64L);
+            if (longestOceanTwice <= oceanLimitTwice) return crossing;
+            return crossing + 256L + (longestOceanTwice - oceanLimitTwice) / 2;
+        }
     }
 }

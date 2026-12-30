@@ -24,7 +24,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class LandmarkGenerationTest {
-    private static final WorldRecipe RECIPE = AuthoredAccessTest.recipe(WallRecipeRules.POST_HOUSE_STAIRS);
+    private static final WorldRecipe RECIPE = AuthoredAccessTest.recipe(20, WallRecipeRules.POST_HOUSE_STAIRS);
     private static final String H = PlanningFixtures.HASH;
 
     @BeforeAll static void bootstrap() { ImportedProductionPlanTest.bootstrap(); }

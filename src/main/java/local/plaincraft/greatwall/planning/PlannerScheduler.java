@@ -22,6 +22,7 @@ import local.plaincraft.greatwall.geometry.FixedMath;
 import local.plaincraft.greatwall.geometry.Projection;
 import local.plaincraft.greatwall.model.PlanLease;
 import local.plaincraft.greatwall.model.WallFailure;
+import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.persistence.SegmentCacheStore;
 import local.plaincraft.greatwall.terrain.ConcurrencyPlan;
@@ -134,8 +135,10 @@ public final class PlannerScheduler implements AutoCloseable {
         this.maxGeometryInflight = ConcurrencyPlan.startupGeometryInflight();
         long wallLength = settings.parameters().wallLengthBlocks();
         this.configuredWallLength = wallLength;
-        this.hydrology = new HydrologyClassifier(landFirstPlanning()
-                ? settings.parameters().oceanBreakLengthBlocks() : 0);
+        int oceanLimit = settings.parameters().oceanBreakLengthBlocks();
+        this.hydrology = WallRecipeRules.waterPassRouting(recipe.config())
+                ? HydrologyClassifier.withOceanCrossingLimit(oceanLimit, wallLength)
+                : new HydrologyClassifier(landFirstPlanning() ? oceanLimit : 0);
         this.usesLocalWaterBreaks = recipe.config().templateVersion()
                 >= local.plaincraft.greatwall.model.WallRecipeRules.INTACT;
         long configuredSegments = GreatWallConfig.segmentsFor(wallLength);
@@ -705,7 +708,9 @@ public final class PlannerScheduler implements AutoCloseable {
 
     private SegmentGeometry geometry(RouteShape route, List<WaterEvidence> water, int hydroColumns, boolean last,
             List<local.plaincraft.greatwall.planning.OceanRouteScan.OceanRun> seas) {
-        if (local.plaincraft.greatwall.model.WallRecipeRules.hasLandmarks(recipe.config().templateVersion()))
+        // 旧地标配方会把有海床的宽海改成连续水墙。新配方保留超限海段，供楼址和两岸收口共用。
+        if (WallRecipeRules.hasLandmarks(recipe.config().templateVersion())
+                && !WallRecipeRules.waterPassRouting(recipe.config()))
             water = water.stream().map(SiteScheduler::continuousCrossing).toList();
         // 历史配方按首个海面截断；新配方以真实水段局部收口，计划终点只受长度/世界边界限制。
         Optional<Terminal> terminal = usesLocalWaterBreaks ? Optional.empty() : OceanRouteScan

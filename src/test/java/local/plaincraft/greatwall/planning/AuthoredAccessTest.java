@@ -16,9 +16,13 @@ class AuthoredAccessTest {
     private static WorldRecipe recipe() { return recipe(WallRecipeRules.AUTHORED_ACCESS); }
 
     static WorldRecipe recipe(int version) {
+        return recipe(WallRecipeRules.LAND_FIRST_PLANNING, version);
+    }
+
+    static WorldRecipe recipe(int algorithm, int version) {
         var r = ImportedSiteScheduleTest.recipe(version);
         var c = r.config();
-        var config = new GenerationConfig(WallRecipeRules.LAND_FIRST_PLANNING, c.templateVersion(), c.segmentBlocks(),
+        var config = new GenerationConfig(algorithm, c.templateVersion(), c.segmentBlocks(),
                 c.stationBlocks(), c.columnBudget(), c.carrierAmplitude(), c.corridorHalfWidth(), c.segmentBytes(),
                 c.terrainBytes(), c.compiledBytes(), c.parametersHash());
         return new WorldRecipe(r.instance(), r.wallId(), r.seed(), r.dimension(), r.frozenSpawn(), r.axis(), r.bounds(),

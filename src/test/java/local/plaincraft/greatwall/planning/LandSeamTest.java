@@ -6,6 +6,21 @@ import org.junit.jupiter.api.Test;
 
 /** 两岸同样干燥时，应比较完整截面的高度代价。 */
 class LandSeamTest {
+    @Test void shortWaterIsBetterThanACliffButAReachableShoreWinsAgainstOpenSea() {
+        var cliff = new LandSeam(true, true, 512);
+        while (true) {
+            boolean wet = Math.abs(cliff.across()) < 60 && Math.abs(cliff.along()) < 80;
+            if (cliff.accept(wet ? 64 : 112, false, wet, wet)) break;
+        }
+        assertEquals(0, cliff.result());
+        var ocean = new LandSeam(true, true, 512);
+        while (true) {
+            boolean wet = Math.abs(ocean.across()) < 512;
+            if (ocean.accept(64, false, wet, wet)) break;
+        }
+        assertTrue(Math.abs(ocean.result()) >= 512);
+    }
+
     @Test
     void aMonotoneLowerBoundSkipsLosingProbesWithoutChangingTheBank() {
         var reference = new LandSeam(true, false);

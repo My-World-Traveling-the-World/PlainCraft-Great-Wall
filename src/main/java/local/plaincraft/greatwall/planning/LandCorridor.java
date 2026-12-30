@@ -4,6 +4,8 @@ import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import local.plaincraft.greatwall.component.ImportedSiteGeometry;
 import local.plaincraft.greatwall.config.GreatWallConfig;
 import local.plaincraft.greatwall.geometry.FixedMath;
+import local.plaincraft.greatwall.model.WallRecipeRules;
+import local.plaincraft.greatwall.model.WallTypes.GenerationConfig;
 
 /**
  * 每八格复查中线和两翼。根据岸线及山口粗网提前横移，再用逐列实测的五点截面
@@ -38,6 +40,7 @@ final class LandCorridor {
     private final Int2IntOpenHashMap columnIndexes = new Int2IntOpenHashMap();
     private final int[] heights = new int[columns.length];
     private final boolean[] obstacles = new boolean[columns.length], water = new boolean[columns.length];
+    private final boolean[] ocean = new boolean[columns.length];
     private int station, probe, side, bank, count, columnCount;
     private int primaryColumns;
     private int maximumCertifiedShore;
@@ -51,6 +54,7 @@ final class LandCorridor {
     private final boolean crossSeam;
     private final boolean contour;
     private final boolean narrowPasses;
+    private final int oceanLimitQ8;
     private final boolean[] gentle = new boolean[LAST + 1];
 
     LandCorridor(GreatWallConfig.Semantic parameters, int start, int end) {
@@ -64,15 +68,22 @@ final class LandCorridor {
 
     LandCorridor(GreatWallConfig.Semantic parameters, int start, int end, int firstStation, int stationStride,
             boolean crossSeam) {
-        this(parameters, start, end, firstStation, stationStride, crossSeam, false, false);
+        this(parameters, start, end, firstStation, stationStride, crossSeam, null);
     }
 
     LandCorridor(GreatWallConfig.Semantic parameters, int start, int end, int firstStation, int stationStride,
-            boolean crossSeam, boolean contour, boolean narrowPasses) {
+            GenerationConfig config) {
+        this(parameters, start, end, firstStation, stationStride, WallRecipeRules.groundedApproaches(config), config);
+    }
+
+    private LandCorridor(GreatWallConfig.Semantic parameters, int start, int end, int firstStation, int stationStride,
+            boolean crossSeam, GenerationConfig config) {
         this.parameters = parameters;
         this.crossSeam = crossSeam;
-        this.contour = contour;
-        this.narrowPasses = narrowPasses;
+        this.contour = config != null && WallRecipeRules.contourRouting(config);
+        this.narrowPasses = config != null && WallRecipeRules.narrowPassRouting(config);
+        this.oceanLimitQ8 = config != null && WallRecipeRules.waterPassRouting(config)
+                ? parameters.oceanBreakLengthBlocks() * 256 : 0;
         this.firstStation = firstStation;
         this.stationStride = stationStride;
         this.surveyOnly = stationStride > 1;
@@ -132,6 +143,10 @@ final class LandCorridor {
     long acrossQ8() { return routing ? columns[probe] : across() * 256L; }
 
     boolean accept(int height, boolean obstacle, boolean wet) {
+        return accept(height, obstacle, wet, false);
+    }
+
+    boolean accept(int height, boolean obstacle, boolean wet, boolean marine) {
         if (coarse()) {
             if (bypass.accept(height, obstacle, wet)) beginRouting();
             return false;
@@ -159,6 +174,7 @@ final class LandCorridor {
         heights[probe] = height;
         obstacles[probe] = obstacle;
         water[probe] = wet;
+        ocean[probe] = marine;
         if (++probe < columnCount) return false;
         if (crossSeam && probe == primaryColumns) {
             // 分片和顺序评分使用完全相同的追加条件。两侧分别检查，平地沿用原有五点。
@@ -335,24 +351,37 @@ final class LandCorridor {
             low = Math.min(low, heights[index]);
         }
         int target = Math.max(ground, high - (WallGrade.NORMAL_HEIGHT - WallGrade.BODY_HEIGHT));
-        if (station == 0) return new Path(null, startQ8, ground, 0, 0, 0, 0, 0, 0, target, 0);
+        if (station == 0) return new Path(null, startQ8, ground, 0, 0, 0,
+                ocean[center] ? STEP * 256 : 0, 0, target, 0);
         Path best = null;
         for (var prior : previous) {
             if (prior == null || Math.abs(prior.offsetQ8 - offset) > turnQ8) continue;
             int run = water[center] ? prior.run + 1 : 0;
-            int bankTarget = maximumCertifiedShore > 512 ? preferredDryOffset(prior.offsetQ8) : 0;
+            int bankTarget = oceanLimitQ8 == 0 && maximumCertifiedShore > 512 ? preferredDryOffset(prior.offsetQ8) : 0;
             long bankPull = bankTarget == 0 ? 0 : -Math.abs((long) offset - bankTarget) * BANK_PULL_WEIGHT / 256;
-            int reach = Math.toIntExact(FixedMath.hypotQ8(STEP * 256L, offset - prior.offsetQ8) / (2 * 256));
+            int lengthQ8 = Math.toIntExact(FixedMath.hypotQ8(STEP * 256L, offset - prior.offsetQ8));
+            int reach = lengthQ8 / (2 * 256);
+            int oceanRun = ocean[center] ? prior.oceanQ8 + lengthQ8 : 0;
+            long waterCost = waterCost(prior, run, wetWings, oceanRun);
             int raised = Math.max(target, prior.raised - reach);
             long fill = fillCost(prior, raised, ground, reach) + platformCost(prior, target)
                     + (long) (high - low) * 96;
             var path = new Path(prior, offset, ground, prior.conflicts + (obstacles[center] ? 1 : 0),
-                    prior.wet + (water[center] ? 1 : 0), run, Math.max(prior.longest, run),
-                    prior.wings + wetWings, prior.score + terrainScore(prior, offset, ground) + bankPull - fill,
+                    run, Math.max(prior.longest, run), oceanRun,
+                    prior.score + terrainScore(prior, offset, ground) + bankPull - fill - waterCost,
                     raised, reach);
             if (best == null || path.betterThan(best)) best = path;
         }
         return best;
+    }
+
+    /** 只扣最长湿段本步新增的代价。八格水面约等于两格起伏，海面超过配置才重罚。 */
+    private long waterCost(Path prior, int run, int wings, int oceanRun) {
+        long growth = run > prior.longest ? (long) run * run - (long) prior.longest * prior.longest : 0;
+        if (oceanLimitQ8 == 0) return (run > 0 ? 24_000 : 0) + 1_500L * wings + 8_000L * growth;
+        long cost = (run > 0 ? 512 : 0) + 64L * wings + 8 * growth;
+        if (oceanRun > oceanLimitQ8) cost += prior.oceanQ8 <= oceanLimitQ8 ? 1_000_000 : 24_000;
+        return cost;
     }
 
     /** 楼址尚未冻结，逐窗估算两侧直墙压到同高所需的额外填高，优先保留可平接的缓坡。 */
@@ -419,16 +448,11 @@ final class LandCorridor {
                 + parameters.ridgeDepartureWeight() * (long) Math.abs(offset) / 512;
     }
 
-    private record Path(Path previous, int offsetQ8, int ground, int conflicts, int wet,
-                        int run, int longest, int wings, long score, int raised, int reach) {
+    private record Path(Path previous, int offsetQ8, int ground, int conflicts,
+                        int run, int longest, int oceanQ8, long score, int raised, int reach) {
         boolean betterThan(Path other) {
             if (conflicts != other.conflicts) return conflicts < other.conflicts;
-            return quality() > other.quality();
-        }
-
-        private long quality() {
-            // 短水可直跨；连续湿段越长，绕岸收益越大，防止低洼湖床变成优先路线。
-            return score - 24_000L * wet - 8_000L * longest * longest - 1_500L * wings;
+            return score > other.score;
         }
     }
 

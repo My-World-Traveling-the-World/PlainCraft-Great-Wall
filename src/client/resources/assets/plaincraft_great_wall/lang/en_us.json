@@ -1,6 +1,6 @@
 {
   "option.plaincraft_great_wall.oceanBreakLengthBlocks": "Ocean cutoff",
-  "option.plaincraft_great_wall.oceanBreakLengthBlocks.tooltip": "The wall can end at an ocean crossing this long. It still crosses short bays, rivers and lakes.",
+  "option.plaincraft_great_wall.oceanBreakLengthBlocks.tooltip": "Maximum continuous ocean crossing along the wall, inclusive. Longer crossings leave an opening between shores. Rivers and lakes use bed support.",
   "biome.plaincraft_great_wall.great_wall": "Great Wall",
   "biome.plaincraft_great_wall.pass": "Great Wall - Fortified Pass",
   "biome.plaincraft_great_wall.outpost": "Great Wall - Outpost",

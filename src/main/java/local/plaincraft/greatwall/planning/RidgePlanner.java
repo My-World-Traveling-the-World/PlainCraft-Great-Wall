@@ -34,6 +34,7 @@ public final class RidgePlanner {
     private final boolean gentle;
     private final boolean landFirst;
     private final boolean grounded;
+    private final int oceanLimit;
     private volatile StructureObstacleIndex obstacles;
 
     public RidgePlanner(WorldRecipe recipe, AnchorField anchors) {
@@ -54,6 +55,7 @@ public final class RidgePlanner {
         this.gentle = recipe.config().templateVersion() >= WallRecipeRules.INTACT;
         this.landFirst = WallRecipeRules.landFirst(recipe.config());
         this.grounded = WallRecipeRules.groundedApproaches(recipe.config());
+        this.oceanLimit = WallRecipeRules.waterPassRouting(recipe.config()) ? parameters.oceanBreakLengthBlocks() : 0;
         if (recipe.config().columnBudget() != 150000 || recipe.config().corridorHalfWidth() != 512) {
             throw new IllegalArgumentException("requires frozen 150000/512 budget and corridor");
         }
@@ -149,8 +151,7 @@ public final class RidgePlanner {
     }
 
     private LandCorridor corridor(int start, int end, int firstStation, int stride) {
-        return new LandCorridor(parameters, start, end, firstStation, stride, grounded,
-                WallRecipeRules.contourRouting(recipe.config()), WallRecipeRules.narrowPassRouting(recipe.config()));
+        return new LandCorridor(parameters, start, end, firstStation, stride, recipe.config());
     }
 
     public RouteShape finish(Cursor cursor) {
@@ -233,7 +234,7 @@ public final class RidgePlanner {
                 if (outside.code() != FailureCode.OUT_OF_BOUNDS) throw outside;
                 return false;
             }
-        }, grounded, WallRecipeRules.contourRouting(recipe.config()));
+        }, grounded, WallRecipeRules.contourRouting(recipe.config()), oceanLimit);
         if (c.seam.done()) {
             finishSeam(c, anchor);
             return;
@@ -242,6 +243,7 @@ public final class RidgePlanner {
         var point = AnchorField.onAxis(recipe.axis(), u * 256, c.seam.across() * 256L);
         boolean blocked = !inside(point);
         boolean wet = false;
+        boolean ocean = false;
         int ground = c.previousHeight;
         if (!blocked) {
             var sample = c.column == null ? beginSample(c, point, false) : continueSample(c);
@@ -249,8 +251,12 @@ public final class RidgePlanner {
             ground = sample.waterTopY().orElse(sample.groundTopY());
             blocked = blocked(c, point, sample.groundTopY());
             wet = wet(sample);
+            if (oceanLimit > 0) {
+                blocked |= sample.upperCensored() || sample.quality() != Quality.REFERENCE;
+                ocean = wet && WaterBiome.from(sample.biomeKey()) == WaterBiome.OCEAN;
+            }
         }
-        c.seam.accept(ground, blocked, wet);
+        c.seam.accept(ground, blocked, wet, ocean);
         if (c.seam.done()) finishSeam(c, anchor);
     }
 
@@ -283,15 +289,18 @@ public final class RidgePlanner {
             var sample = c.oracle.finish(c.column);
             c.column = null;
             int ground = sample.groundTopY();
-            c.corridor.accept(ground, sample.upperCensored() || blocked(c, point, ground),
-                    sample.waterTopY().isPresent() || WaterBiome.from(sample.biomeKey()) != WaterBiome.LAND);
+            boolean wet = sample.waterTopY().isPresent() || WaterBiome.from(sample.biomeKey()) != WaterBiome.LAND;
+            int surface = oceanLimit > 0 && wet ? c.oracle.estimatedWaterSurface(sample) : ground;
+            c.corridor.accept(surface, sample.upperCensored() || blocked(c, point, ground), wet);
             return;
         }
         var sample = c.column == null ? beginSample(c, point, false) : continueSample(c);
         if (sample == null) return;
         int height = sample.groundTopY();
+        boolean ocean = oceanLimit > 0 && sample.waterTopY().isPresent()
+                && WaterBiome.from(sample.biomeKey()) == WaterBiome.OCEAN;
         if (c.corridor.accept(sample.waterTopY().orElse(height), sample.upperCensored()
-                || sample.quality() != Quality.REFERENCE || blocked(c, point, height), wet(sample))) {
+                || sample.quality() != Quality.REFERENCE || blocked(c, point, height), wet(sample), ocean)) {
             c.phase = 3;
         }
     }

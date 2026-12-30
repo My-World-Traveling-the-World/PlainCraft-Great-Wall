@@ -30,7 +30,9 @@ public final class WallRecipeRules {
     // 沿等高线选路、临海台跨段接引共同改变了站表及施工凭证。
     private static final int FIRST_CONTOUR_ROUTING = 19;
     private static final int FIRST_NARROW_PASS_ROUTING = 20;
-    public static final int LAND_FIRST_PLANNING = FIRST_NARROW_PASS_ROUTING;
+    // 低缓走廊与短水面共同评分，海洋按实测长度收口，水关可跨段共用楼址。
+    private static final int FIRST_WATER_PASS_ROUTING = 21;
+    public static final int LAND_FIRST_PLANNING = FIRST_WATER_PASS_ROUTING;
 
     private WallRecipeRules() {}
 
@@ -54,6 +56,10 @@ public final class WallRecipeRules {
 
     public static boolean narrowPassRouting(WallTypes.GenerationConfig config) {
         return config.algorithmVersion() >= FIRST_NARROW_PASS_ROUTING;
+    }
+
+    public static boolean waterPassRouting(WallTypes.GenerationConfig config) {
+        return config.algorithmVersion() >= FIRST_WATER_PASS_ROUTING;
     }
 
     public static boolean usesAuthoredTemplates(int version) {

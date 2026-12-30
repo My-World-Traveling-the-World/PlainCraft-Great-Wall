@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.List;
 import java.util.OptionalInt;
+import java.util.function.IntPredicate;
 import local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance;
 import local.plaincraft.greatwall.geometry.FixedMath;
 import local.plaincraft.greatwall.model.WallRecipeRules;
@@ -20,6 +21,39 @@ class RootCorridorSurveyTest {
     private static final DimensionBounds WORLD = new DimensionBounds(-64, 320, 30_000_000);
     private static final Point3i SPAWN = new Point3i(0, 64, 0);
     private static final List<ChunkKey> EARLY = List.of(new ChunkKey("minecraft:overworld", 0, 0));
+
+    @Test void seamSamplesDoNotOutweighASteepHillButGentleDryLandStillWins() {
+        IntPredicate seam = x -> Math.abs(x - 2048) <= 8;
+        assertFalse(prefersCrossing(0, 40, seam, "pack:lake"), "旧配方仍按三个湿站计价");
+        assertTrue(prefersCrossing(512, 40, seam, "pack:lake"));
+        assertTrue(prefersCrossing(512, 40, seam, "minecraft:ocean"));
+        assertFalse(prefersCrossing(512, 4, seam, "pack:lake"));
+    }
+
+    @Test void onlyAnUninterruptedSeaLongerThanTheConfiguredLimitAddsTheWideSeaPenalty() {
+        IntPredicate continuous = x -> x >= 512 && x < 1024;
+        IntPredicate separated = x -> x >= 512 && x < 768 || x >= 1024 && x < 1280;
+        assertTrue(prefersCrossing(512, 40, continuous, "minecraft:deep_ocean"));
+        assertFalse(prefersCrossing(511, 40, continuous, "minecraft:deep_ocean"));
+        assertTrue(prefersCrossing(256, 40, separated, "minecraft:deep_ocean"));
+        assertTrue(prefersCrossing(256, 40, continuous, "pack:lake"));
+    }
+
+    private static boolean prefersCrossing(int limit, int rise, IntPredicate wet, String biome) {
+        var dryAxis = new RootEndpointSite(new Axis(SPAWN, 1 << 30, 0), 0, 0, 0, 0, 0);
+        var wetAxis = new RootEndpointSite(new Axis(new Point3i(0, 64, 512), 1 << 30, 0), 0, 0, 1, 0, 0);
+        var trials = new java.util.ArrayList<>(List.of(dryAxis, wetAxis));
+        var survey = new RootCorridorSurvey(trials, RootAxisWindow.of(0, 4096), SPAWN, WORLD, MacroRiverWater.NONE, limit);
+        var water = new ColumnSample(-40, OptionalInt.of(64), OptionalInt.of(-40), biome, Quality.REFERENCE, false);
+        while (!survey.done()) {
+            var key = survey.next();
+            boolean raised = key.z() < 256 && key.x() == 512;
+            var sample = key.z() >= 256 && wet.test(key.x()) ? water : AnalyticTerrainOracle.dry(raised ? 64 + rise : 64);
+            survey.accept(key, sample);
+        }
+        assertEquals(2 * 36 * 3, survey.examined(), "两个方向各查 33 个等距截面和 3 个接缝补点");
+        return trials.getFirst() == wetAxis;
+    }
 
     @Test void shortWaterCrossingBeatsAnOtherwiseDryAxisWithAHighMountainOnOneWing() {
         var mountain = new RootEndpointSite(new Axis(SPAWN, 1 << 30, 0), 0, 0, 0, 0, 0);

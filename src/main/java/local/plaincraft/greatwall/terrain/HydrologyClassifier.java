@@ -21,10 +21,23 @@ public final class HydrologyClassifier {
     /** 传统路线水门分类的跨度阈值，启用海洋阈值的连续墙使用独立分类规则。 */
     public static final int RIVER_CROSS_MAX_BLOCKS = 50;
     private static final List<Point2q> DIRECTIONS = directions();
-    private final int oceanBreakBlocks;
+    private final long minOceanBreakQ8;
+    private final long wallLengthBlocks;
+    private final boolean waterPassRouting;
     public HydrologyClassifier() { this(0); }
-    /** 正数海洋阈值用于连续墙分类，传统水门分类由默认构造器提供。 */
-    public HydrologyClassifier(int oceanBreakBlocks) { this.oceanBreakBlocks = oceanBreakBlocks; }
+    /** 历史配方达到阈值时收口，零值沿用传统水门分类。 */
+    public HydrologyClassifier(int oceanBreakBlocks) { this(oceanBreakBlocks, 0, false); }
+
+    /** 上限本身仍能跨越。按实际弧长多一个 Q8 单位才收口，跨缝取证也要覆盖这个单位。 */
+    public static HydrologyClassifier withOceanCrossingLimit(int limitBlocks, long wallLengthBlocks) {
+        return new HydrologyClassifier(limitBlocks, wallLengthBlocks, true);
+    }
+
+    private HydrologyClassifier(int oceanBreakBlocks, long wallLengthBlocks, boolean waterPassRouting) {
+        this.minOceanBreakQ8 = oceanBreakBlocks * 256L + (waterPassRouting ? 1 : 0);
+        this.wallLengthBlocks = wallLengthBlocks;
+        this.waterPassRouting = waterPassRouting;
+    }
 
     public Cursor begin(RouteNeighborhood routes, NaturalTerrainOracle oracle, int columnBudget) {
         return begin(routes, oracle, columnBudget, false);
@@ -48,20 +61,22 @@ public final class HydrologyClassifier {
         c.budget = columnBudget;
         // 路线跨度模式直接扫描沿线水段，启用海洋阈值后按连续墙规则分类。
         c.useRouteSpan = useRouteSpan;
-        c.oceanBreakBlocks = useRouteSpan ? oceanBreakBlocks : 0;
+        c.minOceanBreakQ8 = useRouteSpan ? minOceanBreakQ8 : 0;
+        c.waterPassRouting = useRouteSpan && waterPassRouting;
         if (useRouteSpan) c.phase = 1;
         var nodes = new ArrayList<Node>();
+        // 斜跨时末列中心可能投影到取证端点以内，向外多取一格保住跨缝判据。
+        long neighborSpan = Math.max(128L * 256, c.minOceanBreakQ8 + (c.waterPassRouting ? 256 : 0));
         routes.previous().ifPresent(r -> {
             long length = r.localSQ8().getLast();
-            // 邻段覆盖至少 128 格及配置的海洋阈值长度，供跨段连续水域判定。
-            int start = ArcLength.edgeAt(r.localSQ8(), Math.max(0, length - Math.max(128L, c.oceanBreakBlocks) * 256));
+            int start = ArcLength.edgeAt(r.localSQ8(), Math.max(0, length - neighborSpan));
             appendNodes(nodes, r, start, r.points().size() - 1, -length);
         });
-        appendNodes(nodes, routes.center(), 0, routes.center().points().size() - 1, 0);
+        appendNodes(nodes, routes.center(), 0, activeEndIndex(routes.center()), 0);
         routes.next().ifPresent(r -> {
-            int end = Math.min(r.points().size() - 1, ArcLength.edgeAt(r.localSQ8(), Math.min(r.localSQ8().getLast(),
-                    Math.max(128L, c.oceanBreakBlocks) * 256)) + 1);
-            appendNodes(nodes, r, 0, end, routes.center().localSQ8().getLast());
+            int end = Math.min(activeEndIndex(r), ArcLength.edgeAt(r.localSQ8(),
+                    Math.min(r.localSQ8().getLast(), neighborSpan)) + 1);
+            if (end > 0) appendNodes(nodes, r, 0, end, routes.center().localSQ8().getLast());
         });
         for (Node n : nodes) if (!useRouteSpan && Math.floorMod(n.absoluteU, 4) == 0) c.coarse.add(new Cell(
                 FixedMath.floorBlock(n.point.xQ8()), FixedMath.floorBlock(n.point.zQ8()), n.s));
@@ -74,6 +89,13 @@ public final class HydrologyClassifier {
         }
         if (c.trace.isEmpty()) throw new IllegalArgumentException("empty hydrology route");
         return c;
+    }
+
+    /** 有限墙末段保留了用于插值的整段路线，终点以外的海面不能算进实际跨越长度。 */
+    private int activeEndIndex(RouteShape route) {
+        int last = route.points().size() - 1;
+        if (wallLengthBlocks == 0) return last;
+        return Math.clamp(wallLengthBlocks - route.key().index() * last, 0, last);
     }
 
     public WorkState advance(Cursor c, int primitiveLimit) {
@@ -129,7 +151,7 @@ public final class HydrologyClassifier {
         Objects.requireNonNull(c, "cursor");
         c.claimOwner();
         if (c.done) return;
-        if (c.oceanBreakBlocks > 0) {
+        if (c.minOceanBreakQ8 > 0) {
             // 连续墙需要完整水文证据，预算耗尽交由调用方处理失败。
             abandon(c);
             throw new WallFailure(FailureCode.HYDROLOGY_UNRESOLVED, "连续墙水文未完成，禁止伪造海洋收口");
@@ -245,9 +267,21 @@ public final class HydrologyClassifier {
         c.traceSamples.add(value);
         if (c.useRouteSpan ? value.waterTopY().isPresent() : wet(value)) {
             if (c.runStart < 0) c.runStart = c.routeIndex;
+            else if (c.waterPassRouting && inlandMouth(c.traceSamples.get(c.routeIndex - 1), value)) {
+                // 海滩与海面共用岸线证据，明确的河湖独立取证，避免短河被 SeaShore 当成浅滩。
+                c.runs.add(new Run(c.runStart, c.routeIndex, false, false));
+                c.runStart = c.routeIndex;
+            }
         }
         else if (c.runStart >= 0) { c.runs.add(new Run(c.runStart, c.routeIndex, c.runStart != 0, true)); c.runStart = -1; }
         c.routeIndex++;
+    }
+
+    private static boolean inlandMouth(ColumnSample previous, ColumnSample current) {
+        if (previous.biomeKey().equals(current.biomeKey())) return false;
+        var a = WaterBiome.from(previous.biomeKey());
+        var b = WaterBiome.from(current.biomeKey());
+        return a == WaterBiome.INLAND && b == WaterBiome.OCEAN || a == WaterBiome.OCEAN && b == WaterBiome.INLAND;
     }
 
     private static void nextRun(Cursor c) {
@@ -292,7 +326,7 @@ public final class HydrologyClassifier {
     private static void classifyRouteSpan(Cursor c, long span) {
         c.waterY = c.traceSamples.get(c.run.from).waterTopY().orElseThrow();
         c.banks.clear();
-        if (c.oceanBreakBlocks > 0) {
+        if (c.minOceanBreakQ8 > 0) {
             classifyContinuousWall(c);
             return;
         }
@@ -337,7 +371,7 @@ public final class HydrologyClassifier {
             long b = to < c.trace.size() ? c.trace.get(to).s : c.trace.getLast().s;
             if (b > a && b > 0 && a < c.routes.center().localSQ8().getLast()) {
                 var kind = !certified ? WaterClass.SUPPORT_GAP
-                        : ocean && b - a >= c.oceanBreakBlocks * 256L ? WaterClass.WIDE : WaterClass.NARROW;
+                        : ocean && b - a >= c.minOceanBreakQ8 ? WaterClass.WIDE : WaterClass.NARROW;
                 c.completed.add(new WaterEvidence(new ArcInterval(a, b), kind, b - a, b - a, c.waterY,
                         List.of(), List.of(), hash));
             }
@@ -595,14 +629,14 @@ public final class HydrologyClassifier {
     private record Side(boolean bank, long extent, long lower, Cell bankCell) {}
 
     public static final class Cursor {
-        private int oceanBreakBlocks;
+        private long minOceanBreakQ8;
         private Thread owner;
         private RouteNeighborhood routes;
         private NaturalTerrainOracle oracle;
         private int budget, phase, routeIndex, transect, centerIndex, side, distance, dryRun, charged, runStart = -1, runIndex;
         private int waterY;
         private long width, pierS;
-        private boolean done, continuous, waterMismatch, useRouteSpan;
+        private boolean done, continuous, waterMismatch, useRouteSpan, waterPassRouting;
         private NaturalTerrainOracle.ColumnCursor column;
         private final List<WaterEvidence> completed = new ArrayList<>();
         private final List<Cell> coarse = new ArrayList<>(), trace = new ArrayList<>(), centers = new ArrayList<>();

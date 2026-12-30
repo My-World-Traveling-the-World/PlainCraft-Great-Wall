@@ -10,6 +10,50 @@ import static org.junit.jupiter.api.Assertions.*;
 class MacroLandSurveyTest {
     private static final DimensionBounds BOUNDS = new DimensionBounds(-64, 320, 30_000_000);
 
+    @Test void shortWaterUsesItsSurfaceOrTheKnownBanksAndKeepsTheOldAxisOnLegacyRecipes() {
+        var east = axis(1 << 30, 0);
+        var north = axis(0, 1 << 30);
+        var deep = AnalyticTerrainOracle.water(64, -40);
+        var legacy = comparePasses(deep, 0);
+        var crossing = comparePasses(deep, 512);
+        assertTrue(legacy.score(east) < legacy.score(north));
+        assertTrue(crossing.score(east) > crossing.score(north));
+        assertEquals(legacy.sampleCount(), crossing.sampleCount());
+
+        var density = new ColumnSample(-40, OptionalInt.empty(), OptionalInt.empty(),
+                "minecraft:deep_ocean", Quality.COARSE, false);
+        assertEquals(crossing.score(east), comparePasses(density, 512).score(east));
+        var elevated = comparePasses(AnalyticTerrainOracle.water(116, -40), 512);
+        assertTrue(elevated.score(east) < elevated.score(north), "高位湖的真实水面也须计入接坡");
+    }
+
+    private static MacroLandSurvey comparePasses(ColumnSample water, int oceanBreakBlocks) {
+        var survey = new MacroLandSurvey(new Point3i(0, 64, 0), BOUNDS, RootAxisWindow.of(2048, 0),
+                MacroRiverWater.NONE, 0, oceanBreakBlocks);
+        try (var oracle = new AnalyticTerrainOracle((x, z) -> {
+            if (x == 256) return water;
+            return AnalyticTerrainOracle.dry(z == 256 ? 100 : 64);
+        }, true)) {
+            while (!survey.done()) survey.advance(oracle);
+        }
+        return survey;
+    }
+
+    @Test void coarseOceanLimitUsesDistanceAndOnlyChargesTheShortFinalIntervalOnce() {
+        var window = RootAxisWindow.of(2049, 0);
+        var east = axis(1 << 30, 0);
+        var north = axis(0, 1 << 30);
+        for (int limit : new int[]{2048, 2047}) {
+            var survey = new MacroLandSurvey(new Point3i(0, 64, 0), BOUNDS, window, MacroRiverWater.NONE, 0, limit);
+            try (var oracle = new AnalyticTerrainOracle((x, z) -> new ColumnSample(40, OptionalInt.empty(),
+                    OptionalInt.empty(), z == 0 ? "minecraft:ocean" : "pack:lake", Quality.COARSE, false), true)) {
+                while (!survey.done()) survey.advance(oracle);
+            }
+            assertEquals(-257, survey.score(north), "河湖只计 2049 格实长");
+            assertEquals(-257 - 256 - (2049 - limit), survey.score(east));
+        }
+    }
+
     @Test void equalReliefFavorsOneGentleClimbOverRepeatedRidges() {
         var survey = new MacroLandSurvey(new Point3i(0, 64, 0), BOUNDS, 8192);
         try (var oracle = new AnalyticTerrainOracle((x, z) -> {

@@ -36,7 +36,7 @@ class ProductionRecipeVersionsTest {
     @Test void newWorldUsesRealTemplatesAndLegacyDigestRemainsIdentical() throws Exception {
         // 独立钉住正式入口，否则新算法可能只在手工构造的夹具中运行。
         var current = ProductionRecipeVersions.newWorld();
-        assertEquals(20, current.algorithmVersion());
+        assertEquals(21, current.algorithmVersion());
         assertEquals(11, current.templateVersion());
         assertEquals("10ffb7b5426385b9d6f00ec6581ac7d764c790bfad8bc702e6b03185bd7647a7",
                 ProductionRecipeVersions.templatesHash(11), "驿递与备炬陈设应叠加在带两翼楼梯的军驿院上");
@@ -64,7 +64,7 @@ class ProductionRecipeVersionsTest {
 
     @Test void interiorDetailsKeepTheSameRouteAcrossTheRidge() throws Exception {
         var current = ProductionRecipeVersions.newWorld();
-        var previous = ProductionRecipeVersions.config(20, 7, current.parametersHash());
+        var previous = ProductionRecipeVersions.config(current.algorithmVersion(), 7, current.parametersHash());
         var before = route(recipe(previous));
         var after = route(recipe(current));
         assertNotEquals(before.key(), after.key());
@@ -84,7 +84,7 @@ class ProductionRecipeVersionsTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"11,3,3", "19,5,6", "20,5,6", "20,6,7", "20,7,8", "20,10,11"})
+    @CsvSource({"11,3,3", "19,5,6", "20,5,6", "20,6,7", "20,7,8", "20,10,11", "20,11,11"})
     void changedRouteOrTemplateCannotReuseFrozenGeometry(int oldAlgorithm, int oldTemplate, int currentTemplate,
             @TempDir Path directory) throws Exception {
         var oldConfig = ProductionRecipeVersions.config(oldAlgorithm, oldTemplate, PlanningFixtures.HASH);

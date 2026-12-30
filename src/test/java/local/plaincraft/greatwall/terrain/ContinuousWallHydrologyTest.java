@@ -5,6 +5,8 @@ import java.util.function.BiFunction;
 import local.plaincraft.greatwall.geometry.ArcLength;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** 相同水宽分别用河流和原始海洋群系验证，不能只把旧阈值整体放大。 */
@@ -93,6 +95,105 @@ class ContinuousWallHydrologyTest {
         assertEquals(WaterClass.WIDE, classify(0, 512, "minecraft:ocean", 512).classification());
         assertEquals(WaterClass.NARROW, classify(0, 512, "minecraft:ocean", 1024).classification());
     }
+
+    @ParameterizedTest
+    @CsvSource({"512,511,NARROW", "512,512,NARROW", "512,513,WIDE", "64,64,NARROW",
+            "64,65,WIDE", "2048,2048,NARROW", "2048,2049,WIDE"})
+    void crossingLimitIncludesTheLastAllowedBlockOnEitherSideOfASeam(int limit, int width, WaterClass expected) {
+        var classifier = HydrologyClassifier.withOceanCrossingLimit(limit, 0);
+        var ocean = ocean();
+        // 一侧只有一格水，另一侧必须取到完整上限才能分清上限和上限加一。
+        for (int start : List.of(2049 - width, 2047)) {
+            BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) -> x >= start && x < start + width
+                    ? ocean : AnalyticTerrainOracle.dry(64);
+            for (int segment = 0; segment <= 1; segment++) {
+                var water = classify(classifier, segment, terrain, segment == 0 ? 1 : 256);
+                assertEquals(1, water.size());
+                var crossing = water.getFirst();
+                assertEquals(expected, crossing.classification());
+                assertEquals(width * 256L, crossing.crossingSpanQ8());
+                assertEquals(start * 256L, crossing.crossing().fromQ8() + segment * 2048L * 256);
+            }
+        }
+    }
+
+    @Test void finiteRouteStopsMeasuringAtItsLastPointInBothWindows() {
+        var classifier = HydrologyClassifier.withOceanCrossingLimit(512, 2312);
+        var ocean = ocean();
+        for (int segment = 0; segment <= 1; segment++) {
+            var water = classify(classifier, segment, (x, z) -> {
+                assertTrue(x <= 2312, "末段插值余量不应计入海面");
+                return x >= 1800 ? ocean : AnalyticTerrainOracle.dry(64);
+            }, 256);
+            assertEquals(1, water.size());
+            assertEquals(WaterClass.NARROW, water.getFirst().classification());
+            assertEquals(512 * 256L, water.getFirst().crossingSpanQ8());
+        }
+    }
+
+    @Test void anExtraQ8UnitOnADiagonalAlreadyExceedsTheLimit() {
+        var classifier = HydrologyClassifier.withOceanCrossingLimit(512, 0);
+        var line = route(0);
+        var points = new ArrayList<>(line.points());
+        // 这条边的长度按 Q8 取整为 257，沿 X 看仍是 512 格水面。
+        for (int i = 300; i < points.size(); i++) {
+            var point = points.get(i);
+            points.set(i, new Point2q(point.xQ8(), point.zQ8() + 23));
+        }
+        var end = new Boundary(1, points.getLast(), 84, line.hash());
+        var bent = new RouteShape(line.key(), points, ArcLength.accumulate(points), line.start(), end, 0, 0, 0, line.hash());
+        var routes = new RouteNeighborhood(bent, Optional.empty(), Optional.empty());
+        var sea = ocean();
+        try (var oracle = new AnalyticTerrainOracle((x, z) -> x >= 100 && x < 612
+                ? sea : AnalyticTerrainOracle.dry(64), true)) {
+            var cursor = classifier.begin(routes, oracle, 24000, true);
+            while (!cursor.done()) classifier.advance(cursor, 256);
+            var water = classifier.finish(cursor).getFirst();
+            assertEquals(512 * 256L + 1, water.crossingSpanQ8());
+            assertEquals(WaterClass.WIDE, water.classification());
+        }
+    }
+
+    @Test void shortInlandWaterAtBothOceanEdgesKeepsItsOwnCrossing() {
+        var sea = ocean();
+        var river = AnalyticTerrainOracle.water(63, 30);
+        var lake = new ColumnSample(30, OptionalInt.of(63), OptionalInt.of(30), "example:lake",
+                Quality.REFERENCE, false, AnalyticTerrainOracle.stoneSupport());
+        BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) -> {
+            if (x < 80 || x >= 630) return AnalyticTerrainOracle.dry(64);
+            if (x < 100) return river;
+            return x < 613 ? sea : lake;
+        };
+        var legacy = classify(0, terrain, 64);
+        assertEquals(1, legacy.stream().map(WaterEvidence::inputHash).distinct().count());
+        var water = classify(HydrologyClassifier.withOceanCrossingLimit(512, 0), 0, terrain, 64);
+        assertEquals(List.of(WaterClass.NARROW, WaterClass.WIDE, WaterClass.NARROW),
+                water.stream().map(WaterEvidence::classification).toList());
+        assertEquals(new ArcInterval(112L * 256, 601L * 256), SeaShore.gap(water.get(1), water));
+    }
+
+    @Test void missingBedSplitsTheSeaBeforeMeasuringAndLongInlandWaterStillCrosses() {
+        var classifier = HydrologyClassifier.withOceanCrossingLimit(512, 0);
+        var ocean = ocean();
+        var missing = new ColumnSample(30, OptionalInt.of(63), OptionalInt.empty(),
+                "minecraft:ocean", Quality.REFERENCE, false);
+        var river = AnalyticTerrainOracle.water(63, 30);
+        var water = classify(classifier, 0, (x, z) -> {
+            if (x < 100 || x >= 1800) return AnalyticTerrainOracle.dry(64);
+            if (x == 612) return missing;
+            return x < 1126 ? ocean : river;
+        }, 64);
+        assertEquals(List.of(WaterClass.NARROW, WaterClass.SUPPORT_GAP, WaterClass.WIDE, WaterClass.NARROW),
+                water.stream().map(WaterEvidence::classification).toList());
+        assertEquals(List.of(512L, 1L, 513L, 674L),
+                water.stream().map(w -> w.crossingSpanQ8() / 256).toList());
+    }
+
+    private static ColumnSample ocean() {
+        return new ColumnSample(30, OptionalInt.of(63), OptionalInt.of(30), "minecraft:ocean",
+                Quality.REFERENCE, false, AnalyticTerrainOracle.stoneSupport());
+    }
+
     @Test void aSeaAcrossTheSegmentSeamHasTheSameDecisionOnBothSides() {
         var a = classify(0, 600, "minecraft:ocean", 512);
         var b = classify(1, 600, "minecraft:ocean", 512);
@@ -148,10 +249,13 @@ class ContinuousWallHydrologyTest {
     }
     private static List<WaterEvidence> classify(int segment,
             BiFunction<Integer, Integer, ColumnSample> terrain, int slice) {
+        return classify(new HydrologyClassifier(512), segment, terrain, slice);
+    }
+    private static List<WaterEvidence> classify(HydrologyClassifier classifier, int segment,
+            BiFunction<Integer, Integer, ColumnSample> terrain, int slice) {
         var routes = new RouteNeighborhood(route(segment), segment == 0 ? Optional.empty() : Optional.of(route(segment - 1)),
                 Optional.of(route(segment + 1)));
         try (var oracle = new AnalyticTerrainOracle(terrain, true)) {
-            var classifier = new HydrologyClassifier(512);
             var cursor = classifier.begin(routes, oracle, 24000, true);
             while (!cursor.done()) classifier.advance(cursor, slice);
             return classifier.finish(cursor);

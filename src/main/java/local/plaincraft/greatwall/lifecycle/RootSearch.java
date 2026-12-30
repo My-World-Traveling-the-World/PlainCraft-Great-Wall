@@ -54,6 +54,7 @@ public final class RootSearch {
     private final MacroLandSurvey macroSurvey;
     private final RootAxisWindow window;
     private final MacroRiverWater riverWater;
+    private final int oceanBreakBlocks;
     private RootCorridorSurvey corridor;
     private final Point3i spawn;
     private final DimensionBounds bounds;
@@ -148,11 +149,19 @@ public final class RootSearch {
             BiPredicate<NaturalTerrainOracle, NaturalTerrainOracle.ColumnCursor> foundation, boolean screenStructures,
             local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance sanctuaryAvoidance, boolean landFirst,
             RootAxisWindow window, MacroRiverWater riverWater) {
+        this(spawn, bounds, early, foundation, screenStructures, sanctuaryAvoidance, landFirst, window, riverWater, 0);
+    }
+    RootSearch(Point3i spawn, DimensionBounds bounds, List<ChunkKey> early,
+            BiPredicate<NaturalTerrainOracle, NaturalTerrainOracle.ColumnCursor> foundation, boolean screenStructures,
+            local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance sanctuaryAvoidance, boolean landFirst,
+            RootAxisWindow window, MacroRiverWater riverWater, int oceanBreakBlocks) {
         this.window = window;
         this.riverWater = riverWater;
+        this.oceanBreakBlocks = oceanBreakBlocks;
         this.landFirst = landFirst;
         finiteLength = landFirst ? window.wallLength() : 0;
-        macroSurvey = landFirst ? new MacroLandSurvey(spawn, bounds, window, riverWater, RADII[RADII.length-1]) : null;
+        macroSurvey = landFirst ? new MacroLandSurvey(spawn, bounds, window, riverWater,
+                RADII[RADII.length - 1], oceanBreakBlocks) : null;
         this.spawn = Objects.requireNonNull(spawn);
         this.bounds = Objects.requireNonNull(bounds);
         int heightSpan = Math.max(1, bounds.maxYExclusive() - bounds.minY());
@@ -440,7 +449,7 @@ public final class RootSearch {
             // 稳定排序让同分方向保留原有环、方位和方向次序。
             endpointTrials.sort(Comparator.comparingLong((RootEndpointSite t) -> t.score).reversed());
             if (endpointTrials.isEmpty()) throw notFound();
-            corridor = new RootCorridorSurvey(endpointTrials, window, spawn, bounds, riverWater);
+            corridor = new RootCorridorSurvey(endpointTrials, window, spawn, bounds, riverWater, oceanBreakBlocks);
             phase = 2;
             return;
         }

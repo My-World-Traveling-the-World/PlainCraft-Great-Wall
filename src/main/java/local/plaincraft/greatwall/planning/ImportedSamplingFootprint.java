@@ -37,10 +37,11 @@ public record ImportedSamplingFootprint(Map<Integer, List<Bounds>> byStation) {
         return attachments(plan, true);
     }
 
-    /** 临海台进墙端可跨段，前段接缝也要用完整楼脚定高。 */
+    /** 临海台和水关的接引可以跨段，前段接缝也要用完整楼脚定高。 */
     static boolean needsPlatform(SegmentPlan plan, SiteRecord site, long end) {
+        boolean shared = site.id().kind() == SiteKind.COAST || site.id().kind() == SiteKind.SLUICE;
         return site.state() == SiteState.PLANNED && (site.globalSQ8() <= end
-                || site.id().kind() == SiteKind.COAST && plan.geometry().terminal().isEmpty());
+                || shared && plan.geometry().terminal().isEmpty());
     }
 
     public static List<Attachment> attachments(SegmentPlan plan, boolean caps) {
