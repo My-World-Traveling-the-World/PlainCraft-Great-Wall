@@ -19,7 +19,7 @@ record ImportedShowcaseReceipt(long seed, int x, int z, int completed, int templ
         var path = AtomicFiles.resolveUnder(root, FILE);
         if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) {
             if (!newWorld) return Optional.empty();
-            var created = new ImportedShowcaseReceipt(seed, x, z, 0, WallRecipeRules.POST_HOUSE_STAIRS);
+            var created = new ImportedShowcaseReceipt(seed, x, z, 0, WallRecipeRules.WORKSTATIONS);
             // 先落授权再施工，关档后即使出生点改过也只在首次坐标续建。
             AtomicFiles.writeImmutable(root, FILE, created.bytes());
             return Optional.of(created);

@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -26,10 +27,11 @@ class ImportedShowcaseTest {
         Bootstrap.bootStrap();
     }
 
-    @Test void bothPostHouseFlightsDescendFromTheWallToTheCourtyard() {
+    @ParameterizedTest @ValueSource(ints = {10, 11})
+    void bothPostHouseFlightsDescendFromTheWallToTheCourtyard(int version) {
         var feet = new Point3i(-400, 88, 0);
         var layout = new ImportedWallLayout(Asset.POST_HOUSE, feet, Rotation.NONE);
-        var plan = ImportedShowcase.compile(Asset.POST_HOUSE, feet, 42, WallRecipeRules.POST_HOUSE_STAIRS);
+        var plan = ImportedShowcase.compile(Asset.POST_HOUSE, feet, 42, version);
         var blocks = new HashMap<Point3i, VoxelIntent>();
         for (var v : plan.voxels()) {
             if (v.kind() == IntentKind.SOLID) assertNull(blocks.put(v.pos(), v));
@@ -55,6 +57,23 @@ class ImportedShowcaseTest {
                 assertFalse(blocks.containsKey(layout.place(new Point3i(x, y, 42))));
             }
         }
+    }
+
+    @ParameterizedTest @EnumSource(value = Asset.class, names = {"POST_HOUSE", "CHENGHAI_TOWER", "BEACON"})
+    void workstationsRetainEveryExistingExhibitVoxelAndItsClearance(Asset asset) {
+        var feet = new Point3i(-400, -45, asset.ordinal() * 160);
+        var previous = ImportedShowcase.compile(asset, feet, 42, WallRecipeRules.POST_HOUSE_STAIRS);
+        var current = ImportedShowcase.compile(asset, feet, 42, WallRecipeRules.WORKSTATIONS);
+        assertEquals(previous.bounds(), current.bounds());
+        assertEquals(previous.requiredRoutes(), current.requiredRoutes());
+        assertEquals(previous.blockEntities(), current.blockEntities());
+        var writes = new HashMap<Point3i, VoxelIntent>();
+        for (var voxel : current.voxels()) assertNull(writes.put(voxel.pos(), voxel));
+        for (var voxel : previous.voxels()) assertEquals(voxel, writes.remove(voxel.pos()));
+        var originalCount = asset.template(WallRecipeRules.POST_HOUSE_STAIRS).cells().size();
+        var revised = asset.template(WallRecipeRules.WORKSTATIONS);
+        assertEquals(revised.cells().size() - originalCount, writes.size());
+        assertTrue(writes.values().stream().allMatch(voxel -> voxel.kind() == IntentKind.SOLID));
     }
 
     @ParameterizedTest @EnumSource(Asset.class)
@@ -139,7 +158,7 @@ class ImportedShowcaseTest {
         assertEquals(0, first.completed());
         first.save(root, 0b00101);
         var reopened = ImportedShowcaseReceipt.open(root, false, -42, 90, 100).orElseThrow();
-        assertEquals(new ImportedShowcaseReceipt(-42, 10, 20, 0b00101, 10), reopened);
+        assertEquals(new ImportedShowcaseReceipt(-42, 10, 20, 0b00101, 11), reopened);
         assertTrue(reopened.contains(0));
         assertTrue(reopened.contains(2));
         assertFalse(reopened.contains(1));
@@ -163,6 +182,10 @@ class ImportedShowcaseTest {
         assertEquals(old.requiredRoutes(), current.requiredRoutes());
         assertEquals(old.blockEntities().size(), current.blockEntities().size());
         assertEquals(2, old.blockEntities().stream().filter(e -> !current.blockEntities().contains(e)).count());
+        Files.writeString(file, "42 10 20 1 10\n");
+        var v10 = ImportedShowcaseReceipt.open(root, false, 42, 0, 0).orElseThrow().save(root, 3);
+        assertEquals(10, v10.templateVersion());
+        assertEquals("42 10 20 3 10\n", Files.readString(file));
         Files.writeString(file, "42 10 20 3 99\n");
         assertThrows(java.io.IOException.class, () -> ImportedShowcaseReceipt.open(root, false, 42, 0, 0));
     }

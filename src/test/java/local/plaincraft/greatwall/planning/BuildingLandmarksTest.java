@@ -27,6 +27,9 @@ class BuildingLandmarksTest {
 
     @ParameterizedTest @EnumSource(Asset.class)
     void rotatedPostsSurviveRealTemplateAndOwnerArbitration(Asset asset) {
+        if (asset.template(WallRecipeRules.WORKSTATIONS) != asset.template(WallRecipeRules.POST_HOUSE_STAIRS)) {
+            checkRotatedBuilding(asset, WallRecipeRules.WORKSTATIONS);
+        }
         if (asset == Asset.POST_HOUSE) {
             checkRotatedBuilding(asset, WallRecipeRules.POST_HOUSE);
             checkRotatedBuilding(asset, WallRecipeRules.POST_HOUSE_STAIRS);

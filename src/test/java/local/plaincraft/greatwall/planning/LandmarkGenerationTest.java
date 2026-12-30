@@ -29,7 +29,7 @@ class LandmarkGenerationTest {
 
     @BeforeAll static void bootstrap() { ImportedProductionPlanTest.bootstrap(); }
 
-    @ParameterizedTest @ValueSource(ints = {8, 9, 10})
+    @ParameterizedTest @ValueSource(ints = {8, 9, 10, 11})
     void firstFlankAlternatesWithoutMovingExistingPatrolSlots(int version) {
         var recipe = AuthoredAccessTest.recipe(version);
         var segment = WindowHeightEnvelopeTest.plan(recipe, 0).geometry();

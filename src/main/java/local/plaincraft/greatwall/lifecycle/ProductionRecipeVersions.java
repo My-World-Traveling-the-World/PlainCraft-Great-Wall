@@ -23,7 +23,7 @@ final class ProductionRecipeVersions {
     }
 
     static GenerationConfig newWorld(GreatWallConfig.Semantic parameters) {
-        return config(WallRecipeRules.LAND_FIRST_PLANNING, WallRecipeRules.POST_HOUSE_STAIRS, parameters.landFirstDigest());
+        return config(WallRecipeRules.LAND_FIRST_PLANNING, WallRecipeRules.WORKSTATIONS, parameters.landFirstDigest());
     }
 
     static GenerationConfig config(int algorithm, int version, String parametersHash) {
@@ -67,6 +67,9 @@ final class ProductionRecipeVersions {
             }
             if (WallRecipeRules.interiors(version)) {
                 fields.put("details-v8", new JsonPrimitive(resourceHash(ImportedWallTemplate.DETAILS_V8)));
+            }
+            if (version == WallRecipeRules.WORKSTATIONS) {
+                fields.put("details-v11", new JsonPrimitive(resourceHash(ImportedWallTemplate.DETAILS_V11)));
             }
         }
         return WorldRecipeGuard.fingerprint(fields);

@@ -34,11 +34,12 @@ class ImportedTemplateContainersTest {
         Bootstrap.bootStrap();
     }
 
-    @ParameterizedTest @ValueSource(ints = {5, 6, 7, 8, 9, 10})
+    @ParameterizedTest @ValueSource(ints = {5, 6, 7, 8, 9, 10, 11})
     void allRealTemplatesGiveEveryChestAndBarrelASeedWithoutCopyingSampleStock(int version) {
         // 用实物数量防空转：漏掉整个模板或一类容器都不能只靠循环内部的断言放行。
-        int[] solids = {37522, 19812, 9253, 9119, 117425, 90400, 10104, 16552, 28892, 17156, 27709, 10261, 5972, version == 10 ? 23809 : 18805};
+        int[] solids = {37522, 19812, 9253, 9119, 117425, 90400, 10104, 16552, 28892, 17156, 27709, 10261, 5972, version >= 10 ? 23809 : 18805};
         int[] interiors = {31, 35, 16, 21, 221, 64, 51, 53, 54, 30, 57, 28, 20, 0};
+        var workstations = Map.of(Asset.POST_HOUSE, 69, Asset.CHENGHAI_TOWER, 40, Asset.BEACON, 7);
         int[] entities = {44, 73, 23, 52, 439, 114, 21, 33, 58, 13, 68, 13, 15, 4};
         int[] containers = {18, 21, 4, 25, 142, 44, 11, 16, 17, 7, 32, 4, 6, 4};
         var allSeeds = new HashSet<Long>();
@@ -47,9 +48,10 @@ class ImportedTemplateContainersTest {
             var template = asset.template(version);
             assertSame(template, asset.template(version));
             int added = version >= 8 ? interiors[asset.ordinal()] : 0;
+            if (version == 11) added += workstations.getOrDefault(asset, 0);
             assertEquals(solids[asset.ordinal()] + added, template.cells().size());
             if (version >= 8) {
-                var previous = asset.template(7);
+                var previous = asset.template(version == 11 ? 10 : 7);
                 assertEquals(previous.size(), template.size());
                 if (version == 10 && asset == Asset.POST_HOUSE) {
                     assertEquals(18805, asset.template(9).cells().size());

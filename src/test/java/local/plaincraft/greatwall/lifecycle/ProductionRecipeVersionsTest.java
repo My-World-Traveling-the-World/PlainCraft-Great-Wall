@@ -37,9 +37,13 @@ class ProductionRecipeVersionsTest {
         // 独立钉住正式入口，否则新算法可能只在手工构造的夹具中运行。
         var current = ProductionRecipeVersions.newWorld();
         assertEquals(20, current.algorithmVersion());
-        assertEquals(10, current.templateVersion());
-        assertNotEquals(ProductionRecipeVersions.templatesHash(9), ProductionRecipeVersions.templatesHash(10));
-        assertNotEquals(ProductionRecipeVersions.templatesHash(8), ProductionRecipeVersions.templatesHash(9));
+        assertEquals(11, current.templateVersion());
+        assertEquals("10ffb7b5426385b9d6f00ec6581ac7d764c790bfad8bc702e6b03185bd7647a7",
+                ProductionRecipeVersions.templatesHash(11), "驿递与备炬陈设应叠加在带两翼楼梯的军驿院上");
+        assertEquals("56a629e5df85926b8b0770f6a6f3d4186ec6df837eec062dbf35e3832e0d375f",
+                ProductionRecipeVersions.templatesHash(10), "原有双翼军驿院重开时须识别原模板");
+        assertEquals("b7911aa40dced7285854d56b56b9e5ffc7a03a38df27af7f6353fceb9a70187c",
+                ProductionRecipeVersions.templatesHash(9), "初版军驿院应沿用原模板和驻军表");
         assertEquals("d25b624d85a0c3eaf70bb8a469d8e81bfd1cac7f50252761eae82a2bec6e443d",
                 ProductionRecipeVersions.templatesHash(5), "旧地标模板摘要应与算法 19 的建档凭据相符");
         assertEquals("bdc71cb3f7e66b4c8a652092446270d4d1d3cd58bd6735c436eff8d1aaa53df7",
@@ -80,7 +84,7 @@ class ProductionRecipeVersionsTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"11,3,3", "19,5,6", "20,5,6", "20,6,7", "20,7,8"})
+    @CsvSource({"11,3,3", "19,5,6", "20,5,6", "20,6,7", "20,7,8", "20,10,11"})
     void changedRouteOrTemplateCannotReuseFrozenGeometry(int oldAlgorithm, int oldTemplate, int currentTemplate,
             @TempDir Path directory) throws Exception {
         var oldConfig = ProductionRecipeVersions.config(oldAlgorithm, oldTemplate, PlanningFixtures.HASH);
@@ -125,7 +129,7 @@ class ProductionRecipeVersionsTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"18,4", "18,5", "19,4", "19,5", "20,6", "20,7", "20,8"})
+    @CsvSource({"18,4", "18,5", "19,4", "19,5", "20,6", "20,7", "20,8", "20,9", "20,10"})
     void reopeningAnAuthoredWorldKeepsItsFrozenTemplateAndSlotKeys(int algorithm, int version,
             @TempDir Path directory) throws Exception {
         var manifest = new WorldManifest(directory);

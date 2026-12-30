@@ -36,6 +36,7 @@ public final class ImportedWallTemplate {
     public static final String DECORATION = "templateDecoration";
     public static final String DETAILS_V7 = "/data/plaincraft_great_wall/wall_templates/details_v7.json";
     public static final String DETAILS_V8 = "/data/plaincraft_great_wall/wall_templates/details_v8.json";
+    public static final String DETAILS_V11 = "/data/plaincraft_great_wall/wall_templates/details_v11.json";
     private static final String DIRECTORY = "/data/plaincraft_great_wall/wall_templates/v2/";
     private final Point3i size;
     private final List<Cell> cells;
@@ -89,10 +90,14 @@ public final class ImportedWallTemplate {
         }
 
         public String resourceName(int version) {
-            return this == POST_HOUSE && version == WallRecipeRules.POST_HOUSE_STAIRS ? "post_house_v10" : name;
+            return this == POST_HOUSE && WallRecipeRules.postHouseStairs(version) ? "post_house_v10" : name;
         }
 
         public ImportedWallTemplate template(int version) {
+            if (version == WallRecipeRules.WORKSTATIONS) {
+                return Workstations.CACHE.computeIfAbsent(this, asset -> asset.template(WallRecipeRules.POST_HOUSE_STAIRS)
+                        .withInteriors(asset.name, Workstations.CHANGES.get(asset.name)));
+            }
             if (this == POST_HOUSE && version == WallRecipeRules.POST_HOUSE_STAIRS) return PostHouseStairs.INSTANCE;
             if (WallRecipeRules.interiors(version)) {
                 return Interiors.CACHE.computeIfAbsent(this, asset -> asset.template(WallRecipeRules.LANTERNS_AND_BARRELS)
@@ -132,6 +137,11 @@ public final class ImportedWallTemplate {
     private static final class Interiors {
         static final Map<Asset, ImportedWallTemplate> CACHE = new ConcurrentHashMap<>();
         static final Map<String, List<Change>> CHANGES = loadChanges(DETAILS_V8);
+    }
+
+    private static final class Workstations {
+        static final Map<Asset, ImportedWallTemplate> CACHE = new ConcurrentHashMap<>();
+        static final Map<String, List<Change>> CHANGES = loadChanges(DETAILS_V11);
     }
 
     private static Map<String, List<Change>> loadChanges(String resource) {
@@ -195,7 +205,7 @@ public final class ImportedWallTemplate {
         return new ImportedWallTemplate(size, revised, updatedPalettes.stream().map(List::copyOf).toList());
     }
 
-    /** 仅在 v7 空格追加普通方块，保留原楼体的底板、实体与本地编号。 */
+    /** 仅在上一版空格追加普通方块，保留原楼体的底板、实体与本地编号。 */
     private ImportedWallTemplate withInteriors(String name, List<Change> additions) {
         if (additions == null) return this;
         var occupied = new BitSet();
