@@ -4,242 +4,334 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>万里长城 · 云游四海三维建筑图鉴 · 模板 v11</title>
-<style>:root{
-  color-scheme:light;--paper:#fcfbf7;--ink:#243c35;--faded:#69756c;--pine:#195c51;
-  --rule:#dbded5;--accent:#a04731;--serif:"STSong","SimSun","Noto Serif CJK SC",serif;
-  font:14px/1.55 "Microsoft YaHei UI","Microsoft YaHei","PingFang SC",system-ui,sans-serif;
-  color:var(--ink);background:#f2f2ec;font-variant-numeric:tabular-nums
+<style>
+:root {
+  color-scheme: dark;
+  --ink: #f7f1e4;
+  --muted: #a1b4b9;
+  --gold: #edc182;
+  --paper: #101d23;
+  --tile: #1a2c33;
+  --rule: #2c4149;
+  --serif: "STSong", "SimSun", "Noto Serif CJK SC", serif;
+  font: 14px/1.55 "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  background: var(--paper);
 }
-*{box-sizing:border-box}
-body,h1,h2,h3,p,dl,dd{margin:0}
-[hidden]{display:none!important}
-button{font:inherit;color:inherit;padding:0;background:none;border:0;cursor:pointer;display:inline-flex;
-  align-items:center;justify-content:center;gap:7px;white-space:nowrap;border-radius:7px;transition:background .14s}
-button:hover{background:#e9eee7}
-button:focus-visible,input:focus-visible{outline:2px solid #bc6342;outline-offset:2px}
-button:disabled{opacity:.38;cursor:default}
-button canvas{pointer-events:none;flex:none}
-button[aria-pressed=true]{color:var(--pine);background:#e0ebe4;font-weight:600}
-#viewer{display:flex;flex-direction:column;width:100%;height:100vh;height:100dvh;background:var(--paper);overflow:hidden}
-header{height:80px;flex:none;display:flex;justify-content:space-between;align-items:center;padding:0 25px;
-  gap:16px;z-index:4;border-bottom:1px solid var(--rule)}
-.brand,.actions,.title,#modes,#angles,#dock,#scale{display:flex;align-items:center}
-.brand{gap:13px;min-width:213px}
-#seal{width:43px;height:43px}
-h1{font:700 22px/1.3 var(--serif);letter-spacing:.09em;white-space:nowrap}
-.brand small{display:block;font-size:11px;color:#7b786d;letter-spacing:.17em;margin-top:2px}
-#modes{gap:4px}
-.gradePicker{display:flex;gap:3px;padding:4px;border-radius:9px;background:#eeeee7}
-.gradePicker button{flex:1;padding:6px 4px;font-size:13px}
-.gradePicker button[aria-pressed=true]{background:var(--pine);color:#fff}
-#modes button{padding:11px clamp(8px,1.03vw,17px);font-size:15px;color:#51625b}
-#modes button[aria-pressed=true]{background:var(--pine);color:white;box-shadow:0 2px 3px #183a2a15}
-.actions{gap:12px;justify-content:flex-end;min-width:175px}
-#save{height:38px;padding:0 14px;background:#fffefb;border:1px solid #cdd4cd;color:#37544d}
-#save:hover{background:#f1f4ed}
-#help,#closeGuide{width:34px;height:34px;color:#55665f}
-#workspace{min-height:0;flex:1;display:flex}
-aside{width:clamp(283px,22.3vw,346px);border-right:1px solid var(--rule);flex:none;overflow:auto;
-  padding:20px 16px 24px;scrollbar-width:thin;scrollbar-color:#c1d1cb transparent}
-#index{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
-#groups{display:flex;background:#ecede6;border-radius:9px;padding:3px;margin-bottom:12px;position:sticky;top:0;z-index:3}
-#groups button{flex:1;padding:6px 5px;font-size:13px;color:#69756c}
-#groups button{background:#e0ece4;color:#175245;font-size:15px;letter-spacing:.12em;font-weight:600}
-#groups [aria-pressed=true]{color:#fffefa;background:var(--pine)}
-#groups{padding:0;background:#fffefa}
-#whole:hover{box-shadow:inset 0 0 0 2px #598e7c}
-@media(min-width:861px){
-  #index.compact{max-height:24vh;overflow:auto;scrollbar-width:thin}
-  #index:not(.compact) .entry img{height:clamp(38px,calc((100vh - 466px)/7),90px)}
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: #425961 transparent }
+body, h1, h2, h3, p, dl, dd { margin: 0 }
+[hidden] { display: none !important }
+button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  padding: 0; border: 0; border-radius: 6px; color: inherit; background: none;
+  font: inherit; white-space: nowrap; cursor: pointer; transition: background .14s, color .14s;
 }
-.pin[data-type=landmark]{font-family:var(--serif);letter-spacing:.08em;padding:0 10px;font-size:13px;white-space:nowrap}
-.entry{border:1px solid transparent;border-radius:10px;display:flex;flex-direction:column;gap:3px;
-  position:relative;background:#f4f4ee;padding:6px;min-width:0}
-.entry img{object-fit:contain;display:block;width:100%;height:clamp(51px,7.2vh,79px)}
-.entry strong{display:block;font:700 15px/1.5 var(--serif);letter-spacing:.04em}
-.entry small{display:none}
-.entry[aria-pressed=true]{background:linear-gradient(125deg,#e3efe7,#edf4ed);border-color:#589184}
-.entry[aria-pressed=true] small{color:#477268}
-#details{margin:21px 5px 0;border-top:1px solid var(--rule);padding-top:18px;line-height:1.8}
-#context h3{font-weight:600;font-size:15px;letter-spacing:.05em}
-#context p,#footnote{color:var(--faded);margin-top:7px;font-size:13px}
-#extras:not(:empty){display:grid;gap:9px;margin:10px 0;font-size:13px;line-height:1.65}
-#extras .sample{display:grid;gap:7px;background:#f4eee0;padding:10px 12px;border-radius:8px;color:#664b2b}
-#extras .sample strong{display:block;font-weight:600;letter-spacing:.02em}
-#extras .sample .awards{font-size:13px;line-height:1.8}
-#extras .sample em{color:#994028;font-style:normal;font-weight:600}
-#extras .sample small{color:#826f57;font-size:12px}
-#extras .sample button,#extras .biomeId button{background:#fffdf7;border:1px solid #d9cebc;padding:5px 10px}
-#extras .sample button:hover,#extras .biomeId button:hover{background:white;border-color:#9a937f}
-#extras .row{display:flex;gap:6px;align-items:center;justify-content:space-between}
-#extras .pager{color:var(--pine);font-size:12px;flex-wrap:wrap}
-#extras .pager button{padding:5px 8px;background:#e9eee7}
-#extras .biomeId{display:grid;gap:7px;border:1px solid #d3dfd6;border-radius:8px;padding:9px 11px;background:#eef4ed}
-#extras code{font:13px/1.55 Consolas,monospace;overflow-wrap:anywhere;color:var(--pine);user-select:all}
-#extras .tactic{display:block;border-left:3px solid var(--accent);padding-left:10px;color:#5e483f}
-#entries{margin:12px 0;display:grid;gap:5px}
-.option{justify-content:flex-start;padding:9px 10px;gap:10px;border-radius:7px;line-height:1.5;white-space:normal;text-align:left}
-.option span{flex:1;min-width:0}
-.option small{display:block;color:var(--faded);font-size:12px;font-weight:400;margin-top:3px}
-.option b,.pin{height:23px;min-width:23px;line-height:23px;text-align:center;border-radius:6px;background:#e4ede7;color:var(--pine);font-size:12px}
-.option[data-type=loot] b{color:#835217;background:#f6e8cd}
-.option[data-type=guards] b{color:#9c4739;background:#f5e1d9}
-.option[aria-pressed=true] b{background:#fff}
-.option .arrow{margin-left:auto;font:18px serif;color:#70837c}
-.option.link{background:#f0f2ec;padding:11px 13px}
-.option.link:hover{background:#e0ebe4}
-#footnote{font-size:12px;line-height:1.7}
-#stage{isolation:isolate;position:relative;flex:1;min-height:0;min-width:0;overflow:hidden;background:#efefe7}
-#stage>canvas,#pins{position:absolute;inset:0;display:block;width:100%;height:100%;pointer-events:none}
-#stage>#model{touch-action:none;cursor:grab;pointer-events:auto}
-#model:active{cursor:grabbing}
-.panel{background:rgba(255,254,250,.96);box-shadow:0 3px 13px #1b3a3010,0 1px 3px #1a251e08;
-  border:1px solid #d5dcd3;border-radius:10px}
-#titleBlock{pointer-events:none;position:absolute;top:24px;left:3.2%;text-shadow:0 1px 2px #fff}
-h2{font:700 29px/1.2 var(--serif);letter-spacing:.065em}
-.title{gap:12px}
-#sub{font-size:14px;color:var(--pine);font-weight:500}
-#sub:not(:empty){border-left:1px solid #acbdb6;padding-left:12px}
-#spec{font-size:13px;margin-top:7px;color:#5e7069;white-space:pre-wrap}
-#locate{margin-top:9px;background:#fffefbe6;border:1px solid #ced6cd;color:var(--pine);font-size:12px;
- padding:5px 10px;pointer-events:auto}
-#locate:hover{background:#e1eee7;border-color:#62857a}
-#angles{position:absolute;right:24px;top:24px;padding:4px;gap:2px}
-#angles button{height:31px;padding:0 13px;font-size:13px}
-#tools{position:absolute;right:23px;top:50%;transform:translateY(-50%);padding:4px;display:grid;gap:2px}
-#tools button{width:34px;height:35px}
-#tools hr{width:24px;margin:4px auto;border:none;border-top:1px solid var(--rule)}
-#dock{position:absolute;bottom:42px;left:50%;transform:translateX(-50%);padding:7px 10px;gap:7px;
-  width:min(550px,calc(100% - 80px));height:54px;justify-content:center}
-#dock button{font-size:13px;height:32px;padding:0 10px}
-#dock #up,#dock #down{padding:0;width:26px;flex:none}
-#layerValue{display:block;font:13px/1.4 Consolas,monospace;white-space:pre;min-width:74px;text-align:center}
-#height{flex:1;min-width:40px;appearance:none;border:0;cursor:pointer;background:transparent;margin:0;height:30px}
-#height::-webkit-slider-runnable-track{height:5px;border-radius:6px;background:linear-gradient(to right,var(--pine) var(--percent),#d2dbd5 var(--percent))}
-#height::-webkit-slider-thumb{appearance:none;background:var(--pine);height:15px;width:15px;border:2px solid white;
-  border-radius:100%;box-shadow:0 1px 4px #0004;margin-top:-5px}
-#scale{left:3.2%;bottom:16px;position:absolute;gap:8px;color:#51655b;font:12px Consolas,"Microsoft YaHei",monospace;pointer-events:none}
-#scale i{height:6px;border:1px solid #53665c;border-top:none}
-#hint{position:absolute;bottom:12px;text-align:center;left:50%;transform:translateX(-50%);white-space:nowrap;
-  color:#67766e;font-size:12px;pointer-events:none}
-.pin{position:absolute;border-radius:50px;transform:translate(-50%,-100%);pointer-events:auto;font-weight:700;
-  background:#206458;color:white;box-shadow:0 2px 7px #102e2855;padding:0 7px;min-width:27px;height:27px;
-  border:2px solid #fff;font-size:12px}
-.pin[data-type=guards]{background:#a64730}
-.pin[data-type=loot]{background:#9c5d0e}
-.pin[aria-pressed=true],.pin:hover{background:#192f29;box-shadow:0 0 0 4px #fff8,0 4px 9px #22332a4f;z-index:1}
-#pick{position:absolute;left:21px;bottom:110px;padding:13px 39px 12px 16px;max-width:min(342px,78%);overflow-wrap:anywhere;
-  color:var(--pine);font-size:13px;box-shadow:0 6px 30px #22332a28}
-#closePick{position:absolute;top:7px;right:6px;width:28px;height:28px}
-#pick code{display:block;font-size:12px;color:#586c63}
-#props{font-size:12px;color:#667770}
-#loc{font-family:Consolas,monospace;margin-top:4px}
-#toast{position:absolute;bottom:115px;left:50%;transform:translateX(-50%);border-radius:9px;background:#224239ee;color:white;
-  padding:10px 15px;pointer-events:none}
-dialog{background:var(--paper);border:0;border-radius:14px;color:var(--ink);width:min(520px,92vw);padding:26px;
-  box-shadow:0 20px 90px #23352b60;line-height:1.8}
-dialog::backdrop{background:#142c254b}
-dialog>div{display:flex;align-items:center;justify-content:space-between}
-dialog h2{font-size:23px}
-dialog p,dialog dd{color:#596f64}
-dialog p{margin:13px 0}
-dt{font-weight:600;margin-top:12px}
-#index.compact img{height:clamp(42px,6vh,65px)}
-#index.compact .entry strong{font-size:14px}
-@media(max-height:800px) and (min-width:861px) {
-  header{height:66px}
-  aside{padding:13px}
-  #index{gap:5px}
-  .entry{padding:4px}.entry img{height:54px}
-  #index.compact .entry{padding:3px 5px}
-  #index.compact img{height:39px}
-  #details{margin-top:12px;padding-top:12px}
-  .option{padding:6px 9px}
+button canvas { flex: none; pointer-events: none }
+button:hover:not(:disabled) { background: #253940; color: var(--ink) }
+button[aria-pressed=true] { background: #edc1821c; color: var(--gold) }
+button:disabled { opacity: .34; cursor: default }
+summary { cursor: pointer }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px }
+#viewer {
+  display: flex; flex-direction: column; position: relative;
+  height: 100vh; height: 100dvh; overflow: hidden; background: var(--paper);
 }
-@media(min-width:861px) and (max-width:1160px){
-  #modes button canvas{display:none}
+header, .brand, #groups, .actions, #precision, .segments, .panelHeading, .title, #dock, #liftBar,
+#sectionBar, #scale, #inspectHeading, #archive, #extras .row, dialog>div {
+  display: flex; align-items: center;
 }
-@media(max-width:1180px){
-  header{padding:0 16px;gap:8px}.actions{min-width:0;gap:4px}#save span{display:none}.brand{min-width:0}
-  #modes button{padding:10px}.entry strong{font-size:14px}
-  #angles button{padding:0 9px}
-  #hint{display:none}#dock{bottom:32px}#scale{bottom:9px}
+header {
+  flex: none; height: 72px; padding: 0 22px 0 15px; gap: 22px;
+  border-bottom: 1px solid var(--rule); background: var(--paper);
 }
-@media(min-width:861px) and (max-width:950px){
-  #modes button{padding:9px 7px;font-size:14px;gap:4px}
-  .brand small{letter-spacing:.045em}.brand{gap:7px}h1{font-size:19px}
+.brand { gap: 12px; min-width: 263px }
+#seal { width: 39px; height: 39px }
+h1 { font: bold 21px/1.35 var(--serif); letter-spacing: .1em; white-space: nowrap }
+.brand small { display: block; color: var(--muted); font-size: 11px; letter-spacing: .13em; margin-top: 2px }
+#groups { height: 100%; gap: 12px }
+#groups button {
+  height: 100%; padding: 0 14px; color: var(--muted); font-size: 15px;
+  background: none; border-radius: 0; letter-spacing: .05em; position: relative;
 }
-@media(max-width:860px){
-  header{flex-wrap:wrap;height:auto;padding:9px 14px 7px;gap:8px}
-  #modes{order:3;flex-basis:100%;justify-content:space-between;gap:2px}
-  #modes button{padding:8px 4px;font-size:13px;flex:auto;gap:5px}
-  #seal{width:35px;height:35px}h1{font-size:18px}.brand small{font-size:10px}
-  #workspace{flex-direction:column;position:relative}
-  aside{display:contents}
-  #groups{flex:none;margin:4px 10px 0;padding:2px;position:static}
-  #groups button{padding:3px;font-size:12px}
-  #extras:not(:empty){gap:4px;margin:5px 0;font-size:12px}
-  #extras .sample,#extras .biomeId{padding:7px 10px;gap:3px}
-  #index{display:flex;overflow-x:auto;scrollbar-width:thin;flex:none;gap:5px;padding:6px;border-bottom:1px solid var(--rule)}
-  .entry,#index.compact .entry{flex:1 0 auto;flex-direction:row;min-height:38px;min-width:0;gap:5px;padding:3px 10px;justify-content:center}
-  .entry strong,#index.compact .entry strong{font-size:14px}
-  .entry img,#index.compact img{width:45px;height:35px}
-  .entry small{display:none}
-  #stage{order:2}
-  #details{order:3;padding:9px 13px 12px;margin:0;overflow:auto;max-height:23vh;line-height:1.5}
-  #context h3{display:none}#context p{margin:0;font-size:12px}
-  #entries{display:flex;gap:6px;overflow-x:auto;margin:6px 0 0}
-  .option{background:#f0f2ec;flex:none;padding:7px 10px;font-size:12px;max-width:210px}
-  .option small{font-size:11px}.option.link{padding:7px 9px}
-  #footnote{font-size:11px;margin-top:5px}
-  h2{font-size:22px}#titleBlock{top:14px;left:15px}#spec{font-size:11px;margin-top:5px}
-  #angles{right:10px;top:12px;padding:3px}#angles button{font-size:12px;padding:0 7px;height:26px}
-  #tools{right:8px;padding:2px;gap:0;top:51%}#tools button{width:30px;height:29px}
-  #locate{margin-top:5px;padding:3px 8px}
-  #dock{height:44px;padding:5px;gap:4px;width:min(500px,calc(100% - 20px));bottom:23px}
-  #dock button{padding:0 6px;font-size:12px}#layerValue{min-width:61px;font-size:12px}
-  #scale{bottom:4px;font-size:11px}#sub{font-size:12px}#pick{bottom:72px;left:8px}
+#groups button:hover, #groups [aria-pressed=true] { color: var(--gold) }
+#groups [aria-pressed=true]::after {
+  content: ''; position: absolute; inset: auto 12px 0; height: 2px; background: currentColor;
 }
-@media(max-width:560px){
-  .entry img,#index.compact img{display:none}
-  #modes button canvas,#restore canvas,#sub{display:none}
-  #angles button{padding:0 5px;height:23px;font-size:11px}
-  #tools{top:51%}#tools hr{margin:2px auto}#tools button{height:27px}#tools #full{display:none}
-  .entry,#index.compact .entry{min-height:30px}#context p{font-size:12px}
-  .option.link{padding:7px}#details{max-height:20vh}.option.link .arrow{display:none}
+#precision { margin-left: auto; gap: 11px; color: var(--muted); font-size: 13px; white-space: nowrap }
+.segments { gap: 3px; padding: 3px; background: #0c181e; border: 1px solid var(--rule); border-radius: 9px }
+.segments button { min-width: 43px; height: 30px; padding: 0 10px; color: #b8cacd; font-size: 13px }
+.segments button[aria-pressed=true] { color: var(--gold); background: #393730 }
+#quality button { font: 600 14px/1.2 Consolas, monospace }
+#quality button[aria-pressed=true] { color: #261f16; background: var(--gold) }
+.actions { gap: 10px }
+#help, #closeGuide, #togglePanel { width: 35px; height: 36px; color: #b6c7ca }
+#save { height: 36px; padding: 0 13px; color: var(--ink); border: 1px solid #3b5059; font-size: 13px }
+#workspace { display: flex; position: relative; flex: 1; min-height: 0 }
+#sidebar {
+  width: 300px; display: flex; flex-direction: column; flex: none; min-height: 0;
+  background: var(--paper); border-right: 1px solid var(--rule);
 }
-@media(max-width:380px){
-  header{padding-left:7px;padding-right:7px}
-  #modes button{font-size:12px;padding:7px 2px}
+#catalogPanel, #detailPanel { display: flex; flex-direction: column; min-height: 0; flex: 1 }
+.panelHeading { justify-content: space-between; padding: 18px 18px 13px; gap: 10px }
+.panelHeading h2 { font-size: 16px; letter-spacing: .08em }
+.panelHeading span { color: var(--muted); font-size: 12px }
+#index, #details { flex: 1; overflow: auto; overscroll-behavior: contain; padding: 0 15px 18px }
+#index details+details { margin-top: 9px }
+#index summary {
+  display: flex; align-items: center; gap: 8px; list-style: none; padding: 8px 4px;
+  color: var(--gold); font-size: 13px; letter-spacing: .06em;
 }
-@media(max-height:600px){
-  #details{max-height:95px}#tools{display:flex;top:auto;bottom:73px;transform:none}
-  #tools hr,#tools #full{display:none}#spec,#hint{display:none}
-  #titleBlock{top:12px}#angles{top:9px}
+#index summary::-webkit-details-marker { display: none }
+#index summary::before {
+  content: ''; width: 6px; height: 6px; border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); margin-right: 3px;
 }
-#liftBar{display:flex;align-items:center;gap:7px;padding:4px 0 10px;position:sticky;top:42px;background:#fffefa;z-index:2}
-#liftBar label{font:600 13px/1.2 system-ui;color:var(--pine);white-space:nowrap}
-#grades{flex:1;gap:1px;padding:3px}#grades button{white-space:nowrap;padding:6px 2px;font-size:12px}
-#liftBar[hidden]{display:none}
-@media(max-width:960px){#liftBar{position:static;padding:2px 12px;flex:none}}
+#index details[open] summary::before { transform: translateY(-2px) rotate(45deg) }
+#index summary::after { content: ''; height: 1px; background: var(--rule); flex: 1 }
+#index summary small { color: var(--muted); font-size: 12px }
+.category { display: grid; gap: 7px; grid-template-columns: repeat(2,minmax(0,1fr)) }
+.entry {
+  flex-direction: column; gap: 3px; padding: 7px 3px 6px; min-width: 0; border: 1px solid transparent;
+  border-radius: 8px; color: #e0e7e5; background: var(--tile);
+}
+.entry img { display: block; width: 100%; height: clamp(39px,5.3vh,64px); object-fit: contain }
+.entry strong { font-size: 13px; font-weight: 500; letter-spacing: .03em }
+.entry[aria-pressed=true], .entry:hover { border-color: #edc18280 }
+#archive {
+  flex: none; justify-content: flex-start; height: 51px; margin-top: auto; padding: 0 20px;
+  border-top: 1px solid var(--rule); border-radius: 0; color: var(--muted); font-size: 13px;
+}
+#archive::after, .arrow { margin-left: auto; font: 20px serif; color: var(--muted) }
+#archive::after { content: '›' }
+#inspectHeading { padding: 17px 16px; gap: 9px }
+#inspectHeading h2 { font-size: 16px; letter-spacing: .04em }
+#inspectHeading small { color: var(--muted); font-size: 12px }
+#detailImg { width: 59px; height: 45px; object-fit: contain }
+#backIndex { font-size: 13px; margin-left: auto; color: var(--gold); padding: 7px }
+#modes { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 5px; padding: 0 15px 15px }
+#modes button { flex-direction: column; gap: 4px; background: var(--tile); color: #cbdbdc; font-size: 13px; padding: 7px 0 }
+#modes button:hover { background: #253c44 }
+#modes [aria-pressed=true] { color: var(--gold); background: #393730; box-shadow: inset 0 0 0 1px #edc18266 }
+#details { border-top: 1px solid var(--rule); line-height: 1.8; padding-top: 16px }
+#context h3 { font-size: 15px; line-height: 1.5; margin-bottom: 6px }
+#context p, #footnote { font-size: 13px; color: #aec0c5 }
+#notes { font-size: 13px; color: var(--muted); padding: 9px 2px; border-top: 1px solid var(--rule) }
+#footnote { padding-top: 6px; font-size: 12px }
+#entries { margin: 13px 0; display: grid; gap: 6px }
+.option { padding: 10px; text-align: left; gap: 9px; background: var(--tile); white-space: normal; line-height: 1.5; font-size: 13px }
+.option span { flex: 1; min-width: 0 }
+.option small { display: block; color: var(--muted); font-size: 12px; margin-top: 3px }
+.option b { min-width: 24px; padding: 3px; border-radius: 5px; background: #2b4148; color: #bde8e2; font-size: 12px; text-align: center }
+.option[data-type=loot] b { background: #543c1e; color: #ffda9d }
+.option[data-type=guards] b { background: #50332c; color: #ffae92 }
+#extras:not(:empty) { display: grid; gap: 9px; margin: 10px 0; font-size: 13px; line-height: 1.65 }
+#extras .sample, #extras .biomeId { display: grid; gap: 8px; background: var(--tile); padding: 11px; border-radius: 8px }
+#extras .sample em { color: var(--gold); font-style: normal }
+#extras .sample small { color: var(--muted); font-size: 12px }
+#extras button { border: 1px solid #435a64; padding: 5px 9px; font-size: 12px }
+#extras .row { gap: 5px; justify-content: space-between }
+#extras .pager { color: var(--muted); font-size: 12px; flex-wrap: wrap }
+#extras code { color: #a4dddb; font: 13px/1.55 Consolas, monospace; overflow-wrap: anywhere; user-select: all }
+#extras .tactic { border-left: 2px solid var(--gold); padding-left: 10px; color: #e2d7c3 }
+#stage { isolation: isolate; position: relative; flex: 1; min-height: 0; min-width: 0; overflow: hidden; background: #14252d }
+#stage>canvas, #pins { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none }
+#stage>#model { touch-action: none; cursor: grab; pointer-events: auto }
+#stage>#model:active { cursor: grabbing }
+.panel { background: #122128ef; border: 1px solid #3b5059; border-radius: 10px; box-shadow: 0 5px 20px #04101533 }
+#titleBlock { position: absolute; top: 24px; left: 26px; pointer-events: none; text-shadow: 0 2px 5px #081217 }
+#building { font: bold 30px/1.3 var(--serif); letter-spacing: .08em }
+.title { gap: 12px }
+#sub { font-size: 14px; color: var(--gold); max-width: min(25vw,260px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+#spec { font-size: 13px; margin-top: 6px; color: #b2c5ca }
+#locate { margin-top: 9px; background: var(--paper); border: 1px solid var(--rule); color: var(--gold); font-size: 12px; padding: 6px 10px; pointer-events: auto }
+#angles { position: absolute; right: 22px; top: 24px; background: #122128df; border-color: #394f57 }
+#angles button { padding: 0 13px }
+#tools { position: absolute; right: 22px; top: 50%; transform: translateY(-50%); padding: 4px; display: grid; gap: 2px }
+#tools button { width: 36px; height: 36px; color: #c9d7d9 }
+#tools button[aria-pressed=true], #tools button[aria-expanded=true] { background: #edc1821c; color: var(--gold) }
+#tools hr { width: 24px; margin: 4px auto; border: 0; border-top: 1px solid var(--rule) }
+#viewOptions { position: absolute; right: calc(100% + 8px); bottom: 0; padding: 5px; display: grid; gap: 2px }
+#viewOptions button { width: 116px; gap: 10px; font-size: 13px }
+#controls {
+  display: grid; grid-template-columns: minmax(0,1fr); justify-items: center; gap: 7px;
+  position: absolute; bottom: 44px; left: 50%; transform: translateX(-50%); width: min(510px,calc(100% - 34px));
+}
+#sectionBar { gap: 11px; padding: 6px 9px }
+#sectionBar button, #dock button { font-size: 13px; height: 32px; padding: 0 10px }
+#liftBar { gap: 10px; color: #b6c7ca; font-size: 13px; white-space: nowrap }
+#grades { padding: 2px; border: 0 }
+#sectionBar #toggleCut { color: var(--gold); gap: 9px }
+#toggleCut::after { content: ''; width: 6px; height: 6px; border-left: 1px solid; border-top: 1px solid; transform: translateY(2px) rotate(45deg) }
+#toggleCut[aria-expanded=true]::after { transform: translateY(-2px) rotate(225deg) }
+#dock { padding: 7px 9px; width: 100%; gap: 6px }
+#dock #up, #dock #down { padding: 0; width: 26px; flex: none }
+#layerValue { font: 13px/1.4 Consolas, monospace; white-space: pre; min-width: 75px; text-align: center }
+#height { flex: 1 1 30px; width: 0; min-width: 30px; appearance: none; border: 0; cursor: pointer; background: transparent; margin: 0; height: 30px }
+#height::-webkit-slider-runnable-track { height: 4px; border-radius: 6px; background: linear-gradient(to right,var(--gold) var(--percent),#425963 var(--percent)) }
+#height::-webkit-slider-thumb { appearance: none; background: var(--gold); height: 15px; width: 15px; border: 2px solid #ffe8c1; border-radius: 100%; margin-top: -5px }
+#scale { left: 26px; bottom: 17px; position: absolute; gap: 8px; color: #a1b4b9; font: 12px Consolas, "Microsoft YaHei", monospace; pointer-events: none }
+#scale i { height: 6px; border: 1px solid; border-top: none }
+#hint { position: absolute; bottom: 14px; text-align: center; left: 50%; transform: translateX(-50%); white-space: nowrap; color: var(--muted); font-size: 12px; pointer-events: none }
+.pin {
+  position: absolute; border-radius: 20px; transform: translate(-50%,-100%); pointer-events: auto;
+  background: #185a58; color: white; box-shadow: 0 2px 7px #07171cb0; padding: 0 7px;
+  min-width: 27px; height: 27px; border: 1px solid #f5ecd4bf; font-size: 12px;
+}
+.pin[data-type=landmark] { color: #ffebc9; border: 1px solid #c8b0828c; border-radius: 5px; padding: 0 9px; font-size: 13px; background: #101d23ed; letter-spacing: .04em }
+.pin[data-type=guards] { background: #a64730 }
+.pin[data-type=loot] { background: #945610 }
+.pin[aria-pressed=true], .pin:hover:not(:disabled) { color: #161f22; background: var(--gold); z-index: 1 }
+#pick { position: absolute; left: 22px; bottom: 167px; padding: 13px 39px 12px 16px; max-width: min(320px,78%); overflow-wrap: anywhere; color: var(--gold); font-size: 13px }
+#closePick { position: absolute; top: 6px; right: 6px; width: 30px; height: 30px }
+#pick code, #props { font-size: 12px; color: #b2c5ca; display: block }
+#loc { font: 13px Consolas, monospace; margin-top: 5px }
+#toast { position: absolute; bottom: 165px; left: 50%; transform: translateX(-50%); border-radius: 9px; background: var(--ink); color: var(--paper); padding: 10px 15px; pointer-events: none }
+dialog { background: var(--paper); border: 1px solid #3b5059; border-radius: 14px; color: var(--ink); width: min(520px,92vw); padding: 26px; box-shadow: 0 20px 90px #0006; line-height: 1.8 }
+dialog::backdrop { background: #061218b3 }
+dialog>div { justify-content: space-between }
+dialog h2 { font-size: 21px }
+dialog p, dialog dd { color: #bdcdd1 }
+dialog p { margin: 13px 0 }
+dt { font-weight: 600; margin-top: 12px; color: var(--gold) }
+#interiors { width: 96vw; height: 94vh; padding: 0 }
+#interiors>div { height: 44px; padding: 0 18px }
+#back { color: var(--gold); padding: 6px 10px }
+@media (max-width: 1100px) {
+  header { gap: 13px; padding: 0 15px }
+  .brand { min-width: 0; gap: 9px }
+  #groups { gap: 4px }
+  #groups button { padding: 0 10px }
+  #save { width: 36px; padding: 0 }
+  #save span { display: none }
+  .actions { gap: 5px }
+  #sidebar { width: 278px }
+  #titleBlock, #scale { left: 17px }
+  #angles, #tools { right: 15px }
+  #angles button { padding: 0 8px }
+  #building { font-size: 25px }
+  #sub { max-width: 160px }
+  #spec { font-size: 12px }
+  #hint { display: none }
+}
+@media (max-width: 860px) {
+  header { height: 60px; gap: 9px; padding: 0 10px; justify-content: space-between }
+  h1 { font-size: 18px }
+  #seal { width: 34px; height: 34px }
+  #groups button { font-size: 14px }
+  #precision { position: absolute; bottom: 12px; z-index: 1; right: 15px; gap: 7px; font-size: 12px }
+  #sidebar { position: absolute; inset: 0 auto 0 0; width: min(316px,90%); z-index: 4; box-shadow: 10px 0 30px #05101655 }
+  #scrim { position: absolute; inset: 0; z-index: 3; background: #020d1490; border-radius: 0; width: 100% }
+  #controls { bottom: 62px }
+  #scale { bottom: 22px }
+  #titleBlock { top: 16px }
+  #angles { top: 16px }
+  #tools { right: 10px; padding: 3px }
+  #pick { bottom: 180px; left: 12px }
+}
+@media (max-width: 610px) {
+  .brand small, #groups canvas, #save span { display: none }
+  header { gap: 3px; padding: 0 7px; height: 56px }
+  #groups button { padding: 0 7px; font-size: 13px }
+  #groups [aria-pressed=true]::after { left: 7px; right: 7px }
+  .brand { gap: 5px }
+  #seal { width: 30px; height: 30px }
+  h1 { font-size: 16px }
+  #save { border: 0 }
+  .actions { gap: 0 }
+  #titleBlock { top: 13px; left: 14px; width: calc(100% - 28px) }
+  #building { font-size: 23px; white-space: nowrap }
+  #sub { font-size: 12px; max-width: none }
+  #spec { font-size: 11px; margin-top: 3px }
+  #angles { top: 72px; left: 13px; right: auto }
+  #angles button { height: 30px; font-size: 12px }
+  #locate { position: absolute; right: 0; top: 53px; margin: 0; font-size: 12px; padding: 6px }
+  #tools { width: 39px; right: 7px; padding: 2px; gap: 1px }
+  #tools>button { width: 33px; height: 35px }
+  #controls { width: calc(100% - 16px); bottom: 59px }
+  #liftBar, #sectionBar { gap: 6px; font-size: 12px }
+  #sectionBar { padding: 5px 7px }
+  #sectionBar button, #dock button { padding: 0 6px; min-width: 0; font-size: 12px; height: 34px }
+  #sectionBar #toggleCut { gap: 6px }
+  #dock { gap: 4px; padding: 5px }
+  #layerValue { min-width: 62px; font-size: 12px }
+  #scale { left: 14px; font-size: 11px }
+  #precision { right: 10px; bottom: 10px }
+  #quality button { font-size: 13px; min-width: 37px; padding: 0 8px }
+  #pick { bottom: 176px }
+  .pin[data-type=landmark] { font-size: 12px; padding: 0 7px }
+}
+@media (max-width: 465px) {
+  h1 { display: none }
+  #restore canvas { display: none }
+}
+@media (max-width: 400px) {
+  #toggleCut canvas { display: none }
+  #liftBar span { font-size: 0 }
+  #liftBar span::before { content: '抬升'; font-size: 12px }
+  #sectionBar button { padding: 0 5px }
+}
+@media (max-height: 600px) {
+  header { height: 48px }
+  .brand small, #hint { display: none }
+  #titleBlock { top: 9px; width: calc(100% - 193px); display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px }
+  .title { min-width: 0; max-width: 100% }
+  #building { font-size: 20px }
+  #angles { top: 9px; left: auto; right: 9px }
+  #angles button { padding: 0 6px; min-width: 0; height: 27px; font-size: 12px }
+  #spec { order: 3; flex-basis: 100%; margin-top: 3px }
+  #locate { position: static; margin: 0; padding: 4px 8px }
+  #tools { right: 8px; padding: 2px; gap: 0 }
+  #tools>button { height: 29px; width: 31px }
+  #tools hr { margin: 2px auto }
+  #controls { bottom: 7px; left: 7px; transform: none; justify-items: start; width: min(440px,calc(100% - 14px)) }
+  #scale { display: none }
+  #pick { top: 55px; bottom: auto; left: 10px; max-width: 260px }
+  #sectionBar { padding: 3px; gap: 3px }
+  #sectionBar button { padding: 0 6px; height: 30px; min-width: 0; font-size: 12px }
+  #dock { padding: 4px; max-width: calc(100vw - 60px) }
+  #precision { bottom: 7px; right: 7px }
+}
+@media (max-height: 600px) and (max-width: 680px) {
+  #precision span { display: none }
+  #spec { display: none }
+  #sub { max-width: 130px }
+}
+@media (max-height: 600px) and (max-width: 550px) {
+  #precision { bottom: 6px }
+  #tools { top: 43% }
+  #sub { display: none }
+  #controls { bottom: 53px }
+  #sectionBar #toggleCut canvas { display: none }
+  #scale { display: flex; bottom: 17px }
+}
+@media (max-height: 600px) and (max-width: 380px) {
+  #building { font-size: 17px; letter-spacing: .03em }
+  #controls { bottom: 50px }
+  #dock { gap: 1px }
+  #dock button { padding: 0 4px }
+}
 </style>
 </head>
 <body>
 <main id="viewer">
   <header>
     <div class="brand">
-      <canvas width="120" height="120" id="seal"></canvas>
+      <button id="togglePanel" data-icon="panel" aria-controls="sidebar" title="建筑目录" aria-label="建筑目录"></button>
+      <canvas width="120" height="120" id="seal" aria-hidden="true"></canvas>
       <div><h1>长城营造图鉴</h1><small>云游四海 · 模板 v11</small></div>
     </div>
-    <div id="modes" role="group" aria-label="浏览方式">
-      <button data-mode="rooms" data-icon="floor">内饰</button>
-      <button data-mode="all" data-icon="cube">外观</button>
-      <button data-mode="roof" data-icon="roof"><span id="roofName">屋顶</span></button>
-      <button data-mode="seams" data-icon="wall"><span id="interfaceName">接墙</span></button>
-      <button data-mode="ground" data-icon="steps">接地</button>
-      <button data-mode="loot" data-icon="chest">战利品</button>
-      <button data-mode="guards" data-icon="guard">驻军</button>
-      <button data-mode="biome" data-icon="biome">群系</button>
+    <nav id="groups" aria-label="浏览范围">
+      <button id="whole" data-icon="wall">整墙全景</button>
+      <button id="buildings" data-icon="cube">建筑图鉴</button>
+    </nav>
+    <div id="precision">
+      <span>渲染精度</span>
+      <div class="segments" id="quality" role="group" aria-label="渲染精度">
+        <button data-quality="1" aria-pressed="true" title="原生分辨率">1:1</button>
+        <button data-quality="2" aria-pressed="false" title="渲染宽高各为原生的二分之一">1:2</button>
+        <button data-quality="3" aria-pressed="false" title="渲染宽高各为原生的三分之一">1:3</button>
+      </div>
     </div>
     <div class="actions">
       <button id="help" data-icon="help" title="操作说明" aria-label="操作说明"></button>
@@ -247,19 +339,36 @@ dt{font-weight:600;margin-top:12px}
     </div>
   </header>
   <div id="workspace">
-    <aside>
-      <div id="groups">
-        <button id="whole" data-icon="wall">整墙全景</button>
-        <button id="archive" title="查看楼台陈设前后对照">陈设对照</button>
-      </div>
-      <div id="liftBar"><label>模拟抬升</label><div class="gradePicker" id="grades" role="group" aria-label="模拟抬升高度"></div></div>
-      <nav id="index" aria-label="切换建筑"></nav>
-      <section id="details">
-        <div id="context"></div>
-        <div id="extras"></div>
-        <div id="entries"></div>
-        <div id="footnote"></div>
+    <button id="scrim" aria-label="收起侧栏" tabindex="-1" hidden></button>
+    <aside id="sidebar" aria-label="建筑导航">
+      <section id="catalogPanel">
+        <div class="panelHeading"><h2>建筑目录</h2><span id="total"></span></div>
+        <nav id="index" aria-label="切换建筑"></nav>
       </section>
+      <section id="detailPanel" hidden>
+        <div id="inspectHeading">
+          <img id="detailImg" alt="">
+          <div><h2 id="detailTitle"></h2><small id="purpose"></small></div>
+          <button id="backIndex">切换建筑</button>
+        </div>
+        <div id="modes" role="group" aria-label="建筑视图">
+          <button data-mode="all" data-icon="cube">外观</button>
+          <button data-mode="rooms" data-icon="floor">内饰</button>
+          <button data-mode="roof" data-icon="roof"><span id="roofName">屋顶</span></button>
+          <button data-mode="seams" data-icon="wall"><span id="interfaceName">接墙</span></button>
+          <button data-mode="ground" data-icon="steps">接地</button>
+          <button data-mode="loot" data-icon="chest">战利品</button>
+          <button data-mode="guards" data-icon="guard">驻军</button>
+          <button data-mode="biome" data-icon="biome">群系</button>
+        </div>
+        <div id="details">
+          <div id="context"></div>
+          <div id="extras"></div>
+          <div id="entries"></div>
+          <details id="notes"><summary>更多说明</summary><p id="footnote"></p></details>
+        </div>
+      </section>
+      <button id="archive" data-icon="archive" title="查看楼台陈设前后对照">陈设对照</button>
     </aside>
     <div id="stage">
       <canvas id="backdrop"></canvas>
@@ -271,46 +380,57 @@ dt{font-weight:600;margin-top:12px}
         <div id="spec"></div>
         <button id="locate" data-icon="cube" hidden>放回整楼</button>
       </div>
-      <div id="angles" class="panel" aria-label="视角">
+      <div id="angles" class="segments" role="group" aria-label="视角">
         <button data-camera="iso">轴测</button>
         <button data-camera="front">正面</button>
         <button data-camera="side">侧面</button>
         <button data-camera="top">俯视</button>
       </div>
       <div id="tools" class="panel">
-        <button id="fit" title="重置视角 (R)" data-icon="fit" aria-label="重置"></button>
+        <button id="fit" title="重置视角 (R)" data-icon="fit" aria-label="重置视角"></button>
         <button id="plus" title="放大" data-icon="plus" aria-label="放大"></button>
         <button id="minus" title="缩小" data-icon="minus" aria-label="缩小"></button>
         <hr>
-        <button id="showGrid" data-icon="grid" title="地面格网" aria-label="地面格网"></button>
-        <button id="edge" data-icon="line" title="方块描边" aria-label="方块描边"></button>
+        <button id="settings" data-icon="settings" title="显示选项" aria-label="显示选项" aria-controls="viewOptions" aria-expanded="false"></button>
         <button id="full" data-icon="full" title="全屏" aria-label="全屏"></button>
+        <div id="viewOptions" class="panel" hidden>
+          <button id="showLabels" data-icon="pin">显示标记</button>
+          <button id="showGrid" data-icon="grid">地面格网</button>
+          <button id="edge" data-icon="line">方块描边</button>
+        </div>
       </div>
       <div id="pick" class="panel" hidden>
         <button id="closePick" data-icon="close" aria-label="关闭"></button>
         <strong id="pickTitle"></strong><code id="material"></code>
         <div id="props"></div><div id="loc"></div>
       </div>
-      <div id="dock" class="panel">
-        <button id="restore" data-icon="floor" title="显示全部高度">全高</button>
-        <span id="layerValue"></span>
-        <button id="down" data-icon="minus" title="降低剖切面" aria-label="降低剖切面"></button>
-        <input id="height" type="range" min="0" value="43" max="43" aria-label="显示至本层">
-        <button id="up" data-icon="plus" title="升高剖切面" aria-label="升高剖切面"></button>
-        <button id="slice">仅本层</button>
+      <div id="controls">
+        <div id="dock" class="panel" hidden>
+          <button id="restore" data-icon="floor" title="显示全部高度">全高</button>
+          <span id="layerValue"></span>
+          <button id="down" data-icon="minus" title="降低剖切面" aria-label="降低剖切面"></button>
+          <input id="height" type="range" min="0" value="43" max="43" aria-label="显示至本层">
+          <button id="up" data-icon="plus" title="升高剖切面" aria-label="升高剖切面"></button>
+          <button id="slice">仅本层</button>
+        </div>
+        <div id="sectionBar" class="panel">
+          <div id="liftBar"><span>模拟抬升</span><div class="segments" id="grades" role="group" aria-label="模拟抬升高度"></div></div>
+          <button id="toggleCut" data-icon="floor" aria-controls="dock" aria-expanded="false"><span id="cutLabel">剖切</span></button>
+        </div>
       </div>
-      <div id="scale"><b>1 : 1</b><i></i><span></span></div>
-      <div id="hint">拖动旋转 · 滚轮缩放 · 右键平移 · 点击查方块</div>
-      <div id="toast" hidden></div>
+      <div id="scale"><i></i><span></span></div>
+      <div id="hint">拖动旋转　·　滚轮缩放　·　右键平移　·　点击查方块</div>
+      <div id="toast" role="status" hidden></div>
     </div>
   </div>
 </main>
 <dialog id="guide">
   <div><h2>查看长城</h2><button id="closeGuide" data-icon="close" aria-label="关闭"></button></div>
-  <p>整墙按模板 v11 逐格拼接。军驿院与铺房隔巡轮换。左侧「模拟抬升」可切换整墙和单栋的地基高度。楼间距离为展示缩短，图鉴材质和水面用于示意。点楼名或缩略图查看单栋，再点整墙全景返回。</p>
+  <p>整墙按模板 v11 逐格拼接，楼间距已缩短，材质和水面用于示意。点击楼名或目录缩略图查看单栋，点「整墙全景」返回。左上角可展开目录或建筑详情。</p>
   <dl>
+    <dt>渲染精度</dt><dd>1:1 使用屏幕原生分辨率，1:2 和 1:3 将模型画面的宽高各降到一半和三分之一。建筑尺寸、方块坐标和剖切高度均按原模板计算。</dd>
     <dt>旋转与平移</dt><dd>拖动旋转，右键或按住 Shift 拖动平移。双击聚焦，滚轮或双指缩放。</dd>
-    <dt>切层与拾取</dt><dd>上下键逐层剖切，单击方块查看材质和坐标。Y 0 是模板底板。</dd>
+    <dt>切层与拾取</dt><dd>展开下方「剖切」调节高度，或用上下键逐层剖切。单击方块查看材质和坐标。Y 0 是模板底板。</dd>
     <dt>接地</dt><dd>选择贴地、抬高 3、6 或 10 格。点击梯口看接阶，拖到负数层看门洞下方。水关的示意水面可单独开关。</dd>
     <dt>屋顶</dt><dd>单独提取楼顶范围，选择檐角、正脊或檐下观察半砖与楼梯。点击外观返回整楼。</dd>
     <dt>建筑与视角</dt><dd>左右键切换建筑。1 到 4 切换轴测、正面、侧面、俯视。R 重置。</dd>
@@ -934,8 +1054,8 @@ function pickFace(meshes,frame,sx,sy) {
 // 地面只作标尺。它始终位于模板下方，不参与选取、施工和方块计数。
 function drawBase(ctx,frame,meshes,grid) {
   const {width:w,height:h,cx,cy,k,right:r,up:u,eye:e}=frame;
-  const grad=ctx.createLinearGradient(0,0,0,h);
-  grad.addColorStop(0,'#f8f7f2');grad.addColorStop(.65,'#f1f0e9');grad.addColorStop(1,'#e6e9e2');
+  const grad=ctx.createRadialGradient(w/2,h*.48,0,w/2,h*.48,Math.hypot(w,h)*.56);
+  grad.addColorStop(0,'#2e4952');grad.addColorStop(.65,'#1c333c');grad.addColorStop(1,'#112128');
   ctx.fillStyle=grad;ctx.fillRect(0,0,w,h);
   if(e[1]<.018)return;
   const alpha=Math.min(1,e[1]*4.8);
@@ -952,7 +1072,7 @@ function drawBase(ctx,frame,meshes,grid) {
       for(let a=minX;a<midX+range;a+=step){ctx.moveTo(a,minZ);ctx.lineTo(a,midZ+range);}
       for(let a=minZ;a<midZ+range;a+=step){ctx.moveTo(minX,a);ctx.lineTo(midX+range,a);}
       ctx.lineWidth=.86/k;
-      ctx.strokeStyle=`rgba(77,101,90,${alpha*(step===cell ? .087 : .14)})`;
+      ctx.strokeStyle=`rgba(165,201,208,${alpha*(step===cell ? .06 : .11)})`;
       ctx.stroke();
     }
   }
@@ -960,8 +1080,8 @@ function drawBase(ctx,frame,meshes,grid) {
     if(!m.size)continue;
     const [x,,z]=m.offset,[a,,b,c,,d]=m.ext;
     const blob=ctx.createRadialGradient(0,0,0,0,0,1);
-    blob.addColorStop(0,`rgba(46,61,50,${alpha*.26})`);
-    blob.addColorStop(.66,`rgba(46,61,50,${alpha*.13})`);blob.addColorStop(1,'rgba(46,61,50,0)');
+    blob.addColorStop(0,`rgba(3,13,17,${alpha*.32})`);
+    blob.addColorStop(.66,`rgba(3,13,17,${alpha*.17})`);blob.addColorStop(1,'rgba(3,13,17,0)');
     ctx.save();ctx.translate(x+(a+c)/2,z+(b+d)/2);
     ctx.scale((c-a)*.75+1,(d-b)*.77+1);
     ctx.fillStyle=blob;ctx.fillRect(-1,-1,2,2);ctx.restore();
@@ -1174,12 +1294,12 @@ function softwareEngine(canvas) {
   const sun=basis(41,52);
   return {
     draw(meshes,frame,lines){
-      const w=canvas.width,h=canvas.height,ratio=w/frame.width;
+      const w=canvas.width,h=canvas.height,scaleX=w/frame.width,scaleY=h/frame.height;
       const image=ctx.createImageData(w,h),out=image.data,depth=new Float32Array(w*h);
       depth.fill(-Infinity);
-      const u=scaleV(frame.right,frame.k*ratio),v=scaleV(frame.up,-frame.k*ratio),n=frame.eye;
+      const u=scaleV(frame.right,frame.k*scaleX),v=scaleV(frame.up,-frame.k*scaleY),n=frame.eye;
       for(const m of meshes){
-        const ox=frame.cx*ratio+dot(u,m.offset),oy=frame.cy*ratio+dot(v,m.offset),oz=dot(n,m.offset);
+        const ox=frame.cx*scaleX+dot(u,m.offset),oy=frame.cy*scaleY+dot(v,m.offset),oz=dot(n,m.offset);
         const buf=m.data;
         for(let i=0;i<buf.length;i+=12) {
           const face=buf[i+6],c=face>>1,side=face&1,sign=side?1:-1;
@@ -1513,6 +1633,10 @@ const $=id=>document.getElementById(id);
 const stage=$('stage'),ink=$('ink'),base=$('backdrop');
 let model=$('model'),engine,hardware=false;
 const paths={
+  panel:'M3 4H21V20H3Z M9 4V20 M6 8V8.2 M6 12V12.2',
+  settings:'M3 6H8 M12 6H21 M8 4H12V8H8Z M3 17H13 M17 17H21 M13 15H17V19H13Z',
+  pin:'M4 10A8 8 0 1 1 20 10Q20 15 12 22Q4 15 4 10Z M9 10A3 3 0 1 1 15 10A3 3 0 1 1 9 10Z',
+  archive:'M2 4H22V9H2Z M4 9V20H20V9 M9 13H15',
   steps:'M2 18H8V12H14V6H22 M2 22H22V6',
   biome:'M2 5L8 2L16 5L22 2V19L16 22L8 19L2 22Z M8 2V19 M16 5V22',
   roof:'M2 14Q8 13 11 6V3 M13 3V6Q16 13 22 14L19 16H5Z M7 16V21 M17 16V21 M4 20H20',
@@ -1537,13 +1661,14 @@ function drawIcon(button) {
   canvas.style.width=canvas.style.height=size+'px';
   const ctx=canvas.getContext('2d');
   ctx.scale(3,3);ctx.lineWidth=1.7;ctx.lineCap=ctx.lineJoin='round';
-  ctx.strokeStyle=button.matches('#modes [aria-pressed=true]')?'#fff':'#365e52';
+  ctx.strokeStyle=button.getAttribute('aria-pressed')==='true'?'#edc182':'#bbcccf';
   ctx.stroke(new Path2D(paths[button.dataset.icon]));
 }
 function seal() {
   const ctx=$('seal').getContext('2d');
-  ctx.fillStyle='#ab4933';ctx.beginPath();ctx.roundRect(0,0,120,120,17);ctx.fill();
-  ctx.strokeStyle='#fff4df';ctx.lineWidth=5;ctx.lineJoin='round';ctx.lineCap='round';
+  ctx.strokeStyle='#edc182';ctx.lineWidth=4;ctx.lineJoin='round';ctx.lineCap='round';
+  ctx.beginPath();ctx.roundRect(2,2,116,116,19);ctx.stroke();
+  ctx.lineWidth=5;
   ctx.stroke(new Path2D('M12 95H108 M15 95V68H29V77H40V68H80V77H91V68H105V95 M40 68V42H80V68 M24 42Q48 39 52 23H68Q72 39 96 42Z M60 16V23 M49 68V52 M60 68V52 M71 68V52 M51 95V86A9 9 0 0 1 69 86V95'));
 }
 const meta={
@@ -1618,7 +1743,9 @@ let inContext=false;
 let layer=0,only=false,edges=false,gridOn=true,riverOn=true,hit=null;
 let yaw=0,pitch=0,zoom=1,dx=0,dy=0,focus=null,lens=0,angle='iso',meshes=[];
 let busy=false,dirty=false,ratio=1,timeout;
-const compact=()=>innerWidth<=860;
+let precision=1,showLabels=true;
+const smallScreen=matchMedia('(max-width:860px)');
+const compact=()=>smallScreen.matches;
 const scene=()=>mode==='rooms'?part.scenes[active]:null;
 const detail=()=>!inContext&&scene()?.inset;
 const maxY=()=>detail()?scene().cut:mode==='roof'?part.roof.stop:part.dims[1]-1;
@@ -1675,7 +1802,7 @@ function rebuild(){
   const summary=cutout()?`${detail()?'内饰':$('roofName').textContent} Y ${minY()}–${maxY()}`:`${part.dims.join(' × ')} 格`;
   $('spec').textContent=mode==='ground'?`模板底板 Y 0    /    模拟地面 Y ${-footing().drop}`:
     `${summary}    /    ${filtered?'当前 ':''}${fmt(main.count)} 个方块`;
-  if(part===panorama&&!filtered)$('spec').textContent='15 类建筑　/　1 格 1 方块　/　楼间距已缩短';
+  if(part===panorama&&!filtered)$('spec').textContent=`${catalog.length} 类建筑　·　${fmt(main.count)} 个方块　·　楼间距已缩短`;
   if(mode==='all'&&groundLevel>0)$('spec').textContent+=`　·　抬升 ${footing().drop} 格`;
   $('spec').title=cutout()?'坐标沿用整座建筑，计数仅含当前展示部分。':'X 长 × Y 高 × Z 宽。整墙含示意水面与外接墙。';
 }
@@ -1686,8 +1813,10 @@ function local(p,center=true){
 function camera(){
   const width=stage.clientWidth,height=stage.clientHeight;
   const axes=basis(yaw,pitch);
-  const top=compact()?(scene()?.inset?99:64):(scene()?.inset?126:90),below=compact()?76:102;
-  const availX=width-(compact()?55:105),availY=Math.max(90,height-top-below);
+  const short=innerHeight<=600;
+  const top=short?50:innerWidth<=610?122:scene()?.inset?130:98;
+  const below=short?54:compact()?120:104;
+  const availX=Math.max(1,width-(compact()?62:112)),availY=Math.max(1,height-top-below);
   if(!focus){
     const bounds=boundsFor(meshes,axes);
     const center=plus(scaleV(axes.right,(bounds.l+bounds.r)/2),scaleV(axes.up,(bounds.b+bounds.t)/2));
@@ -1722,11 +1851,28 @@ function draw(){
   $('scale').querySelector('i').style.width=blocks*f.k+'px';
   $('scale').querySelector('span').textContent=blocks+' 格';
 }
-function resize(){
-  ratio=hardware?clamp(devicePixelRatio,1.45,2):Math.min(1.4,devicePixelRatio);
-  for(const c of [ink,base,model]){
-    c.width=Math.round(stage.clientWidth*ratio);c.height=Math.round(stage.clientHeight*ratio);
+// 只调整模型缓冲区，投影、标注与拾取都使用画布的 CSS 坐标。
+function sizeModel(){
+  const width=Math.max(1,Math.round(base.width/precision));
+  const height=Math.max(1,Math.round(base.height/precision));
+  if(model.width!==width)model.width=width;
+  if(model.height!==height)model.height=height;
+}
+function setPrecision(value){
+  precision=value;
+  for(const button of $('quality').children){
+    button.setAttribute('aria-pressed',Number(button.dataset.quality)===value);
   }
+  sizeModel();
+  schedule();
+}
+function resize(){
+  ratio=devicePixelRatio||1;
+  for(const canvas of [ink,base]){
+    canvas.width=Math.max(1,Math.round(stage.clientWidth*ratio));
+    canvas.height=Math.max(1,Math.round(stage.clientHeight*ratio));
+  }
+  sizeModel();
   if((active<0&&angle!=='')||detail()||inContext)focus=null;
   schedule();
 }
@@ -1744,21 +1890,71 @@ function thumb(p,w=340,h=190){
   return c;
 }
 function listBuildings(){
-  for(const [i,p] of catalog.entries()){
-    const b=document.createElement('button');b.className='entry';
-    b.innerHTML=`<img alt=""><span><strong>${p.title}</strong><small>${meta[p.key]}</small></span>`;
-    b.onclick=()=>choose(i);
-    $('index').appendChild(b);
-    const img=b.querySelector('img');
-    if(p.thumb)img.src='data:image/webp;base64,'+p.thumb;
-    else setTimeout(()=>{img.src=thumb(p).toDataURL('image/webp',.94);},50+i*70);
+  const categories=[
+    ['关隘与通道',['pass','gate','water','stair2']],
+    ['楼台与城防',['chenghai_tower','enemy_tower','corner_tower','bastion','outpost','coast']],
+    ['烽火传讯',['beacon','signal']],
+    ['驻军与补给',['post_house','camp','lodge']]
+  ];
+  $('total').textContent=`共 ${catalog.length} 座`;
+  for(const [label,keys] of categories){
+    const group=document.createElement('details');
+    group.open=true;
+    group.innerHTML=`<summary>${label}<small>${keys.length}</small></summary><div class="category"></div>`;
+    $('index').append(group);
+    for(const key of keys){
+      const i=catalog.findIndex(p=>p.key===key);
+      const p=catalog[i];
+      const button=document.createElement('button');
+      button.className='entry';
+      button.dataset.index=i;
+      button.title=meta[key];
+      button.innerHTML=`<img alt=""><strong>${p.title}</strong>`;
+      button.onclick=()=>choose(i);
+      group.lastElementChild.append(button);
+      const img=button.querySelector('img');
+      if(p.thumb)img.src='data:image/webp;base64,'+p.thumb;
+      else setTimeout(()=>{
+        img.src=thumb(p).toDataURL('image/webp',.94);
+        if(id===i)$('detailImg').src=img.src;
+      },50+i*70);
+    }
+  }
+}
+function openPanel(open){
+  $('sidebar').hidden=!open;
+  $('scrim').hidden=!compact()||!open;
+  $('togglePanel').setAttribute('aria-expanded',open);
+  const label=open?'收起侧栏':$('catalogPanel').hidden?'打开建筑详情':'打开建筑目录';
+  $('togglePanel').title=label;
+  $('togglePanel').setAttribute('aria-label',label);
+}
+function showCatalog(show){
+  $('catalogPanel').hidden=!show;
+  $('detailPanel').hidden=show;
+  openPanel(!$('sidebar').hidden);
+  if(id<0)return;
+  const selected=$('index').querySelector(`[data-index="${id}"]`);
+  if(show){
+    selected.closest('details').open=true;
+    selected.scrollIntoView({block:'nearest'});
+  }else{
+    $('detailTitle').textContent=part.title;
+    $('purpose').textContent=meta[part.key];
+    const thumbnail=selected.querySelector('img');
+    if(thumbnail.src)$('detailImg').src=thumbnail.src;
+    else $('detailImg').removeAttribute('src');
   }
 }
 function option(text,sub,fn,number=null,pressed=false,type=mode){
   const el=document.createElement('button');el.className='option';el.dataset.type=type;
   el.innerHTML=(number!==null?`<b>${number}</b>`:'')+
     `<span>${text}${sub?`<small>${sub}</small>`:''}</span><i class="arrow">›</i>`;
-  el.onclick=fn;el.setAttribute('aria-pressed',pressed);$('entries').appendChild(el);
+  el.onclick=()=>{
+    fn();
+    if(compact())openPanel(false);
+  };
+  el.setAttribute('aria-pressed',pressed);$('entries').appendChild(el);
   return el;
 }
 function liftOptions(){
@@ -1784,12 +1980,13 @@ function liftOptions(){
 }
 function sidebar(){
   liftOptions();
-  const nav=$('index');
-  nav.classList.toggle('compact',mode!=='all');
-  [...nav.children].forEach((btn,i)=>{
-    btn.setAttribute('aria-pressed',i===id);
-  });
+  for(const button of $('index').querySelectorAll('.entry')){
+    button.setAttribute('aria-pressed',Number(button.dataset.index)===id);
+  }
   $('whole').setAttribute('aria-pressed',part===panorama);
+  $('buildings').setAttribute('aria-pressed',part!==panorama);
+  drawIcon($('whole'));
+  drawIcon($('buildings'));
   for(const b of $('modes').children){
     b.setAttribute('aria-pressed',part!==panorama&&b.dataset.mode===mode);drawIcon(b);
   }
@@ -1804,17 +2001,15 @@ function sidebar(){
   drawIcon($('locate'));
   let text=part.note,title=meta[part.key],foot='';
   if(part===panorama){
-    title='从澄海楼到临海台';
-    text='沿城墙经过两次转角，穿过关城和水关。点图上的楼名或左侧的建筑，查看内部、驻军与战利品。';
-    foot='楼间距与示意水面用于展示。游戏中楼位随地形、水域和墙长变化。';
     for(const [i,p] of catalog.entries()){
       const node=document.createElement('button');
       node.className='pin';node.dataset.type='landmark';node.dataset.index=i;
       node.textContent=p.title;node.onclick=()=>choose(i);$('pins').appendChild(node);
     }
+    return;
   }else if(mode==='all'){
     for(const [label,tab] of [[`${part.scenes.filter(s=>s.inset).length} 处内景`,'rooms'],[`${part.loot.length} 格箱桶`,'loot'],[`${part.guards.length} 个驻军点`,'guards'],[part.visit.name,'biome']]){
-      option(label,'',()=>select(tab)).classList.add('link');
+      option(label,'',()=>select(tab));
     }
     if(part.river)option(riverOn?'隐藏示意水面':'显示示意水面','',toggleRiver);
     if(part.key==='post_house'){
@@ -1870,6 +2065,7 @@ function sidebar(){
   }
   $('context').innerHTML=`<h3>${title}</h3><p>${text}</p>`;
   $('footnote').textContent=foot;
+  $('notes').hidden=!foot;
 }
 function clearPick(){
   hit=null;$('pick').hidden=true;
@@ -1878,11 +2074,15 @@ function controls(){
   $('height').min=minY();$('height').max=maxY();$('height').value=layer;
   $('height').style.setProperty('--percent',(100*(layer-minY())/Math.max(1,maxY()-minY()))+'%');
   $('layerValue').textContent='Y '+layer+' / '+maxY();
+  $('cutLabel').textContent=only?`单层 ${layer}`:layer<maxY()?`剖切 ${layer}`:'剖切';
   $('down').disabled=layer===minY();$('up').disabled=layer===maxY();
   $('showGrid').disabled=cutout();
   $('slice').setAttribute('aria-pressed',only);
   $('restore').setAttribute('aria-pressed',layer===maxY()&&!only);
   $('showGrid').setAttribute('aria-pressed',gridOn);$('edge').setAttribute('aria-pressed',edges);
+  $('showLabels').setAttribute('aria-pressed',showLabels);
+  $('showLabels').disabled=!$('pins').childElementCount;
+  $('pins').hidden=!showLabels;
   for(const b of $('angles').children)b.setAttribute('aria-pressed',b.dataset.camera===angle);
 }
 function setHeight(y){
@@ -1895,19 +2095,20 @@ function setPose(view,center=null,span=null){
 function choose(i){
   id=i;lastBuilding=i;part=catalog[id];riverOn=part.key!=='water';
   lootPage=0;select(mode,mode==='ground'&&part.ground.views.length?0:-1);
-  document.querySelector('aside').scrollTop=0;
+  showCatalog(false);
+  openPanel(!compact());
   $('details').scrollTop=0;
-  $('index').children[id].scrollIntoView({inline:'nearest',block:'nearest'});
 }
 function wholeWall(){
   id=-1;part=panorama;lootPage=0;riverOn=true;
   select('all');
-  document.querySelector('aside').scrollTop=0;
-  $('index').scrollTo(0,0);
+  showCatalog(true);
+  if(compact())openPanel(false);
 }
 function select(target,index=-1,context=false){
   if(part===panorama&&target!=='all'){
     id=lastBuilding;part=catalog[id];riverOn=part.key!=='water';
+    showCatalog(false);
   }
   const changed=mode!==target;
   inContext=context;
@@ -1946,19 +2147,7 @@ function select(target,index=-1,context=false){
   }
   if(mode==='loot'||mode==='guards'||mode==='biome')discoveryView();
   sidebar();controls();schedule(true);
-  if(changed){
-    document.querySelector('aside').scrollTop=0;
-    $('details').scrollTop=0;
-  }
-  if(compact()&&active>=0){
-    const chosen=$('entries').querySelector('[aria-pressed=true]');
-    if(chosen)$('entries').scrollLeft=chosen.offsetLeft-$('entries').offsetLeft;
-  }
-  if(mode==='loot'||mode==='guards'||mode==='biome'){
-    const container=document.querySelector('aside');
-    if(compact())$('details').scrollTop=0;
-    else if(container.scrollTop>0)container.scrollTop=Math.max(0,$('details').offsetTop-container.offsetTop-70);
-  }
+  if(changed||mode==='loot'||mode==='guards'||mode==='biome')$('details').scrollTop=0;
 }
 function toggleRiver(){riverOn=!riverOn;sidebar();schedule(true);}
 function setAngle(name){
@@ -2003,6 +2192,20 @@ function overlays(ctx,f,record=false){
   }
   if(mode==='biome')drawVisitArea(ctx,f);
   if(mode==='guards')drawSight(ctx,f);
+  if(!showLabels)return;
+  // 标签跟随投影移动；用屏幕上的实际位置给工具和展开的剖切栏留空。
+  const occupied=[];
+  if(part===panorama){
+    const origin=stage.getBoundingClientRect();
+    for(const key of ['titleBlock','angles','tools','viewOptions','sectionBar','dock']){
+      const rect=$(key).getBoundingClientRect();
+      if(!rect.width)continue;
+      occupied.push({
+        left:rect.left-origin.left-5,right:rect.right-origin.left+5,
+        top:rect.top-origin.top-5,bottom:rect.bottom-origin.top+5
+      });
+    }
+  }
   const used=[];
   [...$('pins').children].forEach(el=>{
     const i=Number(el.dataset.index);
@@ -2011,17 +2214,18 @@ function overlays(ctx,f,record=false){
       const [x,y]=xy(f,local(pos));
       const py=y-14;
       const width=el.textContent.length*14+26;
-      const visible=layer>=pos[1]-1&&x>width/2+8&&x<f.width-width/2-8&&py>70&&py<f.height-112
+      const visible=layer>=pos[1]-1&&x>width/2+8&&x<f.width-width/2-8&&py>38&&py<f.height-49
+        &&!occupied.some(r=>x+width/2>r.left&&x-width/2<r.right&&py>r.top&&py-27<r.bottom)
         &&!used.some(([a,b,w])=>Math.abs(a-x)<(w+width)/2+5&&Math.abs(b-py)<38);
       if(!record)el.hidden=!visible;
       if(!visible)return;
       used.push([x,py,width]);
       if(!record){el.style.left=x+'px';el.style.top=py+'px';}
-      ctx.save();ctx.strokeStyle='#27665b';ctx.lineWidth=1.25;
+      ctx.save();ctx.strokeStyle='#edc182';ctx.lineWidth=1.25;
       ctx.beginPath();ctx.moveTo(x,py-1);ctx.lineTo(x,y);ctx.stroke();
       if(record){
-        ctx.fillStyle='#206458';ctx.beginPath();ctx.roundRect(x-width/2,py-27,width,27,14);ctx.fill();
-        ctx.fillStyle='white';ctx.textAlign='center';ctx.font='bold 13px Microsoft YaHei';ctx.fillText(el.textContent,x,py-9);
+        ctx.fillStyle='#101d23';ctx.beginPath();ctx.roundRect(x-width/2,py-27,width,27,5);ctx.fill();ctx.stroke();
+        ctx.fillStyle='#ffebc9';ctx.textAlign='center';ctx.font='13px Microsoft YaHei';ctx.fillText(el.textContent,x,py-9);
       }
       ctx.restore();return;
     }
@@ -2108,11 +2312,35 @@ function events(){
     e.preventDefault();zoomAt(Math.exp(clamp(-e.deltaY*(e.deltaMode?16:1)*.0016,-.5,.5)),...point(e));
   },{passive:false});
   for(const b of $('modes').children)b.onclick=()=>{
-    if(part===panorama&&b.dataset.mode==='all')choose(lastBuilding);
-    else select(b.dataset.mode);
-    if(id>=0)$('index').children[id].scrollIntoView({inline:'nearest',block:'nearest'});
+    select(b.dataset.mode);
+    if(compact())openPanel(false);
   };
+  for(const button of $('quality').children){
+    button.onclick=()=>setPrecision(Number(button.dataset.quality));
+  }
+  $('togglePanel').onclick=()=>openPanel($('sidebar').hidden);
+  $('scrim').onclick=()=>openPanel(false);
+  $('backIndex').onclick=()=>showCatalog(true);
+  $('buildings').onclick=()=>{
+    if(part===panorama)choose(lastBuilding);
+    showCatalog(false);
+    openPanel(true);
+  };
+  smallScreen.addEventListener('change',()=>openPanel(!compact()));
   $('whole').onclick=wholeWall;
+  function expand(button,expanded){
+    const panel=$(button.getAttribute('aria-controls'));
+    if(panel.hidden===!expanded)return;
+    panel.hidden=!expanded;
+    button.setAttribute('aria-expanded',expanded);
+    schedule();
+  }
+  $('toggleCut').onclick=()=>expand($('toggleCut'),$('dock').hidden);
+  $('settings').onclick=()=>expand($('settings'),$('viewOptions').hidden);
+  document.addEventListener('pointerdown',event=>{
+    if(!$('tools').contains(event.target))expand($('settings'),false);
+  });
+  $('showLabels').onclick=()=>{showLabels=!showLabels;controls();schedule();};
   for(const b of $('angles').children)b.onclick=()=>setAngle(b.dataset.camera);
   $('help').onclick=()=>$('guide').showModal();
   $('closeGuide').onclick=()=>$('guide').close();
@@ -2136,14 +2364,19 @@ function events(){
     }catch{tell('可使用浏览器全屏快捷键 F11');}
   };
   document.addEventListener('keydown',e=>{
-    if($('guide').open||e.altKey||e.metaKey||e.ctrlKey||e.target=== $('height'))return;
+    if(document.querySelector('dialog[open]')||e.altKey||e.metaKey||e.ctrlKey)return;
+    if(e.key==='Escape'){
+      if(compact())openPanel(false);
+      expand($('settings'),false);
+      clearPick();schedule();
+    }
+    if(e.target===$('height'))return;
     if(e.key==='ArrowDown'||e.key==='ArrowUp'){
       e.preventDefault();setHeight(layer+(e.key==='ArrowUp'?1:-1));
     }
     if(e.key==='ArrowRight'||e.key==='ArrowLeft')choose((id+(e.key==='ArrowRight'?1:-1)+catalog.length)%catalog.length);
     if(['r','R'].includes(e.key))select(mode,active,inContext);
     if('1234'.split('').includes(e.key))setAngle(['iso','front','side','top'][Number(e.key)-1]);
-    if(e.key==='Escape'){clearPick();schedule();}
   });
 }
 function save(){
@@ -2155,16 +2388,16 @@ function save(){
   try{
     model.width=out.width;model.height=out.height;engine.draw(meshes,f,edges);
     ctx.drawImage(model,0,0,w,h);overlays(ctx,f,true);
-    ctx.fillStyle='#22483f';ctx.font='bold 22px SimSun,serif';
+    ctx.fillStyle='#f7f1e4';ctx.font='bold 22px SimSun,serif';
     ctx.fillText(part.title+'　'+$('sub').textContent,22,33);
     ctx.font='13px Microsoft YaHei';ctx.fillText($('spec').textContent,22,57);
-    ctx.fillText('长城营造图鉴   /   1 : 1   /   '+(only?'仅看':'显示至')+' Y '+layer,22,h-21);
+    ctx.fillText('长城营造图鉴   /   '+(only?'仅看':'显示至')+' Y '+layer,22,h-21);
     out.toBlob(blob=>{
       if(!blob){tell('导出失败');return;}
       const a=document.createElement('a');a.href=URL.createObjectURL(blob);
       a.download=part.title+'-'+($('sub').textContent||mode)+'-Y'+layer+'.png';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),15000);
     });
-  }finally{resize();draw();}
+  }finally{sizeModel();draw();}
 }
 seal();
 document.querySelectorAll('[data-icon]').forEach(drawIcon);
@@ -2181,7 +2414,9 @@ new ResizeObserver(resize).observe(stage);
 resize();
 
 </script>
-<dialog id="interiors" style="width:96vw;height:94vh;background:#f3ecdd;border:0;padding:0;border-radius:12px"><div style="display:flex;align-items:center;justify-content:space-between;height:44px;padding:0 18px;color:#333;font-weight:600">历次陈设对照 · 模板 v8<button id="back" style="color:#285849;padding:6px 12px">返回长城 ×</button></div><iframe title="楼台陈设" style="width:100%;height:calc(100% - 44px);border:none"></iframe></dialog>
+<dialog id="interiors">
+  <div>历次陈设对照 · 模板 v8<button id="back">返回长城 ×</button></div>
+  <iframe title="楼台陈设" style="width:100%;height:calc(100% - 44px);border:none"></iframe></dialog>
 <script>
 const archiveDialog=document.getElementById('interiors');
 document.getElementById('archive').onclick=()=>{
