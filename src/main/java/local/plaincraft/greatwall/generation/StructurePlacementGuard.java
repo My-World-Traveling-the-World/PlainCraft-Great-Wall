@@ -2,20 +2,26 @@ package local.plaincraft.greatwall.generation;
 
 import java.util.concurrent.ConcurrentHashMap;
 import local.plaincraft.greatwall.model.WallTypes.Bounds;
+import local.plaincraft.greatwall.model.WallTypes.SiteId;
 
 /** 按已编译墙列的真实三维范围取消冲突结构；每个世界独立持有，不扩大精采范围。 */
 public final class StructurePlacementGuard {
     public static final int MARGIN = 16;
     private final ConcurrentHashMap<Long, Columns> columns = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Long, int[]> clearanceBorders = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<SiteId, Integer> buildingDecks = new ConcurrentHashMap<>();
 
     boolean hasFootprint(int x, int z) { return columns.containsKey(key(x, z)); }
 
     void publishBorder(int x, int z, WallClearance.Outline outline) {
+        // 同楼的马道与底板常在不同区块。新发计划和重开读盘都在这里恢复冻结的马道层。
+        outline.footings.publishDecks(buildingDecks);
         var heights = outline.edgeHeights();
         if (heights == null) clearanceBorders.remove(key(x, z));
         else clearanceBorders.put(key(x, z), heights);
     }
+
+    Integer buildingDeck(SiteId site) { return buildingDecks.get(site); }
 
     /** 只读本世界冻结的施工计划，包含斜对角的一格收坡，邻块无需加载。 */
     int[][] bordersAround(int x, int z) {

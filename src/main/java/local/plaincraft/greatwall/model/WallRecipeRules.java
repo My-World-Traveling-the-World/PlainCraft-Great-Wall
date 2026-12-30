@@ -32,7 +32,9 @@ public final class WallRecipeRules {
     private static final int FIRST_NARROW_PASS_ROUTING = 20;
     // 低缓走廊与短水面共同评分，海洋按实测长度收口，水关可跨段共用楼址。
     private static final int FIRST_WATER_PASS_ROUTING = 21;
-    public static final int LAND_FIRST_PLANNING = FIRST_WATER_PASS_ROUTING;
+    // 岸线选址、过水孔位和陡坡绕行会改变站表。已冻结的 v21 世界继续按原路线续建。
+    private static final int FIRST_SHORE_ROUTING = 22;
+    public static final int LAND_FIRST_PLANNING = FIRST_SHORE_ROUTING;
 
     private WallRecipeRules() {}
 
@@ -60,6 +62,10 @@ public final class WallRecipeRules {
 
     public static boolean waterPassRouting(WallTypes.GenerationConfig config) {
         return config.algorithmVersion() >= FIRST_WATER_PASS_ROUTING;
+    }
+
+    public static boolean shoreRouting(WallTypes.GenerationConfig config) {
+        return config.algorithmVersion() >= FIRST_SHORE_ROUTING;
     }
 
     public static boolean usesAuthoredTemplates(int version) {

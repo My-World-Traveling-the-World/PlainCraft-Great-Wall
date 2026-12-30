@@ -15,6 +15,9 @@ final class LandCorridor {
     private static final int STEP = 8;
     private static final int LAST = 2048 / STEP;
     private static final int TURN = 6;
+    // 起点两翼各试一条山肩，最远横移 48 格，保持一段直线再收回，避免满舵直接反向。
+    private static final int START_SHOULDER = 48;
+    private static final int START_RETURN = 2 + 2 * (START_SHOULDER / TURN) + ImportedSiteGeometry.STRAIGHT / STEP;
     // 让路线在水面前按已证实的岸线提前横移。每格奖励保持低于硬障碍冲突，
     // 只改变候选顺序，不放宽转向上限和水体判定。
     private static final int BANK_PULL_WEIGHT = 128;
@@ -33,7 +36,7 @@ final class LandCorridor {
     private final int startQ8, endQ8, turnQ8;
     private final int[] left = new int[LAST + 1], right = new int[LAST + 1];
     private final int[] offsetsQ8 = new int[LAST + 1], ground = new int[LAST + 1];
-    private final int[] candidates = new int[NEAR.length + 6];
+    private final int[] candidates = new int[NEAR.length + 8];
     private Path[] previous = new Path[candidates.length], current = new Path[candidates.length];
     // 缓存键保留真实Q8横坐标，同一采样点才合并，不能把相邻小数列借作同一份地形。
     private final int[] columns = new int[candidates.length * (CROSS.length + 2)];
@@ -54,6 +57,12 @@ final class LandCorridor {
     private final boolean crossSeam;
     private final boolean contour;
     private final boolean narrowPasses;
+    private final boolean levelStart;
+    private final boolean preferLowlands;
+    private final boolean[] mountain = new boolean[columns.length];
+    private boolean exposed, openPlain;
+    private int sweep;
+    private boolean steepStart;
     private final int oceanLimitQ8;
     private final boolean[] gentle = new boolean[LAST + 1];
 
@@ -68,20 +77,24 @@ final class LandCorridor {
 
     LandCorridor(GreatWallConfig.Semantic parameters, int start, int end, int firstStation, int stationStride,
             boolean crossSeam) {
-        this(parameters, start, end, firstStation, stationStride, crossSeam, null);
+        this(parameters, start, end, firstStation, stationStride, crossSeam, null, false);
     }
 
     LandCorridor(GreatWallConfig.Semantic parameters, int start, int end, int firstStation, int stationStride,
-            GenerationConfig config) {
-        this(parameters, start, end, firstStation, stationStride, WallRecipeRules.groundedApproaches(config), config);
+            GenerationConfig config, boolean firstSegment) {
+        this(parameters, start, end, firstStation, stationStride, WallRecipeRules.groundedApproaches(config),
+                config, firstSegment);
     }
 
     private LandCorridor(GreatWallConfig.Semantic parameters, int start, int end, int firstStation, int stationStride,
-            boolean crossSeam, GenerationConfig config) {
+            boolean crossSeam, GenerationConfig config, boolean firstSegment) {
         this.parameters = parameters;
         this.crossSeam = crossSeam;
         this.contour = config != null && WallRecipeRules.contourRouting(config);
         this.narrowPasses = config != null && WallRecipeRules.narrowPassRouting(config);
+        this.preferLowlands = config != null && WallRecipeRules.shoreRouting(config);
+        this.levelStart = firstSegment && preferLowlands
+                && WallRecipeRules.usesAuthoredTemplates(config.templateVersion());
         this.oceanLimitQ8 = config != null && WallRecipeRules.waterPassRouting(config)
                 ? parameters.oceanBreakLengthBlocks() * 256 : 0;
         this.firstStation = firstStation;
@@ -104,12 +117,15 @@ final class LandCorridor {
     static final class Guides {
         private final int[] left, right, bypass;
         private final boolean[] gentle;
+        private final boolean steepStart, openPlain;
         private final int maximumCertifiedShore;
 
         private Guides(LandCorridor corridor) {
             left = corridor.left.clone();
             right = corridor.right.clone();
             gentle = corridor.gentle.clone();
+            steepStart = corridor.steepStart;
+            openPlain = corridor.openPlain;
             maximumCertifiedShore = corridor.maximumCertifiedShore;
             bypass = corridor.bypass == null ? null : new int[LAST + 1];
             if (bypass != null) {
@@ -128,6 +144,8 @@ final class LandCorridor {
         System.arraycopy(guides.left, 0, left, 0, left.length);
         System.arraycopy(guides.right, 0, right, 0, right.length);
         System.arraycopy(guides.gentle, 0, gentle, 0, gentle.length);
+        steepStart = guides.steepStart;
+        openPlain = guides.openPlain;
         maximumCertifiedShore = guides.maximumCertifiedShore;
         beginRouting();
     }
@@ -147,16 +165,25 @@ final class LandCorridor {
     }
 
     boolean accept(int height, boolean obstacle, boolean wet, boolean marine) {
+        return accept(height, obstacle, wet, marine, false);
+    }
+
+    boolean accept(int height, boolean obstacle, boolean wet, boolean marine, boolean summit) {
         if (coarse()) {
-            if (bypass.accept(height, obstacle, wet)) beginRouting();
+            if (bypass.accept(height, obstacle, wet, summit)) beginRouting();
             return false;
         }
         if (!routing) {
             if (contour && !surveyOnly && side == 0) {
                 // 首轮已查中线和两翼。平缓地带和同高水面只复核近线，岸线、断崖及转向处保留全部横移。
                 if (probe == 0) {
+                    exposed |= summit;
                     ground[station] = height;
                     gentle[station] = !obstacle;
+                    if (levelStart && station < START_RETURN && !obstacle) {
+                        int descent = Math.max(0, station * STEP - ImportedSiteGeometry.STRAIGHT) / 2;
+                        steepStart |= ground[0] - height > descent + WallGrade.BASE_ALLOWANCE;
+                    }
                 } else {
                     gentle[station] &= !obstacle && wet == wetCenter && Math.abs(height - ground[station]) <= 2;
                 }
@@ -175,6 +202,7 @@ final class LandCorridor {
         obstacles[probe] = obstacle;
         water[probe] = wet;
         ocean[probe] = marine;
+        mountain[probe] = summit;
         if (++probe < columnCount) return false;
         if (crossSeam && probe == primaryColumns) {
             // 分片和顺序评分使用完全相同的追加条件。两侧分别检查，平地沿用原有五点。
@@ -260,11 +288,14 @@ final class LandCorridor {
                 }
             }
         }
-        // 平原复用已有中线取证。只有存在明显起伏时才沿两侧找山口，远岸另走岸线包络。
-        if ((highFill || (long) highest - lowest > 64) && Math.max(Math.abs(startQ8), Math.abs(endQ8)) <= 512 * 256) {
-            bypass = new TerrainBypass(startQ8 / 256, endQ8 / 256, contour ? ground : null, narrowPasses);
+        // 缓慢爬上宽阔山顶可能完全不触发填方。此时也比较轴线两侧的低地和鞍部。
+        long relief = (long) highest - lowest;
+        if ((highFill || relief > 64 || preferLowlands && (exposed || relief > 8))
+                && Math.max(Math.abs(startQ8), Math.abs(endQ8)) <= 512 * 256) {
+            bypass = new TerrainBypass(startQ8 / 256, endQ8 / 256, contour ? ground : null, narrowPasses, preferLowlands);
             return;
         }
+        openPlain = preferLowlands && startQ8 == 0 && endQ8 == 0 && lowest <= highest && maximumCertifiedShore == 0;
         beginRouting();
     }
 
@@ -292,6 +323,18 @@ final class LandCorridor {
         columnIndexes.clear();
         add(Math.clamp(endQ8, low, high));
         for (int near : gentle[station] ? GENTLE : NEAR) add(Math.clamp(near * 256, low, high));
+        if (openPlain) {
+            // 同等平缓时给长直段一条缓弧，起终点的 16 格平接线保持原切向。任何填高或碰撞照常扣分。
+            double t = Math.clamp((station - 2) / (double) (LAST - 4), 0, 1);
+            sweep = (int) Math.round(24 * 256 * (1 - StrictMath.cos(2 * StrictMath.PI * t)));
+            add(sweep);
+            add(-sweep);
+        }
+        if (steepStart && station < START_RETURN) {
+            int shoulder = Math.min(START_SHOULDER * 256, Math.min(from, (START_RETURN - station) * turnQ8));
+            add(Math.clamp(-shoulder, low, high));
+            add(Math.clamp(shoulder, low, high));
+        }
         if (crossSeam) {
             // 接缝两侧已核准的低地候选留到山肩之外。和原线同时打分，避免出缝十六格即被迫切回山体。
             int offset = station <= LAST / 2 ? startQ8 : endQ8;
@@ -351,6 +394,12 @@ final class LandCorridor {
             low = Math.min(low, heights[index]);
         }
         int target = Math.max(ground, high - (WallGrade.NORMAL_HEIGHT - WallGrade.BODY_HEIGHT));
+        long crest = 0;
+        if (preferLowlands && !water[center]) {
+            int shoulder = Math.max(heights[columnIndexes.get(offset - WING * 256)],
+                    heights[columnIndexes.get(offset + WING * 256)]);
+            crest = (mountain[center] ? 384 : 0) + Math.max(0L, (long) ground - shoulder - 1) * 192;
+        }
         if (station == 0) return new Path(null, startQ8, ground, 0, 0, 0,
                 ocean[center] ? STEP * 256 : 0, 0, target, 0);
         Path best = null;
@@ -361,6 +410,8 @@ final class LandCorridor {
             long bankPull = bankTarget == 0 ? 0 : -Math.abs((long) offset - bankTarget) * BANK_PULL_WEIGHT / 256;
             int lengthQ8 = Math.toIntExact(FixedMath.hypotQ8(STEP * 256L, offset - prior.offsetQ8));
             int reach = lengthQ8 / (2 * 256);
+            // 澄海楼出口的水平直墙不能用来消化高差。第三步斜出时，超出直墙的弧长仍可接坡。
+            if (levelStart && station * STEP <= ImportedSiteGeometry.STRAIGHT) reach -= STEP / 2;
             int oceanRun = ocean[center] ? prior.oceanQ8 + lengthQ8 : 0;
             long waterCost = waterCost(prior, run, wetWings, oceanRun);
             int raised = Math.max(target, prior.raised - reach);
@@ -368,7 +419,7 @@ final class LandCorridor {
                     + (long) (high - low) * 96;
             var path = new Path(prior, offset, ground, prior.conflicts + (obstacles[center] ? 1 : 0),
                     run, Math.max(prior.longest, run), oceanRun,
-                    prior.score + terrainScore(prior, offset, ground) + bankPull - fill - waterCost,
+                    prior.score + terrainScore(prior, offset, ground) + bankPull - fill - waterCost - crest,
                     raised, reach);
             if (best == null || path.betterThan(best)) best = path;
         }
@@ -445,7 +496,7 @@ final class LandCorridor {
         return parameters.ridgeSlopeWeight() * Math.min(1024L, Math.abs(rise) * 256 / STEP)
                 + parameters.ridgeAccumulatedSlopeWeight() * Math.max(0, rise) * 256 / STEP
                 + parameters.ridgeTurnWeight() * (long) turn / STEP
-                + parameters.ridgeDepartureWeight() * (long) Math.abs(offset) / 512;
+                + parameters.ridgeDepartureWeight() * (long) Math.abs(Math.abs(offset) - sweep) / 512;
     }
 
     private record Path(Path previous, int offsetQ8, int ground, int conflicts,

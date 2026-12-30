@@ -251,7 +251,8 @@ public final class WorldBootstrap implements AutoCloseable {
                                     inputs.foundation(), inputs.structures() != null, inputs.sanctuaryAvoidance(),
                                     WallRecipeRules.landFirst(authorization.config()), rootWindow, inputs.riverWater(),
                                     WallRecipeRules.waterPassRouting(authorization.config())
-                                            ? settings.parameters().oceanBreakLengthBlocks() : 0);
+                                            ? settings.parameters().oceanBreakLengthBlocks() : 0,
+                                    WallRecipeRules.shoreRouting(authorization.config()));
                             rootSearchStartedAt = System.nanoTime();
                             advance(search, lanes.getFirst(), authorization, inputs);
                         }

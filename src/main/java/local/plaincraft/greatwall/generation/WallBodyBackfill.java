@@ -28,9 +28,6 @@ public final class WallBodyBackfill {
     // 单刻耗时只在刷新峰值时记录。
     private static final boolean PEAK_TIMINGS = "on".equalsIgnoreCase(
             System.getProperty("greatwall.backfillPeakTimings", "off"));
-    /** 没有可续建工作时节流，避免每刻重扫候选队列。 */
-    private static final int DRAIN_INTERVAL_TICKS = 10;
-
     /** 计划先落盘再发布。重开后从同一存档补读尚未进入缓存的计划。 */
     public interface PlanStore {
         java.util.Optional<ChunkWritePlan> read(ChunkKey owner) throws java.io.IOException;
@@ -332,12 +329,22 @@ public final class WallBodyBackfill {
             return;
         }
         var marker = chunk.getAttached(TerrainMarkers.PRODUCTION);
+        if (marker == null && dismissEmpty(level, state, plan)) return;
+        if (marker != null) WallPlanSupport.restoreFootings(chunk, plan, WallClearance.published(level));
         if (PublishedPlanPainter.preserveCompleted(level, FORCE_REPAIR.contains(key), marker, plan)
                 && state.work.finish(key, plan.hash(), () -> WallWorldgenPlanCache.peek(level, key) == plan)) {
             HINTS.record(key);
             return;
         }
         state.work.retry(key);
+    }
+
+    private static boolean dismissEmpty(ServerLevel level, State state, ChunkWritePlan plan) {
+        if (!plan.voxels().isEmpty()) return false;
+        var key = plan.owner();
+        if (!state.work.dismissEmpty(plan, () -> WallWorldgenPlanCache.peek(level, key) == plan)) return false;
+        FORCE_REPAIR.remove(key);
+        return true;
     }
 
     /** 卸载仅移出本轮候选。下一次加载会核实真实进度，跨刻游标自行核对区块实例。 */
@@ -353,9 +360,9 @@ public final class WallBodyBackfill {
         State state = STATES.get(level);
         if (state == null || (state.active == null && state.work.pending.isEmpty())) return;
         if (WholeStructureRemoval.awaitingConfiguration(level)) return;
+        if (state.active == null && !state.work.beginRound()) return;
         // 空闲节流不取时钟；实际有工作才计完整回调，包含排队、落块、结案和放行。
-        boolean measure = PEAK_TIMINGS && (state.active != null
-                || state.tick + 1 >= DRAIN_INTERVAL_TICKS && !state.work.pending.isEmpty());
+        boolean measure = PEAK_TIMINGS;
         ChunkKey resumedOwner = measure && state.active != null ? state.active.key() : null;
         long tickStarted = measure ? System.nanoTime() : 0L;
         try {
@@ -363,15 +370,12 @@ public final class WallBodyBackfill {
                 advanceActive(level, state, System.nanoTime());
                 return;
             }
-            if (++state.tick < DRAIN_INTERVAL_TICKS) return;
-            state.tick = 0;
             long startedAt = System.nanoTime();
             // 候选排序、查块和落块共用本刻额度，扫描到期时保留迭代位置。
             BooleanSupplier expired = () -> System.nanoTime() - startedAt >= DRAIN_BUDGET_NANOS;
             List<ChunkKey> candidates = nearestFirst(level, state, MAX_DRAIN_CHECKS, expired);
             long selectionNanos = BACKFILL_TIMINGS ? System.nanoTime() - startedAt : 0L;
             int inspected = state.work.candidates.inspect(candidates, expired, key -> tryStart(level, state, key));
-            if (state.work.candidates.hasContinuation()) state.tick = DRAIN_INTERVAL_TICKS - 1;
             if (state.active != null) advanceActive(level, state, startedAt);
             if (!state.work.pending.isEmpty() && ++drainsSinceLog >= 200) {
                 drainsSinceLog = 0;
@@ -399,15 +403,11 @@ public final class WallBodyBackfill {
             requestPlanRead(level, state, key);
             return false;
         }
-        if (plan.voxels().isEmpty() && WholeStructureRemoval.sanctuaries(level).intersects(
-                key.x() * 16, key.z() * 16, key.x() * 16 + 16, key.z() * 16 + 16)) {
-            // 保护圆内裁成空计划后撤下本次待办，不能写完成章或把空块当成失败持续重试。
-            synchronized (state.work) {
-                if (session.get(key) == plan) {
-                    state.work.unload(key);
-                    FORCE_REPAIR.remove(key);
-                }
-            }
+        if (plan.voxels().isEmpty() && (chunk.getAttached(TerrainMarkers.PRODUCTION) == null
+                || WholeStructureRemoval.sanctuaries(level).intersects(
+                key.x() * 16, key.z() * 16, key.x() * 16 + 16, key.z() * 16 + 16))) {
+            // 补读和迟到的发布也会送来空计划。保护区外已有旧章的区块仍按修订流程处理。
+            dismissEmpty(level, state, plan);
             return false;
         }
         var cursor = createSettlement(level, chunk, key, plan,
@@ -444,8 +444,6 @@ public final class WallBodyBackfill {
                     if (!state.work.finish(key, active.hash(), () -> active.current(level))) return;
                     FORCE_REPAIR.remove(key);
                     HINTS.record(key);
-                    // 已有进展时下一刻可选新块；只有等区块或读盘时才节流。
-                    state.tick = DRAIN_INTERVAL_TICKS - 1;
                     if (++state.repairs == 1 || state.repairs % 64 == 0) {
                         GreatWallMod.LOGGER.info("[GreatWall:施工] 已加载区块补建结案 repairs={} pending={} settled={}",
                                 state.repairs, state.work.pending.size(), state.work.completed.size());
@@ -507,6 +505,8 @@ public final class WallBodyBackfill {
         // 强制重画请求必须保留到成功，否则暂停后会误用上一次完工证据。
         boolean forcedRepair = FORCE_REPAIR.contains(key);
         var existingMarker = chunk.getAttached(TerrainMarkers.PRODUCTION);
+        // 区块加载早于异步计划回读时，从结案入口补做一次实际接地保护。
+        if (existingMarker != null) WallPlanSupport.restoreFootings(chunk, plan, WallClearance.published(level));
         return new WallSettlementCursor<>(plan, new WallSettlementCursor.Boundary<BlockState>() {
             private final java.util.concurrent.atomic.AtomicBoolean released = new java.util.concurrent.atomic.AtomicBoolean();
             private java.util.concurrent.CompletableFuture<WallPlanSupport.Prepared> preparation;
@@ -585,6 +585,9 @@ public final class WallBodyBackfill {
                 &&local.plaincraft.greatwall.component.ImportedSiteGeometry.enabled(services.recipe());
         return new PublishedPlanPainter.World<BlockState>() {
             private int nextEntity;
+            private final StructurePlacementGuard structures = WallClearance.published(level);
+            private final WallFooting footing = initial && WallFooting.enabled(level) ? prepared.footing(chunk,
+                    structures, WholeStructureRemoval.sanctuaries(level)) : null;
             private final WallClearance clearance = initial ? prepared.clearance(chunk,
                     WallClearance.published(level), WholeStructureRemoval.sanctuaries(level)) : null;
             public boolean validHeight(int y) { return !level.isOutsideBuildHeight(y); }
@@ -611,12 +614,15 @@ public final class WallBodyBackfill {
             public boolean trackOnlyEntityPositions() { return true; }
             public Set<Point3i> trackedEntityPositions() { return prepared.entityPositions(); }
             public void finish(java.util.Set<Point3i> satisfied,boolean complete) {
+                if (complete && footing != null) prepared.ground(chunk, structures, footing, this, () -> false);
                 // 跨刻时实体位置可能已变；重试该块，不能把模板数据装到别的方块上。
                 WallPlanSupport.requireCurrentEntityBlocks(chunk, plan, satisfied, prepared);
                 WallPlanSupport.writeBlockEntities(chunk,plan,satisfied);
                 WallPlanSupport.writeMarkers(chunk,plan,complete,prepared);
             }
             public boolean finish(java.util.Set<Point3i> satisfied, boolean complete, BooleanSupplier shouldYield) {
+                if (complete && footing != null && !prepared.ground(chunk, structures, footing, this, shouldYield))
+                    return false;
                 if (complete && clearance != null && !clearance.advance(chunk, shouldYield)) return false;
                 nextEntity = WallPlanSupport.writeBlockEntities(chunk, plan, satisfied, prepared, nextEntity,
                         16, shouldYield);
@@ -666,7 +672,6 @@ public final class WallBodyBackfill {
         /** 从完工提示恢复、等待区块加载后核验的记录。 */
         final Set<ChunkKey> doneHint = ConcurrentHashMap.newKeySet();
         ActiveBackfill active;
-        int tick;
         int repairs;
         long measuredDrainTicks;
         long maxDrainNanos;

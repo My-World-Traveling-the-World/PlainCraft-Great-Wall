@@ -9,6 +9,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiFunction;
+import local.plaincraft.greatwall.component.ImportedSiteGeometry;
 import local.plaincraft.greatwall.geometry.FixedMath;
 import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
@@ -198,6 +199,44 @@ class RouteStageTest {
     }
 
     @ParameterizedTest
+    @ValueSource(ints = {-1, 1})
+    void descendingFromTheLevelTowerExitUsesTheGentlerShoulder(int side) {
+        var origin = productionRecipe().axis().origin();
+        BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) -> {
+            int shoulder = Math.clamp(side * (z - origin.z()) - 12, 0, 20);
+            int descent = Math.clamp((x - origin.x() - shoulder) / 2, 0, 48);
+            return AnalyticTerrainOracle.dry(112 - descent);
+        };
+        var old = start(productionRecipe(21), 1);
+        int oldCalls = sampleLast(terrain);
+        var serial = start(productionRecipe(22), 1);
+        int calls = sampleLast(terrain);
+        var parallel = start(productionRecipe(22), 4);
+        int parallelCalls = 0;
+        while (!queue.isEmpty()) parallelCalls += sampleLast(terrain);
+        assertEquals(serial.join(), parallel.join());
+        assertEquals(calls, parallelCalls);
+        assertTrue(calls <= oldCalls + 256, "只在澄海楼出口复核两条山肩");
+        var route = serial.join();
+        assertEquals(old.join().end().point(), route.end().point());
+        assertEquals(0, route.degradation());
+        // 轴向 96 格处已经离开接楼曲线。按两格一级计算水平楼口强制带来的最低额外填高。
+        for (var path : new RouteShape[]{old.join(), route}) {
+            var point = path.points().get(96);
+            int x = FixedMath.floorBlock(point.xQ8()), z = FixedMath.floorBlock(point.zQ8());
+            int available = (int) (path.localSQ8().get(96) / 256) - ImportedSiteGeometry.STRAIGHT;
+            int fill = Math.max(0, 112 - available / 2 - terrain.apply(x, z).groundTopY());
+            if (path == old.join()) {
+                assertEquals(origin.z(), z, "算法 21 仍按原中线下坡");
+                assertEquals(12, fill);
+            } else {
+                assertTrue(side * (z - origin.z()) > 12);
+                assertEquals(0, fill);
+            }
+        }
+    }
+
+    @ParameterizedTest
     @ValueSource(ints = {0, 4, 32})
     void aShortLakeCompetesWithFlatBanksAndCliffsOnTheSameTerrain(int bankRise) {
         var origin = productionRecipe().axis().origin();
@@ -209,7 +248,7 @@ class RouteStageTest {
             if (u < 896 || u >= 1056) return plain;
             return Math.abs(z - origin.z()) < 60 ? water : bank;
         };
-        for (int algorithm : new int[]{20, 21}) {
+        for (int algorithm : new int[]{20, 21, 22}) {
             var recipe = productionRecipe(algorithm);
             var serial = start(recipe, 1);
             sampleLast(terrain);
@@ -223,11 +262,44 @@ class RouteStageTest {
                 highest = Math.max(highest, WallGrade.surface(column));
             }
             System.out.printf("water-pass algorithm=%d bankRise=%d wet=%d highest=%d%n", algorithm, bankRise, wet, highest);
-            if (algorithm == 21 && bankRise == 32) {
+            if (algorithm >= 21 && bankRise == 32) {
                 assertEquals(160, wet);
                 assertEquals(64, highest);
             } else assertEquals(0, wet);
         }
+    }
+
+    @Test void longGentleClimbPrefersAReachableLowPassOverASummit() {
+        var origin = productionRecipe().axis().origin();
+        BiFunction<Integer, Integer, ColumnSample> hill = (x, z) -> {
+            int rise = Math.max(0, 40 - Math.abs(x - origin.x() - 1024) / 12);
+            int shoulder = Math.max(0, Math.abs(z - origin.z()) - 48) / 2;
+            return AnalyticTerrainOracle.dry(68 + Math.max(0, rise - shoulder));
+        };
+        var old = start(productionRecipe(21), 1);
+        sampleLast(hill);
+        var serial = start(productionRecipe(22), 1);
+        sampleLast(hill);
+        var parallel = start(productionRecipe(22), 4);
+        while (!queue.isEmpty()) sampleLast(hill);
+        assertEquals(serial.join(), parallel.join());
+        assertEquals(old.join().end(), serial.join().end());
+        var high = old.join().points().get(1024);
+        assertEquals(108, hill.apply(FixedMath.floorBlock(high.xQ8()), FixedMath.floorBlock(high.zQ8())).groundTopY());
+        int peak = serial.join().points().stream().mapToInt(p ->
+                hill.apply(FixedMath.floorBlock(p.xQ8()), FixedMath.floorBlock(p.zQ8())).groundTopY()).max().orElseThrow();
+        assertTrue(peak <= 74, "缓坡顶仍应绕行，实际最高点 " + peak);
+    }
+
+    @Test void openPlainHasAGentleBendAndStraightSharedEnds() {
+        var origin = productionRecipe().axis().origin();
+        var result = start(productionRecipe(22), 1);
+        sampleLast((x, z) -> AnalyticTerrainOracle.dry(68));
+        var points = result.join().points();
+        assertEquals(origin.z(), FixedMath.floorBlock(points.get(16).zQ8()));
+        assertEquals(origin.z(), FixedMath.floorBlock(points.get(2032).zQ8()));
+        assertTrue(Math.abs(origin.z() - FixedMath.floorBlock(points.get(1024).zQ8())) >= 30);
+        assertEquals(0, result.join().degradation());
     }
 
     @Test void cancellingSecondSurveyReleasesAllCandidateJobs() {

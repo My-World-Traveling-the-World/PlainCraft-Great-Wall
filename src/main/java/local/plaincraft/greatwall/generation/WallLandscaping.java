@@ -172,7 +172,7 @@ final class WallLandscaping {
                     if (feature == null) return false;
                     var random = RandomSource.create(variation ^ pos.asLong() ^ name.hashCode());
                     var buffer = new TreePlacementBuffer(world, chunk, random);
-                    return feature.place(buffer, generator, random, pos) && buffer.commit(structures, sanctuaries);
+                    return buffer.place(feature, generator, pos) && buffer.commit(structures, sanctuaries);
                 });
             }
             try {

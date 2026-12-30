@@ -4,6 +4,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance;
 import local.plaincraft.greatwall.compat.road.WallRoadGuard;
 import local.plaincraft.greatwall.model.WallTypes.BlockEntityIntent;
@@ -11,7 +12,9 @@ import local.plaincraft.greatwall.model.WallTypes.ChunkWritePlan;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentTarget;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.LevelChunk;
 
 /**
  * 世界生成与已加载区块回填共用的计划辅助逻辑，负责占地、方块实体和持久标记。
@@ -44,6 +47,27 @@ public final class WallPlanSupport {
         }
 
         TerrainMarkers.Ownership ownership() { return ownership; }
+        WallFooting footing(ChunkAccess chunk, StructurePlacementGuard structures, SanctuaryAvoidance sanctuaries) {
+            var entities = chunk.getBlockEntitiesPos();
+            return new WallFooting(outline.footings, plan.owner(), structures, sanctuaries,
+                    p -> (!entities.isEmpty() && entities.contains(new BlockPos(p.x(), p.y(), p.z())))
+                            || chunk instanceof LevelChunk loaded && OwnershipMutations.wasChanged(loaded, p));
+        }
+        boolean ground(ChunkAccess chunk, StructurePlacementGuard structures, WallFooting footing,
+                PublishedPlanPainter.World<BlockState> world, BooleanSupplier shouldYield) {
+            try (var authorization = chunk instanceof LevelChunk
+                    ? OwnershipMutations.beginOwnedWrite(plan.owner(), plan.metadata().gateRevision()) : null) {
+                return footing.advance(world, shouldYield);
+            } finally {
+                // 先将本刻确实落地的方块并入归属，再交回控制权。后续清理和跨刻改动都能看到。
+                footing.publish(points -> {
+                    var current = chunk.getAttached(TerrainMarkers.OWNERSHIP);
+                    var extended = includeFootings(plan, current, points, structures);
+                    chunk.setAttached(TerrainMarkers.OWNERSHIP, extended);
+                    chunk.setUnsaved(true);
+                });
+            }
+        }
         WallClearance clearance(ChunkAccess chunk, StructurePlacementGuard structures, SanctuaryAvoidance sanctuaries) {
             if (structures != null) outline.neighbors(structures.bordersAround(plan.owner().x(), plan.owner().z()));
             return new WallClearance(outline, plan.owner(), chunk.getMaxBuildHeight(), sanctuaries);
@@ -157,6 +181,44 @@ public final class WallPlanSupport {
         WallRoadGuard.markChunk(chunkX, chunkZ, mask.bits, mask.minY, mask.maxY);
         return Long.bitCount(mask.bits[0]) + Long.bitCount(mask.bits[1])
                 + Long.bitCount(mask.bits[2]) + Long.bitCount(mask.bits[3]);
+    }
+
+    /** 每批一次合并，避免为每个脚柱方块复制整块的归属集合。 */
+    static TerrainMarkers.Ownership includeFootings(ChunkWritePlan plan, TerrainMarkers.Ownership ownership,
+            Set<Point3i> additions, StructurePlacementGuard structures) {
+        if (ownership == null || ownership.revision() != plan.metadata().gateRevision())
+            throw new IllegalStateException("接地时长城归属已变更");
+        var mask = new HashSet<>(ownership.mask());
+        var columns = new Footprint(plan);
+        for (var point : additions) {
+            if (!owns(plan, point)) throw new IllegalArgumentException("地基超出施工区块: " + point);
+            mask.add(point);
+            columns.include(point);
+        }
+        columns.publish(structures);
+        return new TerrainMarkers.Ownership(ownership.revision(), mask, ownership.firepits());
+    }
+
+    /** 持久完成章或暂停后重试均从本块归属恢复实际下界，旧计划直接复用既有占地。 */
+    static void restoreFootings(ChunkAccess chunk, ChunkWritePlan plan, StructurePlacementGuard structures) {
+        var owned = extendedOwnership(chunk, plan);
+        if (owned != null) publishOwnedColumns(plan, owned, structures);
+    }
+
+    static void publishOwnedColumns(ChunkWritePlan plan, TerrainMarkers.Ownership owned,
+            StructurePlacementGuard structures) {
+        var columns = new Footprint(plan);
+        for (var p : owned.mask()) if (owns(plan, p)) columns.include(p);
+        columns.publish(structures);
+    }
+
+    private static TerrainMarkers.Ownership extendedOwnership(ChunkAccess chunk, ChunkWritePlan plan) {
+        var owned = chunk.getAttached(TerrainMarkers.OWNERSHIP);
+        if (owned == null || owned.revision() != plan.metadata().gateRevision()
+                || owned.mask().size() <= plan.voxels().size()) return null;
+        var marker = chunk.getAttached(TerrainMarkers.PRODUCTION);
+        return marker != null && plan.hash().equals(marker.planHash()) && plan.recipeHash().equals(marker.recipe())
+                ? owned : null;
     }
 
     /** 在既有体素扫描中归并高程，跨块输入也按真实区块发布。 */
@@ -307,8 +369,9 @@ public final class WallPlanSupport {
 
     private static void writeMarkers(ChunkAccess chunk, ChunkWritePlan plan, boolean complete,
             TerrainMarkers.Ownership ownership) {
-        // 归属来自持久计划；实体转正前另行复核，不为生成保护范围再回读所有体素。
-        chunk.setAttached(TerrainMarkers.OWNERSHIP, ownership);
+        // 同一计划的重试和结案必须保留已写入的脚柱。修订或保护裁切后使用新计划归属。
+        var extended = extendedOwnership(chunk, plan);
+        chunk.setAttached(TerrainMarkers.OWNERSHIP, extended == null ? ownership : extended);
         chunk.setAttached(TerrainMarkers.PRODUCTION, new TerrainMarkers.Marker(
                 plan.recipeHash(), plan.metadata().coverageHash(), plan.hash(),
                 plan.metadata().gateRevision(), complete, plan.walkwayFeet(), plan.blockEntities(),

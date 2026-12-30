@@ -30,6 +30,61 @@ public final class SiteScheduler {
     boolean coordinated() { return WallRecipeRules.hasAuthoredAccess(recipe.config().templateVersion()); }
     boolean landmarks() { return WallRecipeRules.hasLandmarks(recipe.config().templateVersion()); }
 
+    /** 铺房隔巡才有一处，关城和营寨需要大片平地。先为这些楼留地，再排常见的侧楼。 */
+    int placementPriority(SiteKind kind) {
+        if (!WallRecipeRules.shoreRouting(recipe.config()) || !landmarks()) return priority(kind);
+        return switch (kind) {
+            case COAST -> 8;
+            case SLUICE -> 7;
+            case LODGE -> 6;
+            case PASS -> 5;
+            case CAMP -> 4;
+            case FORT -> 3;
+            case GATE -> 2;
+            default -> 1;
+        };
+    }
+
+    /** 从本段扣掉水面和已定楼的整段接引。每块余地只提名靠岸两端和中点，最多补查六处。 */
+    static List<Long> bankAlternatives(SiteRecord site, SegmentGeometry geometry, long from, long end,
+                                       List<SiteRecord> selected) {
+        var kind = site.id().kind();
+        if (geometry.water().isEmpty() || kind != SiteKind.PASS && kind != SiteKind.FORT
+                && kind != SiteKind.LODGE && kind != SiteKind.CAMP) return List.of();
+        var occupied = new ArrayList<ArcInterval>();
+        for (var water : geometry.water()) if (water.classification() != WaterClass.DRY) {
+            occupied.add(new ArcInterval(from + water.crossing().fromQ8(), from + water.crossing().toQ8()));
+        }
+        for (var neighbor : selected) if (neighbor.state() == SiteState.PLANNED) {
+            long reach = ImportedSiteGeometry.reach(neighbor.id()) * 256L;
+            occupied.add(new ArcInterval(neighbor.globalSQ8() - reach, neighbor.globalSQ8() + reach));
+        }
+        occupied.sort(Comparator.comparingLong(ArcInterval::fromQ8));
+        long reach = ImportedSiteGeometry.reach(site.id()) * 256L;
+        // 最多让出半巡，且两端接引都留在同一规划段。
+        long start = Math.max(Math.max(from, 88L * 256), site.globalSQ8() - 1800L * 256 - reach);
+        end = Math.min(end, site.globalSQ8() + 1800L * 256 + reach);
+        var alternatives = new ArrayList<Long>();
+        for (var interval : occupied) {
+            if (interval.toQ8() <= start) continue;
+            if (interval.fromQ8() >= end) break;
+            addBank(alternatives, start + reach, interval.fromQ8() - reach);
+            start = interval.toQ8();
+        }
+        addBank(alternatives, start + reach, end - reach);
+        return alternatives.stream().distinct()
+                .sorted(Comparator.comparingLong(s -> Math.abs(s - site.globalSQ8())))
+                .limit(6).toList();
+    }
+
+    private static void addBank(List<Long> alternatives, long low, long high) {
+        if (high < low) return;
+        long inset = Math.min(8L * 256, (high - low) / 2);
+        alternatives.add(low + inset);
+        alternatives.add(low + (high - low) / 2);
+        alternatives.add(high - inset);
+    }
+
     /** 一巡三千六百格。主关两翼留敌台，铺房、烽燧、营寨和堡楼穿插在各段之间。 */
     private SiteKind flank(long n) {
         // 每两巡的第一处侧楼改作军驿院，保留下一巡的铺房与两侧烽火台。
@@ -296,7 +351,7 @@ public final class SiteScheduler {
             default -> 1;
         };
     }
-    private static boolean overlaps(Bounds a, Bounds b) {
+    static boolean overlaps(Bounds a, Bounds b) {
         return a.minX() < b.maxXExclusive() && b.minX() < a.maxXExclusive()
                 && a.minZ() < b.maxZExclusive() && b.minZ() < a.maxZExclusive();
     }
@@ -320,7 +375,7 @@ public final class SiteScheduler {
     }
 
     private List<SiteRecord> resolveImported(List<SiteRecord> sites) {
-        var order = Comparator.<SiteRecord>comparingInt(s -> priority(s.id().kind())).reversed().thenComparing(SiteRecord::id, IDS);
+        var order = Comparator.<SiteRecord>comparingInt(s -> placementPriority(s.id().kind())).reversed().thenComparing(SiteRecord::id, IDS);
         var result = new ArrayList<SiteRecord>();
         for (var site : sites) {
             // 没找到楼址的候选不参与挤占其他楼，更不能留下断墙。

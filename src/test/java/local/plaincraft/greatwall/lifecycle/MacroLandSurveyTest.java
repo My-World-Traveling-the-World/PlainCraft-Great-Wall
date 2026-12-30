@@ -10,6 +10,23 @@ import static org.junit.jupiter.api.Assertions.*;
 class MacroLandSurveyTest {
     private static final DimensionBounds BOUNDS = new DimensionBounds(-64, 320, 30_000_000);
 
+    @Test void equalElevationFavoursOriginalLowlandBiomesWithoutRejectingMountains() {
+        var east = axis(1 << 30, 0);
+        var north = axis(0, 1 << 30);
+        for (boolean preferLowlands : new boolean[]{false, true}) {
+            var survey = new MacroLandSurvey(new Point3i(0, 64, 0), BOUNDS, RootAxisWindow.of(2048, 0),
+                    MacroRiverWater.NONE, 0, 512, preferLowlands);
+            try (var oracle = new AnalyticTerrainOracle((x, z) -> new ColumnSample(72, OptionalInt.empty(),
+                    OptionalInt.empty(), Math.abs(x) > 512 ? "minecraft:jagged_peaks" : "mountains:plains",
+                    Quality.COARSE, false), true)) {
+                while (!survey.done()) survey.advance(oracle);
+            }
+            if (preferLowlands) assertTrue(survey.score(north) > survey.score(east));
+            else assertEquals(survey.score(north), survey.score(east));
+            assertTrue(survey.score(east) > -1_000_000);
+        }
+    }
+
     @Test void shortWaterUsesItsSurfaceOrTheKnownBanksAndKeepsTheOldAxisOnLegacyRecipes() {
         var east = axis(1 << 30, 0);
         var north = axis(0, 1 << 30);

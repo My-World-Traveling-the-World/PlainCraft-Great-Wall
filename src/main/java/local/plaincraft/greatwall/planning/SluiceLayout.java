@@ -5,6 +5,8 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import local.plaincraft.greatwall.component.ImportedSiteGeometry;
+import local.plaincraft.greatwall.component.ImportedWallLayout;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
 /** 水关按实际水道排布。相邻段都用同一组全局里程，避免把一条河按群系和段缝切成数座楼。 */
@@ -13,8 +15,48 @@ final class SluiceLayout {
     private static final long SPACING = 384L * 256;
     // 水关两侧各有 41 格楼体、24 格直墙及 64 格过渡，双关之间再留 14 格普通墙。
     private static final long MIN_SPACING = 272L * 256;
+    private static final int[][] ARCHES = {{19, 29}, {34, 48}, {53, 63}};
 
     private SluiceLayout() {}
+
+    /** 先比较有天然水路的孔数，再比较贯通总宽。三排抽查只能给出上界。 */
+    record Flow(int arches, int width) implements Comparable<Flow> {
+        boolean full() { return width == 37; }
+
+        @Override public int compareTo(Flow other) {
+            int result = Integer.compare(arches, other.arches);
+            return result != 0 ? result : Integer.compare(width, other.width);
+        }
+    }
+
+    static void addProbes(SiteRecord site, List<Point2q> points) {
+        var layout = ImportedSiteGeometry.layout(site);
+        for (var arch : ARCHES) for (int x = arch[0]; x <= arch[1]; x++)
+            for (int z = 0; z <= 20; z += 10) points.add(column(layout, x, z));
+    }
+
+    static Flow flow(SiteRecord site, Map<Point2q, ColumnSample> columns, boolean exact) {
+        var layout = ImportedSiteGeometry.layout(site);
+        int arches = 0, width = 0;
+        for (var arch : ARCHES) {
+            int before = width;
+            for (int x = arch[0]; x <= arch[1]; x++) {
+                boolean open = true;
+                for (int z = 0; z <= 20; z += exact ? 1 : 10) {
+                    var sample = columns.get(column(layout, x, z));
+                    if (sample == null || sample.waterTopY().isEmpty()) { open = false; break; }
+                }
+                if (open) width++;
+            }
+            if (width > before) arches++;
+        }
+        return new Flow(arches, width);
+    }
+
+    private static Point2q column(ImportedWallLayout layout, int x, int z) {
+        var p = layout.place(new Point3i(x, 0, z));
+        return new Point2q(p.x() * 256L + 128, p.z() * 256L + 128);
+    }
 
     /** 算法 20 及更早的地标配方按各段独立排楼，续建须沿用原编号。 */
     static List<Long> legacyPositions(List<SegmentGeometry> segments, Map<Long, PrefixSummary> prefixes,

@@ -7,10 +7,12 @@ import local.plaincraft.greatwall.geometry.FixedMath;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.NaturalTerrainOracle;
 import local.plaincraft.greatwall.terrain.WaterBiome;
+import local.plaincraft.greatwall.terrain.MountainTerrain;
 
 /** 在出生点周围共享稀疏网格，按整条有限墙或无限墙的预热窗口比较候选方向。 */
 final class MacroLandSurvey {
-    private record Cell(boolean wet, boolean ocean, int height, boolean surfaceKnown) {}
+    private record Cell(boolean wet, boolean ocean, int height, boolean surfaceKnown, boolean mountain) {}
+    private final boolean preferLowlands;
     private final Point3i center;
     private final DimensionBounds bounds;
     private final int radius, step, cells, firstDistance, lastDistance;
@@ -30,6 +32,11 @@ final class MacroLandSurvey {
     }
     MacroLandSurvey(Point3i center, DimensionBounds bounds, RootAxisWindow window, MacroRiverWater rivers, int outerRing,
                     int oceanBreakBlocks) {
+        this(center, bounds, window, rivers, outerRing, oceanBreakBlocks, false);
+    }
+    MacroLandSurvey(Point3i center, DimensionBounds bounds, RootAxisWindow window, MacroRiverWater rivers, int outerRing,
+                    int oceanBreakBlocks, boolean preferLowlands) {
+        this.preferLowlands = preferLowlands;
         this.rivers = rivers;
         this.oceanBreakBlocks = oceanBreakBlocks;
         this.center = center; this.bounds = bounds;
@@ -80,7 +87,8 @@ final class MacroLandSurvey {
         // 密度网可能只看到海床。水位未知时保留水域提示，算坡度时用两岸已知的地表。
         if (!sample.upperCensored() || oceanBreakBlocks == 0) {
             samples[index] = new Cell(wet, biome == WaterBiome.OCEAN, sample.waterTopY().orElse(sample.groundTopY()),
-                    !wet || sample.waterTopY().isPresent());
+                    !wet || sample.waterTopY().isPresent(),
+                    preferLowlands && !wet && MountainTerrain.exposed(sample.biomeKey()));
         }
         sampleCount++;
         index++;
@@ -119,8 +127,20 @@ final class MacroLandSurvey {
         for (int d = firstDistance; ; d = Math.min(lastDistance, d + step)) {
             long x = axis.origin().x() + FixedMath.mulDiv(d, axis.exQ30(), 1L << 30) - center.x();
             long z = axis.origin().z() + FixedMath.mulDiv(d, axis.ezQ30(), 1L << 30) - center.z();
-            var sample = sample(Math.toIntExact(FixedMath.roundDiv(x, step)),
-                    Math.toIntExact(FixedMath.roundDiv(z, step)));
+            int gx = Math.toIntExact(FixedMath.roundDiv(x, step));
+            int gz = Math.toIntExact(FixedMath.roundDiv(z, step));
+            var sample = sample(gx, gz);
+            if (preferLowlands && sample != null && !sample.wet()) {
+                // 横向比较已经取到的两侧格点，缓慢爬升到长山脊也有代价。山口不因所在群系被封掉。
+                int dx = (int) FixedMath.roundDiv(-axis.ezQ30(), 1L << 30);
+                int dz = (int) FixedMath.roundDiv(axis.exQ30(), 1L << 30);
+                var left = sample(gx - dx, gz - dz);
+                var right = sample(gx + dx, gz + dz);
+                if (left != null && right != null && left.surfaceKnown() && right.surfaceKnown()) {
+                    cost += 2L * Math.max(0, sample.height() - Math.max(left.height(), right.height()) - 4);
+                }
+                if (sample.mountain()) cost += 24;
+            }
             if (sample == null) cost += 1_000_000;
             if (water == null) {
                 wetRun = sample == null || sample.wet() ? wetRun + 1 : 0;

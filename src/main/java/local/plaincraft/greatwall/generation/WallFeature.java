@@ -2,6 +2,7 @@ package local.plaincraft.greatwall.generation;
 
 import java.util.EnumSet;
 import local.plaincraft.greatwall.model.WallTypes.ChunkKey;
+import local.plaincraft.greatwall.model.WallTypes.ChunkWritePlan;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
 import local.plaincraft.greatwall.terrain.BlockCatalog;
 import net.minecraft.core.BlockPos;
@@ -10,6 +11,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.feature.Feature;
 import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
@@ -34,8 +36,24 @@ public class WallFeature extends Feature<NoneFeatureConfiguration> {
             return WallLandscaping.decorate(server, world, key, ctx.chunkGenerator());
         }
 
-        ChunkAccess chunk = world.getChunk(cx, cz);
+        return build(server, world, world.getChunk(cx, cz), ctx.chunkGenerator(), plan);
+    }
+
+    /** 仅消费当前装饰任务已经持有的区块和已发布计划。首次写入前即有未完成章，失败交给加载补建。 */
+    public static void finishDecoration(ServerLevel server, WorldGenLevel world, ChunkAccess chunk,
+                                        ChunkGenerator generator) {
+        var pos = chunk.getPos();
+        var key = new ChunkKey(server.dimension().location().toString(), pos.x, pos.z);
+        var plan = WallWorldgenPlanCache.peek(server, key);
+        if (plan == null || !PublishedPlanPainter.missedFeature(plan, chunk.getAttached(TerrainMarkers.PRODUCTION))) return;
+        build(server, world, chunk, generator, plan);
+    }
+
+    private static boolean build(ServerLevel server, WorldGenLevel world, ChunkAccess chunk,
+                                 ChunkGenerator generator, ChunkWritePlan plan) {
+        var key = plan.owner();
         var marker = chunk.getAttached(TerrainMarkers.PRODUCTION);
+        if (marker != null) WallPlanSupport.restoreFootings(chunk, plan, WallClearance.published(server));
         if (PublishedPlanPainter.preserveCompleted(server, false, marker, plan)) {
             // 已写完区块仍需恢复道路保护与玩法索引。
             WallPlanSupport.markPlannedColumns(plan);
@@ -70,6 +88,11 @@ public class WallFeature extends Feature<NoneFeatureConfiguration> {
                 public java.util.Set<Point3i> trackedEntityPositions() { return prepared.entityPositions(); }
                 public void finish(java.util.Set<Point3i> satisfied,boolean complete) {
                     if (complete && (marker == null || !marker.complete())) {
+                        if (WallFooting.enabled(server)) {
+                            var structures = WallClearance.published(server);
+                            var footing = prepared.footing(chunk, structures, WholeStructureRemoval.sanctuaries(server));
+                            prepared.ground(chunk, structures, footing, this, () -> false);
+                        }
                         prepared.clearance(chunk, WallClearance.published(server), WholeStructureRemoval.sanctuaries(server))
                                 .advance(chunk, () -> false);
                     }
@@ -82,14 +105,14 @@ public class WallFeature extends Feature<NoneFeatureConfiguration> {
                 public void failure(Point3i p,RuntimeException failure) {
                     // 坏材料会影响整片体素，每块仅记首个原因，避免异常日志反而拖住生成线程。
                     if(failures[0]++==0)local.plaincraft.greatwall.GreatWallMod.LOGGER.warn(
-                            "[GreatWall:施工] 世界生成落块未完成 owner={},{} pos={} 原因={}",cx,cz,p,failure.toString());
+                            "[GreatWall:施工] 世界生成落块未完成 owner={},{} pos={} 原因={}",key.x(),key.z(),p,failure.toString());
                 }
             });
         }
         if(result.complete()) {
             local.plaincraft.greatwall.lifecycle.WorldServices.onWallChunkReady(server,chunk,plan,prepared);
             WallBodyBackfill.featureComplete(server, plan);
-            WallLandscaping.decorate(server, world, key, ctx.chunkGenerator());
+            WallLandscaping.decorate(server, world, key, generator);
         } else {
             // 原版特征阶段不重跑，缺口交由加载事件与计划缓存补建。
             WallBodyBackfill.enqueueUnfinished(server, plan.owner());

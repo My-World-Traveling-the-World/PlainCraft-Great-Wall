@@ -122,18 +122,6 @@ final class ImportedSiteHeightPolicy {
 
     /** 水关沿实际旋转后的三孔复核水面。至少一条纵列从墙前通到墙后，不能把拱架在干岸上。 */
     static boolean wetChannel(SiteRecord site, Map<Point2q, ColumnSample> columns) {
-        var layout = ImportedSiteGeometry.layout(site);
-        for (int x = 19; x <= 63; x++) {
-            int offset = Math.abs(x - 41);
-            if (offset > 7 && offset < 12) continue;
-            boolean open = true;
-            for (int z = 0; z <= 20; z++) {
-                var p = layout.place(new Point3i(x, 0, z));
-                var c = columns.get(new Point2q(p.x() * 256L + 128, p.z() * 256L + 128));
-                if (c.waterTopY().isEmpty()) { open = false; break; }
-            }
-            if (open) return true;
-        }
-        return false;
+        return SluiceLayout.flow(site, columns, true).width() > 0;
     }
 }

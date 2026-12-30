@@ -12,6 +12,7 @@ import local.plaincraft.greatwall.model.WallTypes.Point3i;
 import local.plaincraft.greatwall.model.WallTypes.Quality;
 import local.plaincraft.greatwall.planning.AnchorField;
 import local.plaincraft.greatwall.terrain.WaterBiome;
+import local.plaincraft.greatwall.terrain.MountainTerrain;
 
 /** 从已通过出生区和圣域筛选的方向中，复查实际水面、沿岸余量及远端。 */
 final class RootCorridorSurvey {
@@ -26,6 +27,7 @@ final class RootCorridorSurvey {
     private final int[] along;
     private final int directions;
     private final int oceanBreakBlocks;
+    private final boolean preferLowlands;
     private MacroLandSurvey.WaterCost water;
     private Axis start;
     private final int[] center, upper;
@@ -39,6 +41,12 @@ final class RootCorridorSurvey {
 
     RootCorridorSurvey(List<RootEndpointSite> trials, RootAxisWindow window, Point3i spawn,
                        DimensionBounds bounds, MacroRiverWater rivers, int oceanBreakBlocks) {
+        this(trials, window, spawn, bounds, rivers, oceanBreakBlocks, false);
+    }
+
+    RootCorridorSurvey(List<RootEndpointSite> trials, RootAxisWindow window, Point3i spawn,
+                       DimensionBounds bounds, MacroRiverWater rivers, int oceanBreakBlocks, boolean preferLowlands) {
+        this.preferLowlands = preferLowlands;
         this.trials = trials;
         this.oceanBreakBlocks = oceanBreakBlocks;
         this.spawn = spawn;
@@ -98,6 +106,8 @@ final class RootCorridorSurvey {
         if (unknown) penalty += 1_000_000;
         int surface = unknown ? spawn.y() : sample.waterTopY().orElse(sample.groundTopY());
         if (column % ACROSS.length == 0) {
+            if (preferLowlands && !unsafe && MountainTerrain.exposed(sample.biomeKey()))
+                penalty += Math.ceilDiv(spanTwice(station), 12);
             if (water == null) {
                 run = unsafe ? run + 1 : 0;
                 penalty += 128L * run;

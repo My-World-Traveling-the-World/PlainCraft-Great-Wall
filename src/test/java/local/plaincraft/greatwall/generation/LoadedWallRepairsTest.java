@@ -3,14 +3,51 @@ package local.plaincraft.greatwall.generation;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import local.plaincraft.greatwall.model.WallTypes.ChunkKey;
+import local.plaincraft.greatwall.model.WallTypes.ChunkWritePlan;
 import org.junit.jupiter.api.Test;
 
 class LoadedWallRepairsTest {
     private final Set<ChunkKey> loaded = new HashSet<>();
     private final LoadedWallRepairs work = new LoadedWallRepairs(loaded::contains);
     private final ChunkKey key = new ChunkKey("minecraft:overworld", -3, 7);
+
+    @Test void emptyFringeNeverConsumesTheOnlyCursorOrErasesANewerPublication() {
+        var hash = "a".repeat(64);
+        var empty = new ChunkWritePlan(key, hash, hash, List.of(), List.of(), List.of(), List.of(), List.of(),
+                List.of(), hash);
+        assertFalse(PublishedPlanPainter.missedFeature(empty, null));
+        loaded.add(key);
+        assertTrue(work.published(key, empty.hash()));
+        assertTrue(work.dismissEmpty(empty, () -> true));
+        assertTrue(work.owners.contains(key));
+        assertFalse(work.completed.contains(key));
+        assertFalse(work.beginRound());
+
+        assertTrue(work.published(key, "updated"));
+        assertFalse(work.dismissEmpty(empty, () -> false));
+        assertTrue(work.beginRound());
+        assertEquals(Set.of(key), work.pending);
+    }
+
+    @Test void onlyBlockedRoundsWaitAndNewArrivalsWakeTheQueueImmediately() {
+        loaded.add(key);
+        work.published(key, "v1");
+        assertTrue(work.beginRound());
+        for (int tick = 1; tick < 10; tick++) assertFalse(work.beginRound());
+        assertTrue(work.beginRound(), "缺计划时仍有低频重查");
+        var next = new ChunkKey(key.dimension(), key.x(), key.z() + 1);
+        loaded.add(next);
+        work.published(next, "v1");
+        assertTrue(work.beginRound());
+        assertTrue(work.finish(next, "v1", () -> true));
+        assertTrue(work.beginRound(), "上一块结案后立刻处理剩余待办");
+        assertFalse(work.beginRound());
+        assertFalse(work.retry(key), "相同坐标重复加载只保留一份待办");
+        assertTrue(work.beginRound());
+    }
 
     @Test void publishedCorridorOnlyQueuesAlreadyLoadedOwners() {
         loaded.add(key);

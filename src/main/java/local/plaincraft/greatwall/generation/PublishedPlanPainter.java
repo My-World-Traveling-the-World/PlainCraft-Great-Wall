@@ -28,6 +28,11 @@ final class PublishedPlanPainter {
 
     record Result(boolean complete,int written,int failed) {}
 
+    /** 装饰尾部只接手从未进入特征施工的非空计划。已有未完成章也说明本轮尝试过。 */
+    static boolean missedFeature(ChunkWritePlan plan, TerrainMarkers.Marker marker) {
+        return marker == null && !plan.voxels().isEmpty();
+    }
+
     static boolean preserveCompleted(boolean forced,boolean complete,String existingHash,String planHash) {
         // 完成证据绑定确切计划；仅显式修复可以越过保护，重开不能把玩家修改重新抹掉。
         return !forced && complete && planHash.equals(existingHash);

@@ -17,6 +17,7 @@ import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.FineSampleCache;
 import local.plaincraft.greatwall.terrain.NaturalTerrainOracle;
 import local.plaincraft.greatwall.terrain.WaterBiome;
+import local.plaincraft.greatwall.terrain.MountainTerrain;
 
 /** 沿冻结主轴与相邻岸线证据确定可达接缝，各段的采样分片只控制让出执行权的时机。 */
 public final class RidgePlanner {
@@ -141,7 +142,7 @@ public final class RidgePlanner {
         c.phase = 1;
         c.start = start.start;
         c.end = start.end;
-        c.corridor = corridor(start.startOffset, start.endOffset, firstStation, stride);
+        c.corridor = corridor(c, start.startOffset, start.endOffset, firstStation, stride);
         if (start.guides != null) c.corridor.resumeRouting(start.guides);
         c.searchColumns = start.searchColumns;
         c.boundaryColumns = start.boundaryColumns;
@@ -150,8 +151,8 @@ public final class RidgePlanner {
         return c;
     }
 
-    private LandCorridor corridor(int start, int end, int firstStation, int stride) {
-        return new LandCorridor(parameters, start, end, firstStation, stride, recipe.config());
+    private LandCorridor corridor(Cursor c, int start, int end, int firstStation, int stride) {
+        return new LandCorridor(parameters, start, end, firstStation, stride, recipe.config(), c.key.index() == 0);
     }
 
     public RouteShape finish(Cursor cursor) {
@@ -219,7 +220,7 @@ public final class RidgePlanner {
             c.seamChosen = false;
         } else {
             c.end = boundary;
-            if (landFirst) c.corridor = corridor(c.startOffset, c.seamOffset, 0, 1);
+            if (landFirst) c.corridor = corridor(c, c.startOffset, c.seamOffset, 0, 1);
             c.phase = 1;
             c.step = 1;
         }
@@ -291,7 +292,8 @@ public final class RidgePlanner {
             int ground = sample.groundTopY();
             boolean wet = sample.waterTopY().isPresent() || WaterBiome.from(sample.biomeKey()) != WaterBiome.LAND;
             int surface = oceanLimit > 0 && wet ? c.oracle.estimatedWaterSurface(sample) : ground;
-            c.corridor.accept(surface, sample.upperCensored() || blocked(c, point, ground), wet);
+            c.corridor.accept(surface, sample.upperCensored() || blocked(c, point, ground), wet, false,
+                    WallRecipeRules.shoreRouting(recipe.config()) && MountainTerrain.exposed(sample.biomeKey()));
             return;
         }
         var sample = c.column == null ? beginSample(c, point, false) : continueSample(c);
@@ -300,7 +302,8 @@ public final class RidgePlanner {
         boolean ocean = oceanLimit > 0 && sample.waterTopY().isPresent()
                 && WaterBiome.from(sample.biomeKey()) == WaterBiome.OCEAN;
         if (c.corridor.accept(sample.waterTopY().orElse(height), sample.upperCensored()
-                || sample.quality() != Quality.REFERENCE || blocked(c, point, height), wet(sample), ocean)) {
+                || sample.quality() != Quality.REFERENCE || blocked(c, point, height), wet(sample), ocean,
+                WallRecipeRules.shoreRouting(recipe.config()) && MountainTerrain.exposed(sample.biomeKey()))) {
             c.phase = 3;
         }
     }

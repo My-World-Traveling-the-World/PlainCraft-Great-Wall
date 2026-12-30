@@ -37,6 +37,9 @@ public final class WorldManifest {
             requireHash(parametersHash);
         }
     }
+    /** 同一把文件锁下核验的建档凭证和冻结配方。选址中断时可能只有前者。 */
+    public record Snapshot(Optional<Creation> creation, Optional<WorldRecipe> saved) {}
+
     private static final Gson JSON = new Gson();
     private static final int SCHEMA = 1, MAX_FILE_BYTES = 65536;
     private final Path root;
@@ -52,12 +55,7 @@ public final class WorldManifest {
         requireHash(configHash);
         requireHash(parametersHash);
         return locked(() -> {
-            var creation = readCreation();
-            var world = readWorld();
-            if (world.isPresent()) {
-                if (creation.isEmpty()) throw corrupt("frozen world is missing its permanent creation token", null);
-                validate(world.get(), creation.get());
-            }
+            var creation = readValidated().creation();
             if (creation.isPresent()) {
                 Creation value = creation.get();
                 // 先核对界面参数，便于在建档中断后提示具体的不匹配原因。
@@ -80,15 +78,21 @@ public final class WorldManifest {
     }
 
     public Optional<WorldRecipe> read() throws IOException {
-        return locked(() -> {
-            var creation = readCreation(); // 配方尚未写入时也要核对建档凭证。
-            var world = readWorld();
-            if (world.isPresent()) {
-                if (creation.isEmpty()) throw corrupt("frozen world is missing its permanent creation token", null);
-                validate(world.get(), creation.get());
-            }
-            return world;
-        });
+        return snapshot().saved();
+    }
+
+    public Snapshot snapshot() throws IOException {
+        return locked(this::readValidated);
+    }
+
+    private Snapshot readValidated() throws IOException {
+        var creation = readCreation();
+        var world = readWorld();
+        if (world.isPresent()) {
+            if (creation.isEmpty()) throw corrupt("frozen world is missing its permanent creation token", null);
+            validate(world.get(), creation.get());
+        }
+        return new Snapshot(creation, world);
     }
 
     public void freeze(WorldRecipe recipe) throws IOException {

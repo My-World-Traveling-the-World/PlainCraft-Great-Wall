@@ -28,7 +28,11 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.chunk.UpgradeData;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.feature.ConfiguredFeature;
+import net.minecraft.world.level.levelgen.feature.Feature;
+import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
+import net.minecraft.world.level.levelgen.feature.configurations.NoneFeatureConfiguration;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -68,11 +72,46 @@ class WallLandscapingTest {
         assertFalse(WallLandscaping.tryTrees(WallLandscaping.Grove.OUTER, 1, key -> false));
     }
 
+    @Test void trialRejectsDirectWorldAccessAndOutOfRegionOrigins() {
+        var tree = buffer();
+        assertThrows(UnsupportedOperationException.class, tree::getLevel);
+        assertThrows(UnsupportedOperationException.class, tree::getServer);
+        assertThrows(UnsupportedOperationException.class, tree::getChunkSource);
+        assertThrows(UnsupportedOperationException.class, () -> tree.getChunk(0, 0, ChunkStatus.EMPTY, false));
+        assertFalse(tree.place(oak, null, ROOT.east(17)));
+        assertFalse(tree.commit(structures, SanctuaryAvoidance.none()));
+        assertEquals(0, writeCount);
+        assertEquals(0, tickCount);
+    }
+
+    @Test void trialSkipsConfiguredFeatureHooksAndKeepsModdedWritesInTheBuffer() {
+        var tree = buffer();
+        var feature = new Feature<>(NoneFeatureConfiguration.CODEC) {
+            @Override public boolean place(FeaturePlaceContext<NoneFeatureConfiguration> context) {
+                // 离线测试没有河流 Mixin，检查它注入的入口是否出现在本次调用栈。
+                boolean intercepted = StackWalker.getInstance().walk(frames -> frames.anyMatch(frame ->
+                        frame.getClassName().equals(ConfiguredFeature.class.getName())
+                                && frame.getMethodName().equals("place")));
+                assertFalse(intercepted);
+                assertSame(tree, context.level());
+                assertSame(tree.getRandom(), context.random());
+                assertTrue(context.level().setBlock(context.origin(), Blocks.OAK_LOG.defaultBlockState(), 2));
+                context.level().scheduleTick(context.origin(), Blocks.OAK_LOG, 1);
+                return false;
+            }
+        };
+        assertFalse(tree.place(new ConfiguredFeature<>(feature, NoneFeatureConfiguration.INSTANCE), null, ROOT));
+        assertTrue(tree.getBlockState(ROOT).is(Blocks.OAK_LOG));
+        assertEquals(0, writeCount);
+        assertEquals(0, tickCount);
+    }
+
     @Test void vanillaTreeSeesGrassAsAirAndCommitsAcrossChunkBorder() {
         placed.put(ROOT, Blocks.SHORT_GRASS.defaultBlockState());
         var tree = buffer();
-        assertTrue(oak.place(tree, null, tree.getRandom(), ROOT));
+        assertTrue(tree.place(oak, null, ROOT));
         assertEquals(0, writeCount);
+        assertEquals(0, tickCount);
         assertTrue(tree.commit(structures, new SanctuaryAvoidance(-8000, 512, 2600)));
         assertTrue(placed.get(ROOT).is(Blocks.OAK_LOG));
         assertTrue(tickCount > 0);
@@ -85,7 +124,7 @@ class WallLandscapingTest {
 
     @Test void adjacentProtectedPassageAndSanctuaryBlockTheWholeTree() {
         var tree = buffer();
-        assertTrue(oak.place(tree, null, tree.getRandom(), ROOT));
+        assertTrue(tree.place(oak, null, ROOT));
         // 树根所在区块不受保护，东邻整块由快照注入，越界树叶仍然阻止整株写入。
         var injected = new SanctuaryAvoidance(List.of(new SanctuaryAvoidance.Circle(24, 8, 1, true)));
         assertFalse(injected.intersects(0, 0, 16, 16));
@@ -118,7 +157,7 @@ class WallLandscapingTest {
         assertFalse(tree.commit(structures, SanctuaryAvoidance.none()));
         assertEquals(0, writeCount);
         tree = buffer();
-        assertTrue(oak.place(tree, null, tree.getRandom(), ROOT));
+        assertTrue(tree.place(oak, null, ROOT));
         failAt = 3;
         assertFalse(tree.commit(structures, SanctuaryAvoidance.none()));
         assertTrue(writeCount > failAt);

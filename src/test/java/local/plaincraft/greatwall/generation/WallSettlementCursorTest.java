@@ -10,6 +10,61 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 外层事务使用独立冻结落块参照进行事件对照。 */
 class WallSettlementCursorTest {
+    @Test void omittedFeatureAndReopenedFullChunkReachTheSameWallAcrossAnUnload() throws Exception {
+        // 算法 21 漏建样本 (-116,-10)，946 个体素，超过单刻 512 个的上限。
+        var published = plan(946, -116 * 16, -10 * 16);
+        var owner = published.owner();
+        var generated = new Fake(0);
+        assertTrue(PublishedPlanPainter.missedFeature(published, null));
+        assertTrue(PublishedPlanPainter.paint(published, generated).complete());
+        assertEquals(946, generated.blocks.size());
+        for (boolean complete : List.of(false, true)) {
+            var marker = new TerrainMarkers.Marker(published.recipeHash(), published.metadata().coverageHash(),
+                    published.hash(), 0, complete, List.of(), List.of(), List.of(), Map.of());
+            assertFalse(PublishedPlanPainter.missedFeature(published, marker), "装饰尾部不能重复施工或重试半块");
+        }
+
+        var disk = CanonicalCodec.readWritePlan(CanonicalCodec.writePlan(published));
+        var session = new WallWorldgenPlanCache.Session();
+        var loaded = new HashSet<ChunkKey>();
+        var work = new LoadedWallRepairs(loaded::contains);
+        assertFalse(work.published(owner, disk.hash()), "盘点存档不会主动加载");
+        loaded.add(owner);
+        assertTrue(work.retry(owner));
+        assertTrue(work.beginRound());
+        assertTrue(session.finishRead(owner, session.beginRead(owner), session.prepare(disk)));
+        work.published(owner, disk.hash());
+        assertTrue(work.beginRound(), "补读到达后下一刻即可消费");
+
+        var partial = new Fake(0);
+        var first = new WallSettlementCursor<>(session.get(owner), partial);
+        WallBackfillSlice.advance(first, () -> false);
+        assertEquals(512, partial.blocks.size());
+        assertFalse(partial.events.contains("finish:true"));
+        loaded.remove(owner);
+        work.unload(owner);
+        partial.current = false;
+        WallBackfillSlice.advance(first, () -> false);
+        assertEquals(WallSettlementCursor.Stage.CANCELLED, first.stage());
+        assertFalse(work.beginRound());
+        assertFalse(work.completed.contains(owner));
+
+        loaded.add(owner);
+        assertTrue(work.retry(owner));
+        assertTrue(work.beginRound());
+        var restored = new Fake(0);
+        restored.blocks.putAll(partial.blocks);
+        var resumed = new WallSettlementCursor<>(session.get(owner), restored);
+        for (int tick = 0; tick < 5 && !resumed.terminal(); tick++) WallBackfillSlice.advance(resumed, () -> false);
+        assertTrue(resumed.result().complete());
+        assertEquals(946 - 512, resumed.result().written());
+        assertEquals(generated.blocks, restored.blocks);
+        assertEquals(1, Collections.frequency(restored.events, "finish:true"));
+        assertTrue(work.finish(owner, disk.hash(), () -> session.get(owner) == disk));
+        assertTrue(work.completed.matches(owner, disk.hash()));
+        assertFalse(work.beginRound());
+    }
+
     @Test void snapshotSkipsTheInjectedCornerButBuildsTheNextColumnInTheNeighbouringChunk() throws Exception {
         for (boolean injected : List.of(false, true)) {
             var areas = new SanctuaryAvoidance(List.of(new SanctuaryAvoidance.Circle(0, 0, 1024, injected)));

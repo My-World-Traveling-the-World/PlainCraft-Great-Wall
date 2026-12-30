@@ -27,6 +27,7 @@ final class WallClearance {
 
     /** 与归属扫描共用一次体素遍历。模板内的空气、屋檐和墙脚都占地。 */
     static final class Outline {
+        final WallFooting.Profile footings = new WallFooting.Profile();
         private final int[] tops = new int[256];
         private final int[] reserved = new int[256];
         private final boolean[] occupied = new boolean[256];
@@ -47,6 +48,7 @@ final class WallClearance {
 
         void include(VoxelIntent voxel) {
             int index = (voxel.pos().z() & 15) * 16 + (voxel.pos().x() & 15);
+            footings.include(index, voxel);
             occupied[index] = true;
             if (voxel.kind() == IntentKind.KEEP || voxel.kind() == IntentKind.FLUID)
                 reserved[index] = Math.max(reserved[index], voxel.pos().y());

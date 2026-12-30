@@ -31,6 +31,11 @@ public final class BlockCatalog {
     private static final TagKey<Block> NATURAL_REPLACEABLE=tag("natural_replaceable");
     public record Flags(boolean support,boolean replaceablePlant,boolean water,boolean gravity,boolean blockEntity,boolean protectedBlock) {}
 
+    /** 计划外接地不得穿过显式保护或方块实体，包括含水实体。 */
+    public static boolean protectedForFooting(BlockState state) {
+        return state.hasBlockEntity() || state.is(PROTECTED);
+    }
+
     /** 墙顶开天只处理天然覆土和植被，含水方块、方块实体与显式保护始终保留。 */
     public static boolean removableOverburden(BlockState state) {
         if (state.hasBlockEntity() || !state.getFluidState().isEmpty() || state.is(PROTECTED)) return false;

@@ -32,6 +32,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.chunk.ChunkSource;
 import net.minecraft.world.level.chunk.ImposterProtoChunk;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -40,6 +41,8 @@ import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.feature.ConfiguredFeature;
+import net.minecraft.world.level.levelgen.feature.configurations.FeatureConfiguration;
 import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
@@ -69,6 +72,11 @@ final class TreePlacementBuffer implements WorldGenLevel {
         this.random = random;
         this.cx = center.getPos().x;
         this.cz = center.getPos().z;
+    }
+
+    <C extends FeatureConfiguration> boolean place(ConfiguredFeature<C, ?> tree, ChunkGenerator generator, BlockPos origin) {
+        // ConfiguredFeature.place 上的河流拦截会索取真实世界。直接调用其原版委托，保留 ensureCanWrite 检查。
+        return tree.feature().place(tree.config(), this, generator, random, origin);
     }
 
     private boolean local(int x, int z) {

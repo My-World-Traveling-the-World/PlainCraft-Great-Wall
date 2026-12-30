@@ -2,12 +2,15 @@ package local.plaincraft.greatwall.lifecycle;
 
 import com.google.gson.JsonPrimitive;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.Optional;
 import local.plaincraft.greatwall.component.PairedWallProfile;
 import local.plaincraft.greatwall.geometry.CanonicalCodec;
 import local.plaincraft.greatwall.geometry.DeterministicHash;
+import local.plaincraft.greatwall.model.WallFailure;
+import local.plaincraft.greatwall.model.WallTypes.FailureCode;
 import local.plaincraft.greatwall.model.WallTypes.GenerationConfig;
 import local.plaincraft.greatwall.model.WallTypes.RouteShape;
 import local.plaincraft.greatwall.model.WallTypes.SegmentKey;
@@ -36,7 +39,7 @@ class ProductionRecipeVersionsTest {
     @Test void newWorldUsesRealTemplatesAndLegacyDigestRemainsIdentical() throws Exception {
         // 独立钉住正式入口，否则新算法可能只在手工构造的夹具中运行。
         var current = ProductionRecipeVersions.newWorld();
-        assertEquals(21, current.algorithmVersion());
+        assertEquals(22, current.algorithmVersion());
         assertEquals(11, current.templateVersion());
         assertEquals("10ffb7b5426385b9d6f00ec6581ac7d764c790bfad8bc702e6b03185bd7647a7",
                 ProductionRecipeVersions.templatesHash(11), "驿递与备炬陈设应叠加在带两翼楼梯的军驿院上");
@@ -84,7 +87,7 @@ class ProductionRecipeVersionsTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"11,3,3", "19,5,6", "20,5,6", "20,6,7", "20,7,8", "20,10,11", "20,11,11"})
+    @CsvSource({"11,3,3", "19,5,6", "20,5,6", "20,6,7", "20,7,8", "20,10,11", "20,11,11", "21,11,11"})
     void changedRouteOrTemplateCannotReuseFrozenGeometry(int oldAlgorithm, int oldTemplate, int currentTemplate,
             @TempDir Path directory) throws Exception {
         var oldConfig = ProductionRecipeVersions.config(oldAlgorithm, oldTemplate, PlanningFixtures.HASH);
@@ -106,7 +109,7 @@ class ProductionRecipeVersionsTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"12,13", "14,15", "15,16", "16,17", "18,19", "19,20"})
+    @CsvSource({"12,13", "14,15", "15,16", "16,17", "18,19", "19,20", "21,22"})
     void axisGeometryAndFineColumnsAreIsolatedByAlgorithm(int prior, int current, @TempDir Path directory) throws Exception {
         var oldRecipe = recipe(ProductionRecipeVersions.config(prior, 3, PlanningFixtures.HASH));
         var currentRecipe = recipe(ProductionRecipeVersions.config(current, 3, PlanningFixtures.HASH));
@@ -129,19 +132,55 @@ class ProductionRecipeVersionsTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"18,4", "18,5", "19,4", "19,5", "20,6", "20,7", "20,8", "20,9", "20,10"})
+    @CsvSource({"18,4", "18,5", "19,4", "19,5", "20,6", "20,7", "20,8", "20,9", "20,10", "20,11", "21,11"})
     void reopeningAnAuthoredWorldKeepsItsFrozenTemplateAndSlotKeys(int algorithm, int version,
             @TempDir Path directory) throws Exception {
         var manifest = new WorldManifest(directory);
         var current = ProductionRecipeVersions.newWorld();
         var old = ProductionRecipeVersions.config(algorithm, version, current.parametersHash());
         var created = WorldRecipeSelection.open(manifest, false, 41, old);
-        var frozen = recipe(old, created.creation().instance());
+        var token = Files.readAllBytes(directory.resolve("creation.json"));
+        var resumed = WorldRecipeSelection.open(new WorldManifest(directory), true, 41, current);
+        assertEquals(created, resumed);
+        assertTrue(resumed.saved().isEmpty());
+        assertArrayEquals(token, Files.readAllBytes(directory.resolve("creation.json")));
+        var frozen = recipe(resumed.config(), resumed.creation().instance());
         manifest.freeze(frozen);
         var opened = WorldRecipeSelection.open(manifest, true, 41, current);
         assertEquals(old, opened.config());
         assertEquals(frozen, opened.saved().orElseThrow());
         assertEquals(frozen.templatesHash(), ProductionRecipeVersions.templatesHash(opened.config().templateVersion()));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"17,3", "21,10", "23,11"})
+    void interruptedCreationRequiresKnownVersionPair(int algorithm, int template, @TempDir Path directory) throws Exception {
+        var manifest = new WorldManifest(directory);
+        var current = ProductionRecipeVersions.newWorld();
+        var unknown = ProductionRecipeVersions.config(algorithm, template, current.parametersHash());
+        WorldRecipeSelection.open(manifest, false, 41, unknown);
+        var token = Files.readAllBytes(directory.resolve("creation.json"));
+        var error = assertThrows(WallFailure.class, () -> WorldRecipeSelection.open(manifest, true, 41, current));
+        assertEquals(FailureCode.RECIPE_MISMATCH, error.code());
+        assertArrayEquals(token, Files.readAllBytes(directory.resolve("creation.json")));
+        assertTrue(manifest.read().isEmpty());
+    }
+
+    @Test
+    void interruptedCreationStillChecksSeedAndParameters(@TempDir Path directory) throws Exception {
+        var manifest = new WorldManifest(directory);
+        var current = ProductionRecipeVersions.newWorld();
+        var previous = ProductionRecipeVersions.config(21, 11, current.parametersHash());
+        var created = WorldRecipeSelection.open(manifest, false, 41, previous);
+        var token = Files.readAllBytes(directory.resolve("creation.json"));
+        var changed = ProductionRecipeVersions.config(current.algorithmVersion(), current.templateVersion(), "c".repeat(64));
+        var error = assertThrows(WallFailure.class, () -> WorldRecipeSelection.open(manifest, true, 41, changed));
+        assertEquals(FailureCode.RECIPE_MISMATCH, error.code());
+        assertTrue(error.getMessage().contains("generation parameters changed"));
+        assertEquals(FailureCode.RECIPE_MISMATCH, assertThrows(WallFailure.class,
+                () -> WorldRecipeSelection.open(manifest, true, 42, current)).code());
+        assertArrayEquals(token, Files.readAllBytes(directory.resolve("creation.json")));
+        assertEquals(created, WorldRecipeSelection.open(manifest, true, 41, current));
     }
 
     private static WorldRecipe recipe(GenerationConfig config) throws IOException {

@@ -19,6 +19,7 @@ final class TerrainBypass {
     private final int[] reach = new int[LAST + 1];
     private final boolean contour;
     private final boolean narrowPasses;
+    private final boolean preferLowlands;
     private final int[][] previous = new int[LAST + 1][WIDTH];
     private final int start, end;
     private final int[] heights = new int[WIDTH];
@@ -27,6 +28,11 @@ final class TerrainBypass {
     private int row, col;
 
     TerrainBypass(int start, int end, int[] survey, boolean narrowPasses) {
+        this(start, end, survey, narrowPasses, false);
+    }
+
+    TerrainBypass(int start, int end, int[] survey, boolean narrowPasses, boolean preferLowlands) {
+        this.preferLowlands = preferLowlands;
         this.start = start;
         this.end = end;
         this.contour = survey != null;
@@ -72,8 +78,13 @@ final class TerrainBypass {
 
     /** 被端点约束到同一横坐标的格点只请求一次。保留回溯索引，评分只需两行。 */
     boolean accept(int height, boolean blocked, boolean wet) {
+        return accept(height, blocked, wet, false);
+    }
+
+    boolean accept(int height, boolean blocked, boolean wet, boolean mountain) {
         int v = across();
         long cost = Math.abs(v) / 8 + (blocked ? 1_000_000 : wet ? 128 : 0);
+        if (preferLowlands && mountain && !wet) cost += 96;
         do {
             heights[col] = height;
             costs[col] = cost;
@@ -108,6 +119,10 @@ final class TerrainBypass {
                 long left = (long) heights[Math.max(0, j - 1)] - heights[j];
                 long right = (long) heights[Math.min(WIDTH - 1, j + 1)] - heights[j];
                 long shoulder = Math.max(Math.abs(left), Math.abs(right));
+                if (preferLowlands) {
+                    // 山脊两侧都向下时优先走山腰。按相对高程比较整条路线，避免把缓坡顶的平台当作平原。
+                    costs[j] += 8L * heights[j] + 24L * Math.max(0, -Math.max(left, right));
+                }
                 // 山口两侧共同抬高的部分按五格墙缘估算，单侧陡坎仍计全额。实际墙幅由八格截面复核。
                 long valley = Math.min(left, right);
                 if (narrowPasses && valley > 0) {
