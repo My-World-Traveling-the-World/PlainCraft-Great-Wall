@@ -1,7 +1,9 @@
 package local.plaincraft.greatwall.terrain;
 
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import java.util.Arrays;
 import java.util.function.Predicate;
+import net.minecraft.core.QuartPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -36,6 +38,9 @@ final class NoiseSurfaceSampler {
     // 会话工厂显式管理缓存，单独创建的采样器拥有自己的缓存。
     private final SessionCellCache<Heights> cache;
     private final SessionCellCache<Column> routeColumns;
+    private final SessionCellCache<Integer> aquiferSurface;
+    // 同一单元的不同高度会再查同一格点，先在通道内命中，避免逐层争用会话表。
+    private final Long2IntOpenHashMap cellSurfaces = new Long2IntOpenHashMap();
     private final boolean ownsCache;
     private final boolean ownsRouteColumns;
     private final java.util.concurrent.atomic.AtomicLong cacheHits = new java.util.concurrent.atomic.AtomicLong();
@@ -43,12 +48,16 @@ final class NoiseSurfaceSampler {
     private final java.util.concurrent.atomic.AtomicLong waitNanos = new java.util.concurrent.atomic.AtomicLong();
     private final java.util.concurrent.atomic.AtomicLong routeHits = new java.util.concurrent.atomic.AtomicLong();
     private final java.util.concurrent.atomic.AtomicLong routeMisses = new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.atomic.AtomicLong aquiferHits = new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.atomic.AtomicLong aquiferMisses = new java.util.concurrent.atomic.AtomicLong();
 
     public long cacheHits() { return cacheHits.get(); }
     public long cacheMisses() { return cacheMisses.get(); }
     long waitNanos() { return waitNanos.get(); }
     long routeHits() { return routeHits.get(); }
     long routeMisses() { return routeMisses.get(); }
+    long aquiferSurfaceHits() { return aquiferHits.get(); }
+    long aquiferSurfaceMisses() { return aquiferMisses.get(); }
     private long sweeps;
     private long corrections;
     private final java.util.concurrent.atomic.AtomicLong scannedStates = new java.util.concurrent.atomic.AtomicLong();
@@ -67,9 +76,18 @@ final class NoiseSurfaceSampler {
     NoiseSurfaceSampler(RandomState randomState, NoiseSettings noiseSettings,
             NoiseGeneratorSettings generatorSettings, Aquifer.FluidPicker fluidPicker,
             SessionCellCache<Heights> shared, SessionCellCache<Column> sharedRouteColumns) {
+        this(randomState, noiseSettings, generatorSettings, fluidPicker, shared, sharedRouteColumns, null);
+    }
+
+    NoiseSurfaceSampler(RandomState randomState, NoiseSettings noiseSettings,
+            NoiseGeneratorSettings generatorSettings, Aquifer.FluidPicker fluidPicker,
+            SessionCellCache<Heights> shared, SessionCellCache<Column> sharedRouteColumns,
+            SessionCellCache<Integer> aquiferSurface) {
         this.randomState=randomState;this.noiseSettings=noiseSettings;
         this.generatorSettings=generatorSettings;this.fluidPicker=fluidPicker;
         this.defaultBlock=generatorSettings.defaultBlock();
+        this.aquiferSurface = aquiferSurface;
+        cellSurfaces.defaultReturnValue(Integer.MIN_VALUE);
         ownsCache=shared==null;
         cache=ownsCache ? new SessionCellCache<>(CACHE_CELLS) : shared;
         ownsRouteColumns = sharedRouteColumns == null;
@@ -215,8 +233,7 @@ final class NoiseSurfaceSampler {
                 return new Heights(worldSurface, solidTop, support, !startedInsideGround);
         }
         long states = 0, cells = 0;
-        AccessibleNoiseChunk noiseChunk = new AccessibleNoiseChunk(1, randomState, minBlockX, minBlockZ,
-                noiseSettings, ZeroBeardifier.INSTANCE, generatorSettings, fluidPicker);
+        AccessibleNoiseChunk noiseChunk = new AccessibleNoiseChunk(minBlockX, minBlockZ);
         noiseChunk.initializeForFirstCellX();
         try {
             noiseChunk.advanceCellX(0);
@@ -292,8 +309,11 @@ final class NoiseSurfaceSampler {
             noiseChunk.swapSlices();
         } finally {
             noiseChunk.stopInterpolation();
+            cellSurfaces.clear();
             scannedStates.addAndGet(states);
             scannedCells.addAndGet(cells);
+            aquiferHits.addAndGet(noiseChunk.hits);
+            aquiferMisses.addAndGet(noiseChunk.misses);
         }
         return new Heights(worldSurface, solidTop, support,
                 unresolvedColumns == 0 && !startedInsideGround);
@@ -331,12 +351,26 @@ final class NoiseSurfaceSampler {
         return (x, y, z) -> y < Math.min(-54, seaLevel) ? lava : fluid;
     }
 
-    private static final class AccessibleNoiseChunk extends NoiseChunk {
-        private AccessibleNoiseChunk(int cellCountXZ, RandomState randomState, int minBlockX, int minBlockZ,
-                NoiseSettings noiseSettings, DensityFunctions.BeardifierOrMarker beardifier,
-                NoiseGeneratorSettings generatorSettings, Aquifer.FluidPicker fluidPicker) {
-            super(cellCountXZ, randomState, minBlockX, minBlockZ, noiseSettings, beardifier,
-                    generatorSettings, fluidPicker, Blender.empty());
+    private final class AccessibleNoiseChunk extends NoiseChunk {
+        private long hits, misses;
+
+        private AccessibleNoiseChunk(int minBlockX, int minBlockZ) {
+            super(1, randomState, minBlockX, minBlockZ, NoiseSurfaceSampler.this.noiseSettings,
+                    ZeroBeardifier.INSTANCE, generatorSettings, fluidPicker, Blender.empty());
+        }
+
+        /** 原版含水层沿四格网查询周围多列。相邻单元复用同一冻结世界的原版计算，仍从维度顶部实测方块。 */
+        @Override public int preliminarySurfaceLevel(int x, int z) {
+            if (aquiferSurface == null) return super.preliminarySurfaceLevel(x, z);
+            long key = pack(QuartPos.fromBlock(x), QuartPos.fromBlock(z));
+            int known = cellSurfaces.get(key);
+            if (known != Integer.MIN_VALUE) return known;
+            var lookup = aquiferSurface.get(key, () -> super.preliminarySurfaceLevel(x, z));
+            if (lookup.built()) misses++;
+            else hits++;
+            int height = lookup.value();
+            cellSurfaces.put(key, height);
+            return height;
         }
 
         private BlockState sampleInterpolatedState() {

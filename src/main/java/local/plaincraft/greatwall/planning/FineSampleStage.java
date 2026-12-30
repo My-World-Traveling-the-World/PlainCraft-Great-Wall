@@ -247,7 +247,8 @@ final class FineSampleStage {
                                 + "blockMs={} sliceMs={} constructMs={} cellMs={} biomeMs={} surfaceMs={} "
                                 + "blockPct={} slicePct={} walkMs={} msPerColumn={} "
                                 + "surfaceMemoHits={} sections={} wideSections={} widePct={} "
-                                + "columnsPerSection={} probesPerSection={} probesPerColumn={}",
+                                + "columnsPerSection={} probesPerSection={} probesPerColumn={} "
+                                + "aquiferSurfaceHits={} aquiferSurfaceMisses={}",
                         done, rawColumns.get(),
                         rawColumns.get() == 0 ? 0 : Math.round(100f * (rawColumns.get() - done) / rawColumns.get()),
                         expectedColumns.get(),
@@ -266,7 +267,9 @@ final class FineSampleStage {
                                 : Math.round(100f * wideSections.get() / walkedSections.get()),
                         walkedSections.get() == 0 ? 0 : rawColumns.get() / walkedSections.get(),
                         walkedSections.get() == 0 ? 0 : probedColumns.get() / walkedSections.get(),
-                        done == 0 ? 0 : probedColumns.get() / done);
+                        done == 0 ? 0 : probedColumns.get() / done,
+                        costs.getOrDefault("aquifer-surface-hits", 0L),
+                        costs.getOrDefault("aquifer-surface-misses", 0L));
                 try {
                     var index = evidence.finish(scheduler.landFirstPlanning());
                     if (index == null) return; // 并发取消或关闭已接管结案。
@@ -576,12 +579,13 @@ final class FineSampleStage {
                 : "?";
         long terrainCells = costs.getOrDefault("chunk-cache-misses", 0L);
         long routeColumns = costs.getOrDefault("route-column-misses", 0L);
-        GreatWallMod.LOGGER.info("[GreatWall:预热工作量] WALL_TERRAIN_WORK waitingRoutes={} pendingSlices={} sampledColumns={} expectedColumns={} terrainCells={} routeColumns={} routeColumnHits={} scannedStates={} laneLimit={} samplingElapsedMs={}",
+        GreatWallMod.LOGGER.info("[GreatWall:预热工作量] WALL_TERRAIN_WORK waitingRoutes={} pendingSlices={} sampledColumns={} expectedColumns={} terrainCells={} routeColumns={} routeColumnHits={} scannedStates={} laneLimit={} samplingElapsedMs={} aquiferSurfaceHits={} aquiferSurfaceMisses={}",
                 fineSampleRoutesPending == null ? 0 : fineSampleRoutesPending.get(),
                 fineSampleSlicesPending == null ? 0 : fineSampleSlicesPending.get(),
                 columns, expected, terrainCells, routeColumns, costs.getOrDefault("route-column-hits", 0L),
                 costs.getOrDefault("surface-scanned-states", 0L), laneCount,
-                samplingStart == 0L ? 0L : (now - samplingStart) / 1_000_000L);
+                samplingStart == 0L ? 0L : (now - samplingStart) / 1_000_000L,
+                costs.getOrDefault("aquifer-surface-hits", 0L), costs.getOrDefault("aquifer-surface-misses", 0L));
         GreatWallMod.LOGGER.info("[GreatWall:S1C] FINE_SAMPLE_PROGRESS metricScope=lane_delta_since_fine_start columns={} expected={} rate={}/s "
                         + "eta={}s raw={} repeatedPct={} expectedSections={} lanes={} chunkCacheHits={} "
                         + "chunkCacheMisses={} walkedBlocks={} "

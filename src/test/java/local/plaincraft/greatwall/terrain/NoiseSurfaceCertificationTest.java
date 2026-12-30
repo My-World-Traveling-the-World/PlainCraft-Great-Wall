@@ -162,6 +162,44 @@ class NoiseSurfaceCertificationTest {
         } finally { sampler.close(); }
     }
 
+    @Test void sparseAndDenseSweepsCanReuseAquiferProbesWithoutSharingFinishedColumns() {
+        var settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS)
+                .getOrThrow(NoiseGeneratorSettings.OVERWORLD).value();
+        var random = RandomState.create(settings, registries.lookupOrThrow(Registries.NOISE), -286747615445546L);
+        var noise = settings.noiseSettings();
+        var fluids = NoiseSurfaceSampler.fluidPicker(settings);
+        try (var levels = new SessionCellCache<Integer>(4096)) {
+            var original = new NoiseSurfaceSampler(random, noise, settings, fluids);
+            var sparse = new NoiseSurfaceSampler(random, noise, settings, fluids, null, null, levels);
+            var dense = new NoiseSurfaceSampler(random, noise, settings, fluids, null, null, levels);
+            int wet = 0, dry = 0;
+            try {
+                // 两片相隔数千格的陆地与水域，覆盖负 X、负 Z 和四格网边界。
+                for (int i = 0; i < 32; i++) {
+                    int x = (i < 16 ? -2851 : 3300) + i % 4 * 4;
+                    int z = (i < 16 ? 625 : -4200) + i % 16 / 4 * 4;
+                    var expected = original.column(x, z);
+                    if (expected.surface() > expected.solid()) wet++;
+                    else dry++;
+                    for (var actual : java.util.List.of(sparse.routeColumn(x, z), dense.column(x, z))) {
+                        assertEquals(expected.surface(), actual.surface());
+                        assertEquals(expected.solid(), actual.solid());
+                        assertArrayEquals(expected.support(), actual.support());
+                    }
+                }
+                assertTrue(wet > 0 && dry > 0);
+                assertEquals(original.scannedStates(), dense.scannedStates());
+                assertEquals(32, sparse.routeMisses());
+                assertEquals(32, dense.cacheMisses());
+                assertTrue(sparse.aquiferSurfaceMisses() > 0);
+                assertTrue(sparse.aquiferSurfaceHits() > 0);
+                assertTrue(dense.aquiferSurfaceHits() > 0);
+                assertEquals(levels.size(), sparse.aquiferSurfaceMisses() + dense.aquiferSurfaceMisses(),
+                        "同一格点由第一个单元求值，后续单元直接读取");
+            } finally { original.close(); sparse.close(); dense.close(); }
+        }
+    }
+
     @Test void everyAcceptedCellWidthUsesTheActualColumnOffsetAcrossNegativeCoordinates() {
         var original = registries.lookupOrThrow(Registries.NOISE_SETTINGS)
                 .getOrThrow(NoiseGeneratorSettings.OVERWORLD).value();

@@ -100,6 +100,9 @@ class HostNoiseStateReuseTest {
             for (int index = 0; index < 4; index++)
                 assertEquals(expected.get(index).get(30, TimeUnit.SECONDS),
                         results.get(index).get(30, TimeUnit.SECONDS));
+            long hits = lanes.stream().mapToLong(lane -> lane.diagnostics().get("aquifer-surface-hits")).sum();
+            long misses = lanes.stream().mapToLong(lane -> lane.diagnostics().get("aquifer-surface-misses")).sum();
+            assertTrue(hits > 0 && misses > 0, "会话工厂创建的通道应实际复用含水层格点");
         } finally {
             for (var lane : lanes) { lane.close(); lane.drain().get(10, TimeUnit.SECONDS); }
         }

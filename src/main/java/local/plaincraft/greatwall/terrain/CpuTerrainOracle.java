@@ -68,6 +68,7 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
         private final SessionCellCache<ColumnSample> coarse=new SessionCellCache<>(NoiseSurfaceSampler.CACHE_CELLS);
         private final SessionCellCache<NoiseSurfaceSampler.Column> routeColumns =
                 new SessionCellCache<>(NoiseSurfaceSampler.CACHE_CELLS);
+        private final SessionCellCache<Integer> aquiferSurface = new SessionCellCache<>(NoiseSurfaceSampler.CACHE_CELLS);
         private boolean closed;
         private SharedOracleFactory(FrozenInput frozen) { this.frozen=frozen; }
         @Override public NaturalTerrainOracle get() {
@@ -75,11 +76,15 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
                 if(closed)throw new IllegalStateException("会话地形工厂已关闭");
             }
             // 构造通道本地的采样器，宿主噪声状态已在世界线程完成初始化并随输入发布。
-            return new CpuTerrainOracle(frozen,cache,coarse,routeColumns);
+            return new CpuTerrainOracle(frozen, this);
         }
         @Override public synchronized void close() {
             if(closed)return;
-            closed=true;cache.close();coarse.close();routeColumns.close();
+            closed = true;
+            cache.close();
+            coarse.close();
+            routeColumns.close();
+            aquiferSurface.close();
         }
     }
 
@@ -126,6 +131,8 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
         costs.put("surface-wait-ms", surfaceSampler.waitNanos() / 1_000_000L);
         costs.put("surface-scanned-states", surfaceSampler.scannedStates());
         costs.put("surface-scanned-cells", surfaceSampler.scannedCells());
+        costs.put("aquifer-surface-hits", surfaceSampler.aquiferSurfaceHits());
+        costs.put("aquifer-surface-misses", surfaceSampler.aquiferSurfaceMisses());
         costs.put("route-column-hits", surfaceSampler.routeHits());
         costs.put("route-column-misses", surfaceSampler.routeMisses());
         costs.put("coarse-ms", coarseNanos.get() / 1_000_000L);
@@ -146,10 +153,9 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
 
     public CpuTerrainOracle(ServerLevel level, String fingerprint) { this(freeze(level, fingerprint)); }
 
-    public CpuTerrainOracle(FrozenInput frozen) { this(frozen,null,null,null); }
+    public CpuTerrainOracle(FrozenInput frozen) { this(frozen, null); }
 
-    private CpuTerrainOracle(FrozenInput frozen,SessionCellCache<NoiseSurfaceSampler.Heights> shared,
-            SessionCellCache<ColumnSample> coarse, SessionCellCache<NoiseSurfaceSampler.Column> routeColumns) {
+    private CpuTerrainOracle(FrozenInput frozen, SharedOracleFactory shared) {
         OracleLane.claimNativeInitialization();
         Objects.requireNonNull(frozen);
         settings = frozen.settings(); biomeSource = frozen.biomeSource();
@@ -166,9 +172,12 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
             randomStateNanos = System.nanoTime() - start;
         }
         // 每个通道独占原版噪声扫描器，仅将完成后的单元结果放入会话缓存。
-        surfaceSampler = new NoiseSurfaceSampler(randomState, noise, settings, frozen.fluidPicker(),shared,routeColumns);
-        ownsCoarseCache = coarse == null;
-        coarseCache = ownsCoarseCache ? new SessionCellCache<>(NoiseSurfaceSampler.CACHE_CELLS) : coarse;
+        surfaceSampler = shared == null
+                ? new NoiseSurfaceSampler(randomState, noise, settings, frozen.fluidPicker())
+                : new NoiseSurfaceSampler(randomState, noise, settings, frozen.fluidPicker(),
+                        shared.cache, shared.routeColumns, shared.aquiferSurface);
+        ownsCoarseCache = shared == null;
+        coarseCache = ownsCoarseCache ? new SessionCellCache<>(NoiseSurfaceSampler.CACHE_CELLS) : shared.coarse;
     }
 
     /** 在世界加载回调结束后，由服务器线程冻结输入，再交给采样通道。 */
