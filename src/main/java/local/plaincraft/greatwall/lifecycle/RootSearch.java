@@ -47,7 +47,6 @@ public final class RootSearch {
     private static final int[] AXIS_DISTANCES = {256, 512, 1024};
     private static final int[] AXIS_ACROSS = {0, -48, 48};
     private final boolean landFirst;
-    private final int obstacleMarginBlocks;
     private final long finiteLength;
     private final List<RootEndpointSite> endpointTrials = new ArrayList<>();
     private int endpointIndex;
@@ -149,14 +148,6 @@ public final class RootSearch {
             BiPredicate<NaturalTerrainOracle, NaturalTerrainOracle.ColumnCursor> foundation, boolean screenStructures,
             local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance sanctuaryAvoidance, boolean landFirst,
             RootAxisWindow window, MacroRiverWater riverWater) {
-        this(spawn, bounds, early, foundation, screenStructures, sanctuaryAvoidance, landFirst, window, riverWater,
-                local.plaincraft.greatwall.config.GreatWallConfig.parameters().obstacleMarginBlocks());
-    }
-    RootSearch(Point3i spawn, DimensionBounds bounds, List<ChunkKey> early,
-            BiPredicate<NaturalTerrainOracle, NaturalTerrainOracle.ColumnCursor> foundation, boolean screenStructures,
-            local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance sanctuaryAvoidance, boolean landFirst,
-            RootAxisWindow window, MacroRiverWater riverWater, int obstacleMarginBlocks) {
-        this.obstacleMarginBlocks = obstacleMarginBlocks;
         this.window = window;
         this.riverWater = riverWater;
         this.landFirst = landFirst;
@@ -289,7 +280,7 @@ public final class RootSearch {
             var trial = endpointTrials.get(endpointIndex);
             return List.of(new RootStructureScreen.Candidate(trial.midpoint.origin(), trial.radius, trial.angle,
                     java.util.stream.IntStream.range(0,5).mapToObj(i->axis(trial.midpoint.origin(),i)).toList(),
-                    trial.direction,trial.protection(obstacleMarginBlocks)));
+                    trial.direction,trial.protection(local.plaincraft.greatwall.planning.StructureObstacleIndex.ENDPOINT_MARGIN)));
         }
         return structureCandidates.stream().map(c->new RootStructureScreen.Candidate(c.origin(),c.radius(),c.angle(),
                 java.util.stream.IntStream.range(0,5).mapToObj(i->axis(c.origin(),i)).toList())).toList();

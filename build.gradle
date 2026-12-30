@@ -82,9 +82,9 @@ loom {
 // 菜单、玩法和诊断脚本共用同一份输入清单，换机时可提供仓外副本。
 def localInputsFile = file(providers.gradleProperty('localInputsFile').getOrElse('gradle/local-inputs.json'))
 ext.greatWallLocalInputs = new groovy.json.JsonSlurper().parse(localInputsFile)
-def menuInput = { String key ->
-    def entry = greatWallLocalInputs.clientCompile[key]
-    def overridePath = providers.gradleProperty(key + 'Jar').orNull
+def menuInput = {
+    def entry = greatWallLocalInputs.clientCompile.modMenu
+    def overridePath = providers.gradleProperty('modMenuJar').orNull
     def jar = overridePath ? file(overridePath) : new File(greatWallLocalInputs.sourceInstance, 'mods/' + entry.file)
     if (!overridePath && !jar.isFile()) return null
     if (!jar.isFile() || MessageDigest.getInstance('SHA-256').digest(jar.bytes).encodeHex().toString() != entry.sha256) {
@@ -94,25 +94,11 @@ def menuInput = { String key ->
 }
 
 dependencies {
-    def menuJar = menuInput('modMenu')
-    def clothJar = menuInput('clothConfig')
+    def menuJar = menuInput()
     if (menuJar) {
         modClientCompileOnly files(file(menuJar))
     } else {
         modClientCompileOnly('com.terraformersmc:modmenu:11.0.4') { transitive = false }
-    }
-    if (clothJar) {
-        modClientCompileOnly files(file(clothJar))
-        // 从相同发行包读取嵌套依赖，避免 clean 清空手工展开的临时文件。
-        def math = providers.gradleProperty('clothMathJar').orNull
-        def mathJar = math ? file(math) : zipTree(clothJar).matching {
-            include 'META-INF/jars/basic-math-0.6.1.jar'
-        }.singleFile
-        modClientCompileOnly files(mathJar)
-    } else {
-        modClientCompileOnly('me.shedaniel.cloth:cloth-config-fabric:15.0.140') {
-            exclude group: 'net.fabricmc.fabric-api'
-        }
     }
 }
 

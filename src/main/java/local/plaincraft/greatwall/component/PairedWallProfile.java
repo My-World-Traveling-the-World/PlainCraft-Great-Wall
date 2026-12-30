@@ -76,6 +76,12 @@ public final class PairedWallProfile {
     }
 
     static BlockState parse(String text) {
+        var state = resolveMaterial(text);
+        if (state.hasBlockEntity()) throw new IllegalArgumentException("无效墙模块方块: " + text);
+        return state;
+    }
+
+    static BlockState resolveMaterial(String text) {
         int open = text.indexOf('[');
         String id = open < 0 ? text : text.substring(0, open);
         var properties = new HashMap<String, String>();
@@ -90,7 +96,7 @@ public final class PairedWallProfile {
         }
         // 墙身和马道共用材质解析，留空格由各自的几何规则决定。
         var state = BlockCatalog.resolveState(new BlockSpec(id.contains(":") ? id : "minecraft:" + id, properties));
-        if (state.isAir() || state.hasBlockEntity()) throw new IllegalArgumentException("无效墙模块方块: " + text);
+        if (state.isAir()) throw new IllegalArgumentException("无效墙模块方块: " + text);
         return state;
     }
 }

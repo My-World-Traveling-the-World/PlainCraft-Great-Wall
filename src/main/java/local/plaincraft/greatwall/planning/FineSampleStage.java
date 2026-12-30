@@ -172,9 +172,6 @@ final class FineSampleStage {
         };
         // 提前估算整段组，避免后续补分母使进度倒退。
         var expectedSeeded = new java.util.concurrent.atomic.AtomicBoolean();
-        // 进度按实际网格步长估计，保持与游标的网格口径一致。
-        final int gridStep = local.plaincraft.greatwall.config.GreatWallConfig.parameters()
-                .fineSampleGridStep();
         // 驱动开始前先公布计数，避免日志读到上次调用。
         fineSampleDone = sampledColumns;
         fineSampleTotal = expectedColumns;
@@ -341,18 +338,13 @@ final class FineSampleStage {
                     // 分母与切片沿用同一末端判定。
                     long points = Math.max(1L, terminalPointLimit(sampled, sampled.points().size())
                             + 2L * WallFinePlanner.APRON_BLOCKS);
-                    // 记录各段点数，便于识别重复走了整条路线。
+                    long baseWidth = 2L * WallFinePlanner.BASE_LATERAL + 1;
+                    long wideWidth = 2L * WallFinePlanner.LATERAL + 1;
                     GreatWallMod.LOGGER.info("[GreatWall:S1C] FINE_SAMPLE_SEGMENT segment={} routePoints={} "
                                     + "sectionsExpected={} columnsExpected={}",
-                            index, sampled.points().size(),
-                            (int) (points / Math.max(1, gridStep)),
-                            (int) Math.min(Integer.MAX_VALUE - 1L, (points / Math.max(1, gridStep))
-                                    * (2L * (WallFinePlanner.LATERAL / Math.max(1, gridStep)) + 1L)));
-                    // 大部分路点使用基础截面；历史宽截面约占四分之一，用于估计进度。
-                    long baseWidth = 2L * (WallFinePlanner.BASE_LATERAL / Math.max(1, gridStep)) + 1L;
-                    long wideWidth = 2L * (WallFinePlanner.LATERAL / Math.max(1, gridStep)) + 1L;
-                    long perPoint = (3L * baseWidth + wideWidth) / 4L;
-                    long estimated = (points / Math.max(1, gridStep)) * perPoint;
+                            index, sampled.points().size(), points, points * wideWidth);
+                    // 历史截面每格一站，约四分之一为宽截面。
+                    long estimated = points * ((3L * baseWidth + wideWidth) / 4L);
                     // 首段乘总段数，后到更长的段只上调估计，不再累加。
                     int projected = (int) Math.min(Integer.MAX_VALUE - 1L, estimated * projectedSegments);
                     if (expectedSeeded.compareAndSet(false, true)) {

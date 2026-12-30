@@ -91,7 +91,7 @@ public final class WorldBootstrap implements AutoCloseable {
 
     WorldBootstrap(WorldManifest manifest, Executor io, long seed, boolean originallyInitialized) {
         this(null, manifest, io, seed, originallyInitialized, parameters ->
-                ProductionRecipeVersions.config(1, 1, parameters.digest()));
+                ProductionRecipeVersions.config(1, 1, parameters.landFirstDigest()));
     }
 
     WorldBootstrap(MinecraftServer server, WorldManifest manifest, Executor io, long seed, boolean originallyInitialized,
@@ -116,7 +116,7 @@ public final class WorldBootstrap implements AutoCloseable {
 
     /** 离线基础夹具使用第一版配方，正式世界由 ProductionRecipeVersions 选择版本。 */
     public static GenerationConfig defaultConfig() {
-        return ProductionRecipeVersions.config(1, 1, GreatWallConfig.parameters().digest());
+        return ProductionRecipeVersions.config(1, 1, GreatWallConfig.parameters().landFirstDigest());
     }
 
     GreatWallConfig.Semantic parameters() { return settings.parameters(); }
@@ -249,7 +249,7 @@ public final class WorldBootstrap implements AutoCloseable {
                             var search = new RootSearch(spawn.get("chosen"), inputs.bounds(), earlyDomain.snapshot(),
                                     inputs.foundation(), inputs.structures() != null, inputs.sanctuaryAvoidance(),
                                     local.plaincraft.greatwall.model.WallRecipeRules.landFirst(authorization.config()),
-                                    rootWindow, inputs.riverWater(), parameters().obstacleMarginBlocks());
+                                    rootWindow, inputs.riverWater());
                             rootSearchStartedAt = System.nanoTime();
                             advance(search, lanes.getFirst(), authorization, inputs);
                         }

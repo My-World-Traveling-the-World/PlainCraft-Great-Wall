@@ -17,7 +17,6 @@
 | Mod ID | 参考验证版本 | 耦合方式 | 未安装时影响 |
 | --- | --- | --- | --- |
 | `modmenu` | `11.0.4` | `fabric.mod.json` `modmenu` 入口惰性加载 | 无模组列表配置入口（仍保留创建世界按钮或 JSON 配置） |
-| `cloth-config` | `15.0.140` | 客户端 `GreatWallConfigScreen` 调用 | 无法打开图形配置界面，请改用 `config/greatwall.json` |
 | `streamsreflowing` | `planContractJar` 契约 | 可选检查 + `dev.streamsreflowing.api.RiverPlanApi` | 跳过河流前置门控与河网宏观查询 |
 | `roadweaver` | `2.3.1-...`（生态同系列） | 仅通过 `roadweaver_api` 间接触发 | 跳过道路就绪消费者，长城照常维护 `WallRoadGuard` |
 | `ftbquests` / `ftblibrary` / `ftbteams` / `architectury` | FTB `2101.1.24` / `2101.1.31` / `2101.1.10` | `FabricLoader.isModLoaded("ftbquests")` 条件入口 | 不注册 FTB 自定义任务类型 |
@@ -33,6 +32,6 @@
 1. **`roadweaver-api-contract-named.jar`**（来自 `plaincraft-worldgen-api`: `:api:contractJar`）— `compileOnly` & `testImplementation`
 2. **`roadweaver-api-fabric-devmod.jar`**（来自 `plaincraft-worldgen-api`: `:api-fabric:devModJar`）— `modLocalRuntime`（满足开发环境与 GameTest 的 `fabric.mod.json` 依赖检查）
 3. **`streams-plan-api.jar`**（来自 `streams-reflowing-src`: `planContractJar`）— `compileOnly` & `testImplementation`
-4. **Mod Menu / Cloth Config**：默认从 Maven 解析（`compileOnly` 客户端源码），也支持 `-PmodMenuJar`、`-PclothConfigJar`、`-PclothMathJar` 离线传入。
+4. **Mod Menu** 用于客户端编译，可通过 `-PmodMenuJar` 指定本地文件。
 5. **FTB Quests / Library / Teams / Architectury**：通过 `gradle/ftb-quests.gradle` 从 `gradle/local-inputs.json` 校验 SHA-256 并以 `modCompileOnly` / `testRuntimeOnly` 加载（详见 [构建指南](../development/building.md)）。
 6. **产物输出**：本仓库提供 `interopJar` 任务生成极小的 `build/interop/plaincraft-great-wall-interop.jar`（仅含 `local/plaincraft/greatwall/api/**`），供下游模组（如 RoadWeaver、任务插件）编译期依赖。

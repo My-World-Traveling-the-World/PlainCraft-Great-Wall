@@ -26,16 +26,8 @@ final class FineSamplePlan {
 
         static Rules full() { return new Rules(Mode.FULL, 1, 1, true, Integer.MAX_VALUE); }
 
-        /** 从世界的冻结参数读取规则，步长为 1 时测量全部槽位。 */
-        static Rules fromConfig() {
-            var conf = local.plaincraft.greatwall.config.GreatWallConfig.parameters();
-            int step = conf.fineStep();
-            // 上游已经按网格抽取目标列，核心半宽需从方块数换算为槽位数。
-            int gridStep = conf.fineSampleGridStep();
-            int coreSlots = gridStep <= 1 ? conf.coreHalfWidth() : conf.coreHalfWidth() / gridStep;
-            return new Rules(step <= 1 ? Mode.FULL : Mode.AUTO, step,
-                    conf.steepThreshold(), conf.refineWater(), coreSlots);
-        }
+        /** 旧横截面每四槽采样，中心八格逐列测量，遇水或高差三格加密。 */
+        static final Rules CROSS_SECTION = new Rules(Mode.AUTO, 4, 3, true, 8);
     }
 
     private final int size;

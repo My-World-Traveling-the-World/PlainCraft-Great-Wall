@@ -253,22 +253,14 @@ class WallFinePlannerTest {
         }
     }
 
-    /** 按指定网格步长采样，并在结束后恢复原参数快照。 */
+    /** 对照不同抽稀步长时只改变本次游标，避免污染全局配置。 */
     private static java.util.List<WallFinePlanner.FineColumn> columns(RouteShape route, int gridStep) {
-        var config = local.plaincraft.greatwall.config.GreatWallConfig.get();
-        int saved = config.fineSampleGridStep();
-        try {
-            config.setFineSampleGridStep(gridStep);
-            // 就地冻结内存参数，避免重新加载玩家配置。
-            local.plaincraft.greatwall.config.GreatWallConfig.freezeParameters();
-            try (var oracle = AnalyticTerrainOracle.ridge(true)) {
-                var cursor = WallFinePlanner.begin(route, oracle);
-                while (WallFinePlanner.advance(cursor, 64) != WorkState.DONE) { }
-                return WallFinePlanner.finish(cursor);
-            }
-        } finally {
-            config.setFineSampleGridStep(saved);
-            local.plaincraft.greatwall.config.GreatWallConfig.reload();
+        try (var oracle = AnalyticTerrainOracle.ridge(true)) {
+            var rules = new FineSamplePlan.Rules(FineSamplePlan.Mode.AUTO, 4, 3, true, 8 / gridStep);
+            var cursor = new WallFinePlanner.Cursor(route, oracle, 0, route.points().size(), FineSampleCache.none(),
+                    null, null, null, false, 0, gridStep, rules);
+            while (WallFinePlanner.advance(cursor, 64) != WorkState.DONE) { }
+            return WallFinePlanner.finish(cursor);
         }
     }
 

@@ -300,7 +300,7 @@ final class ProductionSession implements AutoCloseable {
     }
 
     private void updateStructureIndex(PlannerScheduler planner, List<OwnedBox> boxes) {
-        planner.setObstacles(StructureObstacleIndex.empty(bootstrap.parameters().obstacleMarginBlocks()));
+        planner.setObstacles(StructureObstacleIndex.empty(StructureObstacleIndex.ENDPOINT_MARGIN));
         // 墙体、城楼和烽火台统一覆盖普通建筑，禁止再由选线或楼址抑制提前否决。
     }
 

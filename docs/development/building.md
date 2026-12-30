@@ -55,13 +55,11 @@ pwsh -NoProfile -File tools/Test-StartupVerifier.ps1
 
 ### 离线构建客户端菜单依赖覆盖
 
-构建从 `gradle/local-inputs.json` 的 `sourceInstance/mods` 查找 Mod Menu 11.0.4 和 Cloth Config 15.0.140，核对原包摘要并从 Cloth 内读取 basic-math 0.6.1。缺少本地包时会尝试 Maven，当前离线锁对应本地输入。更换存放目录时可显式传入文件，第三个参数可省略。
+构建从 `gradle/local-inputs.json` 的 `sourceInstance/mods` 查找 Mod Menu 11.0.4，核对原包摘要。缺少本地包时会尝试 Maven。更换目录可显式传入文件。
 
 ```powershell
 ./gradlew test compileClientJava compileGametestJava remapJar interopJar --offline --dependency-verification=strict `
-  '-PmodMenuJar=<path-to-modmenu.jar>' `
-  '-PclothConfigJar=<path-to-cloth-config.jar>' `
-  '-PclothMathJar=<path-to-basic-math.jar>'
+  '-PmodMenuJar=<path-to-modmenu.jar>'
 ```
 
 ## 3. FTB Quests 编译依赖与便携性说明

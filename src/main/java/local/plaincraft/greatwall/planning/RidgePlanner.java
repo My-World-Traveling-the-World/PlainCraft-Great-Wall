@@ -49,7 +49,7 @@ public final class RidgePlanner {
         this.referenceColumns = referenceColumns;
         this.recipe = Objects.requireNonNull(recipe, "recipe");
         this.parameters = Objects.requireNonNull(parameters, "parameters");
-        this.obstacles = StructureObstacleIndex.empty(parameters.obstacleMarginBlocks());
+        this.obstacles = StructureObstacleIndex.empty(StructureObstacleIndex.ENDPOINT_MARGIN);
         this.anchors = Objects.requireNonNull(anchors, "anchors");
         this.gentle = recipe.config().templateVersion() >= WallRecipeRules.INTACT;
         this.landFirst = WallRecipeRules.landFirst(recipe.config());
@@ -372,9 +372,9 @@ public final class RidgePlanner {
         long score = cfg.ridgeSlopeWeight() * slope
                 + cfg.ridgeAccumulatedSlopeWeight() * c.candidateClimb
                 + cfg.ridgeTurnWeight() * turn
-                + cfg.ridgeWetWeight() * wet * (gentle ? 2 : 1)
+                - 8L * wet * (gentle ? 2 : 1)
                 + cfg.ridgeDepartureWeight() * departure;
-        if (!gentle) score += legacySummitScore(c, h, cfg);
+        if (!gentle) score += legacySummitScore(c, h);
         c.candidateScore += score * (c.lookahead == 0 ? 4 : c.lookahead == 1 ? 2 : 1);
         if (c.lookahead == 0) c.candidateFirstHeight = h.groundTopY();
         c.candidatePreviousHeight = h.groundTopY(); c.lookaheadPoint = c.sampleCenter;
@@ -386,25 +386,15 @@ public final class RidgePlanner {
         rejectCandidate(c);
     }
 
-    /** 以两侧落差衡量山顶宽度，以周边八点均高衡量中心突出度。 */
-    private static long legacySummitScore(Cursor c, ColumnSample h,
-            local.plaincraft.greatwall.config.GreatWallConfig.Semantic cfg) {
+    /** 第一版对照路线沿用原先的山顶宽度、突出度和不对称评分。 */
+    private static long legacySummitScore(Cursor c, ColumnSample h) {
         long ridge = Math.clamp(Math.floorDiv((2L * h.groundTopY() - c.samples[3].groundTopY() - c.samples[4].groundTopY()) * 256, 96), -256, 256);
         long sum = 0; for (int i = 1; i < 9; i++) sum += c.samples[i].groundTopY();
         long prominence = Math.clamp(Math.floorDiv((8L * h.groundTopY() - sum) * 256, 8 * 48), -256, 256);
-        int flatThreshold = cfg.summitFlatThreshold();
         long centreLift = Math.abs(ridge);
-        long knifePart;
-        if (centreLift <= flatThreshold) {
-            knifePart = cfg.summitFlatReward() * centreLift;
-        } else {
-            knifePart = cfg.knifeRidgePenalty() * centreLift;
-        }
+        long summit = (centreLift <= 2 ? 3 : -6) * centreLift;
         long asymmetry = Math.abs(c.samples[3].groundTopY() - c.samples[4].groundTopY());
-        return cfg.ridgeWeight() * ridge
-                + cfg.ridgeProminenceWeight() * prominence
-                + knifePart
-                + cfg.ridgeAsymmetryWeight() * asymmetry;
+        return 4 * ridge + 2 * prominence + summit - 3 * asymmetry;
     }
 
     private static void rejectCandidate(Cursor c) { c.candidateActive = false; c.candidate++; }

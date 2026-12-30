@@ -7,7 +7,7 @@
 在客户端主界面点击 **单人游戏 → 创建新世界**：
 
 1. **调整配置（可选）**：
-   - 若安装了 **Cloth Config API**，可以在创建世界的 **“游戏（Game）”** 标签页点击 **“长城配置”** 按钮（`CreateWorldConfigButtonMixin` 注入），或在 Mod Menu 中进入配置屏。
+   - 可以在创建世界的 **“游戏（Game）”** 标签页点击 **“长城配置”** 按钮（`CreateWorldConfigButtonMixin` 注入），或在 Mod Menu 中进入配置屏。
    - 未安装界面库时，可提前编辑 `.minecraft/config/greatwall.json`。
    - 常用参数：
      - `wallLengthBlocks`：默认 `0`（无限模式，沿世界边界延伸；开局预热前 `4` 段 = `8192` 格）。如需有限长长城，可设为 `1–100000` 格（如 `8192` 格 = 4 段）。

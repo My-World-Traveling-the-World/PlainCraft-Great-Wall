@@ -251,7 +251,7 @@ public final class ImportedWallTemplate {
     }
 
     /** 模板来源是原版存档；联动模组给悬挂灯笼增加的实体由当前方块工厂提供。 */
-    private static Entity runtimeLanternEntity(BlockState state) {
+    static Entity runtimeLanternEntity(BlockState state) {
         if (!state.hasBlockEntity()) return null;
         if (state.getBlock() instanceof EntityBlock factory) {
             var entity = factory.newBlockEntity(BlockPos.ZERO, state);

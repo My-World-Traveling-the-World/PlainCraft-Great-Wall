@@ -23,7 +23,7 @@
 
 | 模组 | 用途 | 未安装时的表现 |
 | --- | --- | --- |
-| **Mod Menu** + **Cloth Config API**（`15.0.140`） | 提供游戏内模组列表配置入口与“创建新世界”界面配置界面 | 仍可通过直接编辑 `config/greatwall.json` 配置 |
+| **Mod Menu** | 提供模组列表设置入口 | 仍可通过直接编辑 `config/greatwall.json` 配置 |
 | **Streams Reflowing（河流重流）** | 在合装时优先完成河网板块并经 `RiverReadinessApi` 通知长城启动 | 长城直接按自身启动路径开始预热 |
 | **RoadWeaver Remastered（道路编织）** | 在长城预热并发布占地保护后生成道路，避免穿过墙体；也可通过 `WorldgenPreviewApi` 消费远景体素 | 长城照常独立生成并维护 `WallRoadGuard` 状态 |
 | **FTB Quests**（及 FTB Library / FTB Teams / Architectury） | 注册 `beacon_count` 与 `beacon_specific` 两种自定义任务类型 | 长城自身烽火点燃与 WAL 台账正常运行，仅不注册 FTB 任务类型 |
@@ -50,5 +50,5 @@
    - `fabric-api`（`>= 0.116.14+1.21.1`）
    - `PlainCraft-Worldgen-API`（提供 `roadweaver_api >= 1.2.0`）
    - `plaincraft-great-wall-0.7.156-api-standardization.jar`
-   - （可选）`modmenu`、`cloth-config-fabric`、Streams Reflowing、RoadWeaver Remastered 等。
+   - （可选）`modmenu`、Streams Reflowing、RoadWeaver Remastered 等。
 3. 启动游戏或服务端，首次运行会自动生成默认配置文件 `config/greatwall.json`。

@@ -12,13 +12,6 @@ import org.junit.jupiter.api.Test;
 
 /** 配置读写、副本应用和配方摘要使用同一组实际参数，避免菜单修改在重启后丢失。 */
 class GreatWallConfigTest {
-    @Test void historicalStructureMarginKeepsItsReferenceBounds() {
-        var c=new GreatWallConfig();
-        c.setObstacleMarginBlocks(Integer.MAX_VALUE);
-        assertEquals(32,c.semantic().obstacleMarginBlocks());
-        c.setObstacleMarginBlocks(-8);
-        assertEquals(0,c.obstacleMarginBlocks());
-    }
     @Test void oceanThresholdUsesTheSameHonestBoundsAndChangesTheFrozenLandFirstDigest() {
         var config = new GreatWallConfig();
         var before = config.semantic().landFirstDigest();
@@ -34,11 +27,11 @@ class GreatWallConfigTest {
     private static void configure(GreatWallConfig config) {
         config.setFineSampleDriverIntervalMs(7);
         config.setLaneBatchOperations(64);
-        config.setFineStep(3);
-        config.setFineSampleGridStep(GreatWallConfig.MAX_FINE_SAMPLE_GRID_STEP);
-        config.setSteepThreshold(9);
-        config.setRefineWater(false);
-        config.setCoreHalfWidth(5);
+        config.setWallLengthBlocks(8000);
+        config.setRidgeSlopeWeight(-11);
+        config.setRidgeTurnWeight(-3);
+        config.setRidgeDepartureWeight(-4);
+        config.setRidgeAccumulatedSlopeWeight(-12);
         config.setUnlimitedPrewarmBlocks(8193);
         config.setOceanBreakLengthBlocks(1024);
     }
@@ -47,11 +40,11 @@ class GreatWallConfigTest {
     private static void disturb(GreatWallConfig config) {
         config.setFineSampleDriverIntervalMs(2);
         config.setLaneBatchOperations(128);
-        config.setFineStep(1);
-        config.setFineSampleGridStep(3);
-        config.setSteepThreshold(4);
-        config.setRefineWater(true);
-        config.setCoreHalfWidth(20);
+        config.setWallLengthBlocks(4096);
+        config.setRidgeSlopeWeight(-2);
+        config.setRidgeTurnWeight(-5);
+        config.setRidgeDepartureWeight(-6);
+        config.setRidgeAccumulatedSlopeWeight(-4);
         config.setUnlimitedPrewarmBlocks(2048);
         config.setOceanBreakLengthBlocks(256);
     }
@@ -59,11 +52,11 @@ class GreatWallConfigTest {
     private static void assertConfigured(GreatWallConfig config) {
         assertEquals(7, config.fineSampleDriverIntervalMs());
         assertEquals(64, config.laneBatchOperations());
-        assertEquals(3, config.fineStep());
-        assertEquals(GreatWallConfig.MAX_FINE_SAMPLE_GRID_STEP, config.fineSampleGridStep());
-        assertEquals(9, config.steepThreshold());
-        assertFalse(config.refineWater());
-        assertEquals(5, config.coreHalfWidth());
+        assertEquals(8000, config.wallLengthBlocks());
+        assertEquals(-11, config.ridgeSlopeWeight());
+        assertEquals(-3, config.ridgeTurnWeight());
+        assertEquals(-4, config.ridgeDepartureWeight());
+        assertEquals(-12, config.ridgeAccumulatedSlopeWeight());
         assertEquals(8193, config.unlimitedPrewarmBlocks());
         assertEquals(1024, config.oceanBreakLengthBlocks());
     }
@@ -72,35 +65,22 @@ class GreatWallConfigTest {
     private static final java.util.List<java.util.function.Consumer<GreatWallConfig>> SEMANTIC_EDITS =
             java.util.List.of(
                     config -> config.setWallLengthBlocks(40000L),
-                    config -> config.setRidgeWeight(9),
-                    config -> config.setRidgeProminenceWeight(7),
                     config -> config.setRidgeSlopeWeight(-11),
                     config -> config.setRidgeTurnWeight(-3),
-                    config -> config.setRidgeWetWeight(-13),
                     config -> config.setRidgeDepartureWeight(-4),
-                    config -> config.setSummitFlatThreshold(5),
-                    config -> config.setSummitFlatReward(8),
-                    config -> config.setKnifeRidgePenalty(-9),
-                    config -> config.setRidgeAsymmetryWeight(-6),
                     config -> config.setRidgeAccumulatedSlopeWeight(-12),
-                    config -> config.setObstacleMarginBlocks(16),
-                    config -> config.setFineStep(1),
-                    config -> config.setFineSampleGridStep(2),
-                    config -> config.setSteepThreshold(8),
-                    config -> config.setRefineWater(false),
-                    config -> config.setCoreHalfWidth(20),
                     config -> config.setOceanBreakLengthBlocks(1024));
 
     @Test void everySemanticValueMovesTheDigest() {
         var config = new GreatWallConfig();
-        String reference = config.semantic().digest();
+        String reference = config.semantic().landFirstDigest();
         assertTrue(reference.matches("[0-9a-f]{64}"), reference);
         var seen = new java.util.HashSet<String>();
         seen.add(reference);
         for (var edit : SEMANTIC_EDITS) {
             var edited = new GreatWallConfig();
             edit.accept(edited);
-            String digest = edited.semantic().digest();
+            String digest = edited.semantic().landFirstDigest();
             assertNotEquals(reference, digest, "digest did not move for " + edit);
             // 漏字段会与默认摘要相同，写错字段顺序则可能让两次独立编辑互相碰撞。
             assertTrue(seen.add(digest), "digest collision for " + edit);
@@ -109,25 +89,12 @@ class GreatWallConfigTest {
 
     @Test void performanceKnobsStayOutOfTheDigest() {
         var config = new GreatWallConfig();
-        String reference = config.semantic().digest();
+        String reference = config.semantic().landFirstDigest();
         config.setFineSampleDriverIntervalMs(9);
         config.setLaneBatchOperations(32);
         config.setUnlimitedPrewarmBlocks(8193);
-        assertEquals(reference, config.semantic().digest(),
+        assertEquals(reference, config.semantic().landFirstDigest(),
                 "scheduling knobs must not invalidate an existing world");
-    }
-
-    @Test void landFirstWorldIgnoresRetiredKnobsButRecordsGeometryChanges() {
-        var config = new GreatWallConfig();
-        var original = config.semantic();
-        // 旧配置留下的字段不得让现行世界的施工计划失效，但历史夹具仍保留原口径。
-        config.setRidgeWetWeight(original.ridgeWetWeight() + 1);
-        config.setFineSampleGridStep(4);
-        config.setObstacleMarginBlocks(32);
-        assertEquals(original.landFirstDigest(), config.semantic().landFirstDigest());
-        assertNotEquals(original.digest(), config.semantic().digest());
-        config.setWallLengthBlocks(original.wallLengthBlocks() == 8000 ? 9000 : 8000);
-        assertNotEquals(original.landFirstDigest(), config.semantic().landFirstDigest());
     }
 
     @Test void aFrozenSnapshotOutlivesLiveEdits() throws IOException {
@@ -135,18 +102,18 @@ class GreatWallConfigTest {
         byte[] original = Files.isRegularFile(path) ? Files.readAllBytes(path) : null;
         try {
             var config = GreatWallConfig.get();
-            config.setRidgeWeight(4);
+            config.setRidgeSlopeWeight(4);
             GreatWallConfig.freezeParameters();
-            String frozen = GreatWallConfig.parameters().digest();
-            config.setRidgeWeight(11);
-            assertEquals(4, GreatWallConfig.parameters().ridgeWeight(),
+            String frozen = GreatWallConfig.parameters().landFirstDigest();
+            config.setRidgeSlopeWeight(11);
+            assertEquals(4, GreatWallConfig.parameters().ridgeSlopeWeight(),
                     "the wall keeps the parameters it was created with");
-            assertEquals(frozen, GreatWallConfig.parameters().digest());
-            assertNotEquals(frozen, GreatWallConfig.parameterDigest(),
+            assertEquals(frozen, GreatWallConfig.parameters().landFirstDigest());
+            assertNotEquals(frozen, config.semantic().landFirstDigest(),
                     "the live digest is the drift detector the reload check reads");
             GreatWallConfig.save();
             GreatWallConfig.reload();
-            assertEquals(11, GreatWallConfig.parameters().ridgeWeight(),
+            assertEquals(11, GreatWallConfig.parameters().ridgeSlopeWeight(),
                     "reload drops the snapshot, so the next world uses the edited values");
         } finally {
             if (original == null) Files.deleteIfExists(path);
@@ -159,21 +126,6 @@ class GreatWallConfigTest {
         var config = new GreatWallConfig();
         configure(config);
         assertConfigured(config.copy());
-    }
-
-    /** 核对采样网格的默认关闭值，以及访问器和界面共用的可配置范围。 */
-    @Test void samplingGridStepClampsIntoItsDocumentedWindow() {
-        var config = new GreatWallConfig();
-        assertEquals(1, config.fineSampleGridStep(), "默认必须是网格关闭（历史行为）");
-        config.setFineSampleGridStep(0);
-        assertEquals(1, config.fineSampleGridStep());
-        config.setFineSampleGridStep(-7);
-        assertEquals(1, config.fineSampleGridStep());
-        config.setFineSampleGridStep(GreatWallConfig.MAX_FINE_SAMPLE_GRID_STEP + 1);
-        assertEquals(GreatWallConfig.MAX_FINE_SAMPLE_GRID_STEP, config.fineSampleGridStep(),
-                "访问器上限必须等于界面上的 setMax，否则手改文件能超出界面的窗口");
-        config.setFineSampleGridStep(3);
-        assertEquals(3, config.fineSampleGridStep());
     }
 
     @Test void applyFromCarriesEveryKnob() {
@@ -234,14 +186,24 @@ class GreatWallConfigTest {
         byte[] original = Files.isRegularFile(path) ? Files.readAllBytes(path) : null;
         try {
             Files.createDirectories(path.getParent());
-            Files.writeString(path, "{\"chunkCacheLimit\":8,\"obstacleMarginBlocks\":32,\"laneBatchOperations\":64}");
+            Files.writeString(path, """
+                    {"wallLengthBlocks":8000,"laneBatchOperations":64,"chunkCacheLimit":8,
+                     "ridgeWeight":99,"ridgeProminenceWeight":12,"ridgeWetWeight":-5,
+                     "summitFlatThreshold":5,"summitFlatReward":8,"knifeRidgePenalty":-9,
+                     "ridgeAsymmetryWeight":-6,"obstacleMarginBlocks":32,"fineStep":4,
+                     "fineSampleGridStep":4,"steepThreshold":7,"refineWater":false,"coreHalfWidth":0}
+                    """);
             GreatWallConfig.reload();
+            var expected = new GreatWallConfig();
+            expected.setWallLengthBlocks(8000);
+            assertEquals(expected.semantic(), GreatWallConfig.get().semantic());
             assertEquals(64, GreatWallConfig.get().laneBatchOperations());
-            assertEquals(new GreatWallConfig().obstacleMarginBlocks(), GreatWallConfig.get().obstacleMarginBlocks());
             GreatWallConfig.save();
-            assertFalse(Files.readString(path).contains("chunkCacheLimit"),
-                    "现行会话缓存未消费的旧字段应从保存文件中清退");
-            assertFalse(Files.readString(path).contains("obstacleMarginBlocks"));
+            var json = com.google.gson.JsonParser.parseString(Files.readString(path)).getAsJsonObject();
+            assertEquals(java.util.Set.of("wallLengthBlocks", "unlimitedPrewarmBlocks", "prewarmSegmentsDerived",
+                    "oceanBreakLengthBlocks", "ridgeSlopeWeight", "ridgeTurnWeight", "ridgeDepartureWeight",
+                    "ridgeAccumulatedSlopeWeight", "fineSampleDriverIntervalMs", "laneBatchOperations"), json.keySet());
+            assertEquals(4, json.get("prewarmSegmentsDerived").getAsInt());
         } finally {
             if (original == null) Files.deleteIfExists(path);
             else Files.write(path, original);

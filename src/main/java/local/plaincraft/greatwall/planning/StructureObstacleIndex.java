@@ -12,6 +12,9 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
  * 查询先定位所在网格，再检查该网格内的结构盒。
  */
 public final class StructureObstacleIndex {
+    /** 端楼占地筛查的固定外沿，单位为格。 */
+    public static final int ENDPOINT_MARGIN = 8;
+
     /** 显式障碍输入的部件边界及原始起点，索引不负责加载或生成其它建筑。 */
     public record OwnedBox(String structureId, long startChunkKey, BoundingBox box) {}
 

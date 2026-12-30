@@ -47,7 +47,7 @@ W50 将整座建筑处理分成纯数据 `StructureRemoval`、世界取消记录
 | --- | --- |
 | `GreatWallClient` | 客户端入口与配置按钮失败单次告警 |
 | `GreatWallLoadingProgressRenderer` | 世界加载界面“长城预热”多阶段进度卡片 |
-| `config/GreatWallModMenu` & `GreatWallConfigScreen` | Mod Menu 入口与 Cloth Config 配置页面 |
+| `config/GreatWallModMenu` & `GreatWallConfigScreen` | Mod Menu 入口与 原生设置页 |
 | `mixin/CreateWorldConfigButtonMixin` & `GreatWallCreateWorldLayoutMixin` | 在创建世界界面动态布局“长城配置”按钮 |
 | `mixin/GreatWallLoadingProgressMixin` | 在预热期间渲染进度卡并隐藏原版居中百分比 |
 | `debug/GreatWallDebugClient` & `OverlayRenderer` | 3D 调试线框渲染客户端（**当前未在生产入口初始化**） |

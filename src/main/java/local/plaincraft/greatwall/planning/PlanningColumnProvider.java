@@ -26,11 +26,6 @@ public final class PlanningColumnProvider {
     /** 旧横截面模式的最小填洞半径，兼顾斜线和端点阶梯空隙。 */
     private static final int FILL_RADIUS = 3;
 
-    /** 按采样网格步长扩展旧横截面的填洞半径，至少保留 {@link #FILL_RADIUS}。 */
-    private static int fillRadiusFor(int gridStep) {
-        return Math.max(FILL_RADIUS, gridStep);
-    }
-
     private final FineHeightIndex index;
     private record Offset(int dx, int dz) { }
 
@@ -65,10 +60,8 @@ public final class PlanningColumnProvider {
         };
     }
 
-    /** 按当前参数确定旧横截面的填洞半径，精确索引由另一构造器分支保留缺列。 */
     public PlanningColumnProvider(FineHeightIndex index) {
-        this(index, fillRadiusFor(
-                local.plaincraft.greatwall.config.GreatWallConfig.parameters().fineSampleGridStep()));
+        this(index, FILL_RADIUS);
     }
 
     public PlanningColumnProvider(FineHeightIndex index, int fillRadius) {

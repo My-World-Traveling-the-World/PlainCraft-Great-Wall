@@ -7,11 +7,11 @@ import java.util.Map;
 import java.util.OptionalInt;
 import java.util.function.BiFunction;
 import local.plaincraft.greatwall.component.ImportedWallTemplate.Asset;
-import local.plaincraft.greatwall.config.GreatWallConfig;
 import local.plaincraft.greatwall.generation.CoveragePlanner;
 import local.plaincraft.greatwall.geometry.FixedMath;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
+import local.plaincraft.greatwall.terrain.FineSampleCache;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -81,51 +81,44 @@ class ShallowFoundationProductionTest {
         assertEquals(SiteState.PLANNED, solution.sites().getFirst().state());
         var draft = new SegmentPlan(source.plan().geometry(), source.plan().prefix(),
                 solution.stations(), solution.sites(), PlanningFixtures.HASH);
-        var settings = GreatWallConfig.get();
-        int grid = settings.fineSampleGridStep(), step = settings.fineStep(), core = settings.coreHalfWidth();
-        boolean refine = settings.refineWater();
-        settings.setFineSampleGridStep(4);
-        settings.setFineStep(4);
-        settings.setCoreHalfWidth(0);
-        settings.setRefineWater(false);
-        GreatWallConfig.freezeParameters();
-        try {
-            var sampled = ImportedProductionBoundaryTest.exactIndex(draft, terrain);
-            assertSame(shallow, sampled.at(bottom.x(), bottom.z()), "紧配置仍须移交该列真实河床三层证据");
-            var solved = WindowHeightEnvelope.solve(recipe, List.of(draft), sampled).getFirst();
-            var raised = solved.sites().getFirst();
-            assertEquals(SiteState.PLANNED, raised.state());
-            assertEquals(site.globalSQ8(), raised.globalSQ8());
-            var cell = new CellKey(recipe.recipeHash(), recipe.dimension(), arc);
-            var owners = new CoveragePlanner(3, true).realizationOwners(cell, new PlanWindow(List.of(solved)));
-            var views = new PlanningColumnProvider(sampled).columnsFor(owners);
-            var fixture = new ImportedProductionPlanTest.Fixture(recipe, solved, raised, views);
-            var actual = ImportedProductionPlanTest.planner(recipe)
-                    .resolve(ImportedProductionPlanTest.input(fixture, arc, List.of())).components().stream()
-                    .filter(component -> component.id().equals(site.id())).findFirst().orElseThrow();
-            var bed = new Point3i(bottom.x(), 63, bottom.z());
-            assertTrue(actual.voxels().stream().anyMatch(voxel -> voxel.pos().equals(bed)
-                    && voxel.part() == Part.FOUNDATION && voxel.kind() == IntentKind.SOLID),
-                    "真实模板必须把水格填成连续实基: " + bed);
-
-            var broken = new ArrayList<>(shallow.foundationSupport());
-            broken.set(1, new SupportLayer(new BlockSpec("minecraft:cave_air", Map.of()), false));
-            var unsupported = new ColumnSample(63, OptionalInt.of(64), OptionalInt.of(63),
-                    "minecraft:river", Quality.REFERENCE, false, broken);
-            var missingSupport = new HashMap<>(views);
-            missingSupport.put(new Point3i(bottom.x(), 0, bottom.z()),
-                    new PlanningColumnView(bottom.x(), bottom.z(), unsupported));
-            var invalid = new ImportedProductionPlanTest.Fixture(recipe, solved, raised, missingSupport);
-            assertTrue(ImportedProductionPlanTest.planner(recipe)
-                    .resolve(ImportedProductionPlanTest.input(invalid, arc, List.of())).components().stream()
-                    .noneMatch(component -> component.id().equals(site.id())),
-                    "同一楼基下的空洞不能沿高度伪装成三层石质支撑");
-        } finally {
-            settings.setFineSampleGridStep(grid);
-            settings.setFineStep(step);
-            settings.setCoreHalfWidth(core);
-            settings.setRefineWater(refine);
-            GreatWallConfig.freezeParameters();
+        // 即便旧截面使用最稀疏的网格，模板实际占地也必须逐列取证。
+        var path = ImportedSamplePath.of(draft, true);
+        FineHeightIndex sampled;
+        try (var oracle = new AnalyticTerrainOracle(terrain, true)) {
+            var sparse = new FineSamplePlan.Rules(FineSamplePlan.Mode.AUTO, 4, 3, false, 0);
+            var cursor = new WallFinePlanner.Cursor(path, oracle, 0, path.points().size(), FineSampleCache.none(),
+                    ignored -> true, new HashMap<>(), new java.util.HashSet<>(), false, 0, 4, sparse);
+            while (WallFinePlanner.advance(cursor, 4096) != WorkState.DONE) { }
+            sampled = FineHeightIndex.of(WallFinePlanner.finish(cursor), true);
         }
+        assertSame(shallow, sampled.at(bottom.x(), bottom.z()), "模板足迹须移交该列真实河床三层证据");
+        var solved = WindowHeightEnvelope.solve(recipe, List.of(draft), sampled).getFirst();
+        var raised = solved.sites().getFirst();
+        assertEquals(SiteState.PLANNED, raised.state());
+        assertEquals(site.globalSQ8(), raised.globalSQ8());
+        var cell = new CellKey(recipe.recipeHash(), recipe.dimension(), arc);
+        var owners = new CoveragePlanner(3, true).realizationOwners(cell, new PlanWindow(List.of(solved)));
+        var views = new PlanningColumnProvider(sampled).columnsFor(owners);
+        var fixture = new ImportedProductionPlanTest.Fixture(recipe, solved, raised, views);
+        var actual = ImportedProductionPlanTest.planner(recipe)
+                .resolve(ImportedProductionPlanTest.input(fixture, arc, List.of())).components().stream()
+                .filter(component -> component.id().equals(site.id())).findFirst().orElseThrow();
+        var bed = new Point3i(bottom.x(), 63, bottom.z());
+        assertTrue(actual.voxels().stream().anyMatch(voxel -> voxel.pos().equals(bed)
+                && voxel.part() == Part.FOUNDATION && voxel.kind() == IntentKind.SOLID),
+                "真实模板必须把水格填成连续实基: " + bed);
+
+        var broken = new ArrayList<>(shallow.foundationSupport());
+        broken.set(1, new SupportLayer(new BlockSpec("minecraft:cave_air", Map.of()), false));
+        var unsupported = new ColumnSample(63, OptionalInt.of(64), OptionalInt.of(63),
+                "minecraft:river", Quality.REFERENCE, false, broken);
+        var missingSupport = new HashMap<>(views);
+        missingSupport.put(new Point3i(bottom.x(), 0, bottom.z()),
+                new PlanningColumnView(bottom.x(), bottom.z(), unsupported));
+        var invalid = new ImportedProductionPlanTest.Fixture(recipe, solved, raised, missingSupport);
+        assertTrue(ImportedProductionPlanTest.planner(recipe)
+                .resolve(ImportedProductionPlanTest.input(invalid, arc, List.of())).components().stream()
+                .noneMatch(component -> component.id().equals(site.id())),
+                "同一楼基下的空洞不能沿高度伪装成三层石质支撑");
     }
 }

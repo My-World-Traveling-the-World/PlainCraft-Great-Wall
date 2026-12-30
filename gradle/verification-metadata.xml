@@ -93,6 +93,7 @@
          <trust group="remapped.unspecified" name="roadweaver-api-fabric-devmod-37f46004" version="193f592d84" file="roadweaver-api-fabric-devmod-37f46004-193f592d84.jar" reason="loom-content-sha256:0ca2cb696c002ca3bc7e7863897efcc8344a35066b3086f41d9a9f5ce5dc84b3"/>
          <trust group="remapped.unspecified" name="roadweaver-api-fabric-devmod-37f46004" version="847a7356e3" file="roadweaver-api-fabric-devmod-37f46004-847a7356e3.jar" reason="loom-content-sha256:fb04e62b1b69cdff5dcfa08a0ad18bcb8f9ba156f28d6399881ba4cd4b8b89b3"/>
          <trust group="remapped.unspecified" name="roadweaver-api-fabric-devmod-37f46004" version="2c6ccf2a7f" file="roadweaver-api-fabric-devmod-37f46004-2c6ccf2a7f.jar" reason="loom-content-sha256:fb04e62b1b69cdff5dcfa08a0ad18bcb8f9ba156f28d6399881ba4cd4b8b89b3"/>
+         <trust group="remapped.unspecified" name="roadweaver-api-fabric-devmod-37f46004" version="2458b5cfc7" file="roadweaver-api-fabric-devmod-37f46004-2458b5cfc7.jar" reason="loom-content-sha256:4134ed1f8fa3785703a9881e3b0bcf9f812a19a87ec41ddbe97861ba940391d7"/>
       </trusted-artifacts>
    </configuration>
    <components>
@@ -2329,6 +2330,11 @@
       <component group="remapped.unspecified" name="roadweaver-api-fabric-devmod-37f46004" version="2c6ccf2a7f">
          <artifact name="roadweaver-api-fabric-devmod-37f46004-2c6ccf2a7f.pom">
             <sha256 value="5e2bc14aaeae8b8f2c75e0aa767385d8af9da176172bbe40a52f4fba2171a352" origin="2026-12-29 API 固定归档时间及顺序，派生包 45 个文件与 847a7356e3 逐项一致，POM 仅版本号变化"/>
+         </artifact>
+      </component>
+      <component group="remapped.unspecified" name="roadweaver-api-fabric-devmod-37f46004" version="2458b5cfc7">
+         <artifact name="roadweaver-api-fabric-devmod-37f46004-2458b5cfc7.pom">
+            <sha256 value="d4041d3c8dc51b025754dbf7b1bffc4244c1e9de1a598cd17af639aed201e3e7" origin="API 1.4.0 新增 CorridorPlanning 并更新 fabric.mod.json，POM 仅版本号变化"/>
          </artifact>
       </component>
    </components>

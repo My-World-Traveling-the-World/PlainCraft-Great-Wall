@@ -4,9 +4,9 @@
 
 ## 配置入口
 
-1. **Mod Menu 模组列表**：安装 **Mod Menu** 与 **Cloth Config API** 后，在模组列表中选择 **PlainCraft Great Wall** 即可打开图形配置界面（`GreatWallModMenu` → `GreatWallConfigScreen`）。
+1. **Mod Menu 模组列表**：安装 **Mod Menu** 后，在模组列表中选择 **PlainCraft Great Wall** 即可打开图形配置界面（`GreatWallModMenu` → `GreatWallConfigScreen`）。
 2. **创建世界界面按钮**：在 **创建新世界 → 游戏（Game）** 标签页下方，客户端通过 `CreateWorldConfigButtonMixin` 注入 **“长城配置”** 按钮。
-3. **直接编辑 JSON**：未安装 Mod Menu / Cloth Config 时，可直接编辑 `config/greatwall.json`；缺失或格式错误的字段会自动回退到默认值。
+3. **直接编辑 JSON**：也可直接编辑 `config/greatwall.json`；缺失或格式错误的字段会自动回退到默认值。
 
 ## 配方冻结与 `RECIPE_MISMATCH` 规则
 
@@ -19,27 +19,30 @@
 - **哪些参数不影响 `landFirstDigest()`**（可随时安全调整，不会触发 `RECIPE_MISMATCH`）：
   - `unlimitedPrewarmBlocks`（无限长城开局预热范围，仅决定本次会话启动窗口大小）
   - 性能调度参数 `fineSampleDriverIntervalMs`、`laneBatchOperations`
-  - 未接入现行正式走线的 **历史保留 JSON 字段**
 
-## 图形界面配置项（Cloth Config）
+## 图形界面配置项
 
-### 1. 长度（`length`）
+九项设置分为长度与范围、地形与选线、性能与调度。点击有限或无限可以切换模式。预热示意随输入更新，每段 2,048 格，段数只读。总长 8,000 格时以选线锚点为中心向两侧展开，实际地形和海岸会影响终点。切换分组或调整窗口大小保留草稿，点击保存后写入。
+
+![长城设置](config-screen.png)
+
+### 1. 长度与范围（`length`）
 
 | JSON 字段 | 界面名称 | 默认值 | 取值范围 / 钳制 | 是否冻结进配方 | 说明 |
 | --- | --- | ---: | --- | :---: | --- |
 | `wallLengthBlocks` | 长度（格） | `0` | `0` 或 `1–100000` | ✅ 是 | `0` 表示无限长模式；`1–100000` 表示有限长城总长度，从出生点附近向两侧展开（按每段 `2048` 格换算段数）。 |
 | `unlimitedPrewarmBlocks` | 无限长城开局规划范围（格） | `8192` | 界面 `1–100000` | ❌ 否 | 仅当 `wallLengthBlocks = 0` 时生效，按 `2048` 格向上取整为开局预热段数（默认 `8192` 格 = `4` 段）。开局窗口外已接入按需远段续建，实际施工与重开待 R7（见 W21）。 |
+| `oceanBreakLengthBlocks` | 大海收口界限（连续海水格数） | `512` | `64–2048` | ✅ 是 | 仅在原始海洋群系中连续过水达到此格数时才允许收口；河流、湖泊及较短海湾连续建墙并下填河床。 |
 
 > [!NOTE]
 > 写入 `config/greatwall.json` 时还会附带一个只读派生字段 `prewarmSegmentsDerived`，仅供查看当前换算出的预热段数，重新加载时会根据 `wallLengthBlocks` 与 `unlimitedPrewarmBlocks` 重新计算，手动修改它无效。
 
-### 2. 地形走线（`ridge`）
+### 2. 地形与选线（`ridge`）
 
-当前正式版采用陆地优先（`LAND_FIRST_PLANNING`）选线算法，以下 5 项均参与 `landFirstDigest()` 校验：
+当前正式版采用陆地优先（`LAND_FIRST_PLANNING`）选线算法，以下四项权重与海洋收口阈值共同参与 `landFirstDigest()` 校验。
 
 | JSON 字段 | 界面名称 | 默认值 | 界面范围（运行钳制） | 是否冻结进配方 | 说明 |
 | --- | --- | ---: | --- | :---: | --- |
-| `oceanBreakLengthBlocks` | 大海收口界限（连续海水格数） | `512` | `64–2048` | ✅ 是 | 仅在原始海洋群系中连续过水达到此格数时才允许收口；河流、湖泊及较短海湾连续建墙并下填河床。 |
 | `ridgeSlopeWeight` | 单步坡度权重 | `-5` | `-20–20` | ✅ 是 | 相邻步高差权重，负值惩罚陡坡。 |
 | `ridgeTurnWeight` | 转向权重 | `-2` | `-20–20` | ✅ 是 | 横向偏移转向权重，负值惩罚急转弯。 |
 | `ridgeDepartureWeight` | 偏离中轴权重 | `-1` | `-20–20` | ✅ 是 | 偏离锚点中轴距离权重，负值惩罚偏离。 |
@@ -54,28 +57,9 @@
 | JSON 字段 | 界面名称 | 默认值 | 界面范围 | 运行钳制范围 | 说明 |
 | --- | --- | ---: | --- | --- | --- |
 | `fineSampleDriverIntervalMs` | 细采样驱动器间隔（毫秒） | `1` | `1–50` | `>= 1` | 专用精采样驱动轮询间隔。默认 `1 ms` 保证高采样吞吐；仅当需要给其它并发任务让出 CPU 时调大。 |
-| `laneBatchOperations` | 每条 lane 每轮操作数 | `256` | `1–256` | `1–4096`（界面限 `256`） | 单条采样通道每轮允许执行的批量操作数。 |
+| `laneBatchOperations` | 每条 lane 每轮操作数 | `256` | `1–4096` | `1–4096` | 单条采样通道每轮允许执行的批量操作数。 |
 
-会话级噪声单元缓存由 `NoiseSurfaceSampler` 管理，容量及性能诊断参数见[性能设计](../architecture/performance.md)。已移除生产侧未消费的 `chunkCacheLimit`，原 JSON 中的该字段会在下次保存时清退。普通建筑改为长城优先覆盖后，`obstacleMarginBlocks` 同样退出菜单、JSON 读写和现行配方摘要。历史算法的内存字段仅供对照夹具使用。
-
-## 历史保留字段（仅存在于 `greatwall.json`）
-
-为了保持旧配置文件解析兼容，`GreatWallConfig` 仍会读写下列字段，但它们**不显示在现行配置界面中**，也**不参与现行正式世界的 `landFirstDigest()` 配方校验**：
-
-| JSON 字段 | 默认值 | 说明 |
-| --- | ---: | --- |
-| `ridgeWeight` | `4` | 刀锋山脊中心凸起权重（历史山脊算法字段） |
-| `ridgeProminenceWeight` | `2` | 突出度权重 |
-| `ridgeWetWeight` | `-8` | 旧水域权重（现行算法已改由宏观水面占比与实水检测主导） |
-| `summitFlatThreshold` | `2` | 平坦山顶阈值 |
-| `summitFlatReward` | `3` | 平坦山顶奖励 |
-| `knifeRidgePenalty` | `-6` | 窄刀锋惩罚 |
-| `ridgeAsymmetryWeight` | `-3` | 两侧斜坡不对称惩罚 |
-| `fineStep` | `4` | 断面侧翼采样间距（钳制 `1–4`） |
-| `steepThreshold` | `3` | 陡坡加密阈值（钳制 `1–16`） |
-| `refineWater` | `true` | 水域断面全分辨率加密开关 |
-| `coreHalfWidth` | `8` | 中心带半宽（钳制 `0–52`） |
-| `fineSampleGridStep` | `1` | 采样网格步长（钳制 `1–4`） |
+会话级噪声单元缓存由 `NoiseSurfaceSampler` 管理，性能诊断见[性能设计](../architecture/performance.md)。保存配置时只写入九个当前参数和一个只读段数。旧山脊评分、横截面抽稀与普通建筑避让余量会在保存时清退。正式模板占地逐列取证。
 
 ## 默认 `config/greatwall.json` 示例
 
@@ -85,23 +69,11 @@
   "unlimitedPrewarmBlocks": 8192,
   "oceanBreakLengthBlocks": 512,
   "prewarmSegmentsDerived": 4,
-  "ridgeWeight": 4,
-  "ridgeProminenceWeight": 2,
   "ridgeSlopeWeight": -5,
   "ridgeTurnWeight": -2,
-  "ridgeWetWeight": -8,
   "ridgeDepartureWeight": -1,
-  "summitFlatThreshold": 2,
-  "summitFlatReward": 3,
-  "knifeRidgePenalty": -6,
-  "ridgeAsymmetryWeight": -3,
   "ridgeAccumulatedSlopeWeight": -6,
   "fineSampleDriverIntervalMs": 1,
-  "laneBatchOperations": 256,
-  "fineStep": 4,
-  "fineSampleGridStep": 1,
-  "steepThreshold": 3,
-  "refineWater": true,
-  "coreHalfWidth": 8
+  "laneBatchOperations": 256
 }
 ```

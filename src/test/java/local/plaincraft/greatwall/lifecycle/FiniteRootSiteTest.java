@@ -163,8 +163,8 @@ final class FiniteRootSiteTest {
             var p = vote.origin();
             assertTrue(p.x()>=rect.minX() && p.x()<rect.maxXExclusive()
                     && p.z()>=rect.minZ() && p.z()<rect.maxZExclusive());
-            assertEquals(93*91,(rect.maxXExclusive()-rect.minX()-2*local.plaincraft.greatwall.config.GreatWallConfig.parameters().obstacleMarginBlocks())
-                    *(rect.maxZExclusive()-rect.minZ()-2*local.plaincraft.greatwall.config.GreatWallConfig.parameters().obstacleMarginBlocks()));
+            assertEquals(93*91,(rect.maxXExclusive()-rect.minX()-2*8)
+                    *(rect.maxZExclusive()-rect.minZ()-2*8));
         }
     }
 

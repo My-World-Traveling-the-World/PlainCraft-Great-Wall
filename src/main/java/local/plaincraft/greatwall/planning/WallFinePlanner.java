@@ -81,7 +81,7 @@ public final class WallFinePlanner {
         Objects.requireNonNull(oracle, "oracle");
         Objects.requireNonNull(cache, "cache");
         return new Cursor(route, oracle, fromIndex, toIndex, cache, wideAt, walks, claims, carryWater,
-                globalBaseQ8);
+                globalBaseQ8, 1, FineSamplePlan.Rules.CROSS_SECTION);
     }
 
     /** 显式指定切片起始水况，弧长从本段零点起算。 */
@@ -89,10 +89,7 @@ public final class WallFinePlanner {
                                FineSampleCache cache, java.util.function.IntPredicate wideAt,
                                java.util.Map<Long, ColumnSample> walks, java.util.Set<Long> claims,
                                boolean carryWater) {
-        Objects.requireNonNull(route, "route");
-        Objects.requireNonNull(oracle, "oracle");
-        Objects.requireNonNull(cache, "cache");
-        return new Cursor(route, oracle, fromIndex, toIndex, cache, wideAt, walks, claims, carryWater, 0L);
+        return begin(route, oracle, fromIndex, toIndex, cache, wideAt, walks, claims, carryWater, 0L);
     }
 
     /** 仅在启用持久缓存时收集本轮新探测的列，缓存命中和侧翼填充不重复写盘。 */
@@ -442,10 +439,10 @@ public final class WallFinePlanner {
         private NaturalTerrainOracle.ColumnCursor column;
         private boolean completed;
 
-        private Cursor(RoutePath route, NaturalTerrainOracle oracle, int fromIndex, int toIndex,
-                       FineSampleCache cache, java.util.function.IntPredicate wideAt,
-                       java.util.Map<Long, ColumnSample> walks, java.util.Set<Long> claims,
-                       boolean carryWater, long globalBaseQ8) {
+        Cursor(RoutePath route, NaturalTerrainOracle oracle, int fromIndex, int toIndex,
+               FineSampleCache cache, java.util.function.IntPredicate wideAt,
+               java.util.Map<Long, ColumnSample> walks, java.util.Set<Long> claims,
+               boolean carryWater, long globalBaseQ8, int gridStep, FineSamplePlan.Rules rules) {
             this.route = route;
             this.globalBaseQ8 = globalBaseQ8;
             this.oracle = oracle;
@@ -456,8 +453,8 @@ public final class WallFinePlanner {
             this.waterCarry = carryWater;
             this.footprint = route instanceof ImportedSamplePath imported ? imported.footprint() : null;
             // 施工占地每列都要有真实证据，避免陡坡、门洞或水下地基取到邻列替身。
-            this.gridStep = footprint == null ? local.plaincraft.greatwall.config.GreatWallConfig.parameters().fineSampleGridStep() : 1;
-            this.rules = footprint == null ? FineSamplePlan.Rules.fromConfig() : FineSamplePlan.Rules.full();
+            this.gridStep = footprint == null ? gridStep : 1;
+            this.rules = footprint == null ? rules : FineSamplePlan.Rules.full();
             this.fromIndex = Math.max(0, fromIndex);
             this.toIndex = Math.min(route.points().size(), Math.max(this.fromIndex, toIndex));
             // 只有含路线端点的切片需要延伸。实物占地已覆盖端楼，缺少占地表时为澄海楼预留 112 格。
