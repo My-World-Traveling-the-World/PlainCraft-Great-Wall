@@ -36,14 +36,25 @@ final class SluiceLayout {
     }
 
     static Flow flow(SiteRecord site, Map<Point2q, ColumnSample> columns, boolean exact) {
+        return measure(site, columns, exact ? 1 : 10, false);
+    }
+
+    /** 相邻楼位可能已量过孔内的干地。未知列一律按有水估计，只能用于淘汰，不作通水凭据。 */
+    static Flow upperBound(SiteRecord site, Map<Point2q, ColumnSample> columns) {
+        return measure(site, columns, 1, true);
+    }
+
+    private static Flow measure(SiteRecord site, Map<Point2q, ColumnSample> columns, int step, boolean optimistic) {
         var layout = ImportedSiteGeometry.layout(site);
         int arches = 0, width = 0;
         for (var arch : ARCHES) {
             int before = width;
             for (int x = arch[0]; x <= arch[1]; x++) {
                 boolean open = true;
-                for (int z = 0; z <= 20; z += exact ? 1 : 10) {
+                for (int z = 0; z <= 20; z += step) {
                     var sample = columns.get(column(layout, x, z));
+                    if (optimistic && (sample == null || sample.quality() != Quality.REFERENCE || sample.upperCensored()))
+                        continue;
                     if (sample == null || sample.waterTopY().isEmpty()) { open = false; break; }
                 }
                 if (open) width++;

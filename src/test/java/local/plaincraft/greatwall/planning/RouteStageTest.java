@@ -134,17 +134,24 @@ class RouteStageTest {
         var serial = start(recipe, 1);
         int serialCalls = sampleLast(terrain);
         for (int stripes : new int[]{2, 4, 16}) {
-            int calls = 0, candidateJobs = 0, guideCalls = 0;
+            int calls = 0, candidateJobs = 0, passJobs = 0, passCalls = 0, largestPass = 0;
             var result = start(recipe, stripes);
             while (!queue.isEmpty()) {
                 String phase = queue.getLast().phase;
                 int count = sampleLast(terrain);
                 calls += count;
-                if (phase.equals("ROUTE_GUIDES")) guideCalls += count;
+                if (phase.equals("ROUTE_GUIDES")) assertEquals(0, count, "岸线归并应复用已采列");
+                if (phase.equals("ROUTE_PASS") && count > 0) {
+                    passJobs++;
+                    passCalls += count;
+                    largestPass = Math.max(largestPass, count);
+                }
                 if (phase.equals("ROUTE_CANDIDATES") && count > 0) candidateJobs++;
                 if (phase.equals("ROUTE")) assertEquals(0, count, "非远岸地形的顺序评分必须复用全部精采列");
             }
-            assertTrue(guideCalls > 0, "山峰应触发山口粗网");
+            assertEquals(stripes, passJobs, "山峰应触发山口粗网分片");
+            assertEquals(Math.ceilDiv(passCalls, stripes), largestPass);
+            System.out.printf("pass stripes=%d columns=%d largest=%d%n", stripes, passCalls, largestPass);
             assertEquals(stripes, candidateJobs);
             assertEquals(serialCalls, calls, "分片不得引入额外地形请求");
             assertEquals(serial.join(), result.join(), "逐站曲线、接缝、逻辑列计数和摘要必须完全一致");
@@ -308,6 +315,21 @@ class RouteStageTest {
         assertEquals(4, queue.size());
         finishLast();
         route.cancel(false);
+        assertEquals(3, queue.size());
+        for (var job : queue) assertTrue(job.result.isCancelled());
+    }
+
+    @Test void failedPassStripeCancelsTheOtherStripesBeforeScoring() {
+        var recipe = productionRecipe(22);
+        int origin = recipe.axis().origin().x();
+        var result = start(recipe, 4);
+        while (!queue.isEmpty() && !queue.getLast().phase.equals("ROUTE_PASS")) {
+            sampleLast((x, z) -> AnalyticTerrainOracle.dry(68 + Math.max(0, 180 - Math.abs(x - origin - 800))));
+        }
+        assertEquals(4, queue.size());
+        var failure = new IllegalStateException("山口采样中止");
+        queue.removeLast().result.completeExceptionally(failure);
+        assertSame(failure, assertThrows(CompletionException.class, result::join).getCause());
         assertEquals(3, queue.size());
         for (var job : queue) assertTrue(job.result.isCancelled());
     }

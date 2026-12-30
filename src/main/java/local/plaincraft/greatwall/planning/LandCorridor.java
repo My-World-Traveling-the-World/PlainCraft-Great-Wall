@@ -151,6 +151,9 @@ final class LandCorridor {
     }
 
     boolean coarse() { return !routing && bypass != null; }
+    void forEachPassProbe(java.util.function.BiConsumer<Integer, Integer> consumer) {
+        if (coarse()) bypass.forEachProbe(consumer);
+    }
     int along() { return coarse() ? bypass.along() : station * STEP; }
     int across() {
         if (coarse()) return bypass.across();

@@ -301,6 +301,14 @@ final class AdaptiveSiteSearch {
     }
 
     private void startExact(Choice option) {
+        // 三排粗探仍按原顺序排队，轮到本楼时才借用同一水道先前楼位的逐列证据。
+        // 任何一排的干地都能封住一条通路。整面复核只会减少通水量、增加接坡代价。
+        if (option.flow().width() > 0 && attempt > 1) {
+            var upper = SluiceLayout.upperBound(option.site(), probes);
+            if (upper.width() == 0) { rejection = BreakReason.NO_SUPPORT; return; }
+            option = option.withFlow(upper);
+            if (!option.canFinish(option.relief()) && !improves(option, option.relief())) return;
+        }
         exact = option;
         exactX = option.site().bounds().minX(); exactZ = option.site().bounds().minZ();
         exactLow = Integer.MAX_VALUE; exactHigh = Integer.MIN_VALUE;

@@ -70,6 +70,18 @@ final class TerrainBypass {
     int along() { return probes[row]; }
     int across() { return offset(row, col); }
 
+    /** 两端位置和陡坎对齐决定全部采样点，按 accept 消费顺序列出每排互异的横坐标。 */
+    void forEachProbe(java.util.function.BiConsumer<Integer, Integer> consumer) {
+        for (int r = 0; r <= LAST; r++) {
+            int previousOffset = Integer.MIN_VALUE;
+            for (int c = 0; c < WIDTH; c++) {
+                int across = offset(r, c);
+                if (across != previousOffset) consumer.accept(probes[r], across);
+                previousOffset = across;
+            }
+        }
+    }
+
     private int offset(int row, int column) {
         int from = reach[row], to = reach[LAST] - reach[row];
         return Math.clamp((column - HALF) * SHIFT, Math.max(start - from, end - to),

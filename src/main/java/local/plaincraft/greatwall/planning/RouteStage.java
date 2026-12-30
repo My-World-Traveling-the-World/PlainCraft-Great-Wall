@@ -49,6 +49,7 @@ final class RouteStage {
                     enqueue.accept(guides);
                     return guides.result;
                 }, pump)
+                .thenComposeAsync(grid -> passes(request, grid, stripes), pump)
                 .thenComposeAsync(start -> survey(request, start, stripes), pump)
                 .thenAcceptAsync(start -> {
                     request.active();
@@ -56,6 +57,24 @@ final class RouteStage {
                 }, pump)
                 .whenComplete((v, error) -> { if (error != null) request.completeExceptionally(error); });
         enqueue.accept(boundaries);
+    }
+
+    /** 已确认的山口粗网按原索引交错领取，等所有通道归还才逐排评分。平地直接进入墙幅调查。 */
+    private CompletableFuture<RidgePlanner.SurveyStart> passes(PlanningRequest<RouteShape> request,
+            RidgePlanner.PassGrid grid, int stripes) {
+        request.active();
+        int count = Math.min(stripes, grid.points().size());
+        var jobs = new CompletableFuture<?>[count];
+        for (int i = 0; i < count; i++) {
+            var job = new PassJob(grid, i, count);
+            jobs[i] = request.track(job.result);
+            job.result.whenComplete((v, error) -> { if (error != null) request.completeExceptionally(error); });
+            enqueue.accept(job);
+        }
+        return CompletableFuture.allOf(jobs).thenApplyAsync(v -> {
+            request.active();
+            return grid.finish();
+        }, pump);
     }
 
     /** 首轮找岸线，次轮把山口、岸线及中线的候选墙幅一并分片。两轮均在原通道内完成采样。 */
@@ -118,7 +137,7 @@ final class RouteStage {
         @Override Map<RidgePlanner.ColumnKey, ColumnSample> value() { return cursor.surveyColumns(); }
     }
 
-    private final class GuideJob extends Step<RidgePlanner.SurveyStart> {
+    private final class GuideJob extends Step<RidgePlanner.PassGrid> {
         private final RidgePlanner.SurveyStart start;
 
         GuideJob(RidgePlanner.SurveyStart start) {
@@ -132,7 +151,34 @@ final class RouteStage {
             return planner.advanceGuides(cursor, limit);
         }
 
-        @Override RidgePlanner.SurveyStart value() { return planner.guides(start, cursor); }
+        @Override RidgePlanner.PassGrid value() { return planner.passGrid(start, cursor); }
+    }
+
+    private final class PassJob extends Step<Void> {
+        private final RidgePlanner.PassGrid grid;
+        private final int stride;
+        private int index;
+
+        PassJob(RidgePlanner.PassGrid grid, int first, int stride) {
+            super("ROUTE_PASS", new CompletableFuture<>());
+            this.grid = grid;
+            this.index = first;
+            this.stride = stride;
+        }
+
+        @Override boolean advance(NaturalTerrainOracle oracle, int limit) {
+            if (cursor == null) cursor = planner.resume(grid.start(), oracle, 0, 1);
+            for (int i = 0; i < limit && index < grid.points().size(); i++) {
+                operations++;
+                var sample = planner.passSample(cursor, grid.points().get(index));
+                if (sample == null) continue;
+                grid.samples()[index] = sample;
+                index += stride;
+            }
+            return index >= grid.points().size();
+        }
+
+        @Override Void value() { return null; }
     }
 
     private final class RouteJob extends Step<RouteShape> {

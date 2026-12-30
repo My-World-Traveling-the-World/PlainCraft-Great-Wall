@@ -22,6 +22,30 @@ class RootCorridorSurveyTest {
     private static final Point3i SPAWN = new Point3i(0, 64, 0);
     private static final List<ChunkKey> EARLY = List.of(new ChunkKey("minecraft:overworld", 0, 0));
 
+    @Test void sparseReferenceReadsCoverExactlyOneDirectionAndNeverReplaceDenseTowerReads() {
+        var window = RootAxisWindow.of(0, 8192);
+        var direct = select(window, (x, z) -> false, MacroRiverWater.NONE);
+        var root = new RootSearch(SPAWN, WORLD, EARLY, (o, c) -> true, false, SanctuaryAvoidance.none(),
+                true, window, MacroRiverWater.NONE);
+        try (var main = new Plains((x, z) -> false); var spare = new Plains((x, z) -> false)) {
+            while (root.pendingFootprintReads().isEmpty()) assertEquals(WorkState.MORE, root.advance(main, 1));
+            var pending = root.pendingFootprintReads();
+            assertEquals(216, pending.size());
+            for (var key : pending.subList(0, 64)) {
+                assertTrue(root.claimPrefetch(key));
+                assertTrue(root.prefetch(key, spare));
+            }
+            assertEquals(152, root.pendingFootprintReads().size());
+            while (root.advance(main, 64) != WorkState.DONE) {}
+            assertEquals(direct.axis(), root.finish().axis());
+            assertEquals(direct.columns(), root.finish().columns());
+            assertEquals(64, spare.sparse);
+            assertEquals(152, main.sparse);
+            assertEquals(64, root.prefetchHitCount());
+            assertTrue(main.reference - main.sparse > 8400, "端楼占地继续密集采样");
+        }
+    }
+
     @Test void seamSamplesDoNotOutweighASteepHillButGentleDryLandStillWins() {
         IntPredicate seam = x -> Math.abs(x - 2048) <= 8;
         assertFalse(prefersCrossing(0, 40, seam, "pack:lake"), "旧配方仍按三个湿站计价");
@@ -141,8 +165,13 @@ class RootCorridorSurveyTest {
             @Override public boolean done() { return true; }
         }
         private final MacroRiverWater.Column water;
-        private int coarse, reference;
+        private int coarse, reference, sparse;
         Plains(MacroRiverWater.Column water) { this.water = water; }
+
+        @Override public ColumnCursor beginRoute(int x, int z) {
+            sparse++;
+            return begin(x, z, SampleKind.REFERENCE);
+        }
 
         @Override public ColumnCursor begin(int x, int z, SampleKind kind) {
             if (kind == SampleKind.COARSE) {

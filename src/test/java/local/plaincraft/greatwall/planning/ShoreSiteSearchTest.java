@@ -16,6 +16,8 @@ import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ShoreSiteSearchTest {
     private static final String HASH = PlanningFixtures.HASH;
@@ -25,6 +27,41 @@ class ShoreSiteSearchTest {
     private static final ColumnSample WATER = AnalyticTerrainOracle.water(63, 18);
 
     @BeforeAll static void bootstrap() { ImportedProductionPlanTest.bootstrap(); }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void interiorDryColumnsSkipTiedFootprintsButKeepALaterFlatterSite(boolean unevenEdge) {
+        var window = window(new int[]{0, 2048}, new int[][]{{840, 920}});
+        // 三排疏点全为水，孔内第五排交错干湿。每次平移四格，最多仍是三孔十九列。
+        BiFunction<Integer, Integer, ColumnSample> terrain = (x, z) -> {
+            if (unevenEdge && x == 839 && z == 5) return AnalyticTerrainOracle.dry(67);
+            return x >= 840 && x < 920 && (z != 5 || x % 2 == 0) ? WATER : LAND;
+        };
+        for (boolean batched : new boolean[]{false, true}) {
+            var row = new java.util.HashSet<Integer>();
+            var result = survey(RECIPE, window, 0, 2048, (x, z) -> {
+                if (z == 5 && x >= 800 && x < 960) row.add(x);
+                return terrain.apply(x, z);
+            }, StructureObstacleIndex.empty(0), batched);
+            var site = sluice(result);
+            assertEquals((unevenEdge ? 884L : 880L) * 256, site.globalSQ8());
+            assertEquals(new SluiceLayout.Flow(3, 19), flow(site, terrain));
+            assertEquals(unevenEdge ? 87 : 83, row.size(), "仅首座和能够改善高差的新增四列需要逐列取证");
+        }
+    }
+
+    @Test void blockedInteriorStillReportsNoSupportWhenNoSluiceFits() {
+        var window = window(new int[]{0, 2048}, new int[][]{{840, 920}});
+        var search = new AdaptiveSiteSearch(RECIPE, new SiteScheduler(RECIPE), StructureObstacleIndex.empty(0),
+                window, 0, 2048L * 256);
+        try (var terrain = new AnalyticTerrainOracle((x, z) ->
+                x >= 840 && x < 920 && z != 5 ? WATER : LAND, false)) {
+            while (!search.done()) search.advance(terrain);
+        }
+        var site = search.result().stream().filter(s -> s.id().kind() == SiteKind.SLUICE).findFirst().orElseThrow();
+        assertEquals(SiteState.SUPPRESSED, site.state());
+        assertEquals(Optional.of(BreakReason.NO_SUPPORT), site.reason());
+    }
 
     @Test void aDryStripBetweenProbeRowsMovesTheSharedSluiceToThreeFlowingArches() {
         var window = window(new int[]{0, 2048, 4096}, new int[][]{{2008, 2088}});

@@ -173,9 +173,15 @@ public final class ChunkPlanCompiler {
         var authored=new java.util.HashSet<SiteId>();
         for(var c:components.values())if(c.blockEntities().stream().anyMatch(e->e.fields().containsKey(PlannedBlockEntityNbt.DECORATION)))
             authored.add(c.id());
-        var resolved=new TreeMap<Point3i,VoxelIntent>(POS);
-        // 实物楼梯的内外拐角来自作者存档，不能按裁切后的邻居重新塑形。
-        for(var v:logical.values()) resolved.put(v.pos(),authored.contains(v.component())?v:connections(v,logical));
+        // 全部邻接判断都读同一份原始体素。只收集改变的楼梯、围栏，最后沿用已排序的表。
+        var changed = new ArrayList<VoxelIntent>();
+        for (var voxel : logical.values()) {
+            if (authored.contains(voxel.component())) continue;
+            var connected = connections(voxel, logical);
+            if (connected != voxel) changed.add(connected);
+        }
+        var resolved = logical;
+        for (var voxel : changed) resolved.put(voxel.pos(), voxel);
         // 归属裁决后只配对一次，所有归属区块共用结果，证明和写入不再各判一遍。
         var entities=new TreeMap<Point3i,BlockEntityIntent>(POS);
         for(var c:components.values()) for(var e:c.blockEntities()) {

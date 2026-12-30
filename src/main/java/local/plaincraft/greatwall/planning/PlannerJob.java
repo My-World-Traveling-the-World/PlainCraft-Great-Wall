@@ -14,6 +14,7 @@ abstract class PlannerJob<T> {
     final CompletableFuture<T> result;
     Priority priority;
     long operations;
+    long queuedAt;
 
     PlannerJob(long sequence, Priority priority, String phase, CompletableFuture<T> result) {
         this.sequence = sequence;

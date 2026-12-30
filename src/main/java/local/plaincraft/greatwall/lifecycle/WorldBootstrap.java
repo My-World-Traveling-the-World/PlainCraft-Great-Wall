@@ -266,7 +266,12 @@ public final class WorldBootstrap implements AutoCloseable {
 
     /** 空闲通道只预取地形列。候选顺序和主轴选择始终由首个通道决定，缺列时由它补采。 */
     private void schedulePrefetch(RootSearch search, OracleLane primary) {
-        rootPrefetch.schedule(search, primary, laneSnapshot.get("lanes"));
+        long started = System.nanoTime();
+        try {
+            rootPrefetch.schedule(search, primary, laneSnapshot.get("lanes"));
+        } finally {
+            sumSchedulePrefetchNanos.addAndGet(System.nanoTime() - started);
+        }
     }
 
     private final RootPrefetch rootPrefetch = new RootPrefetch(
@@ -360,12 +365,7 @@ public final class WorldBootstrap implements AutoCloseable {
         active();
         roundTrips.incrementAndGet();
         // 先分派预取，再交给首个通道继续选址。
-        long scheduleStarted = System.nanoTime();
-        try {
-            schedulePrefetch(search, lane);
-        } finally {
-            sumSchedulePrefetchNanos.addAndGet(System.nanoTime() - scheduleStarted);
-        }
+        schedulePrefetch(search, lane);
         final CompletableFuture<RootBatch> submitted;
         final long submittedAt = System.nanoTime();
         // 由采样任务在退出前填写，回调据此计算排队时长。
@@ -382,6 +382,8 @@ public final class WorldBootstrap implements AutoCloseable {
                         while (status == WorkState.MORE && !search.needsStructureScreen()
                                 && batches < BATCHES_PER_SUBMIT
                                 && System.nanoTime() < laneDeadline) {
+                            // 选线可能在同次提交中跨过多个方向。只给已归还的辅助通道补发下一批。
+                            schedulePrefetch(search, lane);
                             status = search.advance(oracle, 256);
                             batches++;
                         }

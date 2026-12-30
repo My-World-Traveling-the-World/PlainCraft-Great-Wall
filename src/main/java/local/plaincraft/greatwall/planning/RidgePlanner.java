@@ -124,16 +124,58 @@ public final class RidgePlanner {
     /** 复用首轮实测列推导整段岸线，只有中线起伏明显时需要低成本山口粗网。 */
     boolean advanceGuides(Cursor c, int limit) {
         c.claimOwner();
-        for (int i = 0; i < limit && !c.corridor.routing(); i++) {
+        for (int i = 0; i < limit && !c.corridor.routing() && !c.corridor.coarse(); i++) {
             if (Thread.currentThread().isInterrupted()) throw new WallFailure(FailureCode.CLOSED, "route interrupted");
             landStep(c);
         }
-        return c.corridor.routing();
+        return c.corridor.routing() || c.corridor.coarse();
     }
 
-    SurveyStart guides(SurveyStart start, Cursor c) {
-        return new SurveyStart(c.key, c.obstacles, c.start, c.end, start.startOffset, start.endOffset,
-                c.searchColumns, c.boundaryColumns, start.evidence, c.corridor.guides());
+    /** 山口只并发读取固定坐标。原通道交出不含采样游标的走廊，归并线程独占逐排选路。 */
+    record PassGrid(SurveyStart start, LandCorridor corridor, int searchColumns,
+                    List<Point2q> points, PassSample[] samples) {
+        SurveyStart finish() {
+            int columns = searchColumns;
+            for (PassSample sample : samples) {
+                if (sample != PassSample.OUTSIDE) columns++;
+                sample.apply(corridor);
+            }
+            return new SurveyStart(start.key, start.obstacles, start.start, start.end, start.startOffset,
+                    start.endOffset, columns, start.boundaryColumns, start.evidence, corridor.guides());
+        }
+    }
+
+    PassGrid passGrid(SurveyStart start, Cursor c) {
+        var points = new ArrayList<Point2q>();
+        c.corridor.forEachPassProbe((along, across) -> points.add(position(c, along * 256, across * 256L)));
+        return new PassGrid(start, c.corridor, c.searchColumns, List.copyOf(points), new PassSample[points.size()]);
+    }
+
+    record PassSample(int surface, boolean blocked, boolean wet, boolean summit) {
+        static final PassSample OUTSIDE = new PassSample(0, true, true, false);
+
+        void apply(LandCorridor corridor) { corridor.accept(surface, blocked, wet, false, summit); }
+    }
+
+    /** 密度网只提名山口，不进入后续墙幅的实测列缓存。串行和分片使用相同的群系、水面和障碍判断。 */
+    PassSample passSample(Cursor c, Point2q point) {
+        c.claimOwner();
+        if (!inside(point)) return PassSample.OUTSIDE;
+        if (c.column == null) {
+            c.searchColumns++;
+            c.logicalColumns++;
+            c.column = c.oracle.begin(FixedMath.floorBlock(point.xQ8()), FixedMath.floorBlock(point.zQ8()),
+                    SampleKind.COARSE);
+            return null;
+        }
+        if (!c.column.done()) { c.oracle.advance(c.column, 1); return null; }
+        var sample = c.oracle.finish(c.column);
+        c.column = null;
+        int ground = sample.groundTopY();
+        boolean wet = sample.waterTopY().isPresent() || WaterBiome.from(sample.biomeKey()) != WaterBiome.LAND;
+        int surface = oceanLimit > 0 && wet ? c.oracle.estimatedWaterSurface(sample) : ground;
+        return new PassSample(surface, sample.upperCensored() || blocked(c, point, ground), wet,
+                WallRecipeRules.shoreRouting(recipe.config()) && MountainTerrain.exposed(sample.biomeKey()));
     }
 
     /** 分片只查确定会用到的列。合并后再从站零逐步评分，保留原接缝、逻辑列计数和相同的选线顺序。 */
@@ -273,27 +315,13 @@ public final class RidgePlanner {
     private void landStep(Cursor c) {
         if (c.column == null) c.sampleCenter = position(c, c.corridor.along() * 256, c.corridor.acrossQ8());
         var point = c.sampleCenter;
-        if (!inside(point)) {
-            if (c.corridor.accept(0, true, true)) c.phase = 3;
+        if (c.corridor.coarse()) {
+            var sample = passSample(c, point);
+            if (sample != null) sample.apply(c.corridor);
             return;
         }
-        if (c.corridor.coarse()) {
-            // 密度网只用于提出一条山口候选，不能混入后续墙幅复核和并行分片的实测列缓存。
-            if (c.column == null) {
-                c.searchColumns++;
-                c.logicalColumns++;
-                c.column = c.oracle.begin(FixedMath.floorBlock(point.xQ8()), FixedMath.floorBlock(point.zQ8()),
-                        SampleKind.COARSE);
-                return;
-            }
-            if (!c.column.done()) { c.oracle.advance(c.column, 1); return; }
-            var sample = c.oracle.finish(c.column);
-            c.column = null;
-            int ground = sample.groundTopY();
-            boolean wet = sample.waterTopY().isPresent() || WaterBiome.from(sample.biomeKey()) != WaterBiome.LAND;
-            int surface = oceanLimit > 0 && wet ? c.oracle.estimatedWaterSurface(sample) : ground;
-            c.corridor.accept(surface, sample.upperCensored() || blocked(c, point, ground), wet, false,
-                    WallRecipeRules.shoreRouting(recipe.config()) && MountainTerrain.exposed(sample.biomeKey()));
+        if (!inside(point)) {
+            if (c.corridor.accept(0, true, true)) c.phase = 3;
             return;
         }
         var sample = c.column == null ? beginSample(c, point, false) : continueSample(c);

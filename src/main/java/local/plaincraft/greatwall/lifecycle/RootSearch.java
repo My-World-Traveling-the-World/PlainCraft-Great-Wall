@@ -473,7 +473,7 @@ public final class RootSearch {
 
     private void checkCorridor(NaturalTerrainOracle oracle) {
         var key = corridor.next();
-        var value = key == null ? null : read(oracle, key.x(), key.z(), false);
+        var value = key == null ? null : read(oracle, key);
         if (key != null && value == null) return;
         if (corridor.accept(key, value)) {
             if (corridor.done()) corridor = null;
@@ -488,7 +488,7 @@ public final class RootSearch {
         if (columns + macroSurvey.sampleCount() >= 150_000 && column == null)
             throw new WallFailure(FailureCode.ROOT_NOT_FOUND, "端楼选址已达采样预算，已淘汰方向=" + endpointIndex + "，候选方向=" + endpointTrials.size());
         var key = t.column(t.examined());
-        var sample = read(oracle,key.x(),key.z(),key.requireFoundation());
+        var sample = read(oracle, key);
         if (sample == null) return;
         String reason = t.record(sample,bounds);
         if (reason != null) { rejectEndpoint(t,reason); return; }
@@ -706,13 +706,17 @@ public final class RootSearch {
 
     /** 本轮按坐标和地基核验需求缓存，样本与承重判断必须一起复用。 */
     private ColumnSample read(NaturalTerrainOracle oracle, int x, int z, boolean requireFoundation) {
-        long key = memoKey(x, z, requireFoundation);
+        return read(oracle, new ColumnKey(x, z, requireFoundation));
+    }
+
+    private ColumnSample read(NaturalTerrainOracle oracle, ColumnKey request) {
+        long key = memoKey(request.x(), request.z(), request.requireFoundation());
         Prefetched memoised = columnMemo.get(key);
         if (memoised != null) {
             lastSupport = memoised.lastSupport();
             return memoised.sample();
         }
-        ColumnSample fresh = readUnmemoised(oracle, x, z, requireFoundation);
+        ColumnSample fresh = readUnmemoised(oracle, request);
         if (fresh != null) columnMemo.put(key, new Prefetched(fresh, lastSupport));
         return fresh;
     }
@@ -737,12 +741,12 @@ public final class RootSearch {
         return ready.sample();
     }
 
-    private ColumnSample readUnmemoised(NaturalTerrainOracle oracle, int x, int z, boolean requireFoundation) {
+    private ColumnSample readUnmemoised(NaturalTerrainOracle oracle, ColumnKey request) {
         totalColumnReads++;
-        if (askedColumns.add((((long) x) << 32) ^ (z & 0xffffffffL))) distinctColumnCount++;
+        if (askedColumns.add(memoKey(request.x(), request.z(), false))) distinctColumnCount++;
         if (column == null) {
             // 每列只从预取和串行采样中选一次。已经打开游标后，迟到的预取结果留在缓存中。
-            Prefetched hit = prefetched.remove(new ColumnKey(x, z, requireFoundation));
+            Prefetched hit = prefetched.remove(request);
             if (++columns > 150000) throw new WallFailure(FailureCode.BUDGET_EXHAUSTED, "root column budget exceeds 150000");
             if (hit != null) {
                 prefetchHits++;
@@ -750,11 +754,11 @@ public final class RootSearch {
                 return hit.sample();
             }
             inlineSamples++;
-            column = oracle.begin(x, z, SampleKind.REFERENCE);
+            column = request.begin(oracle);
             return null;
         }
         if (!column.done()) { oracle.advance(column, 1); return null; }
-        lastSupport = !requireFoundation || foundation.test(oracle, column);
+        lastSupport = !request.requireFoundation() || foundation.test(oracle, column);
         ColumnSample result = oracle.finish(column);
         column = null;
         return result;
@@ -763,9 +767,23 @@ public final class RootSearch {
     private record Prefetched(ColumnSample sample, boolean lastSupport) {}
 
     /** 粗采、精采与地基证据分别认领，防止同坐标不同精度互相覆盖。 */
-    public record ColumnKey(int x, int z, boolean requireFoundation, SampleKind kind) {
+    public record ColumnKey(int x, int z, boolean requireFoundation, SampleKind kind, boolean sparse) {
         public ColumnKey(int x, int z, boolean requireFoundation) {
             this(x, z, requireFoundation, SampleKind.REFERENCE);
+        }
+
+        public ColumnKey(int x, int z, boolean requireFoundation, SampleKind kind) {
+            this(x, z, requireFoundation, kind, false);
+        }
+
+        static ColumnKey route(int x, int z) {
+            return new ColumnKey(x, z, false, SampleKind.REFERENCE, true);
+        }
+
+        // 同为完整天然证据，间隔较远的选线点只扫描本列，端楼继续共享整片扫描。
+        NaturalTerrainOracle.ColumnCursor begin(NaturalTerrainOracle oracle) {
+            return sparse && kind == SampleKind.REFERENCE && !requireFoundation
+                    ? oracle.beginRoute(x, z) : oracle.begin(x, z, kind);
         }
     }
 
@@ -805,7 +823,7 @@ public final class RootSearch {
             for (int i = from; i < 48 * 48; i++) {
                 var key = new ColumnKey(current.origin().x() + i / 48 - 24,
                         current.origin().z() + i % 48 - 24, true);
-                if (!claimed.contains(key)) result.add(key);
+                if (!alreadyRequested(key)) result.add(key);
             }
         }
         return List.copyOf(result);
@@ -829,7 +847,7 @@ public final class RootSearch {
             for (int s = from; s < 81; s++) {
                 var key = new ColumnKey(origin.x() + (s / 9 - 4) * 8,
                         origin.z() + (s % 9 - 4) * 8, false);
-                if (!claimed.contains(key)) result.add(key);
+                if (!alreadyRequested(key)) result.add(key);
             }
         }
         return List.copyOf(result);
@@ -843,7 +861,7 @@ public final class RootSearch {
         }
         NaturalTerrainOracle.ColumnCursor cursor = null;
         try {
-            cursor = oracle.begin(key.x(), key.z(), key.kind());
+            cursor = key.begin(oracle);
             while (!cursor.done()) oracle.advance(cursor, 64);
             // 结束采样会释放支撑证据，先完成地基核验。
             boolean support = !key.requireFoundation() || foundation.test(oracle, cursor);

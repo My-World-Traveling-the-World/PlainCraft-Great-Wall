@@ -115,9 +115,7 @@ public final class CoveragePlanner {
 
     /** 冻结窗口内共享站序与附件归属，读取余量和实际施工范围分别枚举。 */
     public OwnerLookup prepareOwners(PlanWindow plans) {
-        // 单段站表已校验弧长严格递增；只有多段才需要合并并检查接缝。
-        var orderedStations = plans.plans().size() == 1
-                ? plans.plans().getFirst().stations().stations() : stations(plans);
+        var orderedStations = stations(plans);
         var footprints = new ArrayList<SiteFootprint>();
         if (!exact) for(var plan:plans.plans())for(var site:plan.sites()) {
             var template=templates.get(site.id().kind());
@@ -245,6 +243,8 @@ public final class CoveragePlanner {
         return Math.max(dx,dz)*256L;
     }
     private static List<Station> stations(PlanWindow plans) {
+        // 单段站表已校验弧长严格递增，归属查询和逐块覆盖哈希都可直接复用。
+        if (plans.plans().size() == 1) return plans.plans().getFirst().stations().stations();
         var result=new TreeMap<Long,Station>();
         for(var plan:plans.plans())for(var station:plan.stations().stations()) {
             var previous=result.putIfAbsent(station.globalSQ8(),station);

@@ -763,6 +763,7 @@ public final class PlannerScheduler implements AutoCloseable {
         if (job.result.isDone()) return;
         var requested = requestedPriorities.getOrDefault(segmentOf(job), job.priority);
         if (requested.compareTo(job.priority) < 0) job.priority = requested;
+        job.queuedAt = System.nanoTime();
         pending.add(job); activeJobs.put(job.id, job);
         progress.put(job.id, new JobProgress(job.id, job.phase, 0, 1, true));
         job.result.whenComplete((value, failure) -> {
@@ -840,7 +841,13 @@ public final class PlannerScheduler implements AutoCloseable {
                 if (next.result.isDone()) {
                     activeJobs.remove(next.id);
                     progress.remove(next.id);
-                } else slot.job = next;
+                } else {
+                    slot.job = next;
+                    // 首次分派等待包含通道初始化与前序任务。续跑同一游标不再计一次排队。
+                    long queued = System.nanoTime() - next.queuedAt;
+                    state.merge(next.phase + "-queue-nanos", queued, Long::sum);
+                    state.merge(next.phase + "-max-queue-nanos", queued, Math::max);
+                }
             }
             if (slot.job == null) continue;
             if (parked > 0) parked--;
@@ -1063,7 +1070,10 @@ public final class PlannerScheduler implements AutoCloseable {
         }
         @Override void abandon(NaturalTerrainOracle oracle) { cursor.abandon(oracle); }
         @Override List<WallFinePlanner.FineColumn> value(){
-            if(completion.isDone())return List.of();
+            if (completion.isDone()) {
+                cursor.releaseMeasurements();
+                return List.of();
+            }
             fineSamples.acceptSupplemental(cursor.probed());
             return cursor.result();
         }

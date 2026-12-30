@@ -86,12 +86,13 @@ final class RootCorridorSurvey {
         var point = AnchorField.onAxis(start, along[i / ACROSS.length] * 256L, ACROSS[i % ACROSS.length] * 256L);
         int x = FixedMath.floorBlock(point.xQ8()), z = FixedMath.floorBlock(point.zQ8());
         if (Math.abs((long) x) > limit || Math.abs((long) z) > limit) return null;
-        return new RootSearch.ColumnKey(x, z, false);
+        return RootSearch.ColumnKey.route(x, z);
     }
 
     List<RootSearch.ColumnKey> pending(boolean reading) {
         var keys = new ArrayList<RootSearch.ColumnKey>();
-        for (int i = column + (reading ? 1 : 0); i < Math.min(column + 48, size()); i++) {
+        // 每个方向须比较完全部横截面才能定分。只预取本方向，平原可在下一方向前提前试楼。
+        for (int i = column + (reading ? 1 : 0); i < Math.min(column + 256, size()); i++) {
             var key = key(i);
             if (key != null) keys.add(key);
         }

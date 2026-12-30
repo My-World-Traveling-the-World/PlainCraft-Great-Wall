@@ -9,6 +9,26 @@ import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
 import org.junit.jupiter.api.Test;
 
 class ReferenceColumnMemoTest {
+    @Test void cancelledSupplementRetriesTheSurveyAndOnlyPublishesOnce() {
+        try (var memo = new ReferenceColumnMemo(8);
+             var oracle = new AnalyticTerrainOracle((x, z) -> fail("已有选线实测值"), false)) {
+            var target = new WallFinePlanner.Target(0, 0, 0, 0, 0, 0);
+            var water = AnalyticTerrainOracle.water(65, 53);
+            memo.rememberSurvey(0L, water);
+            var first = new SupplementalColumnCursor(java.util.List.of(target, target), memo);
+            assertFalse(first.advance(oracle, 1));
+            assertEquals(1, first.probed().size());
+            first.abandon(oracle);
+            assertTrue(memo.isEmpty());
+            var retry = new SupplementalColumnCursor(java.util.List.of(target, target), memo);
+            assertTrue(retry.advance(oracle, 2));
+            assertEquals(2, retry.result().size());
+            assertEquals(1, retry.probed().size());
+            assertSame(water, retry.probed().getFirst().sample());
+            assertEquals(0, oracle.begun());
+        }
+    }
+
     @Test void preliminarySurveysEvictIndependentlyAndReleaseOnHandoff() {
         var memo = new ReferenceColumnMemo(2);
         var actual = AnalyticTerrainOracle.dry(74);

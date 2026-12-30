@@ -18,29 +18,48 @@ final class SupplementalColumnCursor {
     }
     boolean advance(NaturalTerrainOracle oracle,int limit) {
         for(int used=0;used<limit&&index<targets.size();used++) {
-            var target=targets.get(index);
-            if(column==null) {
-                // 分片前已查过本轮只读缓存。排队期间其他通道可能填入会话列，仅复查这部分。
-                var cached=memo.get(FineSampleCache.pack(target.x(),target.z()));
-                if(cached!=null){
-                    output.add(target.resolve(cached));index++;
+            var target = targets.get(index);
+            long key = FineSampleCache.pack(target.x(), target.z());
+            ColumnSample sample;
+            if (column == null) {
+                // 选线与楼址已有的完整实测列也能用于补采。首次转为正式列时仍须随本批写盘。
+                sample = memo instanceof ReferenceColumnMemo shared ? shared.surveyed(key) : memo.get(key);
+                if (sample == null) {
+                    column = oracle.begin(target.x(), target.z(), SampleKind.REFERENCE);
+                    continue;
                 }
-                else column=oracle.begin(target.x(),target.z(),SampleKind.REFERENCE);
-            } else if(!column.done())oracle.advance(column,1);
-            else {
-                var resolved=target.resolve(oracle.finish(column));
-                memo.putIfAbsent(FineSampleCache.pack(target.x(),target.z()),resolved.sample());
-                output.add(resolved);probed.add(resolved);column=null;index++;
+            } else if (!column.done()) {
+                oracle.advance(column, 1);
+                continue;
+            } else {
+                sample = oracle.finish(column);
+                column = null;
             }
+            ColumnSample existing = memo.putIfAbsent(key, sample);
+            var resolved = target.resolve(existing == null ? sample : existing);
+            if (existing == null) probed.add(resolved);
+            output.add(resolved);
+            index++;
         }
         return index==targets.size();
     }
     List<WallFinePlanner.FineColumn> result(){return List.copyOf(output);}
     /** 失败后在所属通道释放未完成列。 */
     void abandon(NaturalTerrainOracle oracle) {
-        if (column != null) {
-            oracle.abandon(column);
+        try {
+            if (column != null) oracle.abandon(column);
+        } finally {
             column = null;
+            releaseMeasurements();
+        }
+    }
+
+    void releaseMeasurements() {
+        if (memo instanceof ReferenceColumnMemo shared) {
+            for (var entry : probed) {
+                shared.abandonMeasurement(FineSampleCache.pack(entry.x(), entry.z()), entry.sample());
+            }
+            probed.clear();
         }
     }
     // 缓存命中不算本轮实测，否则重开时又把全部旧列复制进待写批次。

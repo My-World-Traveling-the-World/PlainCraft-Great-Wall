@@ -276,7 +276,7 @@ public final class PlanningChunkCompiler {
                 Throwable cellFailure = null;
                 for (var item : items) {
                     cancellation.check();
-                    ownerPlans.add(item.plan());
+                    if (ownerPlans.isEmpty() || ownerPlans.getLast() != item.plan()) ownerPlans.add(item.plan());
                     var failure = cellFailures.get(item);
                     if (failure != null) {
                         cellFailure = failure;
