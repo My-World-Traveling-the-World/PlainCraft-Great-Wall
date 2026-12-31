@@ -9,6 +9,8 @@ import java.nio.file.Path;
 import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
@@ -18,6 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import local.plaincraft.greatwall.GreatWallMod;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.planning.FineHeightIndex;
+import local.plaincraft.greatwall.planning.WallFinePlanner.FineColumn;
 
 /** 仅用于结构输入为空、已完成补采的启动窗。远段修订始终走单独的编译流程。 */
 public final class StartupProofCache {
@@ -38,7 +41,11 @@ public final class StartupProofCache {
             var input = ByteBuffer.wrap(bytes);
             byte[] storedIdentity = new byte[32];
             input.get(storedIdentity);
-            if (!MessageDigest.isEqual(identity, storedIdentity)) return;
+            if (!MessageDigest.isEqual(identity, storedIdentity)) {
+                GreatWallMod.LOGGER.info("[GreatWall] WALL_STARTUP_INDEX_MISS reason=inputs exact={} columns={}",
+                        terrain.exact(), terrain.size());
+                return;
+            }
             var checksum = sha256();
             checksum.update(bytes, 0, bytes.length - 32);
             if (!MessageDigest.isEqual(checksum.digest(), java.util.Arrays.copyOfRange(bytes, bytes.length - 32, bytes.length))) return;
@@ -101,7 +108,7 @@ public final class StartupProofCache {
         var digest = sha256();
         try (var out = new DataOutputStream(new BufferedOutputStream(
                 new DigestOutputStream(OutputStream.nullOutputStream(), digest)))) {
-            out.writeUTF("startup-proofs-v1");
+            out.writeUTF(terrain.exact() ? "startup-proofs-exact-v2" : "startup-proofs-v1");
             out.writeUTF(recipe.instance().toString());
             out.writeUTF(recipe.recipeHash());
             out.writeUTF(recipe.dimension());
@@ -111,7 +118,15 @@ public final class StartupProofCache {
             out.writeInt(plans.size());
             for (var plan : plans) out.writeUTF(plan.hash());
             out.writeBoolean(terrain.exact());
-            var columns = terrain.orderedColumns();
+            List<FineColumn> columns;
+            if (terrain.exact()) {
+                // 实物占地按 XZ 查询胜出的采样。并行认领顺序和首个认领者的截面标识与施工无关。
+                columns = new ArrayList<>(terrain.columns());
+                columns.sort(Comparator.comparingInt(FineColumn::x).thenComparingInt(FineColumn::z));
+            } else {
+                // 横截面地基依赖输入顺序和重复列。
+                columns = terrain.orderedColumns();
+            }
             out.writeInt(columns.size());
             var layers = new HashMap<SupportLayer, Integer>();
             int n = 0;
@@ -119,10 +134,12 @@ public final class StartupProofCache {
                 if ((n++ & 4095) == 0) active.run();
                 out.writeInt(column.x());
                 out.writeInt(column.z());
-                out.writeInt(column.lateral());
-                out.writeLong(column.globalSQ8());
-                out.writeInt(column.centreX());
-                out.writeInt(column.centreZ());
+                if (!terrain.exact()) {
+                    out.writeInt(column.lateral());
+                    out.writeLong(column.globalSQ8());
+                    out.writeInt(column.centreX());
+                    out.writeInt(column.centreZ());
+                }
                 var sample = column.sample();
                 out.writeInt(sample.groundTopY());
                 out.writeInt(sample.waterTopY().orElse(Integer.MIN_VALUE));

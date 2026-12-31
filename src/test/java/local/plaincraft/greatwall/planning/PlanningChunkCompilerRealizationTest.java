@@ -74,6 +74,29 @@ class PlanningChunkCompilerRealizationTest {
         assertEquivalent(first, restored);
     }
 
+    @Test void exactStartupKeyFollowsResolvedColumnsAcrossWorkerAndCacheOrder(@TempDir java.nio.file.Path root) {
+        var recipe = fixtureRecipe();
+        var plans = List.of(segment(0));
+        var key = new ChunkKey(DIM, 0, 0);
+        var a = new WallFinePlanner.FineColumn(3, -2, 2, AnalyticTerrainOracle.dry(65), 512L, 1, -2);
+        var b = new WallFinePlanner.FineColumn(-8, 1, -1, AnalyticTerrainOracle.dry(67));
+        var otherOwner = new WallFinePlanner.FineColumn(3, -2, -4, a.sample(), 1024L, 7, -2);
+        var changed = new WallFinePlanner.FineColumn(3, -2, 2, AnalyticTerrainOracle.dry(66));
+        var initial = FineHeightIndex.of(List.of(a, b), true);
+        var first = new StartupProofCache(root, recipe, plans, initial, () -> {});
+        first.published(Map.of(key, HASH));
+        var hit = FineHeightIndex.of(List.of(b, otherOwner), true);
+        assertTrue(new StartupProofCache(root, recipe, plans, hit, () -> {}).available());
+        var miss = FineHeightIndex.of(List.of(b, changed), true);
+        assertFalse(new StartupProofCache(root, recipe, plans, miss, () -> {}).available());
+        var sections = FineHeightIndex.of(List.of(a, b), false);
+        var ordered = new StartupProofCache(root, recipe, plans, sections, () -> {});
+        assertFalse(ordered.available());
+        ordered.published(Map.of(key, HASH));
+        var reversed = FineHeightIndex.of(List.of(b, a), false);
+        assertFalse(new StartupProofCache(root, recipe, plans, reversed, () -> {}).available());
+    }
+
     @Test void completeOwnerKeepsBothRealWallHalvesAcrossCompileBatches() {
         // 段界落在区块中间：若编译只保留一个段，区块仍存在，但另一半墙会消失。
         var window = new PlanWindow(List.of(segment(0), segment(1)));
