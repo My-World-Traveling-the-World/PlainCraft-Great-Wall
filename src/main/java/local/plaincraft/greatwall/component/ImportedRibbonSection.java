@@ -65,7 +65,7 @@ public final class ImportedRibbonSection implements IntervalWallTemplate {
                     ? tangent[0] >= 0 ? Direction.SOUTH : Direction.NORTH
                     : tangent[1] >= 0 ? Direction.WEST : Direction.EAST;
             int phase = phases.at(s);
-            var stair = slopeFloor(null, stations, s, tangent);
+            var stair = slopeFloor(stations, s, at(stations, s).walkY(), tangent);
             boolean seam = false;
             for (var site : sites) if (site.state() == SiteState.PLANNED) {
                 var ports = ImportedSiteGeometry.layout(site).ports();
@@ -111,22 +111,25 @@ public final class ImportedRibbonSection implements IntervalWallTemplate {
             }
         }
         var bounds = new Bounds(x0, y0, z0, x1, y1, z1);
-        return ComponentAssembly.hashed(input.site().id(), bounds, voxels, List.of(), List.of(),
-                ImportedWallRoutes.prove(voxels, stations, walkable));
+        var routes = ImportedWallRoutes.prove(voxels, input, walkable, projection);
+        return ComponentAssembly.hashed(input.site().id(), bounds, voxels, List.of(), List.of(), routes);
     }
 
     private static boolean contains(List<ArcInterval> intervals, long s) {
         return intervals.stream().anyMatch(interval -> s >= interval.fromQ8() && s < interval.toQ8());
     }
 
-    private static BlockSpec slopeFloor(BlockSpec flat, List<Station> stations, long s, long[] tangent) {
-        int w = at(stations, s).walkY();
+    static BlockSpec projectedStair(List<Station> stations, WallSection.ColumnContract column) {
+        long s = column.globalSQ8();
+        return slopeFloor(stations, s, column.walkY(), tangent(stations, s));
+    }
+
+    private static BlockSpec slopeFloor(List<Station> stations, long s, int w, long[] tangent) {
         int next = at(stations, Math.min(stations.getLast().globalSQ8(), s + 256)).walkY();
         int previous = at(stations, Math.max(stations.getFirst().globalSQ8(), s - 256)).walkY();
-        if (Math.abs(next - w) > 1 || Math.abs(w - previous) > 1)
-            throw new WallFailure(FailureCode.OWNERSHIP_CONFLICT, "配套墙坡度超过每格一级");
+        // 采样点的高度差不能代替实际方块的连通性。压缩的转角由落块后的马道规划处理。
         int sign = next > w ? 1 : previous > w ? -1 : 0;
-        if (sign == 0) return flat;
+        if (sign == 0) return null;
         var facing = Math.abs(tangent[0]) >= Math.abs(tangent[1])
                 ? tangent[0] * sign >= 0 ? Direction.EAST : Direction.WEST
                 : tangent[1] * sign >= 0 ? Direction.SOUTH : Direction.NORTH;

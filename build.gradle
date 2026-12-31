@@ -114,6 +114,8 @@ fabricApi {
 }
 
 loom.runs.gameTest {
+    // 测试世界也使用超平坦。玩家展台会在夹具之外持续加载远处区块，干扰测试退出。
+    vmArg '-Dgreatwall.wonderSample=false'
     vmArg '-Dfabric-api.gametest.report-file=../../reports/gametest/results.xml'
     def testHeap = providers.gradleProperty('greatwallTestHeap').orNull
     if (testHeap != null) {

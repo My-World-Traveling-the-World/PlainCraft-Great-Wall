@@ -6,7 +6,7 @@
 
 **从澄海楼出发，沿平原与低山口穿关隘、过水门、登烽火台。**
 
-[![Version](https://img.shields.io/badge/Version-0.7.156--api--standardization-blue?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-0.7.159--api--standardization-blue?style=flat-square)](CHANGELOG.md)
 [![Minecraft](https://img.shields.io/badge/Minecraft-1.21.1-brightgreen?style=flat-square)](https://fabricmc.net/)
 [![Fabric Loader](https://img.shields.io/badge/Fabric%20Loader-%3E%3D0.19.3-lightgrey?style=flat-square)](https://fabricmc.net/)
 [![Java](https://img.shields.io/badge/Java-21-orange?style=flat-square)](https://adoptium.net/)
@@ -50,6 +50,8 @@
 ---
 
 ## ✨ 功能与现状总览
+
+墙顶马道在施工前按真实落脚点查路。中心被挡时先尝试旁侧通道，遇到高台错阶时就地校正。连续高差仍然挡路时，在同一段墙顶重新排坡，再用修好的方块验证能否走通。
 
 | 状态 | 模块 | 说明 |
 | --- | --- | --- |
