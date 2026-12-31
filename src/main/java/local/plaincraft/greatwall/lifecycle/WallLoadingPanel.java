@@ -126,6 +126,14 @@ public record WallLoadingPanel(Component heading, Component primary, Component s
                 // 先算完的区块可在后续区块编译时写盘。编译数与已发布数始终分开。
                 boolean writing = s.subTotal() > 0 && s.compiled() >= s.subTotal();
                 int done = writing ? s.subDone() : s.compiled();
+                int restored = s.details().restoredPlans();
+                if (restored > 0) {
+                    yield new WallLoadingPanel(text(writing ? "publish" : "restore"),
+                            count(writing ? "published" : "prepared", done, s.subTotal()),
+                            text("remainingPlans", number(s.subTotal() - done)), checked,
+                            row("plans", "reuseCounts", number(restored), number(s.subDone())),
+                            text(writing ? "publishOp" : "restoreOp"));
+                }
                 yield new WallLoadingPanel(text(writing ? "publish" : "compile"),
                         count(writing ? "published" : "compiled", done, s.subTotal()),
                         s.subTotal() > 0 ? text("remainingPlans", number(s.subTotal() - done)) : text("counting"),

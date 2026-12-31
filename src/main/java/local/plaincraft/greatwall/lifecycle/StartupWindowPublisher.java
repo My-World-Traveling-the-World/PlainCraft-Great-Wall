@@ -36,6 +36,10 @@ final class StartupWindowPublisher {
     }
     // 发布失败与编译失败分开计数；否则少量空计划发布成功也会让受损范围对道路宣告就绪。
     void publish(List<SegmentPlan> plans) {
+        publish(plans, ignored -> {});
+    }
+
+    void publish(List<SegmentPlan> plans, Consumer<Map<ChunkKey,String>> committed) {
         if (plans.isEmpty()) {
             GreatWallMod.LOGGER.warn("[GreatWall:S1C] PLANNING_COMPILE_EMPTY 未取得可用分段计划，本次不施工");
             release.run();
@@ -59,6 +63,9 @@ final class StartupWindowPublisher {
             }
             @Override public void compiled(int done, int total) {
                 progress(() -> PrewarmProgress.recordCompiled(done, total));
+            }
+            @Override public void restored(int count) {
+                progress(() -> PrewarmProgress.recordRestored(count));
             }
             void published() {
                 progress(() -> PrewarmProgress.setSubProgress(PrewarmProgress.Stage.COMPILE, publication.published(), owners));
@@ -101,6 +108,7 @@ final class StartupWindowPublisher {
             progress(() -> PrewarmProgress.finish(false));
             return;
         }
+        committed.accept(publication.queuedHashes());
         release.run();
         progress(() -> {
             PrewarmProgress.setSubProgress(published, report.owners());

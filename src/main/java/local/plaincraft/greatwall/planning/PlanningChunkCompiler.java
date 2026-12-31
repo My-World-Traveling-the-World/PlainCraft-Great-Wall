@@ -11,6 +11,7 @@ import local.plaincraft.greatwall.generation.CoveragePlanner;
 import local.plaincraft.greatwall.generation.SurfaceProbe;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.persistence.PreparedPlan;
+import local.plaincraft.greatwall.persistence.StartupProofCache;
 import local.plaincraft.greatwall.terrain.RealizationPlanner;
 import local.plaincraft.greatwall.terrain.RealizationWindow;
 import local.plaincraft.greatwall.diagnostics.CompileWindowMemory;
@@ -87,6 +88,7 @@ public final class PlanningChunkCompiler {
         void accept(int done, int total);
         /** 启动编译的成功结果可乱序完成，调用方按累计值取大。 */
         default void compiled(int done, int total) {}
+        default void restored(int count) {}
     }
 
     /** 空覆盖可以正常结案；只能用明确的失败计数，不能拿区块总数减产出推断失败。 */
@@ -138,10 +140,15 @@ public final class PlanningChunkCompiler {
     /** 仅在启动发布时预编码。普通快照和需要比较旧版的远段继续交付计划本身。 */
     public CompileReport compileStartup(PlanWindow plans, String recipeHash, String dimension, OwnerProgress progress,
             Consumer<PreparedPlan> output, Runnable active) {
+        return compileStartup(plans, recipeHash, dimension, progress, output, active, null);
+    }
+
+    public CompileReport compileStartup(PlanWindow plans, String recipeHash, String dimension, OwnerProgress progress,
+            Consumer<PreparedPlan> output, Runnable active, StartupProofCache cache) {
         var proofs = new PreparedPlan.Batch(PROOF_BUFFER_BYTES);
         try (proofs) {
             return compileInto(plans, recipeHash, dimension, progress, OWNER_BATCH_SIZE, compileWorkers(),
-                    new Output(output, proofs), new CompileCancellation(active));
+                    new Output(output, proofs, cache), new CompileCancellation(active));
         } finally {
             local.plaincraft.greatwall.GreatWallMod.LOGGER.info(
                     "[GreatWall:编译] WALL_PLAN_ENCODING encoded={} streamed={} peakBytes={} limitBytes={} retainedBytes={}",
@@ -149,10 +156,10 @@ public final class PlanningChunkCompiler {
         }
     }
 
-    private record Output(Consumer<PreparedPlan> sink, PreparedPlan.Batch proofs) {
+    private record Output(Consumer<PreparedPlan> sink, PreparedPlan.Batch proofs, StartupProofCache cache) {
         static Output plain(Consumer<ChunkWritePlan> sink) {
             Objects.requireNonNull(sink, "output");
-            return new Output(proof -> sink.accept(proof.plan()), null);
+            return new Output(proof -> sink.accept(proof.plan()), null, null);
         }
 
         PreparedPlan prepare(ChunkWritePlan plan, CompileCancellation cancellation) throws java.io.IOException {
@@ -264,17 +271,31 @@ public final class PlanningChunkCompiler {
         int reported = 0;
         long started = System.nanoTime();
         ordinal = 0;
-        try (var pending = new OwnerCompileBatch<PreparedPlan>(batchSize, workers, cancellation, output::publish)) {
+        var restored = new HashMap<ChunkKey, PreparedPlan>();
+        var cache = output.cache();
+        try (var reads = new OwnerCompileBatch<PreparedPlan>(batchSize, workers, cancellation,
+                     proof -> restored.put(proof.plan().owner(), proof));
+             var pending = new OwnerCompileBatch<PreparedPlan>(batchSize, workers, cancellation, output::publish)) {
             for (var entry : owners) {
                 cancellation.check();
+                if (cache != null && cache.available() && ordinal % batchSize == 0) {
+                    // 只预读下一批；生产者按原顺序领取，缺项仍用整窗的完整邻段证据。
+                    for (var work : owners.subList(ordinal, Math.min(ownerCount, ordinal + batchSize))) {
+                        reads.add(() -> cache.restore(work.owner()));
+                    }
+                    reads.drain();
+                    if (progress != null) progress.restored(cache.restored());
+                }
                 var owner = entry.owner();
                 var items = entry.cells();
+                var cached = restored.remove(owner);
                 var cells = new java.util.ArrayList<RealizationCell>();
                 // 覆盖哈希按区块计算，只传入实际参与这个区块编译的段。
                 var ownerPlans = new java.util.ArrayList<SegmentPlan>();
                 var before = new HashMap<Point3i, String>();
                 Throwable cellFailure = null;
                 for (var item : items) {
+                    if (cached != null) break;
                     cancellation.check();
                     if (ownerPlans.isEmpty() || ownerPlans.getLast() != item.plan()) ownerPlans.add(item.plan());
                     var failure = cellFailures.get(item);
@@ -325,7 +346,13 @@ public final class PlanningChunkCompiler {
                     work.voxels().collectBefore(owner, work.columns(), before);
                 }
                 // 单区块取证失败要计入进度和诊断，但不能让其他区块丢失计划。
-                if (cellFailure != null) {
+                if (cached != null) {
+                    // 直接交付已校验的存档凭证。与重编结果同序发布保护，跳过构件、编码和压缩。
+                    pending.add(() -> cached);
+                    int ready = preparedCounter.incrementAndGet();
+                    if (progress != null) progress.compiled(ready, ownerCount);
+                    doneCounter.incrementAndGet();
+                } else if (cellFailure != null) {
                     recordFailure(owner, cellFailure, tally, failedCounter);
                     doneCounter.incrementAndGet();
                 } else {

@@ -31,6 +31,7 @@ import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.persistence.ChunkEvidenceStore;
+import local.plaincraft.greatwall.persistence.StartupProofCache;
 import local.plaincraft.greatwall.persistence.HistoryJournal;
 import local.plaincraft.greatwall.persistence.HistoryTypes.Recovery;
 import local.plaincraft.greatwall.persistence.PreparedPlan;
@@ -604,7 +605,8 @@ final class ProductionSession implements AutoCloseable {
                                         active();
                                         PrewarmProgress.setCompileStep(PrewarmProgress.CompileStep.PUBLISH_CHUNKS);
                                         publishPlanningWindow(snapshot, level,
-                                                prepared.compiler(snapshot.compiler(), List.of(), compileMemory), raised);
+                                                prepared.compiler(snapshot.compiler(), List.of(), compileMemory), raised,
+                                                prepared.terrain());
                                     } catch (Throwable failure) {
                                         failCompile(snapshot, "publish", failure);
                                     }
@@ -623,11 +625,15 @@ final class ProductionSession implements AutoCloseable {
     }
 
     private void publishPlanningWindow(Installed snapshot, ServerLevel level,
-            PlanningChunkCompiler compiler, List<SegmentPlan> plans) {
+            PlanningChunkCompiler compiler, List<SegmentPlan> plans, FineHeightIndex terrain) {
+        var cache = new StartupProofCache(root, snapshot.recipe(), plans, terrain, this::active);
         new StartupWindowPublisher(snapshot.recipe(), snapshot.planner()::releasePrewarmLeases,
                 (window, progress, sink) -> compiler.compileStartup(window, snapshot.recipe().recipeHash(),
-                        snapshot.recipe().dimension(), progress, sink, ProductionSession.this::active),
-                publicationAccess(level)).publish(plans);
+                        snapshot.recipe().dimension(), progress, sink, ProductionSession.this::active, cache),
+                publicationAccess(level)).publish(plans, hashes -> {
+                    active();
+                    cache.published(hashes);
+                });
     }
 
     /** 启动窗与后台远段共用同一持久化、保护发布和实际补建入口。 */

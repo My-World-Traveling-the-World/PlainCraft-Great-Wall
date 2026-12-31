@@ -73,13 +73,14 @@ public final class GreatWallLoadingProgressRenderer {
         // 失败使用同一强调色，方便把标题、阶段节点和详情对上。
         int accent = snapshot.failed() ? STEP_FAILED : THEME;
         drawDot(graphics, x + 3, y + 4, 3, accent);
-        Component title = Component.translatable("plaincraft.great_wall.loading_progress.title");
+        boolean restoring = snapshot.details().restoredPlans() > 0;
+        Component title = Component.translatable(LANG + (restoring ? "restoreTitle" : "title"));
         graphics.drawString(font, title, x + 10, y, TEXT_PRIMARY, false);
         Component pct = WallLoadingPanel.summary(snapshot);
         int heading = snapshot.failed() ? STEP_FAILED : ACCENT;
         graphics.drawString(font, pct, right - PADDING - font.width(pct), y, heading, false);
         String key = snapshot.stage().name().toLowerCase(java.util.Locale.ROOT);
-        Component stageName = Component.translatable(LANG + "stage." + key);
+        Component stageName = Component.translatable(LANG + "stage." + (restoring && key.equals("compile") ? "restore" : key));
         // 主阶段文案可能较长，限定在标题与百分比之间，避免小屏文字相互覆盖。
         int stageX = x + 10 + font.width(title) + 8;
         drawFitted(graphics, font, stageName, stageX, y,

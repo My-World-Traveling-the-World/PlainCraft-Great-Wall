@@ -1,5 +1,8 @@
 package local.plaincraft.greatwall.persistence;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.util.ArrayList;
@@ -15,16 +18,38 @@ public final class PreparedPlan implements AutoCloseable {
     private final ChunkWritePlan plan;
     private final AuthoritativeRecords.Compression compression;
     private final Buffer buffer;
+    private final Source source;
 
-    private PreparedPlan(ChunkWritePlan plan, AuthoritativeRecords.Compression compression, Buffer buffer) {
+    private PreparedPlan(ChunkWritePlan plan, AuthoritativeRecords.Compression compression, Buffer buffer, Source source) {
         this.plan = Objects.requireNonNull(plan);
         this.compression = compression;
         this.buffer = buffer;
+        this.source = source;
     }
 
     public static PreparedPlan streaming(ChunkWritePlan plan) {
-        return new PreparedPlan(plan, null, null);
+        return new PreparedPlan(plan, null, null, null);
     }
+
+    // 只能由校验过原始内容的读取器创建。发布前如文件被移走或替换，回到原有写入及冲突检查。
+    record Source(Path path, BasicFileAttributes before) {
+        boolean matches(Path destination) throws IOException {
+            if (!path.equals(destination) || before.fileKey() == null || !before.isRegularFile()) return false;
+            try {
+                var now = Files.readAttributes(path, BasicFileAttributes.class);
+                return before.fileKey().equals(now.fileKey()) && before.size() == now.size()
+                        && before.lastModifiedTime().equals(now.lastModifiedTime());
+            } catch (java.nio.file.NoSuchFileException missing) {
+                return false;
+            }
+        }
+    }
+
+    static PreparedPlan restored(ChunkWritePlan plan, Source source) {
+        return new PreparedPlan(plan, null, null, source);
+    }
+
+    Source source() { return source; }
 
     public ChunkWritePlan plan() { return plan; }
     public boolean buffered() { return buffer != null; }
@@ -60,7 +85,7 @@ public final class PreparedPlan implements AutoCloseable {
                         out -> CanonicalCodec.writePlanTo(out, plan), plan.hash());
                 active.run();
                 synchronized (this) { encoded++; }
-                return new PreparedPlan(plan, compressed, buffer);
+                return new PreparedPlan(plan, compressed, buffer, null);
             } catch (Full exhausted) {
                 buffer.release();
                 synchronized (this) { streamed++; }

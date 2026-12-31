@@ -21,6 +21,7 @@ import local.plaincraft.greatwall.terrain.RealizationPlanner;
 import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
 import local.plaincraft.greatwall.terrain.FineSampleCache;
 import local.plaincraft.greatwall.persistence.ChunkEvidenceStore;
+import local.plaincraft.greatwall.persistence.StartupProofCache;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -31,6 +32,47 @@ class PlanningChunkCompilerRealizationTest {
     private static final String HASH = "a".repeat(64);
     private static final int SEAM = 8;
     private static final int WALK_Y = 84;
+
+    @Test void reloadRestoresBothSidesOfASeamAndRejectsDifferentInputs(@TempDir java.nio.file.Path root)
+            throws java.io.IOException {
+        var window = new PlanWindow(List.of(segment(0), segment(1)));
+        var heights = samples();
+        var store = ChunkEvidenceStore.production(root.resolve("evidence"));
+        var first = compile(window, heights, 64, 2);
+        var hashes = new HashMap<ChunkKey, String>();
+        for (var plan : first.values()) {
+            store.persistPlan(plan);
+            hashes.put(plan.owner(), plan.hash());
+        }
+        var cache = new StartupProofCache(root, fixtureRecipe(), window.plans(), heights, () -> {});
+        var seam = new ChunkKey(DIM, 0, 0);
+        assertNull(cache.restore(seam));
+        cache.published(hashes);
+        var reopened = new StartupProofCache(root, fixtureRecipe(), window.plans(), heights, () -> {});
+        var restored = new HashMap<ChunkKey, ChunkWritePlan>();
+        var compiler = new PlanningChunkCompiler(input -> fail("命中凭证后不应重新解析构件"),
+                new ChunkPlanCompiler(), heights, List.of());
+        var report = compiler.compileStartup(window, HASH, DIM, null,
+                proof -> {
+                    assertFalse(proof.buffered(), "命中凭证后不应重新编码");
+                    assertDoesNotThrow(() -> store.persistPrepared(proof));
+                    restored.put(proof.plan().owner(), proof.plan());
+                }, () -> {}, reopened);
+        assertEquals(0, report.failed());
+        assertEquivalent(first, restored);
+        assertNull(new StartupProofCache(root, fixtureRecipe(), window.plans(), overlappingHeights(), () -> {}).restore(seam));
+        assertNull(new StartupProofCache(root, fixtureRecipe(), List.of(segment(0)), heights, () -> {}).restore(seam));
+        hashes.put(seam, "b".repeat(64));
+        cache.published(hashes);
+        var partial = new StartupProofCache(root, fixtureRecipe(), window.plans(), heights, () -> {});
+        assertNull(partial.restore(seam));
+        restored.clear();
+        var mixed = new PlanningChunkCompiler(realization(), new ChunkPlanCompiler(), heights, List.of());
+        var repaired = mixed.compileStartup(window, HASH, DIM, null,
+                proof -> restored.put(proof.plan().owner(), proof.plan()), () -> {}, partial);
+        assertEquals(0, repaired.failed());
+        assertEquivalent(first, restored);
+    }
 
     @Test void completeOwnerKeepsBothRealWallHalvesAcrossCompileBatches() {
         // 段界落在区块中间：若编译只保留一个段，区块仍存在，但另一半墙会消失。
@@ -338,12 +380,16 @@ class PlanningChunkCompilerRealizationTest {
                 .compileWindow(window, HASH, DIM, null, batchSize, workers);
     }
 
-    private static RealizationPlanner realization() {
+    private static WorldRecipe fixtureRecipe() {
         var spawn = new Point3i(SEAM - 128, 64, 0);
-        var recipe = new WorldRecipe(new UUID(0, 1), "fixture", 3, DIM, spawn, new Axis(spawn, 1 << 30, 0),
+        return new WorldRecipe(new UUID(0, 1), "fixture", 3, DIM, spawn, new Axis(spawn, 1 << 30, 0),
                 new DimensionBounds(0, 128, 29_999_000),
                 new GenerationConfig(1, 1, 2048, 4, 150000, 256, 512, 64L << 20, 64L << 20, 32L << 20, HASH),
                 HASH, HASH, HASH, HASH);
+    }
+
+    private static RealizationPlanner realization() {
+        var recipe = fixtureRecipe();
         // 使用真实墙体模板、取证、构件冲突解析和编码，只有世界地形是离线夹具。
         return new RealizationPlanner(recipe, new SurfaceProbe(), S1TemplateSet.create(recipe.seed()));
     }

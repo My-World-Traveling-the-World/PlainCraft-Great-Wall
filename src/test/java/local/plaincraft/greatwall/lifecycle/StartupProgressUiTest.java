@@ -126,6 +126,21 @@ class StartupProgressUiTest {
         assertFalse(PrewarmUiModel.complete(BACKFILL, s));
     }
 
+    @Test void cacheHitsDoNotOpenTheRoadGateOrLeakIntoTheNextSession() {
+        PrewarmProgress.clear();
+        PrewarmProgress.begin(5, 2);
+        PrewarmProgress.setStage(COMPILE);
+        PrewarmProgress.setCompileStep(PrewarmProgress.CompileStep.PUBLISH_CHUNKS);
+        PrewarmProgress.setSubProgress(COMPILE, 0, 120);
+        PrewarmProgress.recordRestored(120);
+        var snapshot = PrewarmProgress.snapshot();
+        assertEquals(120, snapshot.details().restoredPlans());
+        assertEquals(0, snapshot.subDone());
+        assertFalse(PrewarmProgress.isPublished());
+        PrewarmProgress.clear();
+        assertEquals(0, PrewarmProgress.snapshot().details().restoredPlans());
+    }
+
     @Test void capFailureMarksCompileEvenAfterEverySegmentIsPlanned() {
         PrewarmProgress.clear(); PrewarmProgress.begin(5, 2);
         PrewarmProgress.setStage(COMPILE); PrewarmProgress.setCompleted(5);

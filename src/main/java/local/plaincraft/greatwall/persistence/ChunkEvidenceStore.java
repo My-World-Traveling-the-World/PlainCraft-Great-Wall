@@ -249,6 +249,9 @@ public final class ChunkEvidenceStore {
 
     /** 路径只从已校验的同一份不可变计划取得，重试继续使用原压缩块。 */
     public void persistPrepared(PreparedPlan proof) throws IOException {
+        if (proof.source() != null && proof.source().matches(directory(proof.plan().owner()).resolve("build-proof.bin"))) {
+            return;
+        }
         if (!proof.buffered()) {
             persistPlan(proof.plan());
             return;
@@ -271,6 +274,14 @@ public final class ChunkEvidenceStore {
                     plan.hash(), previousHash));
         }
     }
+    PreparedPlan restorePlan(ChunkKey owner, String recipeHash, String hash) throws IOException {
+        Path path = directory(owner).resolve("build-proof.bin");
+        var source = new PreparedPlan.Source(path, Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class));
+        var plan = readPlan(owner).orElse(null);
+        if (plan == null || !recipeHash.equals(plan.recipeHash()) || !hash.equals(plan.hash())) return null;
+        return PreparedPlan.restored(plan, source);
+    }
+
     public Optional<ChunkWritePlan> readPlan(ChunkKey key) throws IOException {
         try (var memory = CodecMemory.open()) {
             var bytes = readRecord(directory(key).resolve("build-proof.bin"), PLAN_MAGIC);

@@ -16,6 +16,30 @@ import static org.junit.jupiter.api.Assertions.*;
 class PreparedPlanTest {
     @TempDir Path root;
 
+    @Test void restoreSkipsEncodingButRechecksReplacementAndOtherStores() throws Exception {
+        var plan = StreamingEvidenceBudgetTest.plan(6);
+        var disk = ChunkEvidenceStore.production(root.resolve("original"));
+        disk.persistPlan(plan);
+        var other = ChunkEvidenceStore.production(root.resolve("other"));
+        var reader = ChunkEvidenceStore.production(root.resolve("original"));
+        try (var proof = reader.restorePlan(plan.owner(), plan.recipeHash(), plan.hash())) {
+            assertNotNull(proof);
+            assertFalse(proof.buffered());
+            reader.persistPrepared(proof);
+            assertEquals(0L, reader.planWriteCosts().get("written"));
+            other.persistPrepared(proof);
+            assertEquals(plan, other.readPlan(plan.owner()).orElseThrow());
+            Files.delete(proof.source().path());
+            reader.persistPrepared(proof);
+            assertEquals(1L, reader.planWriteCosts().get("written"));
+            Files.delete(proof.source().path());
+            var replacement = StreamingEvidenceBudgetTest.plan(7);
+            disk.persistPlan(replacement);
+            assertThrows(IOException.class, () -> reader.persistPrepared(proof));
+            assertEquals(replacement, disk.readPlan(plan.owner()).orElseThrow());
+        }
+    }
+
     @Test void compressedEvidenceMatchesStreamingByteForByteIncludingEmptyOwners() throws Exception {
         var large = StreamingEvidenceBudgetTest.plan(65000);
         var empty = new ChunkWritePlan(large.owner(), large.recipeHash(), large.inputHash(),

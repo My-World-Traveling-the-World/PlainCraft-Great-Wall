@@ -140,6 +140,20 @@ public final class SegmentCacheStore {
     public long corruptCount() { return diagnostics.getOrDefault("corrupt", 0L); }
     public String recipeHash() { return recipe.recipeHash(); }
 
+    /** 只保存成功发布过的启动窗摘要；施工数据仍以各区块的正式凭证为准。 */
+    byte[] readStartupIndex() throws IOException {
+        var path = checked(dimensionRoot.resolve("startup-proofs.bin"));
+        if (Files.notExists(path)) return new byte[0];
+        try (var in = Files.newInputStream(path)) {
+            byte[] bytes = in.readNBytes(8 * MIB + 1);
+            return bytes.length > 8 * MIB ? new byte[0] : bytes;
+        }
+    }
+
+    void writeStartupIndex(byte[] bytes) throws IOException {
+        if (bytes.length <= 8 * MIB) atomicWrite(dimensionRoot.resolve("startup-proofs.bin"), bytes);
+    }
+
     private Optional<PrefixSummary> readPrefixPayload(long index) throws IOException {
         return readSlot(prefixSlot(index), index, 4096, (bytes, hash) -> {
             // 前缀的 proofHash 对应累计链，不能代替本槽原文的摘要。

@@ -74,14 +74,15 @@ public final class PrewarmProgress {
     private static final AtomicReference<CompileStep> COMPILE_STEP = new AtomicReference<>(CompileStep.ASSEMBLE_WINDOW);
     private static StartupCapEvidence.Progress cap = StartupCapEvidence.Progress.EMPTY;
     private static int compiled;
+    private static int restoredPlans;
     private static int candidates, shortlisted, pendingSlices, supplementRounds;
     private static long columnHits, supplementColumns, plannedSegments;
     private static Point3i origin;
 
     /** 选线及补采按各自的单位保存，切换到下一工序后仍可核对上一阶段的结果。 */
     public record PlanningDetails(int candidates, int shortlisted, Point3i origin, long segments,
-            long columnHits, int pendingSlices, int rounds, long supplementColumns) {
-        static final PlanningDetails EMPTY = new PlanningDetails(0, 0, null, 0, 0L, 0, 0, 0L);
+            long columnHits, int pendingSlices, int rounds, long supplementColumns, int restoredPlans) {
+        static final PlanningDetails EMPTY = new PlanningDetails(0, 0, null, 0, 0L, 0, 0, 0L, 0);
     }
 
     static synchronized void startStructureScan(Point3i selected, long segments) {
@@ -99,7 +100,10 @@ public final class PrewarmProgress {
             SUB_BY_STAGE.remove(Stage.COMPILE);
             compileStepSince = System.nanoTime();
             if (step == CompileStep.CAP_EVIDENCE) cap = StartupCapEvidence.Progress.EMPTY;
-            if (step == CompileStep.PUBLISH_CHUNKS) compiled = 0;
+            if (step == CompileStep.PUBLISH_CHUNKS) {
+                compiled = 0;
+                restoredPlans = 0;
+            }
         }
     }
 
@@ -124,7 +128,12 @@ public final class PrewarmProgress {
         else setSubProgress(Stage.COMPILE, update.inspected(), update.segments());
     }
 
-    /** 独立记录编译成功数，保护发布量在有序提交侧更新。 */
+    static synchronized void recordRestored(int count) {
+        if (FINISHED.get() || COMPILE_STEP.get() != CompileStep.PUBLISH_CHUNKS) return;
+        restoredPlans = Math.max(restoredPlans, Math.min(count, subTotalFor(Stage.COMPILE)));
+    }
+
+    /** 独立记录已准备好的计划数，保护发布量在有序提交侧更新。 */
     public static synchronized void recordCompiled(int done, int total) {
         if (FINISHED.get() || COMPILE_STEP.get() != CompileStep.PUBLISH_CHUNKS) return;
         if (total != subTotalFor(Stage.COMPILE)) return;
@@ -466,6 +475,7 @@ public final class PrewarmProgress {
         COMPILE_STEP.set(CompileStep.ASSEMBLE_WINDOW);
         cap = StartupCapEvidence.Progress.EMPTY;
         compiled = 0;
+        restoredPlans = 0;
         candidates = shortlisted = pendingSlices = supplementRounds = 0;
         columnHits = supplementColumns = plannedSegments = 0L;
         origin = null;
@@ -567,7 +577,7 @@ public final class PrewarmProgress {
                 cap, compiled, compileStepSince == 0L || stage != Stage.COMPILE ? 0L
                         : Math.max(0, now - compileStepSince) / 1_000_000L,
                 new PlanningDetails(candidates, shortlisted, origin, plannedSegments, columnHits, pendingSlices,
-                        supplementRounds, supplementColumns));
+                        supplementRounds, supplementColumns, restoredPlans));
         // 峰值属于生成这份快照的会话。旧界面晚一帧读取旧快照时不能写回新世界。
         if (result.active() || result.failed()) PEAK_OVERALL_PERCENT.set(result.overallPercent());
         return result;
