@@ -212,7 +212,6 @@ public final class RealizationPlanner {
         to=Math.min(to,stations.getLast().globalSQ8());
         // 段内终点后的站仅供端帽插值。要求它们的整幅墙带会把废弃路线重新补采并拒绝整窗。
         long evidenceEnd=Math.min(to,terminal(input.plans()).map(end->end.range().fromQ8()).orElse(Long.MAX_VALUE));
-        if(inspection!=null||decisions!=null||breakInspection!=null)requireRibbonColumns(input,stations,from,evidenceEnd);
         var bounds=recipe!=null?recipe.bounds():new DimensionBounds(
                 input.tiles().keySet().stream().mapToInt(TerrainTile.Key::minY).min().orElseThrow(),
                 input.tiles().keySet().stream().mapToInt(k->k.maxY()+1).max().orElseThrow(),29_999_000);
@@ -244,8 +243,16 @@ public final class RealizationPlanner {
         var supported=new HashMap<Point3i,ProbeResult>();
         var importedProjection=ImportedSiteGeometry.enabled(recipe)
                 ?memos==null?new ImportedRibbonProjection(stations,sites):memos.projections.get(input.plans(),stations,sites):null;
+        if(from<evidenceEnd && (inspection!=null || decisions!=null || breakInspection!=null)) {
+            if(importedProjection==null) requireRibbonColumns(input,stations,from,evidenceEnd);
+            else requireWallFootprint(input,new ImportedRibbonFootprint(stations,sites,importedProjection),from,evidenceEnd);
+        }
         var importedBoxes=ImportedSiteGeometry.enabled(recipe)?sites.stream().filter(s->s.state()==SiteState.PLANNED)
                 .map(ImportedSiteGeometry::bounds).toList():List.<Bounds>of();
+        // 调坡可能多占一格净空。存在外部保护盒时，给调坡器复用预检过的墙列视图。
+        var protectedWall = importedProjection != null && !input.protectedBounds().isEmpty()
+                && inspection == null && breakInspection == null ? new HashMap<Point3i,SurfaceProbe.ColumnView>() : null;
+        long wallStart = from, wallEnd = to;
         var columnPositions=input.columns().keySet().stream().sorted(
                 Comparator.comparingInt(Point3i::z).thenComparingInt(Point3i::x).thenComparingInt(Point3i::y)).toList();
         for(var position:columnPositions) {
@@ -263,7 +270,9 @@ public final class RealizationPlanner {
                 int lateral=contract.lateralCell();
                 if(importedProjection!=null && Math.abs(lateral)<=5) {
                     // 预检按实际净空及深地基验收；有冲突交给收口流程，保留单元中其余区块。
-                    return ImportedConstructionGuard.wallBreak(column,contract.walkY(),lateral,bounds);
+                    if (protectedWall != null && contract.globalSQ8() >= wallStart && contract.globalSQ8() < wallEnd)
+                        protectedWall.put(position, column);
+                    return ImportedConstructionGuard.wallBreak(column,contract,bounds,stations,sites);
                 }
                 if(importedProjection==null && lateral>=-5 && lateral<5
                         && value.kind()!=ProbeKind.SUPPORTED && value.kind()!=ProbeKind.WATER) return reason(value.kind());
@@ -416,7 +425,7 @@ public final class RealizationPlanner {
             var candidate=new ComponentInput(site,stations,supported,field.sample(site.globalSQ8(),PaletteFamily.STONE,maintained),
                     PaletteFamily.STONE,false,List.of(),wallMaterials(input,stations),
                     ImportedSiteGeometry.enabled(recipe)?new GroundEntranceContract.Evidence(
-                            GroundEntranceContract.Source.DURABLE_T0,bounds,input.columns())
+                            GroundEntranceContract.Source.DURABLE_T0,bounds,protectedWall == null ? input.columns() : protectedWall)
                             :GroundEntranceContract.Evidence.analytic(supported),
                     input.foundationFloor(),input.foundations());
             var template=templates.get(SiteKind.WALL);
@@ -921,6 +930,20 @@ public final class RealizationPlanner {
             bytes=Math.addExact(bytes,Math.multiplyExact(512L,plan.sites().size()+plan.geometry().water().size()+plan.stations().breaks().size()));
         }
         return bytes;
+    }
+    private static void requireWallFootprint(Input input, ImportedRibbonFootprint footprint, long from, long to) {
+        // 整段预检也按施工单元分框。只逆投影缺列，墙外留白和楼体内部不属于普通墙。
+        long cell = 64L * 256;
+        for (long base = Math.floorDiv(from, cell) * cell; base < to; base += cell) {
+            long start = Math.max(base, from), end = Math.min(base + cell, to);
+            var box = footprint.bounds(start, end);
+            for (int z = box.minZ(); z < box.maxZExclusive(); z++) {
+                for (int x = box.minX(); x < box.maxXExclusive(); x++) {
+                    if (!input.columns().containsKey(new Point3i(x, 0, z)) && footprint.contract(x, z, start, end) != null)
+                        throw new WallFailure(FailureCode.T0_MISSING, "配套墙缺少地形列: " + x + "," + z);
+                }
+            }
+        }
     }
     private static void requireRibbonColumns(Input input,List<Station> ribbon,long from,long to) {
         for(long s=from;s<to;s+=256) {

@@ -3,6 +3,8 @@ package local.plaincraft.greatwall.terrain;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import local.plaincraft.greatwall.component.ImportedRibbonSection;
+import local.plaincraft.greatwall.component.WallSection;
 import local.plaincraft.greatwall.generation.SurfaceProbe;
 import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.*;
@@ -11,15 +13,23 @@ import local.plaincraft.greatwall.model.WallTypes.*;
 final class ImportedConstructionGuard {
     private ImportedConstructionGuard() {}
 
-    static BreakReason wallBreak(SurfaceProbe.ColumnView column, int walkY, int lateral, DimensionBounds limits) {
+    static BreakReason wallBreak(SurfaceProbe.ColumnView column, WallSection.ColumnContract contract,
+            DimensionBounds limits, List<Station> stations, List<SiteRecord> sites) {
+        int walkY = contract.walkY();
         int surface = column.highestNonPlantFeet();
-        // 与配套墙同一个写入范围：从实际地表到垛口。仅测马道附近会漏掉深地基。
-        if (surface < limits.minY() || walkY + 3 > limits.maxYExclusive()) return BreakReason.WORLD_LIMIT;
+        if (surface < limits.minY() || walkY >= limits.maxYExclusive()) return BreakReason.WORLD_LIMIT;
         if (surface >= walkY) return BreakReason.BURIED;
         if (!SurfaceProbe.supportsFoundation(column, surface)) return BreakReason.NO_SUPPORT;
-        if (column.protectedBetween(surface, walkY + 3)) return BreakReason.STRUCTURE_CONFLICT;
-        // 两层马道净空不能是岩石或水；冻结高度已抬过正常河面，这里保留终态边界。
-        if (Math.abs(lateral) < 5 && (!column.airOrReplaceablePlant(walkY) || !column.airOrReplaceablePlant(walkY + 1)))
+        boolean road = Math.abs(contract.lateralCell()) < 5;
+        int top = walkY + 3;
+        boolean lowCeiling = road && top <= limits.maxYExclusive() && !column.airOrReplaceablePlant(walkY + 2);
+        if (top > limits.maxYExclusive() || lowCeiling || column.protectedBetween(surface, top)) {
+            top = ImportedRibbonSection.topExclusive(stations, sites, contract);
+            if (top > limits.maxYExclusive()) return BreakReason.WORLD_LIMIT;
+            if (column.protectedBetween(surface, top)) return BreakReason.STRUCTURE_CONFLICT;
+            if (lowCeiling && top > walkY + 2) return BreakReason.BURIED;
+        }
+        if (road && (!column.airOrReplaceablePlant(walkY) || !column.airOrReplaceablePlant(walkY + 1)))
             return BreakReason.BURIED;
         return null;
     }

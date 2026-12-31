@@ -30,7 +30,7 @@ final class ImportedWallRoutes {
                 feet.add(new Point3i(p.x(), p.y() + 1, p.z()));
             }
             // 优先沿用已发布的路线与构件摘要。最近的单点不通时，允许同一端面横向换道。
-            var route = path(feet, a, b, false);
+            var route = path(feet, a, b, null);
             if (route.isEmpty()) {
                 route = ImportedWallRepair.connect(voxels, input, interval, projection, a, b);
             }
@@ -43,7 +43,7 @@ final class ImportedWallRoutes {
         return column != null && column.globalSQ8() >= interval.fromQ8() && column.globalSQ8() < interval.toQ8();
     }
 
-    static List<Point3i> path(Set<Point3i> feet, Station a, Station b, boolean alternatives) {
+    static List<Point3i> path(Set<Point3i> feet, Station a, Station b, ImportedRibbonProjection alternatives) {
         var starts = anchors(feet, a, alternatives);
         var ends = anchors(feet, b, alternatives);
         if (starts.isEmpty() || ends.isEmpty()) return List.of();
@@ -73,14 +73,20 @@ final class ImportedWallRoutes {
         return List.of();
     }
 
-    private static List<Point3i> anchors(Set<Point3i> feet, Station station, boolean alternatives) {
+    private static List<Point3i> anchors(Set<Point3i> feet, Station station, ImportedRibbonProjection alternatives) {
         var order = Comparator.<Point3i>comparingLong(p -> distance(p, station.point())).thenComparing(ComponentAssembly.ORDER);
-        var candidates = feet.stream().filter(p -> atAnchor(p, station));
-        return alternatives ? candidates.sorted(order).toList() : candidates.min(order).stream().toList();
+        var candidates = feet.stream().filter(p -> atAnchor(p, station, alternatives));
+        return alternatives == null ? candidates.min(order).stream().toList() : candidates.sorted(order).toList();
     }
 
-    static boolean atAnchor(Point3i p, Station station) {
-        return Math.abs(p.y() - station.walkY()) <= 1 && distance(p, station.point()) <= 640L * 640;
+    static boolean atAnchor(Point3i p, Station station, ImportedRibbonProjection alternatives) {
+        if (Math.abs(p.y() - station.walkY()) > 1) return false;
+        if (distance(p, station.point()) <= 640L * 640) return true;
+        if (alternatives == null) return false;
+        // 只沿同一端面拓宽到两侧马道。放大圆形半径会沿墙长方向跨过缺口。
+        var column = alternatives.contract(p.x(), p.z());
+        return column != null && Math.abs(column.lateralCell()) < PairedWallProfile.HALF
+                && Math.abs(column.globalSQ8() - station.globalSQ8()) < 256;
     }
 
     private static long distance(Point3i p, Point2q target) {

@@ -31,6 +31,7 @@ class ImportedRibbonSlopeTest {
             for (var stair : stairs) {
                 var contract = new ImportedRibbonProjection(stations, List.of()).contract(stair.pos().x(), stair.pos().z());
                 assertEquals(contract.walkY(), stair.pos().y(), "楼梯底面应齐低平台顶面");
+                assertEquals(stair.pos().y() + 3, ImportedRibbonSection.topExclusive(stations, List.of(), contract));
                 var below = index.get(new Point3i(stair.pos().x(), stair.pos().y() - 1, stair.pos().z()));
                 assertNotNull(below);
                 assertFalse(below.state().id().endsWith("_stairs"), "低平台不能被挖成另一级半格凹槽");
@@ -92,15 +93,21 @@ class ImportedRibbonSlopeTest {
     }
 
     @Test void isolatedCenterAnchorDoesNotRejectAnOpenSideLane() {
-        var feet = new HashSet<Point3i>();
-        feet.add(new Point3i(0, 84, 0));
-        for (int x = 0; x <= 10; x++) feet.add(new Point3i(x, 84, 2));
         var start = new Station(0, new Point2q(128, 128), 84, 0);
         var end = new Station(2560, new Point2q(2688, 128), 84, 0);
-        assertTrue(ImportedWallRoutes.path(feet, start, end, false).isEmpty());
-        var route = ImportedWallRoutes.path(feet, start, end, true);
-        assertEquals(11, route.size());
-        assertTrue(route.stream().allMatch(p -> p.z() == 2));
+        var projection = new ImportedRibbonProjection(List.of(start, end), List.of());
+        for (int z : new int[]{2, -3, 4, -4}) {
+            var feet = new HashSet<Point3i>();
+            feet.add(new Point3i(0, 84, 0));
+            for (int x = 0; x <= 10; x++) feet.add(new Point3i(x, 84, z));
+            assertTrue(ImportedWallRoutes.path(feet, start, end, null).isEmpty());
+            var route = ImportedWallRoutes.path(feet, start, end, projection);
+            assertEquals(11, route.size(), "侧道 z=" + z);
+            assertTrue(route.stream().allMatch(p -> p.z() == z));
+        }
+        assertFalse(ImportedWallRoutes.atAnchor(new Point3i(0, 84, 5), start, projection));
+        assertFalse(ImportedWallRoutes.atAnchor(new Point3i(3, 84, 0), start, projection));
+        assertFalse(ImportedWallRoutes.atAnchor(new Point3i(0, 86, 4), start, projection));
     }
 
     @Test void cannotMakeUpAWalkwayOverAnUnownedGap() {

@@ -124,11 +124,31 @@ public final class ImportedRibbonSection implements IntervalWallTemplate {
         return slopeFloor(stations, s, column.walkY(), tangent(stations, s));
     }
 
-    private static BlockSpec slopeFloor(List<Station> stations, long s, int w, long[] tangent) {
+    /** 仅在保护盒或世界上沿贴近墙顶时，按实际垛口和楼梯断面确定所需上界。 */
+    public static int topExclusive(List<Station> stations, List<SiteRecord> sites, WallSection.ColumnContract column) {
+        long s = column.globalSQ8();
+        int lateral = column.lateralCell(), w = column.walkY();
+        if (Math.abs(lateral) < PairedWallProfile.HALF) {
+            boolean stair = slopeSign(stations, s, at(stations, s).walkY()) != 0;
+            return w + (stair ? 3 : 2);
+        }
+        int phase = lateral < 0 ? 0 : new ImportedRibbonPhase(sites, s, s + 256).at(s);
+        for (int y = PairedWallProfile.HEIGHT - 1; y > PairedWallProfile.FEET; y--) {
+            if (PairedWallProfile.at(phase, lateral, y, Direction.SOUTH) != null)
+                return w + y - PairedWallProfile.FEET + 1;
+        }
+        return w + 1;
+    }
+
+    private static int slopeSign(List<Station> stations, long s, int w) {
         int next = at(stations, Math.min(stations.getLast().globalSQ8(), s + 256)).walkY();
         int previous = at(stations, Math.max(stations.getFirst().globalSQ8(), s - 256)).walkY();
         // 采样点的高度差不能代替实际方块的连通性。压缩的转角由落块后的马道规划处理。
-        int sign = next > w ? 1 : previous > w ? -1 : 0;
+        return next > w ? 1 : previous > w ? -1 : 0;
+    }
+
+    private static BlockSpec slopeFloor(List<Station> stations, long s, int w, long[] tangent) {
+        int sign = slopeSign(stations, s, w);
         if (sign == 0) return null;
         var facing = Math.abs(tangent[0]) >= Math.abs(tangent[1])
                 ? tangent[0] * sign >= 0 ? Direction.EAST : Direction.WEST

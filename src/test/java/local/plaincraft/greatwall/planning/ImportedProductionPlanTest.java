@@ -14,6 +14,7 @@ import local.plaincraft.greatwall.generation.CoveragePlanner;
 import local.plaincraft.greatwall.generation.SurfaceProbe;
 import local.plaincraft.greatwall.geometry.ArcLength;
 import local.plaincraft.greatwall.geometry.FixedMath;
+import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
@@ -254,6 +255,43 @@ class ImportedProductionPlanTest {
             assertTrue(new CoveragePlanner(f.recipe().config().templateVersion()).realizationOwners(new CellKey(f.recipe().recipeHash(), f.recipe().dimension(),
                     Math.floorDiv(f.site().globalSQ8(), 64L * 256)), new PlanWindow(List.of(f.plan()))).contains(owner));
         }
+    }
+
+    private static Fixture flatWall() {
+        var recipe = AdaptiveSiteSearchTest.recipe();
+        var columns = new HashMap<Point3i, SurfaceProbe.ColumnView>();
+        for (int x = 1024; x < 1088; x++)
+            for (int z = -5; z <= 5; z++) columns.put(new Point3i(x, 0, z), flat());
+        return new Fixture(recipe, WindowHeightEnvelopeTest.plan(recipe, 0), null, columns);
+    }
+
+    @Test void exactWallEvidenceNeedsBothParapetsButNoUnusedMargin() {
+        var f = flatWall();
+        var planner = planner(f.recipe());
+        var complete = input(f, 16, List.of());
+        assertTrue(planner.inspectBreaks(complete).isEmpty());
+        var floors = planner.resolve(complete).components().stream().flatMap(c -> c.voxels().stream())
+                .filter(VoxelIntent::walkable).count();
+        assertEquals(64 * 9, floors);
+
+        f.columns().remove(new Point3i(1055, 0, 5));
+        var failure = assertThrows(WallFailure.class, () -> planner.inspectBreaks(input(f, 16, List.of())));
+        assertEquals(FailureCode.T0_MISSING, failure.code());
+    }
+
+    @Test void clearTwoBlockWalkwayUnderAnOverhangKeepsTheWallIntact() {
+        var f = flatWall();
+        var planner = planner(f.recipe());
+        var clear = input(f, 16, List.of(new Bounds(1055, 86, -5, 1056, 87, 5),
+                new Bounds(1055, 85, 5, 1056, 86, 6)));
+        assertTrue(planner.inspectBreaks(clear).isEmpty());
+        var body = planner.resolve(clear).components().getFirst();
+        assertTrue(body.voxels().stream().anyMatch(v -> v.walkable() && v.pos().equals(new Point3i(1055, 83, 0))));
+        assertTrue(body.voxels().stream().noneMatch(v -> v.pos().equals(new Point3i(1055, 86, 0))));
+        var blocked = input(f, 16, List.of(new Bounds(1055, 85, 0, 1056, 86, 1)));
+        assertTrue(planner.inspectBreaks(blocked).stream().anyMatch(g -> g.reason() == BreakReason.STRUCTURE_CONFLICT));
+        var merlon = input(f, 16, List.of(new Bounds(1056, 86, 5, 1057, 87, 6)));
+        assertTrue(planner.inspectBreaks(merlon).stream().anyMatch(g -> g.reason() == BreakReason.STRUCTURE_CONFLICT));
     }
 
     @Test void deepFoundationConflictAtOuterParapetCutsOnlyItsLocalWallAndKeepsBothSides() {

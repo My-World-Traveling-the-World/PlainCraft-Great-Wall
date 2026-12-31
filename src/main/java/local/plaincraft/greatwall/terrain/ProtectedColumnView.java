@@ -21,6 +21,7 @@ final class ProtectedColumnView {
     private ProtectedColumnView() {}
 
     static <T> T indexed(List<Bounds> boxes, Collection<Point3i> columns, Supplier<T> action) {
+        if (boxes.isEmpty()) return action.get();
         long uniqueScratch = Math.addExact(512,Math.addExact(Math.multiplyExact(192L,boxes.size()),
                 Math.multiplyExact(64L,columns.size())));
         CompiledAllocation.charge(uniqueScratch);

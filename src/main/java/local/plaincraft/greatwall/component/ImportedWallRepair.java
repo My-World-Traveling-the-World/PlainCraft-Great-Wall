@@ -20,12 +20,12 @@ final class ImportedWallRepair {
 
     private ImportedWallRepair() {}
 
-    private record Lane(Point3i feet, WallSection.ColumnContract column, SurfaceProbe.ColumnView terrain) {
+    private record Lane(Point3i feet, WallSection.ColumnContract column, SurfaceProbe.ColumnView terrain, int maxYExclusive) {
         boolean allows(int y) {
             if (y == feet.y()) return true;
             // 只调整墙顶两层或在低侧补一级。全部操作都留在原墙的 [地表, walkY + 3) 内。
             return y >= column.walkY() - 2 && y <= column.walkY() + 1
-                    && y > terrain.highestNonPlantFeet()
+                    && y > terrain.highestNonPlantFeet() && y + 1 < maxYExclusive
                     && !terrain.protectedBetween(Math.min(y, feet.y()) - 1, Math.max(y, feet.y()) + 2)
                     && terrain.airOrReplaceablePlant(y) && terrain.airOrReplaceablePlant(y + 1);
         }
@@ -44,10 +44,10 @@ final class ImportedWallRepair {
             var terrain = input.entranceEvidence().columns().get(key);
             if (terrain == null) throw new WallFailure(FailureCode.T0_MISSING, "马道缺少地形列 " + key);
             var foot = atY(p, p.y() + 1);
-            lanes.put(key, new Lane(foot, column, terrain));
+            lanes.put(key, new Lane(foot, column, terrain, input.entranceEvidence().bounds().maxYExclusive()));
             feet.add(foot);
         }
-        var route = ImportedWallRoutes.path(feet, start, end, true);
+        var route = ImportedWallRoutes.path(feet, start, end, projection);
         if (!route.isEmpty()) return route;
 
         // 逆投影先得到实际列高。弧长截到 Q8 再插值可能刚好落在舍入边界另一侧。
@@ -59,9 +59,9 @@ final class ImportedWallRepair {
             if (lane.feet().y() != y && lane.allows(y)) changes.put(entry.getKey(), y);
         }
         String mode = "landing";
-        if (changes.isEmpty() || ImportedWallRoutes.path(adjusted(lanes, changes), start, end, true).isEmpty()) {
+        if (changes.isEmpty() || ImportedWallRoutes.path(adjusted(lanes, changes), start, end, projection).isEmpty()) {
             mode = "reroute";
-            changes = replan(lanes, start, end);
+            changes = replan(lanes, start, end, projection);
         }
         if (changes.isEmpty()) throw new WallFailure(FailureCode.OWNERSHIP_CONFLICT,
                 "马道无安全通路 " + interval + " start=" + start.point() + " end=" + end.point() + " lanes=" + lanes.size());
@@ -72,7 +72,7 @@ final class ImportedWallRepair {
         for (var v : voxels) if (v.walkable() && lanes.containsKey(atY(v.pos(), 0))) {
             feet.add(atY(v.pos(), v.pos().y() + 1));
         }
-        route = ImportedWallRoutes.path(feet, start, end, true);
+        route = ImportedWallRoutes.path(feet, start, end, projection);
         if (route.isEmpty()) throw new WallFailure(FailureCode.OWNERSHIP_CONFLICT, "修复后马道不贯通 " + interval);
         GreatWallMod.LOGGER.info("[GreatWall:马道] WALL_WALKWAY_REPAIRED mode={} arc={} adjusted={} steps={}",
                 mode, interval, changes.size(), route.size());
@@ -99,11 +99,12 @@ final class ImportedWallRepair {
             .thenComparing(Step::foot, ComponentAssembly.ORDER);
 
     /** 在整个可走区间内重新排坡。先最少改列，再最小升降，最后取短路，保留两端原有接点。 */
-    private static HashMap<Point3i, Integer> replan(Map<Point3i, Lane> lanes, Station start, Station end) {
+    private static HashMap<Point3i, Integer> replan(Map<Point3i, Lane> lanes, Station start, Station end,
+            ImportedRibbonProjection projection) {
         var pending = new PriorityQueue<>(ORDER);
         var best = new HashMap<Point3i, Step>();
         for (var lane : lanes.values()) {
-            if (!ImportedWallRoutes.atAnchor(lane.feet(), start)) continue;
+            if (!ImportedWallRoutes.atAnchor(lane.feet(), start, projection)) continue;
             var step = new Step(lane.feet(), 0, 0, 0, null);
             best.put(step.foot(), step);
             pending.add(step);
@@ -113,7 +114,7 @@ final class ImportedWallRepair {
             var step = pending.remove();
             var p = step.foot();
             if (best.get(p) != step) continue;
-            if (ImportedWallRoutes.atAnchor(p, end) && lanes.get(atY(p, 0)).feet().equals(p)) {
+            if (ImportedWallRoutes.atAnchor(p, end, projection) && lanes.get(atY(p, 0)).feet().equals(p)) {
                 for (var cursor = step; cursor != null; cursor = cursor.previous()) {
                     var key = atY(cursor.foot(), 0);
                     if (!lanes.get(key).feet().equals(cursor.foot())) result.put(key, cursor.foot().y());
