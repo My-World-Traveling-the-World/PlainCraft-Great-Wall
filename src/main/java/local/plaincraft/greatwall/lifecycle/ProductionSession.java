@@ -469,13 +469,12 @@ final class ProductionSession implements AutoCloseable {
         if (rejected()) return;
         var snapshot = installedSnapshot;
         if (snapshot == null) return;
-        var diagnostics = snapshot.planner().diagnostics();
-        if (diagnostics.containsKey("startup-failed") || diagnostics.containsKey("bulk-failed")) {
+        if (snapshot.planner().startupFailed()) {
             var failure = snapshot.planner().startupFailure();
             fail(failure == null ? new IllegalStateException("production prewarm failed without its cause") : failure);
             return;
         }
-        if (state.containsKey("server-started") && diagnostics.containsKey("bulk-ready")) {
+        if (state.containsKey("server-started") && snapshot.planner().bulkReady()) {
             activate(snapshot);
         }
         snapshot.planner().tick(new SliceBudget(4096, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(25)));
@@ -525,7 +524,7 @@ final class ProductionSession implements AutoCloseable {
         if (!structureGate.ready() || rejected()) return false;
         var snapshot = installedSnapshot;
         if (snapshot == null) return false;
-        if (!snapshot.planner().diagnostics().containsKey("bulk-ready")) return false;
+        if (!snapshot.planner().bulkReady()) return false;
         activate(snapshot);
         return true;
     }
@@ -773,9 +772,13 @@ final class ProductionSession implements AutoCloseable {
     void abortStartup() {
         // 异步预检及每个区块发布都会检查此标志，失败后不得再发布新计划。
         state.put("failed", true);
-        // 中止不会立即关档，必须现在结案扫描门，迟到扫描不能让规划请求一直等待。
-        startupStructuresReady.completeExceptionally(new WallFailure(FailureCode.CLOSED, "长城开局已中止"));
+        startupSamples.close();
+        var failure = new WallFailure(FailureCode.CLOSED, "长城开局已中止");
+        installed.completeExceptionally(failure);
+        startupStructuresReady.completeExceptionally(failure);
         if (remoteStructures != null) remoteStructures.close();
+        // 中止后 tick 会直接返回，须在这里撤下启动驱动并归还选址或规划阶段的采样通道。
+        bootstrap.close();
     }
     void fail(Throwable error) {
         if (state.containsKey("closed") || failures.putIfAbsent("required", error.toString()) != null) {

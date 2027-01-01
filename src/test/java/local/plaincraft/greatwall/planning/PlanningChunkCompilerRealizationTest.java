@@ -97,6 +97,32 @@ class PlanningChunkCompilerRealizationTest {
         assertFalse(new StartupProofCache(root, recipe, plans, reversed, () -> {}).available());
     }
 
+    @Test void reopenUsesTheFinalSurveyWinnerForDuplicateExactColumns(@TempDir java.nio.file.Path root) {
+        var recipe = fixtureRecipe();
+        var plans = List.of(segment(0));
+        var key = new ChunkKey(DIM, 0, 0);
+        var file = root.resolve("columns.bin");
+        var early = new WallFinePlanner.FineColumn(-9, -1, 0, AnalyticTerrainOracle.dry(62));
+        var selected = new WallFinePlanner.FineColumn(-9, -1, 0, AnalyticTerrainOracle.dry(64));
+        var outside = new WallFinePlanner.FineColumn(42, 19, 0, AnalyticTerrainOracle.dry(70));
+        var ground = FineHeightIndex.of(List.of(selected), true);
+        var index = new StartupProofCache(root, recipe, plans, ground, () -> {});
+        index.published(Map.of(key, HASH));
+        try (var persistence = new FineSamplePersistence(FineSampleCache.load(file, "world"), Runnable::run)) {
+            assertTrue(persistence.accept(List.of(early, outside)));
+            assertTrue(persistence.accept(List.of(selected)));
+            assertTrue(persistence.finish(ground).join());
+        }
+        var saved = FineSampleCache.load(file, "world");
+        assertEquals(2, saved.size());
+        assertEquals(outside.sample(), saved.get(42, 19));
+        var reloaded = new WallFinePlanner.FineColumn(-9, -1, 0, saved.get(-9, -1));
+        var reopened = FineHeightIndex.of(List.of(reloaded), true);
+        assertTrue(new StartupProofCache(root, recipe, plans, reopened, () -> {}).available());
+        var changed = FineHeightIndex.of(List.of(early), true);
+        assertFalse(new StartupProofCache(root, recipe, plans, changed, () -> {}).available());
+    }
+
     @Test void completeOwnerKeepsBothRealWallHalvesAcrossCompileBatches() {
         // 段界落在区块中间：若编译只保留一个段，区块仍存在，但另一半墙会消失。
         var window = new PlanWindow(List.of(segment(0), segment(1)));

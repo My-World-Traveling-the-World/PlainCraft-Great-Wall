@@ -6,7 +6,7 @@
 
 **从澄海楼出发，沿平原与低山口穿关隘、过水门、登烽火台。**
 
-[![Version](https://img.shields.io/badge/Version-0.7.161--api--standardization-blue?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-0.7.162--api--standardization-blue?style=flat-square)](CHANGELOG.md)
 [![Minecraft](https://img.shields.io/badge/Minecraft-1.21.1-brightgreen?style=flat-square)](https://fabricmc.net/)
 [![Fabric Loader](https://img.shields.io/badge/Fabric%20Loader-%3E%3D0.19.3-lightgrey?style=flat-square)](https://fabricmc.net/)
 [![Java](https://img.shields.io/badge/Java-21-orange?style=flat-square)](https://adoptium.net/)
@@ -111,6 +111,8 @@ flowchart LR
 2. 在创建新世界前，可通过 Mod Menu 或创建世界界面的 **“长城配置”** 按钮调整长度（`0` 为无限，默认预热前 4 段 = 8192 格；`1–100000` 为有限长）、海洋收口阈值与地形权重（详见 [配置说明](docs/guide/configuration.md)）。
 3. 创建新世界时，长城预热卡片依次显示选址、分段和精采、收口补采、区块编译与发布的实际计数。总百分比按工序估算，**100% 表示启动窗口的区块施工计划与道路占地保护已完整发布**。普通主世界沿线的区块在自然生成时直接铺墙。已加载的漏建块按刻补齐，卸载后等下次加载复核完成章。
 4. 遇到问题请先查看 [常见问题](docs/guide/faq.md) 与 [已知问题](docs/maintenance/known-issues.md)。
+
+0.7.162 内存修订版可直接读已有施工计划。长城按区块共享重复材质、归属和凭据，减少预热后常驻内存。具体构建标记和存档回放结果见[开发交接](HANDOFF.md)。
 
 ---
 

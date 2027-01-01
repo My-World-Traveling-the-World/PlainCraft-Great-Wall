@@ -24,6 +24,7 @@ import local.plaincraft.greatwall.geometry.DeterministicHash;
 import local.plaincraft.greatwall.geometry.FixedMath;
 import local.plaincraft.greatwall.lifecycle.WorldServices;
 import local.plaincraft.greatwall.model.PlanLease;
+import local.plaincraft.greatwall.model.WallFailure;
 import local.plaincraft.greatwall.model.WallTypes.BeaconId;
 import local.plaincraft.greatwall.model.WallTypes.ChunkKey;
 import local.plaincraft.greatwall.model.WallTypes.GateId;
@@ -361,15 +362,8 @@ public final class GreatWallCommands {
         requireRange(from, to);
         WorldServices svc = productionSession(source);
         if (svc == null) return 0;
-        PlannerScheduler planner = svc.planning();
-        List<PlanLease<?>> leases = new ArrayList<>();
-        CompletableFuture<?>[] futures = new CompletableFuture<?>[(int) (to - from)];
-        for (long segment = from; segment < to; segment++) {
-            PlanLease<local.plaincraft.greatwall.model.WallTypes.SegmentPlan> lease =
-                    planner.requirePlan(segment, Priority.PLAYER);
-            leases.add(lease);
-            futures[(int) (segment - from)] = lease.future();
-        }
+        var leases = acquirePlans(svc.planning(), from, to, Priority.PLAYER);
+        var futures = leases.stream().map(PlanLease::future).toArray(CompletableFuture[]::new);
         CompletableFuture<Void> done = CompletableFuture.allOf(futures);
         UUID job = UUID.randomUUID();
         registerJob(new CommandJob(job, "plan", caller, System.nanoTime(), done, leases));
@@ -438,7 +432,7 @@ public final class GreatWallCommands {
         return 1;
     }
 
-    private static int verifySegment(CommandContext<CommandSourceStack> ctx, long segment) {
+    private static int verifySegment(CommandContext<CommandSourceStack> ctx, long segment) throws CommandSyntaxException {
         CommandSourceStack source = ctx.getSource();
         return verifyRangeInternal(source, segment, segment + 1L);
     }
@@ -451,15 +445,11 @@ public final class GreatWallCommands {
         return verifyRangeInternal(source, from, to);
     }
 
-    private static int verifyRangeInternal(CommandSourceStack source, long from, long to) {
+    private static int verifyRangeInternal(CommandSourceStack source, long from, long to) throws CommandSyntaxException {
         WorldServices svc = productionSession(source);
         if (svc == null) return 0;
-        PlannerScheduler planner = svc.planning();
         UUID job = UUID.randomUUID();
-        List<PlanLease<?>> leases = new ArrayList<>();
-        for (long segment = from; segment < to; segment++) {
-            leases.add(planner.requirePlan(segment, Priority.BACKGROUND));
-        }
+        var leases = acquirePlans(svc.planning(), from, to, Priority.BACKGROUND);
         CompletableFuture<?>[] futures = leases.stream().map(PlanLease::future).toArray(CompletableFuture[]::new);
         CompletableFuture<Void> done = CompletableFuture.allOf(futures);
         registerJob(new CommandJob(job, "verify", callerId(source), System.nanoTime(), done, leases));
@@ -762,6 +752,22 @@ public final class GreatWallCommands {
         if (from < 0) throw usage("from must be >= 0");
         if (to <= from) throw usage("to must be > from");
         if (to - from > MAX_RANGE) throw usage("range must be <= " + MAX_RANGE);
+    }
+
+    /** 请求越过墙尾时，命令尚未登记完成回调，已领取的租约由这里归还。 */
+    static List<PlanLease<?>> acquirePlans(PlannerScheduler planner, long from, long to, Priority priority)
+            throws CommandSyntaxException {
+        List<PlanLease<?>> leases = new ArrayList<>();
+        try {
+            for (long segment = from; segment < to; segment++) {
+                leases.add(planner.requirePlan(segment, priority));
+            }
+            return leases;
+        } catch (RuntimeException | Error failure) {
+            leases.forEach(PlanLease::close);
+            if (failure instanceof WallFailure wall) throw usage(wall.getMessage());
+            throw failure;
+        }
     }
 
     private static CommandSyntaxException usage(String message) {

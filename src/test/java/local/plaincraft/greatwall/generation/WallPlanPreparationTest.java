@@ -30,7 +30,18 @@ class WallPlanPreparationTest {
                 checks.incrementAndGet();
             }), executor).get(10, TimeUnit.SECONDS);
             assertTrue(checks.get() >= 21, "逐512体素应有取消检查，冻结前后也要确认会话");
-            assertEquals(10_000, prepared.ownership().mask().size());
+            var mask = assertInstanceOf(OwnershipMask.class, prepared.ownership().mask());
+            assertEquals(10_000, mask.size());
+            for (var voxel : plan.voxels()) assertTrue(mask.contains(voxel.pos()));
+            var footing = new Point3i(15, -64, 15);
+            var extended = WallPlanSupport.includeFootings(plan, prepared.ownership(),
+                    java.util.Set.of(footing, plan.voxels().getFirst().pos()), null);
+            assertEquals(10_001, extended.mask().size());
+            assertTrue(extended.mask().contains(footing));
+            assertFalse(mask.contains(footing));
+            assertFalse(extended.mask().contains(new Point3i(-1, -64, 15)));
+            assertThrows(UnsupportedOperationException.class, () -> mask.removeIf(point -> false));
+            assertThrows(UnsupportedOperationException.class, () -> mask.iterator().remove());
             assertTrue(prepared.ownership().firepits().isEmpty());
             assertThrows(UnsupportedOperationException.class, () -> prepared.ownership().mask().clear());
             WallRoadGuard.clear();

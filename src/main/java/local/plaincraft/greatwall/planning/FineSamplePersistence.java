@@ -14,7 +14,7 @@ final class FineSamplePersistence implements AutoCloseable {
     private final Predicate<Collection<FineSampleCache.Entry>> store;
     private List<FineColumn> pending=new ArrayList<>();
     private CompletableFuture<Boolean> flushing;
-    private boolean sealed,closed;
+    private boolean sealed,closed,writerClaimed;
 
     FineSamplePersistence(FineSampleCache cache,Executor io) {this(cache,io,cache::tryStore);}
     FineSamplePersistence(FineSampleCache cache,Executor io,Predicate<Collection<FineSampleCache.Entry>> store) {
@@ -27,7 +27,9 @@ final class FineSamplePersistence implements AutoCloseable {
         return true;
     }
 
-    CompletableFuture<Boolean> finish() {
+    CompletableFuture<Boolean> finish() { return finish(null); }
+
+    CompletableFuture<Boolean> finish(FineHeightIndex terrain) {
         CompletableFuture<Boolean> result;
         synchronized(this) {
             if(flushing!=null)return flushing;
@@ -36,18 +38,41 @@ final class FineSamplePersistence implements AutoCloseable {
             GreatWallMod.LOGGER.info("[GreatWall:S1C] FINE_SAMPLE_CACHE 会话合并 hits={} misses={} cached={} probed={} persistent={}",
                     cache.hits(),cache.misses(),cache.size(),pending.size(),cache.persistent());
             if(pending.isEmpty())return flushing=CompletableFuture.completedFuture(true);
+            if (terrain != null && terrain.exact()) alignWithConstruction(terrain);
             result=flushing=new CompletableFuture<>();
         }
-        // 直接使用既有磁盘执行器，关闭回调独立于可能已经停止的规划推进器。
-        try {io.execute(()->{
-            try {result.complete(write());}
-            catch(Throwable failure){result.completeExceptionally(failure);}
-        });}
+        try {io.execute(() -> runWriter(result));}
         catch(RejectedExecutionException failure) {
             GreatWallMod.LOGGER.warn("[GreatWall:S1C] 精采缓存提交被拒绝，停服时重试 reason={}",failure.toString());
-            result.complete(false);
+            if (claimWriter(result)) result.complete(false);
         }
         return result;
+    }
+
+    /** 选址、初采与补采可能多次探测同一坐标。磁盘的首条记录须与实际编译用的胜出列一致。 */
+    private void alignWithConstruction(FineHeightIndex terrain) {
+        int changed = 0;
+        for (int i = 0; i < pending.size(); i++) {
+            var measured = pending.get(i);
+            var winner = terrain.resolvedColumn(measured.x(), measured.z());
+            // 只更新本轮实测过的坐标。外围调查列原样保留，历史截面的插值列不参加。
+            if (winner == null || winner.sample().equals(measured.sample())) continue;
+            pending.set(i, winner);
+            changed++;
+        }
+        if (changed > 0) GreatWallMod.LOGGER.info("[GreatWall] WALL_FINE_SAMPLE_ALIGNED replaced={}", changed);
+    }
+
+    private synchronized boolean claimWriter(CompletableFuture<Boolean> result) {
+        if (writerClaimed || result.isDone()) return false;
+        writerClaimed = true;
+        return true;
+    }
+
+    private void runWriter(CompletableFuture<Boolean> result) {
+        if (!claimWriter(result)) return;
+        try { result.complete(write()); }
+        catch (Throwable failure) { result.completeExceptionally(failure); }
     }
 
     private boolean write() {
@@ -75,10 +100,8 @@ final class FineSamplePersistence implements AutoCloseable {
             if(own)flushing=new CompletableFuture<>();
             current=flushing;
         }
-        // 等已派发的写入结束再决定是否重试，同一个.tmp不能有并发写入者。
-        if(own) {
-            try {current.complete(write());}
-            catch(Throwable failure){current.completeExceptionally(failure);throw failure;}
-        } else if(!current.join())write();
+        // 若当前线程正占用唯一的磁盘通道，直接接手仍在排队的写任务。已开写时只等同一份回执。
+        runWriter(current);
+        if (!current.join() && !own) write();
     }
 }

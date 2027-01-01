@@ -478,7 +478,7 @@ public final class WorldServices {
         if (services == null) return false;
         return services.riverStartup.enter(afterRiverHook,
                 () -> local.plaincraft.greatwall.compat.RiverStartupQuery.prerequisite(server.overworld(),
-                        services.production != null && !flatWorkshop(server) && FabricLoader.getInstance().isModLoaded("streamsreflowing")),
+                        services.production != null && FabricLoader.getInstance().isModLoaded("streamsreflowing")),
                 () -> { warming(server); blockAndPumpUntilPrewarmSettled(server); },
                 reason -> {
                     GreatWallMod.LOGGER.error("[GreatWall] RIVER_PREREQUISITE_FAILED {}，本次长城预热取消", reason);
@@ -527,11 +527,9 @@ public final class WorldServices {
         RIVERS_READY.publish();
     }
 
-    /** 等待长城计划与占地完成发布。未启动、失败、超时或展台仍待盖章时返回 false。 */
+    /** 道路在 prepareLevels 内等占地发布。展台落块由进服后的 tick 推进。 */
     public static boolean awaitPrewarm(long timeout, java.util.concurrent.TimeUnit unit) {
-        if (!PrewarmProgress.awaitWorldgenReadyStrict(timeout, unit)) return false;
-        // 模板世界：盖章还没铺完时，道路必须继续等，否则它会在墙列被标记之前就把路铺过去。
-        return !ShowcaseGate.pending();
+        return PrewarmProgress.awaitWorldgenReadyStrict(timeout, unit) && !ShowcaseGate.waitingForProtection();
     }
 
     /**
@@ -541,16 +539,14 @@ public final class WorldServices {
     public static void blockAndPumpUntilPrewarmSettled(MinecraftServer server) {
         if (server == null) return;
         // 超平坦世界只需展示模板。
-        if (server.overworld().getChunkSource().getGenerator()
-                instanceof net.minecraft.world.level.levelgen.FlatLevelSource) {
+        if (flatWorkshop(server)) {
             GreatWallMod.LOGGER.info("[GreatWall:S1C] WALL_SKIPPED flat=true reason=wonder-sample-world");
-            // 此时出生点已经确定。先发布新展位和待办，再开长城就绪门，避免道路抢占接缝。
             var services = find(server);
-            if (services != null && Boolean.parseBoolean(System.getProperty("greatwall.wonderSample", "true"))) {
-                var level = server.overworld();
-                ImportedShowcase.start(level, level.getSharedSpawnPos(), services.authorizedNewWorld);
-            }
-            PrewarmProgress.finish(true);
+            var level = server.overworld();
+            boolean showcase = Boolean.parseBoolean(System.getProperty("greatwall.wonderSample", "true"));
+            boolean ready = !showcase || (services != null
+                    && ImportedShowcase.start(level, level.getSharedSpawnPos(), services.authorizedNewWorld));
+            PrewarmProgress.finish(ready);
             return;
         }
         long timeoutMinutes = Math.max(1L, Long.getLong("greatwall.prewarmTimeoutMinutes", 30L));

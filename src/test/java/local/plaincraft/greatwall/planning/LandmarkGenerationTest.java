@@ -282,6 +282,36 @@ class LandmarkGenerationTest {
         }
     }
 
+    @ParameterizedTest @EnumSource(value = Asset.class, names = {"PASS", "ENEMY_TOWER"})
+    void onlyProtectionInsideTheLandingOrTreadStopsTheFlight(Asset asset) {
+        var recipe = AuthoredAccessTest.recipe(WallRecipeRules.WORKSTATIONS);
+        var source = ImportedProductionPlanTest.fixture(asset, 0, recipe.config().templateVersion());
+        var layout = ImportedSiteGeometry.layout(source.site());
+        int base = layout.place(new Point3i(0, 0, 0)).y();
+        var columns = new HashMap<>(source.columns());
+        var drop = AnalyticTerrainOracle.dry(base - 4);
+        // 关城南梯两列分别保护券下空腔、首级踏步。敌楼东梯分别保护平台上第三格、第二格。
+        boolean pass = asset == Asset.PASS;
+        var outside = layout.place(pass ? new Point3i(58, -1, 87) : new Point3i(66, 2, 6));
+        var conflict = layout.place(pass ? new Point3i(59, 0, 87) : new Point3i(66, 1, 7));
+        var next = layout.place(pass ? new Point3i(58, -1, 88) : new Point3i(67, -1, 6));
+        var blocked = layout.place(pass ? new Point3i(59, -1, 88) : new Point3i(67, -1, 7));
+        for (var p : List.of(outside, conflict, next, blocked)) {
+            // 敌楼转身平台仍与门槛齐平，向外一步才是陡坎。
+            var ground = !pass && (p.equals(outside) || p.equals(conflict)) ? AnalyticTerrainOracle.dry(base) : drop;
+            columns.put(new Point3i(p.x(), 0, p.z()), new PlanningColumnView(p.x(), p.z(), ground));
+        }
+        var protection = List.of(outside, conflict).stream()
+                .map(p -> new Bounds(p.x(), p.y(), p.z(), p.x() + 1, p.y() + 1, p.z() + 1)).toList();
+        var fixture = new ImportedProductionPlanTest.Fixture(recipe, source.plan(), source.site(), columns);
+        var input = ImportedProductionPlanTest.input(fixture, 8, protection);
+        var body = ImportedProductionPlanTest.planner(recipe).resolve(input).components().stream()
+                .filter(c -> c.id().equals(source.site().id())).findFirst().orElseThrow();
+        assertTrue(body.voxels().stream().anyMatch(v -> v.walkable() && v.part() == Part.STAIR && v.pos().equals(next)));
+        assertTrue(body.voxels().stream().noneMatch(v -> v.pos().equals(blocked)
+                || v.pos().equals(outside) || v.pos().equals(conflict)));
+    }
+
     @ParameterizedTest @ValueSource(ints = {0, 3, 6, 10})
     void postHouseHasFiveIndependentLandingLanes(int rise) {
         for (int turn = 0; turn < 4; turn++) {

@@ -100,8 +100,12 @@ public final class FineHeightIndex {
 
     /** 返回指定坐标的采样证据，输入未覆盖该列时返回 null。 */
     public ColumnSample at(int x, int z) {
-        var column = byXZ.get(key(x, z));
+        var column = resolvedColumn(x, z);
         return column == null ? null : column.sample();
+    }
+
+    WallFinePlanner.FineColumn resolvedColumn(int x, int z) {
+        return byXZ.get(key(x, z));
     }
 
     /** 返回输入采样是否覆盖指定坐标。 */

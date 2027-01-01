@@ -9,7 +9,6 @@ import java.util.function.Consumer;
 import java.util.concurrent.CompletableFuture;
 import local.plaincraft.greatwall.GreatWallMod;
 import local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance;
-import local.plaincraft.greatwall.compat.road.WallRoadGuard;
 import local.plaincraft.greatwall.component.AuthoredStair;
 import local.plaincraft.greatwall.component.ImportedWallLayout;
 import local.plaincraft.greatwall.component.ImportedWallTemplate.Asset;
@@ -50,12 +49,14 @@ public final class ImportedShowcase {
         this.receipt = receipt;
     }
 
-    public static void start(ServerLevel level, BlockPos spawn, boolean newWorld) {
-        if (!(level.getChunkSource().getGenerator() instanceof FlatLevelSource flat) || SESSIONS.containsKey(level)) return;
+    /** 全部展位占地发布成功后，初始道路即可使用这些保护范围。 */
+    public static boolean start(ServerLevel level, BlockPos spawn, boolean newWorld) {
+        if (!(level.getChunkSource().getGenerator() instanceof FlatLevelSource flat)) return false;
+        if (SESSIONS.containsKey(level)) return true;
         Path root = level.getServer().getWorldPath(LevelResource.ROOT);
         try {
             var saved = ImportedShowcaseReceipt.open(root, newWorld, level.getSeed(), spawn.getX(), spawn.getZ());
-            if (saved.isEmpty()) return;
+            if (saved.isEmpty()) return true;
             var receipt = saved.orElseThrow();
             var session = new ImportedShowcase(root, receipt);
             // 超平坦跳过普通选线和采样冻结，按实际展位范围逐座核对。
@@ -64,7 +65,6 @@ public final class ImportedShowcase {
                 if (!asset.available(receipt.templateVersion())) continue;
                 var rect = plot(asset, receipt.x(), receipt.z());
                 if (sanctuaries.intersects(rect.minX(), rect.minZ(), rect.maxX() + 1, rect.maxZ() + 1)) continue;
-                WallRoadGuard.publishRect(rect.minX(), rect.minZ(), rect.maxX(), rect.maxZ());
                 int x = receipt.x() - 400, z = receipt.z() + 160 * asset.ordinal();
                 // 用生成器的地表，不把重开时已有的楼顶当作地基。
                 int base = flat.getBaseHeight(x, z, Heightmap.Types.WORLD_SURFACE_WG, level,
@@ -74,11 +74,14 @@ public final class ImportedShowcase {
                 work.finished = work.completed;
                 session.workByAsset.put(asset, work);
             }
-            SESSIONS.put(level, session);
             session.workByAsset.values().stream().filter(work -> !work.completed)
                     .forEach(work -> ShowcaseGate.expect(work.rect.name()));
+            session.workByAsset.values().forEach(work -> ShowcaseGate.publish(work.rect));
+            SESSIONS.put(level, session);
+            return true;
         } catch (IOException | RuntimeException failure) {
-            GreatWallMod.LOGGER.error("[GreatWall:展台] 无法授权实物展区，保留存档现状: {}", root, failure);
+            GreatWallMod.LOGGER.error("[GreatWall:展台] 实物展区占地准备失败，本次初始道路关闭 world={}", root, failure);
+            return false;
         }
     }
 
@@ -147,6 +150,7 @@ public final class ImportedShowcase {
             work.completed = false;
             work.finished = false;
             ShowcaseGate.expect(work.rect.name());
+            ShowcaseGate.publish(work.rect);
         }
         return session.workByAsset.size();
     }

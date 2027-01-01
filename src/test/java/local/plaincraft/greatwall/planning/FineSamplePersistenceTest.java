@@ -112,6 +112,37 @@ class FineSamplePersistenceTest {
         }
     }
 
+    @Test void closeOnTheOnlyIoThreadClaimsQueuedWriteOnce() throws Exception {
+        var file = directory.resolve("single-thread.bin");
+        var cache = FineSampleCache.load(file, "world");
+        var writes = new AtomicInteger();
+        var submitted = new CompletableFuture<Runnable>();
+        try (var io = Executors.newSingleThreadExecutor()) {
+            var persistence = new FineSamplePersistence(cache, task -> {
+                submitted.complete(task);
+                io.execute(task);
+            }, entries -> {
+                writes.incrementAndGet();
+                return cache.tryStore(entries);
+            });
+            assertTrue(persistence.accept(List.of(column(2, 66))));
+            var closed = io.submit(() -> {
+                var saved = persistence.finish();
+                persistence.close();
+                return saved.getNow(false);
+            });
+            try {
+                assertTrue(closed.get(5, TimeUnit.SECONDS));
+            } finally {
+                // 若回归成同池互等，先放行被堵住的写任务，让测试能退出。
+                if (!closed.isDone()) submitted.get(1, TimeUnit.SECONDS).run();
+            }
+            io.submit(() -> {}).get(5, TimeUnit.SECONDS);
+            assertEquals(1, writes.get());
+            assertEquals(66, FineSampleCache.load(file, "world").get(2, 0).groundTopY());
+        }
+    }
+
     @Test void ioRejectionRemainsRetryableAndEmptyBatchDoesNotSubmitWork() {
         var file=directory.resolve("rejected.bin");var submits=new AtomicInteger();
         java.util.concurrent.Executor reject=task->{submits.incrementAndGet();throw new RejectedExecutionException("测试拒绝");};

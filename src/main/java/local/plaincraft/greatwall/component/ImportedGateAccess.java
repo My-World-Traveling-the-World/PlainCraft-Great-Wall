@@ -97,6 +97,10 @@ public final class ImportedGateAccess {
             this.full = full;
             this.half = half;
         }
+
+        int topExclusive(int floor) {
+            return floor + (this == STEP ? 4 : 1);
+        }
     }
 
     public record Tread(Point3i floor, int surface, boolean slab, Face face, Point3i source) {}
@@ -213,7 +217,8 @@ public final class ImportedGateAccess {
                 for (int row = exit.startHalf == 0 ? 0 : 1; row <= rows; row++) {
                     // 西梯在 X49、50 折向北，外沿不能穿过两列转弯踏步或重复写入墙角。
                     if (!step && exit == Exit.TOWER_WEST && row >= 15 && row <= 17) continue;
-                    if (!step && exit.arch > 0 && row <= exit.arch) continue;
+                    boolean overArch = exit.arch > 0 && row <= exit.arch;
+                    if (!step && overArch) continue;
                     var p = exit.position(layout, lane, row);
                     if (!inside(p, limits)) break;
                     // 出楼后直墙距梯沿一格，转弯处以实际墙幅和相邻模板为界，防止净空切入墙基。
@@ -238,15 +243,15 @@ public final class ImportedGateAccess {
                     int surface = column.highestNonPlantFeet();
                     boolean slab = (top & 1) != 0;
                     boolean naturalLanding = grounded && step && row == 0 && surface == floor + 1;
+                    // 券洞上只铺踏步；天然转身平台仅需脚下支撑和两格通行净空。
+                    int bottom = naturalLanding || overArch ? floor : surface;
+                    int end = naturalLanding ? floor + 3 : strip.face().topExclusive(floor);
                     if ((surface > floor && !naturalLanding) || surface <= limits.minY()
                             || !SurfaceProbe.supportsFoundation(column, surface)
-                            || column.protectedBetween(Math.min(surface, floor), floor + (step ? 4 : 1))
-                            || (slab && column.water(floor))) break;
-                    if (step && (!column.airOrReplaceablePlant(floor + 1) || !column.airOrReplaceablePlant(floor + 2)
-                            || !column.airOrReplaceablePlant(floor + 3))) break;
+                            || column.protectedBetween(bottom, end)
+                            || (slab && column.water(floor)) || !clearAbove(column, floor, end)) break;
                     // 天然平台与门槛齐平时保留原地面，仍要探查转身后第一排是否临崖。
                     if (naturalLanding) continue;
-                    int bottom = row <= exit.arch && exit.arch > 0 ? floor : surface;
                     treads.add(new Tread(new Point3i(p.x(), floor, p.z()), bottom, slab, strip.face(), source));
                     placed = row;
                 }
@@ -256,6 +261,13 @@ public final class ImportedGateAccess {
             }
         }
         return new Survey(List.copyOf(treads), List.copyOf(extensions), List.copyOf(missing));
+    }
+
+    private static boolean clearAbove(SurfaceProbe.ColumnView column, int floor, int end) {
+        for (int y = floor + 1; y < end; y++) {
+            if (!column.airOrReplaceablePlant(y)) return false;
+        }
+        return true;
     }
 
     private static boolean insideBuilding(Point3i p, SiteId own, List<SiteRecord> sites) {
@@ -291,7 +303,7 @@ public final class ImportedGateAccess {
             var face = tread.face();
             boolean step = face == Face.STEP;
             var fill = tread.source() == null ? BRICK : foundation.bottom().get(tread.source());
-            int end = p.y() + (step ? 4 : 1);
+            int end = face.topExclusive(p.y());
             CompiledAllocation.charge((end - (long) tread.surface()) * 256);
             for (int y = tread.surface(); y < end; y++) {
                 boolean clear = y > p.y(), floor = y == p.y();

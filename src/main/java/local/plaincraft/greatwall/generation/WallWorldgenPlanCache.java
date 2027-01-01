@@ -5,14 +5,19 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance;
+import local.plaincraft.greatwall.diagnostics.CodecMemory;
+import local.plaincraft.greatwall.model.PackedPlanList;
 import local.plaincraft.greatwall.model.WallTypes.ChunkKey;
 import local.plaincraft.greatwall.model.WallTypes.ChunkWritePlan;
 import net.minecraft.server.level.ServerLevel;
+import net.shiroha233.roadweaver.api.outgoing.WorldgenPreviewApi;
 
 /** 按世界缓存已编译的区块计划。空块与墙体块分别按访问顺序淘汰，避免边缘空块挤掉待施工计划。 */
 public final class WallWorldgenPlanCache {
     private static final int MAX_NON_EMPTY_PER_LEVEL = 4096;
     private static final int MAX_EMPTY_PER_LEVEL = 16384;
+    private static final long WALL_BYTES_PER_LEVEL = 384L << 20;
+    private static final long EMPTY_BYTES_PER_LEVEL = 32L << 20;
     private static final ConcurrentHashMap<ServerLevel, Session> SESSIONS = new ConcurrentHashMap<>();
 
     private WallWorldgenPlanCache() {
@@ -40,9 +45,9 @@ public final class WallWorldgenPlanCache {
         return current==null?null:current.get(key);
     }
 
-    public static net.shiroha233.roadweaver.api.outgoing.WorldgenPreviewApi.Chunk peekPreview(ServerLevel level,ChunkKey key) {
-        var current=SESSIONS.get(level);
-        return current==null?net.shiroha233.roadweaver.api.outgoing.WorldgenPreviewApi.Chunk.unavailable():current.preview(key);
+    public static WorldgenPreviewApi.Chunk peekPreview(ServerLevel level, ChunkKey key) {
+        var current = SESSIONS.get(level);
+        return current == null ? WorldgenPreviewApi.Chunk.unavailable() : current.preview(key);
     }
 
     /** 拒绝重载后世界仍在运行，保留关闭标记，防止迟到的读写在旧世界重新建缓存。 */
@@ -75,36 +80,67 @@ public final class WallWorldgenPlanCache {
     static final class Session {
         private final Object lock = new Object();
         private final SanctuaryAvoidance sanctuaries;
+        private final PlanLru nonEmpty;
+        private final PlanLru empty;
 
         Session() { this(SanctuaryAvoidance.none()); }
 
-        Session(SanctuaryAvoidance sanctuaries) { this.sanctuaries = sanctuaries; }
+        Session(SanctuaryAvoidance sanctuaries) {
+            this(sanctuaries, WALL_BYTES_PER_LEVEL, EMPTY_BYTES_PER_LEVEL);
+        }
 
-        /** 发布、远段修订和磁盘恢复走相同的裁切逻辑。大计划的摘要计算在缓存锁外。 */
-        record Entry(ChunkWritePlan plan, String originalHash) {}
+        Session(SanctuaryAvoidance sanctuaries, long wallBytes, long emptyBytes) {
+            this.sanctuaries = sanctuaries;
+            nonEmpty = new PlanLru(MAX_NON_EMPTY_PER_LEVEL, wallBytes);
+            empty = new PlanLru(MAX_EMPTY_PER_LEVEL, emptyBytes);
+        }
+
+        /** 发布、远段修订和磁盘恢复共用入口。裁切、调色板和容量统计均在缓存锁外完成。 */
+        record Entry(ChunkWritePlan plan, String originalHash, long bytes) {}
 
         Entry prepare(ChunkWritePlan plan) {
-            return new Entry(ChunkPlanCompiler.outsideSanctuaries(plan, sanctuaries), plan.hash());
+            var compact = PackedPlanList.compact(ChunkPlanCompiler.outsideSanctuaries(plan, sanctuaries));
+            return new Entry(compact, plan.hash(), 256 + CodecMemory.retainedBytes(compact));
         }
 
         private boolean retired;
-        private record Projection(ChunkWritePlan source,net.shiroha233.roadweaver.api.outgoing.WorldgenPreviewApi.Chunk value) {}
-        private final LinkedHashMap<ChunkKey,Projection> previews=new LinkedHashMap<>(32,.75f,true);
+        private final LinkedHashMap<ChunkKey, WorldgenPreviewApi.Chunk> previews = new LinkedHashMap<>(32, .75f, true);
         private final Map<ChunkKey, ReadTicket> reads = new HashMap<>();
-        private final LinkedHashMap<ChunkKey, Entry> nonEmpty =
-                new LinkedHashMap<>(256, 0.75F, true) {
-                    @Override
-                    protected boolean removeEldestEntry(Map.Entry<ChunkKey, Session.Entry> eldest) {
-                        return nonEmpty.size() > MAX_NON_EMPTY_PER_LEVEL;
-                    }
-                };
-        private final LinkedHashMap<ChunkKey, Entry> empty =
-                new LinkedHashMap<>(256, 0.75F, true) {
-                    @Override
-                    protected boolean removeEldestEntry(Map.Entry<ChunkKey, Session.Entry> eldest) {
-                        return empty.size() > MAX_EMPTY_PER_LEVEL;
-                    }
-                };
+
+        /** 仅在持有会话锁时使用。一个大楼体可能挤出多段旧墙，单次 removeEldestEntry 不够。 */
+        private final class PlanLru {
+            private final LinkedHashMap<ChunkKey, Entry> entries = new LinkedHashMap<>(256, .75f, true);
+            private final int maxEntries;
+            private final long maxBytes;
+            private long bytes;
+
+            PlanLru(int maxEntries, long maxBytes) {
+                this.maxEntries = maxEntries;
+                this.maxBytes = maxBytes;
+            }
+
+            void remove(ChunkKey key) {
+                var previous = entries.remove(key);
+                if (previous != null) {
+                    bytes -= previous.bytes();
+                    previews.remove(key);
+                }
+            }
+
+            void add(ChunkKey key, Entry entry) {
+                entries.put(key, entry);
+                bytes += entry.bytes();
+                // 至少保留最新的一项，超大单块也能完成跨刻施工，避免刚回读就被淘汰。
+                while (entries.size() > 1 && (bytes > maxBytes || entries.size() > maxEntries)) {
+                    remove(entries.firstEntry().getKey());
+                }
+            }
+
+            void clear() {
+                entries.clear();
+                bytes = 0;
+            }
+        }
 
         void retire() {
             synchronized (lock) {
@@ -118,33 +154,33 @@ public final class WallWorldgenPlanCache {
 
         ChunkWritePlan get(ChunkKey key) {
             synchronized (lock) {
-                var entry = nonEmpty.get(key);
-                if (entry == null) entry = empty.get(key);
+                var entry = nonEmpty.entries.get(key);
+                if (entry == null) entry = empty.entries.get(key);
                 return entry == null ? null : entry.plan();
             }
         }
 
         boolean matchesOriginal(ChunkWritePlan plan, String markerHash) {
             synchronized (lock) {
-                var entry = nonEmpty.get(plan.owner());
+                var entry = nonEmpty.entries.get(plan.owner());
                 return entry != null && entry.plan() == plan && entry.originalHash().equals(markerHash);
             }
         }
 
-        net.shiroha233.roadweaver.api.outgoing.WorldgenPreviewApi.Chunk preview(ChunkKey key) {
+        WorldgenPreviewApi.Chunk preview(ChunkKey key) {
             ChunkWritePlan plan;
-            synchronized(lock) {
-                plan=get(key);
-                if(plan==null)return net.shiroha233.roadweaver.api.outgoing.WorldgenPreviewApi.Chunk.unavailable();
-                var cached=previews.get(key);
-                if(cached!=null&&cached.source()==plan)return cached.value();
+            synchronized (lock) {
+                plan = get(key);
+                if (plan == null) return WorldgenPreviewApi.Chunk.unavailable();
+                var cached = previews.get(key);
+                if (cached != null) return cached;
             }
             // 大模板的状态序列化不占用施工缓存锁；同版本只为远景投影一次。
-            var value=WallPreviewProvider.convert(plan);
-            synchronized(lock) {
-                if(get(key)!=plan)return net.shiroha233.roadweaver.api.outgoing.WorldgenPreviewApi.Chunk.unavailable();
-                previews.put(key,new Projection(plan,value));
-                while(previews.size()>64)previews.remove(previews.keySet().iterator().next());
+            var value = WallPreviewProvider.convert(plan);
+            synchronized (lock) {
+                if (get(key) != plan) return WorldgenPreviewApi.Chunk.unavailable();
+                previews.put(key, value);
+                if (previews.size() > 64) previews.pollFirstEntry();
             }
             return value;
         }
@@ -162,7 +198,7 @@ public final class WallWorldgenPlanCache {
 
         ReadTicket beginRead(ChunkKey key) {
             synchronized (lock) {
-                if (retired || reads.containsKey(key) || nonEmpty.containsKey(key) || empty.containsKey(key)) return null;
+                if (retired || reads.containsKey(key) || nonEmpty.entries.containsKey(key) || empty.entries.containsKey(key)) return null;
                 var ticket = new ReadTicket();
                 reads.put(key, ticket);
                 return ticket;
@@ -178,12 +214,10 @@ public final class WallWorldgenPlanCache {
         }
 
         private void store(ChunkKey key, Entry entry) {
-            boolean isEmpty = entry.plan().voxels().isEmpty();
-            var own = isEmpty ? empty : nonEmpty;
-            var other = isEmpty ? nonEmpty : empty;
-            other.remove(key);
-            previews.remove(key);
-            own.put(key, entry);
+            nonEmpty.remove(key);
+            empty.remove(key);
+            var target = entry.plan().voxels().isEmpty() ? empty : nonEmpty;
+            target.add(key, entry);
         }
     }
 }

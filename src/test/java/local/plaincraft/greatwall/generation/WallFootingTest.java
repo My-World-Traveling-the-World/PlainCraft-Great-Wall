@@ -32,6 +32,46 @@ class WallFootingTest {
 
     @AfterEach void resetRoadGuard() { WallRoadGuard.clear(); }
 
+    @Test void ownershipCodecKeepsCoordinateOrderAndRejectsDuplicatePoints() {
+        var points = new HashSet<Point3i>();
+        for (int y : List.of(Integer.MIN_VALUE, -64, 0, Integer.MAX_VALUE)) {
+            for (int z = -16; z < 0; z++) {
+                points.add(new Point3i(-16, y, z));
+                points.add(new Point3i(-1, y, z));
+            }
+        }
+        var beacon = new Point3i(-1, -64, -1);
+        var owned = new TerrainMarkers.Ownership(7, points, Set.of(beacon));
+        var mask = assertInstanceOf(OwnershipMask.class, owned.mask());
+        assertEquals(points, mask);
+        assertEquals(points.hashCode(), mask.hashCode());
+        var foreign = new Point3i(15, -64, -1);
+        points.add(foreign);
+        assertFalse(mask.contains(foreign));
+        assertThrows(IllegalArgumentException.class, () -> new TerrainMarkers.Ownership(7, mask, Set.of(foreign)));
+        var mixed = new TerrainMarkers.Ownership(7, points, Set.of(beacon, foreign));
+        assertEquals(points, mixed.mask());
+        points.clear();
+        assertEquals(129, mixed.mask().size());
+
+        var codec = TerrainMarkers.OWNERSHIP_CODEC;
+        var ops = com.mojang.serialization.JsonOps.INSTANCE;
+        var saved = codec.encodeStart(ops, owned).getOrThrow();
+        var entries = saved.getAsJsonObject().getAsJsonArray("mask");
+        var expected = mask.stream().sorted(java.util.Comparator.comparingInt(Point3i::x)
+                .thenComparingInt(Point3i::y).thenComparingInt(Point3i::z)).toList();
+        for (int i = 0; i < expected.size(); i++) {
+            var row = entries.get(i).getAsJsonObject();
+            assertEquals(expected.get(i), new Point3i(row.get("x").getAsInt(),
+                    row.get("y").getAsInt(), row.get("z").getAsInt()));
+        }
+        var restored = codec.parse(ops, saved).getOrThrow();
+        assertInstanceOf(OwnershipMask.class, restored.mask());
+        assertEquals(owned, restored);
+        entries.add(entries.get(0));
+        assertTrue(codec.parse(ops, saved).error().isPresent());
+    }
+
     @Test void fillsAirAndWaterBelowTheFrozenFootWithItsOwnMaterial() {
         var bastion = new Terrain(-1821, -169);
         bastion.solid(-1821, 72, -169, SiteKind.BASTION, Part.FOUNDATION, Blocks.POLISHED_ANDESITE);

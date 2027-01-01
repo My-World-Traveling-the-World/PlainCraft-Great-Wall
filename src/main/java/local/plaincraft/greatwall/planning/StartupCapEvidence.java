@@ -160,7 +160,7 @@ public final class StartupCapEvidence {
                 if (updated != terrain || !next.extra().equals(extra)) return pass(updated, next.extra());
                 GreatWallMod.LOGGER.info("[GreatWall:收口补采] 预检完成 passes={} plans={} edges={} rounds={} addedColumns={} reused={} elapsedMs={}",
                         passes,inspected,checked.size(),rounds,added,reused,(System.nanoTime()-started)/1_000_000);
-                return finishCache().thenApply(saved->new Prepared(updated,next.coverage(),realization,passes,inspected,added));
+                return finishCache(updated).thenApply(saved->new Prepared(updated,next.coverage(),realization,passes,inspected,added));
             },executor);
         },executor);
     }
@@ -200,8 +200,8 @@ public final class StartupCapEvidence {
         }, executor);
     }
 
-    private CompletableFuture<Boolean> finishCache() {
-        if(supplementalCache==null)return scheduler.finishFineSampleCache();
+    private CompletableFuture<Boolean> finishCache(FineHeightIndex terrain) {
+        if(supplementalCache==null)return scheduler.finishFineSampleCache(terrain);
         if(supplementalCache.misses()==0)return CompletableFuture.completedFuture(true);
         return CompletableFuture.supplyAsync(()->{
             checkActive();

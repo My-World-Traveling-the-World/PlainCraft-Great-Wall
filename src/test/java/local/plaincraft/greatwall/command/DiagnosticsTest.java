@@ -2,6 +2,7 @@ package local.plaincraft.greatwall.command;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import io.netty.buffer.Unpooled;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -19,8 +20,11 @@ import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.persistence.AtomicFiles;
 import local.plaincraft.greatwall.persistence.HistoryJournal;
 import local.plaincraft.greatwall.persistence.HistoryTypes;
+import local.plaincraft.greatwall.persistence.SegmentCacheStore;
 import local.plaincraft.greatwall.persistence.WorldManifest;
+import local.plaincraft.greatwall.planning.PlannerScheduler;
 import local.plaincraft.greatwall.planning.PlanningFixtures;
+import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -44,6 +48,20 @@ class DiagnosticsTest {
 
     private static RegistryFriendlyByteBuf buffer() {
         return new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
+    }
+
+    @Test
+    void rangeCrossingTheWallEndReturnsAlreadyAcquiredLeases() throws Exception {
+        var recipe = PlanningFixtures.recipe(0, 1 << 30, 0, 7000);
+        try (var planner = new PlannerScheduler(recipe, () -> AnalyticTerrainOracle.ridge(true),
+                new SegmentCacheStore(temp.resolve("range-cache"), recipe), Runnable::run)) {
+            // 只有前两段落在冻结边界内，暂缓实际规划以隔离命令持有的租约。
+            planner.prepareStructuresWith(segment -> new java.util.concurrent.CompletableFuture<>());
+            for (var priority : List.of(Priority.PLAYER, Priority.BACKGROUND)) {
+                assertThrows(CommandSyntaxException.class, () -> GreatWallCommands.acquirePlans(planner, 0, 3, priority));
+                assertEquals(0L, planner.diagnostics().get("leases"));
+            }
+        }
     }
 
     @Test

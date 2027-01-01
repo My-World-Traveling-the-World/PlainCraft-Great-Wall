@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -87,6 +89,32 @@ class CanonicalCodecTest {
         assertEquals(x.voxels(), result.voxels());
         assertThrows(IOException.class, () -> CanonicalCodec.readWritePlan(CanonicalCodec.writePlan(x),
                 new DimensionBounds(-64, 320, 10000)));
+    }
+
+    @Test void repeatedRowsKeepTheirOwnPositionsAndValidateChangesNearTheEnd() throws IOException {
+        var seed = writePlan(Map.of("axis", "x"), 64);
+        var voxels = new ArrayList<VoxelIntent>();
+        var proofs = new ArrayList<BlockProof>();
+        for (int y = 60; y < 72; y++) {
+            var pos = new Point3i(-1, y, -1);
+            var v = seed.voxels().getFirst();
+            voxels.add(new VoxelIntent(pos, v.kind(), v.part(), v.state(), v.component(), v.priority(), true, y == 69));
+            proofs.add(new BlockProof(pos, "minecraft:air", "minecraft:stone", y == 66, v.component()));
+        }
+        var plan = new ChunkWritePlan(seed.owner(), H, H, voxels, proofs.reversed(), List.of(), List.of(),
+                List.of(), List.of(), H);
+        var bytes = CanonicalCodec.writePlan(plan);
+        var restored = CanonicalCodec.readWritePlan(bytes);
+        assertEquals(voxels, restored.voxels());
+        assertEquals(proofs.reversed(), restored.proofs());
+        assertArrayEquals(bytes, CanonicalCodec.writePlan(restored));
+
+        // 末行与上一行前缀一致，尾部的非法布尔值仍须被拒绝。
+        String state = "minecraft:stone";
+        int flag = new String(bytes, StandardCharsets.ISO_8859_1).lastIndexOf(state) + state.length();
+        bytes[flag] = 2;
+        assertThrows(IOException.class, () -> CanonicalCodec.readWritePlan(bytes));
+        assertThrows(IOException.class, () -> CanonicalCodec.readWritePlan(Arrays.copyOf(bytes, flag)));
     }
 
     @Test void recipeOmitsSessionAndDerivedIdentities() {

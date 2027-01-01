@@ -424,6 +424,10 @@ public final class WallTypes {
 
     public record VoxelIntent(Point3i pos, IntentKind kind, Part part, BlockSpec state,
             SiteId component, int priority, boolean required, boolean walkable) {
+        public VoxelIntent at(Point3i position) {
+            return new VoxelIntent(position, kind, part, state, component, priority, required, walkable);
+        }
+
         public VoxelIntent {
             Objects.requireNonNull(pos, "pos");
             Objects.requireNonNull(kind, "kind");
@@ -435,6 +439,10 @@ public final class WallTypes {
 
     public record BlockProof(Point3i pos, String beforeState, String afterState,
             boolean beforeHasBlockEntity, SiteId owner) {
+        public BlockProof at(Point3i position) {
+            return new BlockProof(position, beforeState, afterState, beforeHasBlockEntity, owner);
+        }
+
         public BlockProof {
             Objects.requireNonNull(pos, "pos");
             Objects.requireNonNull(beforeState, "beforeState");
@@ -618,8 +626,8 @@ public final class WallTypes {
             Objects.requireNonNull(owner, "owner");
             requireHash(recipeHash);
             requireHash(inputHash);
-            voxels = List.copyOf(voxels);
-            proofs = List.copyOf(proofs);
+            voxels = PackedPlanList.freeze(voxels);
+            proofs = PackedPlanList.freeze(proofs);
             blockEntities = List.copyOf(blockEntities);
             postprocess = List.copyOf(postprocess);
             fluidTicks = List.copyOf(fluidTicks);

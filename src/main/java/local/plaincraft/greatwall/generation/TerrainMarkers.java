@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import local.plaincraft.greatwall.gameplay.GameplayTypes;
 import local.plaincraft.greatwall.model.WallTypes;
 import local.plaincraft.greatwall.model.WallTypes.*;
@@ -68,18 +69,22 @@ public final class TerrainMarkers {
     public record Ownership(long revision,Set<Point3i> mask,Set<Point3i> firepits) {
         public Ownership {
             if(revision<0)throw new IllegalArgumentException("negative ownership revision");
-            mask=Set.copyOf(mask);firepits=Set.copyOf(firepits);
+            mask=OwnershipMask.copyOf(mask);firepits=Set.copyOf(firepits);
             if(!mask.containsAll(firepits))throw new IllegalArgumentException("firepit outside ownership mask");
         }
     }
-    private static final Codec<Set<Point3i>> POINT_SET=POINT.listOf().comapFlatMap(points->{
-        var unique=Set.copyOf(points);
-        return unique.size()==points.size()?DataResult.success(unique):DataResult.error(()->"duplicate owned coordinate");
-    },points->points.stream().sorted(java.util.Comparator.comparingInt(Point3i::x)
-            .thenComparingInt(Point3i::y).thenComparingInt(Point3i::z)).toList());
+    private static Codec<Set<Point3i>> pointSet(Function<List<Point3i>, Set<Point3i>> freeze) {
+        return POINT.listOf().comapFlatMap(points -> {
+            var unique = freeze.apply(points);
+            return unique.size() == points.size() ? DataResult.success(unique)
+                    : DataResult.error(() -> "duplicate owned coordinate");
+        }, points -> points.stream().sorted(java.util.Comparator.comparingInt(Point3i::x)
+                .thenComparingInt(Point3i::y).thenComparingInt(Point3i::z)).toList());
+    }
+    private static final Codec<Set<Point3i>> POINT_SET = pointSet(Set::copyOf);
     public static final Codec<Ownership> OWNERSHIP_CODEC=RecordCodecBuilder.create(i->i.group(
             Codec.LONG.fieldOf("revision").forGetter(Ownership::revision),
-            POINT_SET.fieldOf("mask").forGetter(Ownership::mask),
+            pointSet(OwnershipMask::copyOf).fieldOf("mask").forGetter(Ownership::mask),
             POINT_SET.fieldOf("firepits").forGetter(Ownership::firepits)).apply(i,Ownership::new));
     public static final AttachmentType<Ownership> OWNERSHIP=AttachmentRegistry.createPersistent(
             ResourceLocation.fromNamespaceAndPath("plaincraft_great_wall","ownership_v1"),OWNERSHIP_CODEC);

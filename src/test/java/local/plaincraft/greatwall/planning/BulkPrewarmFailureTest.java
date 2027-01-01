@@ -41,6 +41,8 @@ class BulkPrewarmFailureTest {
                 Thread.sleep(2);
             }
             assertTrue(scheduler.diagnostics().containsKey("bulk-failed"));
+            assertTrue(scheduler.startupFailed());
+            assertFalse(scheduler.bulkReady());
             assertTrue(PrewarmProgress.awaitCompletion(1, TimeUnit.SECONDS));
             assertTrue(PrewarmProgress.isFinished(), "异常批次必须结束启动等待，不能依赖正常游戏刻");
             assertTrue(PrewarmProgress.isFailed());

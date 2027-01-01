@@ -96,6 +96,7 @@ final class FineSampleStage {
     /** 独立检查无线程推进又有未完成任务的窗口，避免零进度永远不进比例判据。 */
     private static final int FINE_SAMPLE_STALL_WINDOWS = 3;
     private long runawayLastColumns;
+    private long runawayLastBatches;
     private long runawayLastMisses;
     private long runawayLastCheckNanos;
     private int runawayIdleChecks;
@@ -118,7 +119,7 @@ final class FineSampleStage {
     local.plaincraft.greatwall.terrain.FineSampleCache cache(){return fineSampleCache;}
 
     boolean acceptSupplemental(List<WallFinePlanner.FineColumn> probed){return persistence.accept(probed);}
-    CompletableFuture<Boolean> finishCache(){return persistence.finish();}
+    CompletableFuture<Boolean> finishCache(FineHeightIndex terrain){return persistence.finish(terrain);}
 
     /** 生成开头段的截面地形索引供编译，落块期不需要逐方块重采。 */
     CompletableFuture<FineHeightIndex> requireFineSamplesOrdered(Priority priority) {
@@ -188,8 +189,9 @@ final class FineSampleStage {
         var forcedFlag = new java.util.concurrent.atomic.AtomicBoolean();
         fineSampleForced = forcedFlag;
         runawayLastColumns = 0L;
+        runawayLastBatches = scheduler.completedBatches();
         runawayLastMisses = 0L;
-        runawayLastCheckNanos = 0L;
+        runawayLastCheckNanos = fineSampleStartNanos;
         runawayIdleChecks = 0;
         // 将调用计数与实际切片数一并记录，便于排查重复提交。
         GreatWallMod.LOGGER.info("[GreatWall:S1C] FINE_SAMPLE_CALL call={} segments={} slicesPerSegment={}",
@@ -488,6 +490,8 @@ final class FineSampleStage {
         long now = System.nanoTime();
         if (now - runawayLastCheckNanos < FINE_SAMPLE_RUNAWAY_WINDOW_NANOS) return false;
         runawayLastCheckNanos = now;
+        long previousBatches = runawayLastBatches;
+        runawayLastBatches = scheduler.completedBatches();
         long misses = scheduler.laneDiagnostic("chunk-cache-misses");
         long hits = scheduler.laneDiagnostic("chunk-cache-hits");
         if (hits + misses == 0L) {
@@ -500,7 +504,7 @@ final class FineSampleStage {
         runawayLastColumns = columns;
         runawayLastMisses = misses;
         // 慢任务也可能暂不产出列；有未完成工作且通道全空闲才计停滞。
-        if (columnDelta == 0L && outstandingFineSampleWork() && scheduler.lanesIdle()) {
+        if (columnDelta == 0L && outstandingFineSampleWork() && scheduler.idleForFineSample(previousBatches)) {
             if (++runawayStallChecks >= FINE_SAMPLE_STALL_WINDOWS) {
                 return abandonFineSample(abandon, columns, expected, "stalled=" + runawayStallChecks);
             }

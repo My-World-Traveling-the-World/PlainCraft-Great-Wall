@@ -686,6 +686,7 @@ class PlannerSchedulerTest {
                 var held = scheduler.requireRoute(0, Priority.PLAYER);
                 try {
                     assertTrue(entered.await(5, TimeUnit.SECONDS), "a lane must begin initializing");
+                    assertFalse(scheduler.lanesIdle(), "构造采样器期间仍有工作");
                     long iterations = scheduler.diagnostics().getOrDefault("startup-pump-iterations", 0L);
                     long timeout = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
                     while (scheduler.diagnostics().getOrDefault("startup-pump-iterations", 0L) <= iterations + 5
@@ -703,6 +704,38 @@ class PlannerSchedulerTest {
             } finally {
                 release.countDown(); scheduler.close(); scheduler.drain().get(10, TimeUnit.SECONDS);
             }
+        }
+    }
+
+    @Test void fineWatchdogRecognizesIdleLanesOnlyAfterAWindowWithoutBatches() throws Exception {
+        var recipe = PlanningFixtures.recipe(0);
+        var sampling = new CountDownLatch(2);
+        var release = new CompletableFuture<Void>();
+        var lanes = new ArrayList<OracleLane>();
+        for (int index = 0; index < 2; index++) {
+            lanes.add(new OracleLane(recipe.instance(), index, recipe.terrainHash(),
+                    () -> new AnalyticTerrainOracle((x, z) -> {
+                        sampling.countDown();
+                        release.join();
+                        return AnalyticTerrainOracle.dry(64);
+                    }, true)));
+        }
+        try (var scheduler = new PlannerScheduler(recipe, lanes,
+                new SegmentCacheStore(directory.resolve("watchdog"), recipe), Runnable::run)) {
+            long before = scheduler.completedBatches();
+            var columns = scheduler.requireSupplementalColumns(List.of(
+                    new WallFinePlanner.Target(1, 0, 0), new WallFinePlanner.Target(2, 0, 0)), Priority.PLAYER);
+            try {
+                assertTrue(sampling.await(5, TimeUnit.SECONDS));
+                assertFalse(scheduler.lanesIdle(), "在途批次仍占用通道");
+            } finally {
+                release.complete(null);
+            }
+            assertEquals(2, columns.get(5, TimeUnit.SECONDS).size());
+            assertTrue(scheduler.lanesIdle(), "两个采样器都已初始化并交回批次");
+            assertFalse(scheduler.idleForFineSample(before), "本窗口仍有批次进展");
+            assertTrue(scheduler.idleForFineSample(scheduler.completedBatches()), "空闲窗口可计入停滞检测");
+            for (var lane : lanes) assertEquals(1L, lane.diagnostics().get("factory-calls"));
         }
     }
 
@@ -861,6 +894,7 @@ class PlannerSchedulerTest {
             }
             assertTrue(scheduler.diagnostics().containsKey("startup-ready"), "demand-only pump must start");
             assertTrue(scheduler.diagnostics().containsKey("demand-only"), "early startup must not bulk-prewarm");
+            assertFalse(scheduler.bulkReady());
             // 编译回调必须拿到已经钉住的完整批次；否则启动时会丢计划或重新规划。
             var pinnedAtHook = new CompletableFuture<List<PlanLease<SegmentPlan>>>();
             var hookCalls = new AtomicInteger();
@@ -876,6 +910,8 @@ class PlannerSchedulerTest {
                 Thread.sleep(2);
             }
             assertTrue(scheduler.diagnostics().containsKey("bulk-ready"), "bulk prewarm must finish once requested");
+            assertTrue(scheduler.bulkReady());
+            assertFalse(scheduler.startupFailed());
             var pinned = pinnedAtHook.get(5, TimeUnit.SECONDS);
             assertFalse(pinned.isEmpty());
             assertEquals((long) pinned.size(), scheduler.diagnostics().get("prewarm-requested-segments"));

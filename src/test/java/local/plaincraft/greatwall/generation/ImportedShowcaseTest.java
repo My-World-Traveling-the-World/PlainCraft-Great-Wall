@@ -3,8 +3,12 @@ package local.plaincraft.greatwall.generation;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.concurrent.TimeUnit;
+import local.plaincraft.greatwall.compat.road.WallRoadGuard;
 import local.plaincraft.greatwall.component.ImportedWallLayout;
 import local.plaincraft.greatwall.component.ImportedWallTemplate.Asset;
+import local.plaincraft.greatwall.lifecycle.PrewarmProgress;
+import local.plaincraft.greatwall.lifecycle.WorldServices;
 import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.IntentKind;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
@@ -138,7 +142,39 @@ class ImportedShowcaseTest {
         assertFalse(Files.exists(root.resolve("greatwall")));
     }
 
-    @Test void onlyTheFiveNamedPlotsHoldTheRoadGate() {
+    @Test void roadsUseAllPublishedPlotsBeforeTheFirstStampingTick() {
+        PrewarmProgress.clear();
+        ShowcaseGate.reset();
+        WallRoadGuard.clear();
+        try {
+            var gate = ImportedShowcase.plot(Asset.GATE, 0, 0);
+            var beacon = ImportedShowcase.plot(Asset.BEACON, 0, 0);
+            var saved = ImportedShowcase.plot(Asset.POST_HOUSE, 0, 0);
+            ShowcaseGate.expect(gate.name());
+            ShowcaseGate.expect(beacon.name());
+            ShowcaseGate.publish(saved);
+            ShowcaseGate.publish(gate);
+            PrewarmProgress.finish(true);
+            assertFalse(WorldServices.awaitPrewarm(0, TimeUnit.NANOSECONDS), "烽火台占地仍待发布");
+            ShowcaseGate.publish(beacon);
+            assertTrue(WorldServices.awaitPrewarm(0, TimeUnit.NANOSECONDS));
+            assertFalse(PrewarmProgress.isPublished(), "展台只发布矩形保护");
+            assertTrue(ShowcaseGate.pending(), "首刻前仍需施工");
+            assertEquals(3, WallRoadGuard.rectCount());
+            assertTrue(WallRoadGuard.blocks(saved.minX(), 80, saved.minZ()), "重开恢复已完工展位保护");
+            assertTrue(WallRoadGuard.blocks(beacon.maxX(), 80, beacon.maxZ()));
+            ShowcaseGate.done(gate.name());
+            ShowcaseGate.done(beacon.name());
+            assertFalse(ShowcaseGate.pending());
+            assertTrue(WorldServices.awaitPrewarm(0, TimeUnit.NANOSECONDS));
+        } finally {
+            WallRoadGuard.clear();
+            ShowcaseGate.reset();
+            PrewarmProgress.clear();
+        }
+    }
+
+    @Test void stampingTracksOnePendingEntryPerNamedPlot() {
         ShowcaseGate.reset();
         try {
             for (var asset : Asset.values()) ShowcaseGate.expect(ImportedShowcase.plot(asset, 0, 0).name());

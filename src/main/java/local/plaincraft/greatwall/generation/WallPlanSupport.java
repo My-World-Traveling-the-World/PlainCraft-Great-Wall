@@ -79,7 +79,7 @@ public final class WallPlanSupport {
     static Prepared prepare(ChunkWritePlan plan, Runnable active) {
         var columns = new Footprint(plan);
         var outline = new WallClearance.Outline();
-        var owned = new HashSet<Point3i>();
+        var owned = new OwnershipMask.Builder();
         var firepits = new HashSet<Point3i>();
         var entityPositions = new HashSet<Point3i>();
         var entityStates = new HashMap<Point3i, local.plaincraft.greatwall.model.WallTypes.BlockSpec>();
@@ -101,7 +101,7 @@ public final class WallPlanSupport {
         }
         active.run();
         var prepared = new Prepared(plan, columns, outline,
-                new TerrainMarkers.Ownership(plan.metadata().gateRevision(), owned, firepits), entityStates);
+                new TerrainMarkers.Ownership(plan.metadata().gateRevision(), owned.build(), firepits), entityStates);
         active.run();
         return prepared;
     }
@@ -188,7 +188,7 @@ public final class WallPlanSupport {
             Set<Point3i> additions, StructurePlacementGuard structures) {
         if (ownership == null || ownership.revision() != plan.metadata().gateRevision())
             throw new IllegalStateException("接地时长城归属已变更");
-        var mask = new HashSet<>(ownership.mask());
+        var mask = new OwnershipMask.Builder(ownership.mask());
         var columns = new Footprint(plan);
         for (var point : additions) {
             if (!owns(plan, point)) throw new IllegalArgumentException("地基超出施工区块: " + point);
@@ -196,7 +196,7 @@ public final class WallPlanSupport {
             columns.include(point);
         }
         columns.publish(structures);
-        return new TerrainMarkers.Ownership(ownership.revision(), mask, ownership.firepits());
+        return new TerrainMarkers.Ownership(ownership.revision(), mask.build(), ownership.firepits());
     }
 
     /** 持久完成章或暂停后重试均从本块归属恢复实际下界，旧计划直接复用既有占地。 */
@@ -343,7 +343,7 @@ public final class WallPlanSupport {
     /** complete=false 表示仍有跳过或失败写入，保留区块重试资格。 */
     public static void writeMarkers(ChunkAccess chunk, ChunkWritePlan plan, boolean complete) {
         if (chunk == null || plan == null) return;
-        Set<Point3i> owned = new HashSet<>();
+        var owned = new OwnershipMask.Builder();
         Set<Point3i> firepits = new HashSet<>();
         for (var voxel : plan.voxels()) {
             if (owns(plan, voxel.pos())
@@ -359,7 +359,7 @@ public final class WallPlanSupport {
             }
         }
         writeMarkers(chunk, plan, complete,
-                new TerrainMarkers.Ownership(plan.metadata().gateRevision(), owned, firepits));
+                new TerrainMarkers.Ownership(plan.metadata().gateRevision(), owned.build(), firepits));
     }
 
     static void writeMarkers(ChunkAccess chunk, ChunkWritePlan plan, boolean complete, Prepared prepared) {

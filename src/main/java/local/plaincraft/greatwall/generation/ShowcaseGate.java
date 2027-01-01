@@ -1,41 +1,45 @@
 package local.plaincraft.greatwall.generation;
 
-import java.util.LinkedHashSet;
-import java.util.Set;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import local.plaincraft.greatwall.GreatWallMod;
+import local.plaincraft.greatwall.compat.road.WallRoadGuard;
 
-/** 超平坦的每座正式楼台各登记一次，马道随烽火台一起完成。 */
+/** 每个待施工展位单独记录道路保护。马道与烽火台共用一个展位。 */
 public final class ShowcaseGate {
-    private static final long DEADLINE_MILLIS = 300_000L;
-    private static final Set<String> PENDING = new LinkedHashSet<>();
+    private static final Map<String, Boolean> PROTECTED_PENDING = new LinkedHashMap<>();
     private static long armedAt;
 
     private ShowcaseGate() {}
 
     public static synchronized void expect(String name) {
-        if (PENDING.isEmpty()) armedAt = System.currentTimeMillis();
-        PENDING.add(name);
+        if (PROTECTED_PENDING.isEmpty()) armedAt = System.currentTimeMillis();
+        PROTECTED_PENDING.put(name, false);
+    }
+
+    static synchronized void publish(ImportedShowcase.Plot plot) {
+        // 重开时也恢复已完工展位的占地，只有待施工的展位需要更新进度。
+        WallRoadGuard.publishRect(plot.minX(), plot.minZ(), plot.maxX(), plot.maxZ());
+        PROTECTED_PENDING.replace(plot.name(), true);
+    }
+
+    public static synchronized boolean waitingForProtection() {
+        return PROTECTED_PENDING.containsValue(false);
     }
 
     public static synchronized void done(String name) {
-        if (PENDING.remove(name) && PENDING.isEmpty()) {
-            GreatWallMod.LOGGER.info("[GreatWall:road] SHOWCASE_GATE_OPEN after {}ms (all pieces stamped)",
+        if (PROTECTED_PENDING.remove(name) != null && PROTECTED_PENDING.isEmpty()) {
+            GreatWallMod.LOGGER.info("[GreatWall:展台] SHOWCASE_STAMPED elapsedMs={}",
                     System.currentTimeMillis() - armedAt);
         }
     }
 
     public static synchronized void reset() {
-        PENDING.clear();
+        PROTECTED_PENDING.clear();
     }
 
-    /** 只等待已登记的展位，超时记录仍未完成的楼台名称。 */
+    /** 落块从首个服务端 tick 开始，待办一直保留到相应展位完成。 */
     public static synchronized boolean pending() {
-        if (PENDING.isEmpty()) return false;
-        long elapsed = System.currentTimeMillis() - armedAt;
-        if (elapsed <= DEADLINE_MILLIS) return true;
-        GreatWallMod.LOGGER.warn("[GreatWall:road] SHOWCASE_GATE_OPEN forced after {}ms (pending={})",
-                elapsed, PENDING.toString());
-        PENDING.clear();
-        return false;
+        return !PROTECTED_PENDING.isEmpty();
     }
 }

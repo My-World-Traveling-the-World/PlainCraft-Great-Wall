@@ -324,6 +324,10 @@ public final class PlannerScheduler implements AutoCloseable {
     public List<PlanLease<SegmentPlan>> prewarmLeases() { return bulkPrewarm.prewarmLeases(); }
     public void releasePrewarmLeases() { bulkPrewarm.releasePrewarmLeases(); }
 
+    /** 启动轮询和每刻检查只读状态位，完整通道快照留给诊断与汇总日志。 */
+    public boolean bulkReady() { return state.containsKey("bulk-ready"); }
+    public boolean startupFailed() { return state.containsKey("startup-failed") || state.containsKey("bulk-failed"); }
+
     /** 启动状态是计数，真实异常另行保留，避免会话把业务失败误升级为程序错误。 */
     public Throwable startupFailure() {
         var bulkFailure = bulkPrewarm.failure();
@@ -367,7 +371,7 @@ public final class PlannerScheduler implements AutoCloseable {
     }
 
     /** 收口足迹稳定后再合并提交，正常启动只写一次初采与补采的并集。 */
-    CompletableFuture<Boolean> finishFineSampleCache(){return fineSamples.finishCache();}
+    CompletableFuture<Boolean> finishFineSampleCache(FineHeightIndex terrain){return fineSamples.finishCache(terrain);}
 
     ReferenceColumnMemo referenceColumns() { return referenceColumns; }
 
@@ -457,6 +461,15 @@ public final class PlannerScheduler implements AutoCloseable {
         return true;
     }
 
+    long completedBatches() { return state.getOrDefault("batch-count", 0L); }
+
+    /** 切片整片交付才增加列数。分批续跑及等待读盘、定高回调期间都可能暂时没有忙通道。 */
+    boolean idleForFineSample(long previousBatches) {
+        return completedBatches() == previousBatches && lanesIdle()
+                && state.getOrDefault("io-pending", 0L) == 0
+                && state.getOrDefault("contract-active", 0L) == 0;
+    }
+
     /** 统一聚合原生通道日志指标，便于定位地形成本。 */
     long laneDiagnostic(String key) {        long total = 0L;
         for (var lane : lanes) total += lane.diagnostics().getOrDefault(key, 0L);
@@ -479,7 +492,7 @@ public final class PlannerScheduler implements AutoCloseable {
             java.util.function.Function<SegmentPlan, CompletableFuture<?>> prepare) {
         if (configuredWallLength != 0 || target < startupRange.segments() || closed()) return;
         pump.execute(() -> {
-            if (closed() || !state.containsKey("bulk-ready")) return;
+            if (closed() || !bulkReady()) return;
             remote.advance(target, this::safeSegment, index -> requirePlan(index, Priority.BACKGROUND),
                     prepare, pump, state);
         });
@@ -824,6 +837,7 @@ public final class PlannerScheduler implements AutoCloseable {
                     initializing++;
                     nativeLane.start().whenCompleteAsync((value, error) -> {
                         initializing--;
+                        slot.initializing = false;
                         if (error != null) {
                             state.merge("lane-initialization-failures", 1L, Long::sum);
                             recordFailure(error, "NATIVE_INITIALIZATION", -1, 0);

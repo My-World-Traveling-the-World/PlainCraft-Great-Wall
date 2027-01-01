@@ -46,6 +46,16 @@ class StartupStructureGateTest {
     }
 
     @Test
+    void abortedStartupReleasesThePlannerBeforeTheFirstTick() throws Exception {
+        var source = Files.readString(Path.of("src/main/java/local/plaincraft/greatwall/lifecycle/ProductionSession.java"));
+        int start = source.indexOf("void abortStartup() {");
+        String abort = source.substring(start, source.indexOf("void fail(Throwable error)", start));
+        int release = abort.indexOf("startupSamples.close();");
+        assertTrue(release >= 0 && abort.indexOf("bootstrap.close();") > release,
+                "中止时先阻止精采交接，再关闭持有定时器及通道的启动器");
+    }
+
+    @Test
     void productionBulkCallsShareTheGate() throws Exception {
         var source = Files.readString(Path.of("src/main/java/local/plaincraft/greatwall/lifecycle/ProductionSession.java"));
         // 组件行为测试不启动 Minecraft；另守住两条生命周期通知不得绕回直接调用。

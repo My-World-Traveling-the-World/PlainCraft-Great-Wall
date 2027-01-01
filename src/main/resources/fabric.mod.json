@@ -2,6 +2,9 @@
   "schemaVersion": 1,
   "id": "plaincraft_great_wall",
   "version": "${version}",
+  "custom": {
+    "plaincraftBuild": "20270101-wall-memory.3"
+  },
   "name": "PlainCraft Great Wall",
   "description": "Generates the Great Wall and its towers, gates and forts in new worlds.",
   "environment": "*",

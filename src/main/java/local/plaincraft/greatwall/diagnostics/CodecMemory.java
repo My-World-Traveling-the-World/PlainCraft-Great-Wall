@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import local.plaincraft.greatwall.model.PackedPlanList;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.GroundExitDecision;
 import local.plaincraft.greatwall.terrain.TerrainTile;
@@ -104,6 +105,9 @@ public final class CodecMemory implements AutoCloseable {
         if (value instanceof byte[] v) return arrayBytes(v.length);
         if (value instanceof String v) return stringBytes(v.length());
         if (value instanceof Integer || value instanceof Long) return 32;
+        if (value instanceof PackedPlanList<?> v) {
+            return 64 + arrayBytes((long) Integer.BYTES * v.size()) + retainedBytes(v.palette());
+        }
         if (value instanceof List<?> v) {
             long bytes = listBytes(v.size());
             for (var item : v) bytes = Math.addExact(bytes, retainedBytes(item));

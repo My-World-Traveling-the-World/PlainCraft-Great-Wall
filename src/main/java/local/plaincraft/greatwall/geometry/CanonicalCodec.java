@@ -4,13 +4,16 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.BiFunction;
 import local.plaincraft.greatwall.diagnostics.CodecIO;
 import local.plaincraft.greatwall.diagnostics.CodecMemory;
+import local.plaincraft.greatwall.model.PackedPlanList;
 import local.plaincraft.greatwall.model.WallTypes.*;
 
 /** 生成确定顺序的编码时跳过根对象自己的摘要，保留内层对象的摘要。 */
@@ -197,8 +200,8 @@ public final class CanonicalCodec {
         var decoded = decode(payload, WRITE_PLAN_LIMIT, in -> {
             var owner = chunk(in);
             String recipe = string(in), input = string(in);
-            var voxels = list(in, 8 * MIB / 12, CanonicalCodec::voxel);
-            var proofs = list(in, 8 * MIB / 12, CanonicalCodec::proof);
+            var voxels = planRows(in, payload, CanonicalCodec::voxel, VoxelIntent::at);
+            var proofs = planRows(in, payload, CanonicalCodec::proof, BlockProof::at);
             var entities = list(in, 8 * MIB / 12, CanonicalCodec::blockEntity);
             var postprocess = list(in, 8 * MIB / 12, CanonicalCodec::point3);
             var fluids = list(in, 8 * MIB / 12, CanonicalCodec::point3);
@@ -223,8 +226,17 @@ public final class CanonicalCodec {
             validatePositions(result, null);
             return result;
         });
-        return memory.keep(decoded, retainedBytes(decoded));
+        // IO 线程交付的就是最终计划。预读队列、发布缓存和跨刻游标共享同一个实例。
+        CodecMemory.charge(packingBytes(decoded.voxels()) + packingBytes(decoded.proofs()));
+        var compact = PackedPlanList.compact(decoded);
+        return memory.keep(compact, retainedBytes(compact));
         }
+    }
+
+    private static long packingBytes(List<?> rows) {
+        if (rows.size() < 8) return 0;
+        // 每行一个整数；新建的样本、索引和哈希表只随调色板增长。
+        return 512 + CodecMemory.arrayBytes((long) Integer.BYTES * rows.size()) + 256L * Math.min(4096, rows.size());
     }
 
     public static ChunkWritePlan readWritePlan(byte[] payload, DimensionBounds bounds) throws IOException {
@@ -353,9 +365,43 @@ public final class CanonicalCodec {
         out.writeInt(v.priority()); out.writeBoolean(v.required()); out.writeBoolean(v.walkable());
     }
 
-    private static VoxelIntent voxel(DataInputStream in) throws IOException {
+    /**
+     * 施工表按列写入，连续多行常常只有坐标变化。CodecIO.decode 的输入是当前完整字节数组。
+     * 坐标始终独立读取，只有其后的完整编码逐字节等于上一条已校验记录才复用不可变字段。
+     */
+    private static <T> List<T> planRows(DataInputStream in, byte[] payload, RowReader<T> decode,
+                                         BiFunction<T, Point3i, T> relocate) throws IOException {
+        return list(in, 8 * MIB / 12, new Reader<>() {
+            private T previous;
+            private int start, end;
+            private long repeatedBytes;
+
+            @Override public T read(DataInputStream input) throws IOException {
+                var pos = point3(input);
+                int offset = payload.length - input.available();
+                int length = end - start;
+                if (previous != null && length <= payload.length - offset
+                        && Arrays.equals(payload, start, end, payload, offset, offset + length)) {
+                    // 与独立解码采用同一保守预算，坐标已由 point3 计入。
+                    if (repeatedBytes == 0) {
+                        repeatedBytes = CodecMemory.retainedBytes(previous) - CodecMemory.retainedBytes(pos);
+                    }
+                    CodecMemory.charge(repeatedBytes);
+                    input.skipNBytes(length);
+                    return relocate.apply(previous, pos);
+                }
+                previous = decode.read(input, pos);
+                start = offset;
+                end = payload.length - input.available();
+                repeatedBytes = 0;
+                return previous;
+            }
+        });
+    }
+
+    private static VoxelIntent voxel(DataInputStream in, Point3i pos) throws IOException {
         CodecMemory.charge(128);
-        return new VoxelIntent(point3(in), enumeration(in, IntentKind.class), enumeration(in, Part.class),
+        return new VoxelIntent(pos, enumeration(in, IntentKind.class), enumeration(in, Part.class),
                 new BlockSpec(string(in), map(in)), siteId(in), in.readInt(), bool(in), bool(in));
     }
 
@@ -364,9 +410,9 @@ public final class CanonicalCodec {
         out.writeBoolean(v.beforeHasBlockEntity()); siteId(out, v.owner());
     }
 
-    private static BlockProof proof(DataInputStream in) throws IOException {
+    private static BlockProof proof(DataInputStream in, Point3i pos) throws IOException {
         CodecMemory.charge(64);
-        return new BlockProof(point3(in), string(in), string(in), bool(in), siteId(in));
+        return new BlockProof(pos, string(in), string(in), bool(in), siteId(in));
     }
 
     private static void blockEntity(DataOutputStream out, BlockEntityIntent v) throws IOException {
@@ -458,6 +504,10 @@ public final class CanonicalCodec {
         return count;
     }
     private static void map(DataOutputStream out, Map<String, String> value) throws IOException {
+        if (value.isEmpty()) {
+            out.writeInt(0);
+            return;
+        }
         try (var scratch = CodecMemory.scratch(128 + 32L * value.size())) {
         var keys = new ArrayList<>(value.keySet()); keys.sort(UTF8);
         out.writeInt(keys.size());
@@ -466,6 +516,7 @@ public final class CanonicalCodec {
     }
     private static Map<String, String> map(DataInputStream in) throws IOException {
         int count = count(in, 4096);
+        if (count == 0) return Map.of();
         CodecMemory.charge(CodecMemory.mapBytes(count));
         try (var scratch = CodecMemory.scratch(64 + CodecMemory.mapBytes(count))) {
         var result = new LinkedHashMap<String, String>();
@@ -505,4 +556,5 @@ public final class CanonicalCodec {
     @FunctionalInterface private interface Encoder { void write(DataOutputStream out) throws IOException; }
     @FunctionalInterface private interface Writer<T> { void write(DataOutputStream out, T value) throws IOException; }
     @FunctionalInterface private interface Reader<T> { T read(DataInputStream in) throws IOException; }
+    @FunctionalInterface private interface RowReader<T> { T read(DataInputStream in, Point3i pos) throws IOException; }
 }
