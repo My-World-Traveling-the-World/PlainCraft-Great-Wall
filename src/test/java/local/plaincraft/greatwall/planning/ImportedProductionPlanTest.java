@@ -333,6 +333,27 @@ class ImportedProductionPlanTest {
         assertTrue(floors.stream().anyMatch(s -> s > 1078L*256), "冲突后仍要有真实马道");
     }
 
+    @Test void importedTowerOnlyRequiresColumnsUsedByItsActualBodyAndFoundation() {
+        var f = fixture(Asset.PASS, 0);
+        var planner = planner(f.recipe());
+        var body = planner.resolve(input(f, 8, List.of())).components().stream()
+                .filter(c -> c.id().equals(f.site().id())).findFirst().orElseThrow();
+        var used = new HashSet<Point3i>();
+        for (var v : body.voxels()) used.add(new Point3i(v.pos().x(), 0, v.pos().z()));
+        var box = ImportedSiteGeometry.bounds(f.site());
+        var columns = new HashMap<>(f.columns());
+        boolean hasUnused = columns.keySet().removeIf(p -> p.x() >= box.minX() && p.x() < box.maxXExclusive()
+                && p.z() >= box.minZ() && p.z() < box.maxZExclusive() && !used.contains(p));
+        assertTrue(hasUnused, "关城范围内应有空白列");
+        var sparse = new Fixture(f.recipe(), f.plan(), f.site(), columns);
+        var retained = planner.resolve(input(sparse, 8, List.of())).components().stream()
+                .filter(c -> c.id().equals(f.site().id())).findFirst().orElseThrow();
+        assertEquals(body.hash(), retained.hash());
+        columns.remove(used.iterator().next());
+        assertTrue(planner.resolve(input(sparse, 8, List.of())).components().stream()
+                .noneMatch(c -> c.id().equals(f.site().id())));
+    }
+
     @Test void actualRoofProtectionRejectsTheWholeBuildingWithAReason() {
         var f = fixture(Asset.GATE, 0);
         var body = planner(f.recipe()).resolve(input(f, 8, List.of())).components().stream()

@@ -30,13 +30,44 @@ class RealizationPlannerEvidenceHashTest {
         assertEquals(1,outside.hashReads,"outside-S column is hashed only by the full evidence reduction");
     }
 
-    @Test void naturalExitsWithoutInspectionReduceFullEvidenceExactlyOnce() {
+    @Test void constructionSkipsExitEvidenceOnlyConsumedByInspection() {
         var outside=new HashOnly(H);var input=input(false,outside);
         assertOutsideProbeWindow(input);
         var cell=planner().resolve(input);
         assertEquals(2,cell.components().stream().filter(c->c.id().kind()==SiteKind.ENEMY_TOWER).count());
-        System.out.println("resolve: outsideColumnHashReads="+outside.hashReads);
-        assertEquals(1,outside.hashReads,"later natural exits reuse the first evidence hash without a Slice");
+        assertEquals(0,outside.hashReads,"施工阶段不签发出口凭证");
+    }
+
+    @Test void inspectionUsesTheAvailableWayOutWhenAnotherDirectionIsUnknown() {
+        var fixture = input(false, new HashOnly(H));
+        var site = fixture.plans().plans().getFirst().sites().getFirst();
+        var floor = new Point3i(336, 83, 8);
+        var step = new VoxelIntent(floor, IntentKind.SOLID, Part.FLOOR, new BlockSpec("minecraft:stone", Map.of()),
+                site.id(), 100, true, true);
+        var component = new ComponentVoxels(site.id(), new Bounds(336, 83, 8, 337, 86, 9),
+                List.of(step), List.of(), List.of(), List.of(List.of(new Point3i(336, 84, 8))), H);
+        var columns = new HashMap<Point3i, SurfaceProbe.ColumnView>();
+        var west = new Point3i(335, 0, 8);
+        var landing = new Flat() {
+            public boolean solidSupport(int y) { return y < 83; }
+            public boolean airOrReplaceablePlant(int y) { return y >= 83; }
+            public int highestNonPlantFeet() { return 83; }
+        };
+        columns.put(west, landing);
+        var partial = copy(fixture, fixture.key(), fixture.plans(), fixture.tiles(), columns, Map.of(), 0, H);
+        assertTrue(RealizationPlanner.naturalExit(partial, site, component));
+
+        columns.remove(west);
+        var unknown = copy(fixture, fixture.key(), fixture.plans(), fixture.tiles(), columns, Map.of(), 0, H);
+        var missing = assertThrows(local.plaincraft.greatwall.model.WallFailure.class,
+                () -> RealizationPlanner.naturalExit(unknown, site, component));
+        assertEquals(FailureCode.T0_MISSING, missing.code());
+
+        for (var p : List.of(west, new Point3i(337, 0, 8), new Point3i(336, 0, 7), new Point3i(336, 0, 9)))
+            columns.put(p, landing);
+        var blocked = new RealizationPlanner.Input(fixture.key(), fixture.plans(), fixture.tiles(), columns,
+                List.of(new Bounds(335, 84, 7, 338, 85, 10)), Map.of(), 0, H);
+        assertFalse(RealizationPlanner.naturalExit(blocked, site, component), "出口头顶的保护格也要留净空");
     }
 
     @Test void fullEvidenceRemainsSensitiveToEveryOriginalInputField() {

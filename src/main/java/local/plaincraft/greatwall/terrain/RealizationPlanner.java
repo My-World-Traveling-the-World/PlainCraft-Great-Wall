@@ -328,7 +328,8 @@ public final class RealizationPlanner {
                 if(site.globalSQ8()>=from&&site.globalSQ8()<to&&site.globalSQ8()<terminal) {
                     // 断点预检不发布楼体，不能把整段成功建筑额外强留到预检结束。
                     if(breakInspection==null)accepted.add(component);
-                    if(breakInspection==null&&naturalExit(input,site,component)) {
+                    // 只有出口预检消费凭证。施工和断点补采无需再遍历楼梯及全窗证据。
+                    if(inspection!=null&&naturalExit(input,site,component)) {
                         if(evidence==null)evidence=evidenceHashFor(input);
                         exits.add(new GroundExitDecision.Exit(site.id(),site.globalSQ8(),
                                 new ArcInterval(siteFrom,siteTo),component.hash(),evidence));
@@ -669,7 +670,7 @@ public final class RealizationPlanner {
         }
         if(cursor<to)throw new WallFailure(FailureCode.MISSING_FEATURES_PLAN,"uncertified cell cannot APPLY");
     }
-    private static boolean naturalExit(Input input,SiteRecord site,ComponentVoxels component) {
+    static boolean naturalExit(Input input,SiteRecord site,ComponentVoxels component) {
         if(component.requiredRoutes().isEmpty())return false;
         var solids=new HashSet<Point3i>();
         for(var v:component.voxels()) {
@@ -683,25 +684,32 @@ public final class RealizationPlanner {
         var queue=new ArrayDeque<Point3i>();var seen=new HashSet<Point3i>();
         for(var p:feet)if(p.y()==site.frame().walkY()){queue.add(p);seen.add(p);}
         var box=component.bounds();
+        Point3i missing = null;
         while(!queue.isEmpty()) {
             var p=queue.removeFirst();
             for(var dir:new int[][]{{1,0},{-1,0},{0,1},{0,-1}})for(int dy=-1;dy<=1;dy++) {
                 var n=new Point3i(p.x()+dir[0],p.y()+dy,p.z()+dir[1]);
                 if(feet.contains(n)){if(seen.add(n))queue.addLast(n);continue;}
+                if (n.y() >= site.frame().walkY() || seen.contains(n) || solids.contains(n)
+                        || solids.contains(new Point3i(n.x(), n.y() + 1, n.z()))) continue;
                 var column=input.columns().get(new Point3i(n.x(),0,n.z()));
-                if(column==null)throw new WallFailure(FailureCode.T0_MISSING,"ground-exit apron not captured: site="
-                        +site.id()+" from="+p+" neighbor="+n+" componentBounds="+box);
+                // 出口只需一条已证实的通路。先检查其余方向，避免结果依赖遍历顺序。
+                if (column == null) {
+                    if (missing == null) missing = n;
+                    continue;
+                }
                 boolean natural=ProtectedColumnView.use(column,n,input.protectedBounds(),view->
-                        n.y()<site.frame().walkY()&&view.highestNonPlantFeet()==n.y()&&view.solidSupport(n.y()-1)
-                        &&!solids.contains(n)&&!solids.contains(new Point3i(n.x(),n.y()+1,n.z()))
+                        view.highestNonPlantFeet()==n.y()&&view.solidSupport(n.y()-1)
                         &&view.airOrReplaceablePlant(n.y())&&view.airOrReplaceablePlant(n.y()+1)
-                        &&!view.protectedAt(n.y())&&!view.protectedAt(n.y()-1));
+                        &&!view.protectedBetween(n.y()-1,n.y()+2));
                 if(natural) {
                     if(n.x()<box.minX()||n.x()>=box.maxXExclusive()||n.z()<box.minZ()||n.z()>=box.maxZExclusive())return true;
                     if(seen.add(n))queue.addLast(n);
                 }
             }
         }
+        if (missing != null) throw new WallFailure(FailureCode.T0_MISSING, "ground-exit apron not captured: site="
+                + site.id() + " neighbor=" + missing + " componentBounds=" + box);
         return false;
     }
     private void addCap(Input input,String wall,long s,boolean reverse,long from,long to,long terminal,List<Station> stations,
@@ -850,8 +858,16 @@ public final class RealizationPlanner {
     private ComponentInput componentInput(Input input,SiteRecord site,List<Station> stations,DecaySample decay,List<WaterEvidence> waters,
             DimensionBounds bounds,Map<Point3i,ProbeResult> known) {
         var materials=materials(input,stations);
-        var provisional=new ComponentInput(site,stations,Map.of(),decay,PaletteFamily.STONE,false,waters,materials);
         var template=templates.get(site.id().kind());if(template==null)throw new IllegalArgumentException("missing template "+site.id().kind());
+        var evidence=new GroundEntranceContract.Evidence(
+                recipe==null?GroundEntranceContract.Source.ANALYTIC_FIXTURE:GroundEntranceContract.Source.DURABLE_T0,
+                bounds,input.columns());
+        if (template instanceof ImportedBuildingTemplate) {
+            // 实物模板按底板、楼梯和最终体素直接读冻结列，外接矩形中的空白列不参与施工。
+            return new ComponentInput(site,stations,Map.of(),decay,PaletteFamily.STONE,false,waters,materials,
+                    evidence,input.foundationFloor(),input.foundations());
+        }
+        var provisional=new ComponentInput(site,stations,Map.of(),decay,PaletteFamily.STONE,false,waters,materials);
         boolean shore = template instanceof EndCap && seaEdge(input.plans(), site.id().ordinal() / 2);
         Bounds world=template instanceof ExactFootprintTemplate exact?exact.worldBounds(provisional)
                 :Rasterizer.worldBounds(site.frame(),shore ? EndCap.SHORE_BOUNDS : template.localBounds(provisional));
@@ -881,9 +897,6 @@ public final class RealizationPlanner {
                             &&b.minZ()<world.maxZExclusive()&&b.maxZExclusive()>world.minZ()
                             &&b.minY()<world.maxYExclusive()&&b.maxYExclusive()>world.minY()).distinct().toList());
         }
-        var evidence=new GroundEntranceContract.Evidence(
-                recipe==null?GroundEntranceContract.Source.ANALYTIC_FIXTURE:GroundEntranceContract.Source.DURABLE_T0,
-                bounds,input.columns());
         var candidate=new ComponentInput(site,stations,supports,decay,PaletteFamily.STONE,false,waters,materials,evidence,
                 input.foundationFloor(),input.foundations());
         if(Boolean.getBoolean("greatwall.s1c.protectionTrace")&&site.id().kind()==SiteKind.FORT&&site.id().ordinal()==0){
