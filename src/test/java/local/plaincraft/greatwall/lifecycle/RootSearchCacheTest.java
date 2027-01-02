@@ -36,6 +36,9 @@ class RootSearchCacheTest {
 
         var read = RootSearchCache.read(world, identity);
         assertTrue(read.isPresent(), "a written entry must read back");
+        assertEquals(TERRAIN, RootSearchCache.terrainHint(world, 17L, identity.dimension()).orElseThrow());
+        assertTrue(RootSearchCache.terrainHint(world, 18L, identity.dimension()).isEmpty());
+        assertTrue(RootSearchCache.terrainHint(world, 17L, "minecraft:the_nether").isEmpty());
         var restored = RootSearchCache.axisOf(read.get());
         assertEquals(axis(), restored, "the axis must survive exactly; a drift here places the wall elsewhere");
         assertEquals(1, read.get().radiusIndex());
@@ -108,6 +111,7 @@ class RootSearchCacheTest {
 
         assertTrue(RootSearchCache.read(world, identity).isEmpty(),
                 "an edited payload must be rejected rather than silently used");
+        assertTrue(RootSearchCache.terrainHint(world, 17L, identity.dimension()).isEmpty());
     }
 
     @Test

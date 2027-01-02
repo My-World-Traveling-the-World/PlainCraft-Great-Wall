@@ -1,11 +1,14 @@
 package local.plaincraft.greatwall.terrain;
 
-import java.nio.charset.StandardCharsets;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
 import local.plaincraft.greatwall.geometry.DeterministicHash;
 import local.plaincraft.greatwall.model.WallFailure;
+import local.plaincraft.greatwall.model.WallTypes;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -49,28 +52,55 @@ public final class BlockCatalog {
     public BlockCatalog(RegistryAccess registries) {
         Objects.requireNonNull(registries);
         var values=new TreeMap<String,Flags>();
-        for(var block:BuiltInRegistries.BLOCK) for(var state:block.getStateDefinition().getPossibleStates()) {
-            String id=BuiltInRegistries.BLOCK.getKey(block).toString();
-            boolean entity=state.hasBlockEntity(),gravity=block instanceof FallingBlock;
-            boolean explicitProtection=state.is(PROTECTED)||entity||!id.startsWith("minecraft:")
-                    ||state.getFluidState().is(net.minecraft.tags.FluidTags.LAVA);
-            boolean plant=!explicitProtection&&(state.isAir() || state.is(VEGETATION)&&state.getFluidState().isEmpty()
-                    &&!gravity&&!state.is(Blocks.POWDER_SNOW)&&!state.is(BlockTags.LEAVES)&&!state.is(BlockTags.LOGS)
-                    &&(!state.is(Blocks.SNOW)||state.getValue(SnowLayerBlock.LAYERS)<8));
-            boolean water=state.getFluidState().is(net.minecraft.tags.FluidTags.WATER);
-            boolean natural=state.is(SUPPORT);
-            boolean naturalReplaceable=state.is(NATURAL_REPLACEABLE);
-            boolean support=natural&&!explicitProtection&&!gravity&&state.getFluidState().isEmpty()
-                    &&!state.is(Blocks.POWDER_SNOW)&&!state.is(BlockTags.LOGS)&&!state.is(BlockTags.LEAVES)
-                    &&state.isFaceSturdy(EmptyBlockGetter.INSTANCE,BlockPos.ZERO,Direction.UP);
-            // 暴露的单层天然冰由 SnapshotColumnView 单独授权，其他冰仍在那里执行保护检查。
-            boolean protectedBlock=explicitProtection||!natural&&!naturalReplaceable&&!plant&&!water&&!state.is(Blocks.ICE);
-            Flags f=new Flags(support,plant,water,gravity,entity,protectedBlock);
-            values.put(token(state,false),f);
-            values.put(token(state,true),new Flags(false,false,water,gravity,true,true));
+        var distinct = new HashMap<Flags, Flags>();
+        var token = new StringBuilder(128);
+        for (var block : BuiltInRegistries.BLOCK) {
+            String id = BuiltInRegistries.BLOCK.getKey(block).toString();
+            WallTypes.requireResourceKey(id);
+            var properties = sortedProperties(block);
+            for (var state : block.getStateDefinition().getPossibleStates()) {
+                var normal = classify(id, state);
+                var withEntity = new Flags(false, false, normal.water(), normal.gravity(), true, true);
+                tokenPrefix(token, id, state, properties);
+                int prefixLength = token.length();
+                values.put(token.append(false).toString(), distinct.computeIfAbsent(normal, key -> key));
+                token.setLength(prefixLength);
+                values.put(token.append(true).toString(), distinct.computeIfAbsent(withEntity, key -> key));
+            }
         }
         flags=Map.copyOf(values);
-        hash=DeterministicHash.sha256(values.toString().getBytes(StandardCharsets.UTF_8));
+        // 旧存档对 TreeMap.toString() 取摘要。键顺序、两个实体标记和分隔符都参与身份。
+        var descriptions = new HashMap<Flags, String>();
+        hash = DeterministicHash.sha256Text(out -> {
+            out.write('{');
+            boolean first = true;
+            for (var entry : values.entrySet()) {
+                if (!first) out.write(", ");
+                first = false;
+                out.write(entry.getKey());
+                out.write('=');
+                out.write(descriptions.computeIfAbsent(entry.getValue(), Flags::toString));
+            }
+            out.write('}');
+        });
+    }
+
+    private static Flags classify(String id, BlockState state) {
+        boolean entity = state.hasBlockEntity(), gravity = state.getBlock() instanceof FallingBlock;
+        boolean explicitProtection = state.is(PROTECTED) || entity || !id.startsWith("minecraft:")
+                || state.getFluidState().is(net.minecraft.tags.FluidTags.LAVA);
+        boolean plant = !explicitProtection && (state.isAir() || state.is(VEGETATION) && state.getFluidState().isEmpty()
+                && !gravity && !state.is(Blocks.POWDER_SNOW) && !state.is(BlockTags.LEAVES) && !state.is(BlockTags.LOGS)
+                && (!state.is(Blocks.SNOW) || state.getValue(SnowLayerBlock.LAYERS) < 8));
+        boolean water = state.getFluidState().is(net.minecraft.tags.FluidTags.WATER);
+        boolean natural = state.is(SUPPORT);
+        boolean naturalReplaceable = state.is(NATURAL_REPLACEABLE);
+        boolean support = natural && !explicitProtection && !gravity && state.getFluidState().isEmpty()
+                && !state.is(Blocks.POWDER_SNOW) && !state.is(BlockTags.LOGS) && !state.is(BlockTags.LEAVES)
+                && state.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.UP);
+        // 暴露的单层天然冰由 SnapshotColumnView 单独授权，其他冰仍在那里执行保护检查。
+        boolean protectedBlock = explicitProtection || !natural && !naturalReplaceable && !plant && !water && !state.is(Blocks.ICE);
+        return new Flags(support, plant, water, gravity, entity, protectedBlock);
     }
     public Flags flags(String canonicalState) {
         var result=flags.get(canonicalState);
@@ -96,8 +126,32 @@ public final class BlockCatalog {
         return new BlockSpec(BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString(),values);
     }
     public static String token(BlockState state,boolean entity) {
-        var spec=specification(state);
-        return spec.id()+new TreeMap<>(spec.properties()).toString()+":fluid="+BuiltInRegistries.FLUID.getKey(state.getFluidState().getType())+":be="+entity;
+        String id = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+        WallTypes.requireResourceKey(id);
+        var token = new StringBuilder(128);
+        tokenPrefix(token, id, state, sortedProperties(state.getBlock()));
+        return token.append(entity).toString();
+    }
+
+    private static List<Property<?>> sortedProperties(Block block) {
+        var properties = new java.util.ArrayList<>(block.getStateDefinition().getProperties());
+        properties.sort(Comparator.comparing(Property::getName));
+        for (var property : properties) WallTypes.requireBoundedAscii(property.getName());
+        return properties;
+    }
+
+    /** 同一方块所有状态共享属性名与顺序。格式与原先排序后的属性表完全一致。 */
+    private static void tokenPrefix(StringBuilder token, String id, BlockState state, List<Property<?>> properties) {
+        token.setLength(0);
+        token.append(id).append('{');
+        for (int index = 0; index < properties.size(); index++) {
+            if (index > 0) token.append(", ");
+            var property = properties.get(index);
+            String value = serialized(state, property);
+            WallTypes.requireBoundedAscii(value);
+            token.append(property.getName()).append('=').append(value);
+        }
+        token.append("}:fluid=").append(BuiltInRegistries.FLUID.getKey(state.getFluidState().getType())).append(":be=");
     }
     private static <T extends Comparable<T>> BlockState with(BlockState state,Property<T> property,String value) {
         T parsed=property.getValue(value).orElseThrow(()->new WallFailure(FailureCode.INVALID_RESOURCE,"invalid block property value "+value));

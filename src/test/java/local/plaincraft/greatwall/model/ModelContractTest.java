@@ -17,6 +17,27 @@ class ModelContractTest {
     private static final String HASH = "0".repeat(64);
     private static final String DIMENSION = "minecraft:overworld";
 
+    @Test void resourceAndHashValidationKeepTheFrozenAsciiGrammar() {
+        var resources = java.util.regex.Pattern.compile("[a-z0-9_.-]+:[a-z0-9/._-]+");
+        var hashes = java.util.regex.Pattern.compile("[0-9a-f]{64}");
+        for (int c = 0; c <= 256; c++) {
+            String ch = Character.toString(c);
+            for (var value : List.of(ch + ":p", "n:" + ch, "n:a" + ch + "b")) {
+                if (resources.matcher(value).matches()) requireResourceKey(value);
+                else assertThrows(IllegalArgumentException.class, () -> requireResourceKey(value));
+            }
+            var candidate = "a".repeat(63) + ch;
+            if (hashes.matcher(candidate).matches()) requireHash(candidate);
+            else assertThrows(IllegalArgumentException.class, () -> requireHash(candidate));
+        }
+        for (var value : List.of("n:", ":p", "p", "n:p:p", "n/a:p", "n:长城", ""))
+            assertThrows(IllegalArgumentException.class, () -> requireResourceKey(value));
+        assertThrows(IllegalArgumentException.class, () -> requireResourceKey(null));
+        assertThrows(IllegalArgumentException.class, () -> requireHash(null));
+        assertThrows(IllegalArgumentException.class, () -> requireHash(HASH + "a"));
+        assertThrows(IllegalArgumentException.class, () -> requireHash(HASH.substring(1)));
+    }
+
     @Test
     void q30UnitDirectionsAreAccepted() {
         for (int[] direction : new int[][] {{1 << 30, 0}, {0, 1 << 30}, {-(1 << 30), 0}}) {

@@ -239,7 +239,12 @@ public final class WallFinePlanner {
                     return;
                 }
             }
-            c.column = c.oracle.begin(target.x(), target.z(), SampleKind.REFERENCE);
+            if (c.footprint != null && c.oracle.cellWidth() == 4) {
+                long mask = ((ImportedSamplePath) c.route).mask8x8(target.x(), target.z());
+                c.column = c.oracle.beginFine(target.x(), target.z(), mask);
+            } else {
+                c.column = c.oracle.begin(target.x(), target.z(), SampleKind.REFERENCE);
+            }
             c.probedColumns++;
             return;
         }

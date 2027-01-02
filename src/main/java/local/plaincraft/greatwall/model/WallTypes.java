@@ -696,20 +696,35 @@ public final class WallTypes {
     // 公共构造校验供模型、几何、衰变及持久化层共用。
 
     public static void requireHash(String v) {
-        if (v == null || !SHA256.matcher(v).matches()) {
-            throw new IllegalArgumentException("64-char lowercase hex hash required: " + v);
+        if (v != null && v.length() == 64) {
+            int index = 0;
+            while (index < 64) {
+                char c = v.charAt(index);
+                if (!(c >= '0' && c <= '9' || c >= 'a' && c <= 'f')) break;
+                index++;
+            }
+            if (index == 64) return;
         }
+        throw new IllegalArgumentException("64-char lowercase hex hash required: " + v);
     }
-    private static final java.util.regex.Pattern SHA256 = java.util.regex.Pattern.compile("[0-9a-f]{64}");
 
-    /** 每个体素写入前都要核对资源名，复用同一份已编译表达式。 */
-    private static final java.util.regex.Pattern RESOURCE_KEY =
-            java.util.regex.Pattern.compile("[a-z0-9_.-]+:[a-z0-9/._-]+");
-
+    /** 与原 ASCII 规则一致，避免为每条体素、群系和归属键分配正则匹配器。 */
     public static void requireResourceKey(String v) {
-        if (v == null || !RESOURCE_KEY.matcher(v).matches()) {
+        if (v == null || !validResourceKey(v)) {
             throw new IllegalArgumentException("namespace:path resource key required: " + v);
         }
+    }
+
+    private static boolean validResourceKey(String key) {
+        int colon = key.indexOf(':');
+        if (colon <= 0 || colon == key.length() - 1) return false;
+        for (int i = 0; i < key.length(); i++) {
+            if (i == colon) continue;
+            char c = key.charAt(i);
+            if (c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '.' || c == '-') continue;
+            if (c != '/' || i < colon) return false;
+        }
+        return true;
     }
 
     public static void requireBoundedAscii(String v) {

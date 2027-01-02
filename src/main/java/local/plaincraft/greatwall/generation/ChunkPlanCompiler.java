@@ -1,6 +1,8 @@
 package local.plaincraft.greatwall.generation;
 
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -25,6 +27,7 @@ public final class ChunkPlanCompiler {
     private static final java.util.concurrent.atomic.AtomicInteger VOID_OVERLAPS =
             new java.util.concurrent.atomic.AtomicInteger();
     private static final Comparator<Point3i> POS=Comparator.comparingInt(Point3i::y).thenComparingInt(Point3i::z).thenComparingInt(Point3i::x);
+    private static final Comparator<VoxelIntent> VOXEL_ORDER = Comparator.comparing(VoxelIntent::pos, POS);
     private static final Comparator<SiteId> SITE=Comparator.comparing(SiteId::wallId).thenComparing(s->s.kind().name()).thenComparingLong(SiteId::ordinal);
     public ChunkPlanCompiler() {}
     public ChunkWritePlan compile(ChunkKey owner,String recipeHash,List<RealizationCell> cells,Map<Point3i,String> beforeStates) {
@@ -123,7 +126,7 @@ public final class ChunkPlanCompiler {
     }
 
     private record Resolved(Map<SiteId, ComponentVoxels> components, Map<Point3i, VoxelIntent> voxels,
-            Map<ChunkKey, List<VoxelIntent>> byOwner, Map<Point3i, BlockEntityIntent> entities,
+            Long2ObjectOpenHashMap<List<VoxelIntent>> byOwner, Map<Point3i, BlockEntityIntent> entities,
             Map<ChunkKey, List<ComponentVoxels>> componentsByOwner,
             Map<ChunkKey, List<SpawnSlot>> slotsByOwner,
             TreeSet<String> inputs, TreeSet<String> t0, long revision) { }
@@ -147,7 +150,8 @@ public final class ChunkPlanCompiler {
                 if(old!=null&&!old.hash().equals(c.hash())) throw failure("same component has two realizations");
             }
         }
-        var logical=new TreeMap<Point3i,VoxelIntent>(POS);
+        // 启动窗口只在分桶后按坐标排序。冲突仍按构件、体素的原有顺序逐项裁决。
+        Map<Point3i, VoxelIntent> logical = indexOwners ? new Object2ObjectOpenHashMap<>() : new TreeMap<>(POS);
         Map<ChunkKey, List<ComponentVoxels>> componentsByOwner = indexOwners ? new HashMap<>() : null;
         Map<ChunkKey, List<SpawnSlot>> slotsByOwner = indexOwners ? new HashMap<>() : null;
         var owners = indexOwners ? new LongOpenHashSet() : null;
@@ -155,7 +159,7 @@ public final class ChunkPlanCompiler {
             // 区块元数据按原始构件占地计算：KEEP 和输掉落块裁决的体素也要保留构件状态。
             for (var v : c.voxels()) {
                 logical.merge(v.pos(), v, ChunkPlanCompiler::winner);
-                if (owners != null) owners.add((long)(v.pos().x() >> 4) << 32 | (v.pos().z() >> 4) & 0xffffffffL);
+                if (owners != null) owners.add(ownerKey(v.pos().x() >> 4, v.pos().z() >> 4));
             }
             if (owners != null) {
                 var it = owners.iterator();
@@ -173,7 +177,7 @@ public final class ChunkPlanCompiler {
         var authored=new java.util.HashSet<SiteId>();
         for(var c:components.values())if(c.blockEntities().stream().anyMatch(e->e.fields().containsKey(PlannedBlockEntityNbt.DECORATION)))
             authored.add(c.id());
-        // 全部邻接判断都读同一份原始体素。只收集改变的楼梯、围栏，最后沿用已排序的表。
+        // 全部邻接判断都读同一份原始体素，收齐改变的楼梯、围栏后再写回。
         var changed = new ArrayList<VoxelIntent>();
         for (var voxel : logical.values()) {
             if (authored.contains(voxel.component())) continue;
@@ -192,11 +196,15 @@ public final class ChunkPlanCompiler {
             }
         }
         // 围栏、台阶、脚点仍看完整构件，只对最终遍历分桶，并保留原坐标顺序。
-        Map<ChunkKey, List<VoxelIntent>> byOwner = indexOwners ? new HashMap<>() : null;
-        if (indexOwners) for (var v : resolved.values()) {
-            if (v.kind() == IntentKind.KEEP) continue;
-            var key = chunkAt(dimension, v.pos());
-            byOwner.computeIfAbsent(key, unused -> new ArrayList<>()).add(v);
+        Long2ObjectOpenHashMap<List<VoxelIntent>> byOwner = null;
+        if (indexOwners) {
+            byOwner = new Long2ObjectOpenHashMap<>();
+            for (var v : resolved.values()) {
+                if (v.kind() == IntentKind.KEEP) continue;
+                long key = ownerKey(v.pos().x() >> 4, v.pos().z() >> 4);
+                byOwner.computeIfAbsent(key, unused -> new ArrayList<>()).add(v);
+            }
+            for (var bucket : byOwner.values()) bucket.sort(VOXEL_ORDER);
         }
         return new Resolved(components, resolved, byOwner, entities, componentsByOwner, slotsByOwner, inputs, t0, revision);
     }
@@ -208,7 +216,9 @@ public final class ChunkPlanCompiler {
         var voxels=new ArrayList<VoxelIntent>();var proofs=new ArrayList<BlockProof>();
         var entities=new ArrayList<BlockEntityIntent>();
         var post=new TreeSet<Point3i>(POS);var fluid=new TreeSet<Point3i>(POS);var feet=new TreeSet<Point3i>(POS);
-        var ownerVoxels = input.byOwner() == null ? resolved.values() : input.byOwner().getOrDefault(owner, List.of());
+        var ownerVoxels = input.byOwner() == null ? resolved.values()
+                : input.byOwner().getOrDefault(ownerKey(owner.x(), owner.z()), List.of());
+        var tokens = new HashMap<local.plaincraft.greatwall.model.WallTypes.BlockSpec, String>();
         for(var v:ownerVoxels) {
             if(!owns(owner,v.pos())||v.kind()==IntentKind.KEEP) continue;
             String before=beforeStates.get(v.pos());
@@ -224,12 +234,15 @@ public final class ChunkPlanCompiler {
             // 按归属区块的体素顺序收集实体，保持坐标排序且不扫描其他区块。
             var entity=input.entities().get(v.pos());
             if(entity!=null)entities.add(entity);
-            String after=token(v.state(),entity!=null);
+            String after = entity == null ? tokens.computeIfAbsent(v.state(), ChunkPlanCompiler::token)
+                    : token(v.state(), true);
             voxels.add(v);proofs.add(new BlockProof(v.pos(),before,after,be,v.component()));
             if(v.state().id().endsWith("_stairs")||v.state().id().endsWith("_slab")||v.part()==Part.FENCE) post.add(v.pos());
             if(v.kind()==IntentKind.FLUID||"true".equals(v.state().properties().get("waterlogged"))) fluid.add(v.pos());
-            Point3i f=new Point3i(v.pos().x(),Math.addExact(v.pos().y(),1),v.pos().z());
-            if(v.walkable()&&!solid(resolved.get(f))&&!solid(resolved.get(new Point3i(f.x(),f.y()+1,f.z())))) feet.add(f);
+            if (v.walkable()) {
+                Point3i f = new Point3i(v.pos().x(), Math.addExact(v.pos().y(), 1), v.pos().z());
+                if (!solid(resolved.get(f)) && !solid(resolved.get(new Point3i(f.x(), f.y()+1, f.z())))) feet.add(f);
+            }
         }
         var slots=new ArrayList<SpawnSlot>();var states=new TreeMap<SiteId,DecayState>(SITE);
         if (input.componentsByOwner() == null) {
@@ -373,6 +386,9 @@ public final class ChunkPlanCompiler {
         return new VoxelIntent(v.pos(),v.kind(),v.part(),new local.plaincraft.greatwall.model.WallTypes.BlockSpec(v.state().id(),properties),v.component(),v.priority(),v.required(),v.walkable());
     }
     private static boolean solid(VoxelIntent v){return v!=null&&v.kind()==IntentKind.SOLID;}
+    private static long ownerKey(int x, int z) {
+        return ((long) x << 32) | (z & 0xffffffffL);
+    }
     private static ChunkKey chunkAt(String dimension, Point3i p) {
         return new ChunkKey(dimension, Math.floorDiv(p.x(), 16), Math.floorDiv(p.z(), 16));
     }

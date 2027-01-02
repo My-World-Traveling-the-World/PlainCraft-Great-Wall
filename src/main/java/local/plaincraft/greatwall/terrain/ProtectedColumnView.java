@@ -62,8 +62,12 @@ final class ProtectedColumnView {
         var index=CURRENT.get();
         var candidates=index!=null&&index.source()==boxes
                 ?index.buckets().getOrDefault(chunk(pos.x(),pos.z()),boxes):boxes;
-        List<Bounds> local = candidates.stream().filter(b -> pos.x() >= b.minX() && pos.x() < b.maxXExclusive()
-                && pos.z() >= b.minZ() && pos.z() < b.maxZExclusive()).distinct().toList();
+        List<Bounds> local = candidates.isEmpty() ? List.of()
+                : candidates.stream().filter(b -> pos.x() >= b.minX() && pos.x() < b.maxXExclusive()
+                        && pos.z() >= b.minZ() && pos.z() < b.maxZExclusive()).distinct().toList();
+        // 规划原列自身没有保护或薄冰。其他来源即使不与新盒相交，仍要复核原保护的优先级。
+        if (local.isEmpty() && original instanceof local.plaincraft.greatwall.planning.PlanningColumnView)
+            return original;
         return new SurfaceProbe.ColumnView() {
             public String state(int y) { return original.state(y); }
             public boolean solidSupport(int y) { return original.solidSupport(y); }

@@ -1,5 +1,6 @@
 package local.plaincraft.greatwall.planning;
 
+import it.unimi.dsi.fastutil.longs.Long2LongMap;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -8,10 +9,19 @@ import local.plaincraft.greatwall.model.WallTypes.*;
 
 /** 精采样沿冻结后的接引墙线走；只给旧路线加宽仍会漏掉建筑正交端面外的弯段。 */
 record ImportedSamplePath(SegmentKey key, List<Point2q> points, List<Long> localSQ8,
-                          ImportedSamplingFootprint footprint) implements RoutePath {
+                          ImportedSamplingFootprint footprint, Long2LongMap cellMasks) implements RoutePath {
     ImportedSamplePath(SegmentKey key, List<Point2q> points, List<Long> localSQ8) {
         this(key, points, localSQ8, null);
     }
+
+    ImportedSamplePath(SegmentKey key, List<Point2q> points, List<Long> localSQ8, ImportedSamplingFootprint footprint) {
+        this(key, points, localSQ8, footprint, SamplingArea.cellMasks(points, footprint));
+    }
+
+    long mask8x8(int x, int z) {
+        return cellMasks.get(SamplingArea.cellKey(x >> 3, z >> 3));
+    }
+
     /** 前段已遇海的空计划没有施工足迹；不能让它取消前段有效墙线的整轮取证。 */
     static Optional<RoutePath> forSampling(SegmentPlan plan) {
         return forSampling(plan, false);

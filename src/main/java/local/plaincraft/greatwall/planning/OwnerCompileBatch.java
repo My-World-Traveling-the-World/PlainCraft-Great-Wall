@@ -33,7 +33,14 @@ final class OwnerCompileBatch<T> implements AutoCloseable {
         cancellation.check();
         jobs.add(job);
         peak = Math.max(peak, jobs.size());
-        if (jobs.size() == limit) drain();
+        // Limit the number of completed plans retained behind one slow owner.
+        int window = switch (Integer.getInteger("plaincraft.autotune.heapPressure", 0)) {
+            case 3 -> 1;
+            case 2 -> Math.max(1, workers / 2);
+            case 1 -> Math.max(1, workers);
+            default -> limit;
+        };
+        if (jobs.size() >= Math.min(limit, window)) drain();
     }
 
     int peak() { return peak; }

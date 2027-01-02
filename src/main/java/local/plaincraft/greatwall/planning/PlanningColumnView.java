@@ -32,6 +32,7 @@ public final class PlanningColumnView implements SurfaceProbe.ColumnView {
         int depth = sample.groundTopY() - 1 - y;
         if (depth >= 0 && depth < sample.foundationSupport().size()) {
             var state = sample.foundationSupport().get(depth).state();
+            if (state.properties().isEmpty()) return state.id() + "{}";
             return state.id() + new java.util.TreeMap<>(state.properties());
         }
         if (sample.waterTopY().isPresent() && y >= sample.bedTopY().orElse(sample.groundTopY())
@@ -85,11 +86,21 @@ public final class PlanningColumnView implements SurfaceProbe.ColumnView {
     public String hash() {
         var cached = hash;
         if (cached != null) return cached;
-        return hash = DeterministicHash.sha256((x + ":" + z + ":" + sample.groundTopY() + ":"
-                + sample.waterTopY() + ":" + sample.bedTopY() + ":" + sample.quality() + ":"
-                + sample.upperCensored() + ":" + sample.foundationSupport().stream()
-                .map(layer -> layer.state().id() + new java.util.TreeMap<>(layer.state().properties())
-                        + ":" + layer.solidSupport()).toList())
-                .getBytes(StandardCharsets.UTF_8));
+        // 保留原 List.toString 的分隔符和属性排序，逐层写入同一个缓冲区。
+        var text = new StringBuilder(192);
+        text.append(x).append(':').append(z).append(':').append(sample.groundTopY()).append(':')
+                .append(sample.waterTopY()).append(':').append(sample.bedTopY()).append(':')
+                .append(sample.quality()).append(':').append(sample.upperCensored()).append(":[");
+        var support = sample.foundationSupport();
+        for (int i = 0; i < support.size(); i++) {
+            if (i != 0) text.append(", ");
+            var layer = support.get(i);
+            var state = layer.state();
+            text.append(state.id());
+            if (state.properties().isEmpty()) text.append("{}");
+            else text.append(new java.util.TreeMap<>(state.properties()));
+            text.append(':').append(layer.solidSupport());
+        }
+        return hash = DeterministicHash.sha256(text.append(']').toString().getBytes(StandardCharsets.UTF_8));
     }
 }

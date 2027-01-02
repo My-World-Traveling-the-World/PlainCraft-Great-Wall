@@ -1,13 +1,18 @@
 package local.plaincraft.greatwall.terrain;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import local.plaincraft.greatwall.geometry.DeterministicHash;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import net.minecraft.core.HolderLookup;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.data.registries.VanillaRegistries;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
@@ -47,6 +52,54 @@ class HostNoiseStateReuseTest {
                 NoiseSurfaceSampler.fluidPicker(settings), biomes,
                 new DimensionBounds(noise.minY(), noise.minY() + noise.height(), 30_000_000),
                 SEED, FINGERPRINT, host);
+    }
+
+    @Test void frozenBlockClassificationPreservesLegacyTokensAndSortedMapDigest() {
+        var blocks = new BlockCatalog(RegistryAccess.EMPTY);
+        var legacy = new TreeMap<String, BlockCatalog.Flags>();
+        for (var block : BuiltInRegistries.BLOCK) {
+            for (var state : block.getStateDefinition().getPossibleStates()) {
+                var spec = BlockCatalog.specification(state);
+                var prefix = spec.id() + new TreeMap<>(spec.properties()) + ":fluid="
+                        + BuiltInRegistries.FLUID.getKey(state.getFluidState().getType()) + ":be=";
+                for (boolean entity : List.of(false, true)) {
+                    String token = prefix + entity;
+                    assertEquals(token, BlockCatalog.token(state, entity));
+                    legacy.put(token, blocks.flags(token));
+                }
+            }
+        }
+        assertEquals(DeterministicHash.sha256(legacy.toString().getBytes(StandardCharsets.UTF_8)), blocks.hash());
+    }
+
+    @Test void rootAndRouteShareTheSameThreeFrozenSupportLayers() throws Exception {
+        var blocks = new BlockCatalog(RegistryAccess.EMPTY);
+        var input = frozen(state());
+        var withBlocks = new CpuTerrainOracle.FrozenInput(input.settings(), input.noises(), input.fluidPicker(),
+                input.biomeSource(), input.bounds(), input.seed(), input.fingerprint(), input.hostRandomState(), blocks);
+        try (var lane = new OracleLane(UUID.randomUUID(), 0, FINGERPRINT, withBlocks::createOracle)) {
+            lane.submit(oracle -> {
+                var cpu = (CpuTerrainOracle) oracle;
+                ColumnSample prior = null;
+                for (int index = 0; index < 2; index++) {
+                    var cursor = cpu.beginRoute(-513, -97);
+                    cpu.advance(cursor, 64);
+                    var states = cpu.foundationEvidence(cursor);
+                    assertEquals(3, states.size());
+                    boolean expected = states.stream().allMatch(spec ->
+                            blocks.flags(BlockCatalog.token(BlockCatalog.resolveState(spec), false)).support());
+                    assertEquals(expected, cpu.hasContinuousFoundation(cursor));
+                    var sample = cpu.finish(cursor);
+                    assertEquals(expected, sample.hasContinuousFoundation());
+                    if (prior != null) {
+                        assertEquals(prior, sample);
+                        assertSame(prior.foundationSupport().getFirst(), sample.foundationSupport().getFirst());
+                    }
+                    prior = sample;
+                }
+                return null;
+            }).get(30, TimeUnit.SECONDS);
+        }
     }
 
     @Test void productionLanesBakeTheSameRouteColumnOnceAndCloseTheirSession() throws Exception {

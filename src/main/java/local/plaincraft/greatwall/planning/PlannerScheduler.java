@@ -814,9 +814,14 @@ public final class PlannerScheduler implements AutoCloseable {
 
     private void dispatch() {
         if (closed()) return;
-        int capacity = state.containsKey("startup-handoff") ? Math.min(gameplayLanes, laneState.size()) : laneState.size();
-        int busy = (int) laneState.stream().filter(slot -> slot.busy).count();
-        int parked = (int) laneState.stream().filter(slot -> !slot.busy && slot.job != null).count();
+        int capacity = state.containsKey("startup-handoff") ? Math.min(gameplayLanes, laneState.size())
+                : LanePolicy.availableLanes(laneState.size());
+        int busy = 0;
+        int parked = 0;
+        for (var slot : laneState) {
+            if (slot.busy) busy++;
+            else if (slot.job != null) parked++;
+        }
         state.put("active-lane-capacity", (long) capacity);
         for (int lane = 0; lane < laneState.size(); lane++) {
             var slot = laneState.get(lane);

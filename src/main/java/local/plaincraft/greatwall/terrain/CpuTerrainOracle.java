@@ -1,5 +1,6 @@
 package local.plaincraft.greatwall.terrain;
 
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -107,6 +108,8 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
     private final DimensionBounds bounds;
     private final String fingerprint;
     private final BlockCatalog blocks;
+    // 方块状态在本世界的注册表中按实例共享。承重证据只在当前通道和冻结分类内复用。
+    private final Map<BlockState, SupportLayer> supportLayers = new IdentityHashMap<>();
     private final long randomStateNanos;
     private final boolean hostRandomStateReused;
     private Cursor active;
@@ -205,14 +208,18 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
     @Override public int cellWidth() { return noise.getCellWidth(); }
 
     @Override public ColumnCursor begin(int x, int z, SampleKind kind) {
-        return begin(x, z, kind, false);
+        return begin(x, z, kind, false, 0L);
+    }
+
+    @Override public ColumnCursor beginFine(int x, int z, long mask8x8) {
+        return begin(x, z, SampleKind.REFERENCE, false, mask8x8);
     }
 
     @Override public ColumnCursor beginRoute(int x, int z) {
-        return begin(x, z, SampleKind.REFERENCE, true);
+        return begin(x, z, SampleKind.REFERENCE, true, 0L);
     }
 
-    private ColumnCursor begin(int x, int z, SampleKind kind, boolean route) {
+    private ColumnCursor begin(int x, int z, SampleKind kind, boolean route, long mask8x8) {
         checkOpen();
         Objects.requireNonNull(kind);
         if (Math.abs((long) x) > bounds.horizontalLimit() || Math.abs((long) z) > bounds.horizontalLimit()) {
@@ -223,10 +230,10 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
         if (kind == SampleKind.COARSE) {
             return beginCoarse(active);
         }
-        // 选线请求逐列扫描；密集精采仍复用完整单元，二者交付同一份证据定义。
+        // 选线逐列扫描，精采复用同单元内的施工占地，二者交付同一份证据定义。
         int sea = settings.seaLevel();
         long surfaceStarted = System.nanoTime();
-        var natural = route ? surfaceSampler.routeColumn(x, z) : surfaceSampler.column(x, z);
+        var natural = route ? surfaceSampler.routeColumn(x, z) : surfaceSampler.column(x, z, mask8x8);
         int surface = natural.surface();
         int solid = natural.solid();
         surfaceNanosTotal.addAndGet(System.nanoTime() - surfaceStarted);
@@ -251,7 +258,6 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
         active.bedTop = water[1];
         BlockState[] support = natural.support();
         if (support != null) {
-            active.firstSolid = support[0];
             // 临近维度底部时槽位可能尚未填满，按真实填入数判断支撑证据是否齐全。
             active.supportCount = 0;
             for (int i = 0; i < support.length && i < active.support.length; i++) {
@@ -259,15 +265,20 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
                 if (support[i] != null) active.supportCount = i + 1;
             }
         }
-        var foundation = new java.util.ArrayList<SupportLayer>(3);
-        if (active.supportCount >= 3) for (int i = 0; i < 3; i++) {
-            var state = active.support[i];
-            foundation.add(new SupportLayer(BlockCatalog.specification(state),
-                    blocks != null && blocks.flags(BlockCatalog.token(state, false)).support()));
-        }
+        List<SupportLayer> foundation = active.supportCount < 3 ? List.of()
+                : List.of(layer(active.support[0]), layer(active.support[1]), layer(active.support[2]));
         active.result = new ColumnSample(active.groundTop, active.waterTop, active.bedTop, biome, quality,
                 active.censored, foundation);
         return active;
+    }
+
+    private SupportLayer layer(BlockState state) {
+        var cached = supportLayers.get(state);
+        if (cached != null) return cached;
+        var layer = new SupportLayer(BlockCatalog.specification(state),
+                blocks != null && blocks.flags(BlockCatalog.token(state, false)).support());
+        supportLayers.put(state, layer);
+        return layer;
     }
 
     /**
@@ -342,11 +353,18 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
     }
     /** 正式墙基证据读取同一地表下的 h-1、h-2、h-3 三层。 */
     public List<BlockSpec> foundationEvidence(ColumnCursor cursor) {
-        var c=own(cursor);
-        if(c.result==null)throw new IllegalStateException("foundation evidence is unfinished");
-        if(c.firstSolid==null||c.supportCount<3)return List.of();
-        return List.of(BlockCatalog.specification(c.support[0]),BlockCatalog.specification(c.support[1]),
-                BlockCatalog.specification(c.support[2]));
+        return sampledColumn(cursor).foundationSupport().stream().map(SupportLayer::state).toList();
+    }
+
+    /** 选轴直接使用本列已经冻结的三层支撑判断。 */
+    public boolean hasContinuousFoundation(ColumnCursor cursor) {
+        return sampledColumn(cursor).hasContinuousFoundation();
+    }
+
+    private ColumnSample sampledColumn(ColumnCursor cursor) {
+        var sample = own(cursor).result;
+        if (sample == null) throw new IllegalStateException("foundation evidence is unfinished");
+        return sample;
     }
 
     public TimingSnapshot timings() {
@@ -374,6 +392,7 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
         if (closed) return;
         closed = true;
         active = null;
+        supportLayers.clear();
         // 独立采样器释放自身缓存，共享结果由会话工厂统一关闭。
         surfaceSampler.close();
         if (ownsCoarseCache) coarseCache.close();
@@ -405,7 +424,6 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
     private final class Cursor implements ColumnCursor {
         private final int x, z;
         private final BlockState[] support = new BlockState[NoiseSurfaceSampler.SUPPORT_STATES];
-        private BlockState firstSolid;
         private int groundTop = bounds.minY(), supportCount;
         private OptionalInt waterTop = OptionalInt.empty(), bedTop = OptionalInt.empty();
         private boolean censored;

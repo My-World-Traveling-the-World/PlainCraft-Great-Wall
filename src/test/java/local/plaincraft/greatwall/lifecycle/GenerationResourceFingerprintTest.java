@@ -3,6 +3,8 @@ package local.plaincraft.greatwall.lifecycle;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -60,6 +62,56 @@ class GenerationResourceFingerprintTest {
         var before = modFingerprint("1", "1");
         assertEquals(before, modFingerprint("2", "1"));
         assertNotEquals(before, modFingerprint("1", "2"));
+    }
+
+    @Test void bothPublishedPairsRetainTheirOriginalTerrainIdentityOnReopenAndReload() {
+        var prior = production("0.7.24", "0.1.2-local");
+        var next = production("0.7.25", "0.1.3-local");
+        String first = WorldRecipeGuard.fingerprint(prior);
+        String second = WorldRecipeGuard.fingerprint(next);
+        assertNotEquals(first, second);
+        for (var loaded : List.of(prior, next)) {
+            var actual = WorldRecipeGuard.fingerprint(loaded);
+            assertEquals(actual, GenerationResourceFingerprint.terrainHash(loaded, null));
+            for (String expected : List.of(first, second)) {
+                String selected = GenerationResourceFingerprint.terrainHash(loaded, expected);
+                assertEquals(expected, selected);
+                assertEquals(selected, GenerationResourceFingerprint.terrainHash(loaded, selected));
+                assertEquals(actual, WorldRecipeGuard.fingerprint(loaded));
+            }
+        }
+    }
+
+    @Test void compatibilityRequiresTheEntireInputAndTheReviewedPair() {
+        String expected = WorldRecipeGuard.fingerprint(production("0.7.24", "0.1.2-local"));
+        var current = production("0.7.25", "0.1.3-local");
+        for (String key : current.keySet()) {
+            var changed = new TreeMap<>(current);
+            changed.put(key, new JsonPrimitive("changed"));
+            assertNotEquals(expected, GenerationResourceFingerprint.terrainHash(changed, expected), key);
+            changed.remove(key);
+            assertNotEquals(expected, GenerationResourceFingerprint.terrainHash(changed, expected), key);
+        }
+        for (var other : List.of(production("0.7.26", "0.1.3-local"), production("0.7.25", "0.1.4-local"),
+                production("0.7.24", "0.1.3-local"), production("0.7.25", "0.1.2-local"))) {
+            assertNotEquals(expected, GenerationResourceFingerprint.terrainHash(other, expected));
+        }
+    }
+
+    private static TreeMap<String, JsonElement> production(String erdtree, String trek) {
+        var inputs = new TreeMap<String, JsonElement>();
+        GenerationResourceFingerprint.addGenerationMod(inputs, "plaincraft_erdtree_sanctuary", "", erdtree);
+        GenerationResourceFingerprint.addGenerationMod(inputs, "plaincraft_trek_structure_optimizer", "", trek);
+        GenerationResourceFingerprint.addGenerationMod(inputs, "terralith", "", "2.5");
+        inputs.put("resource:fixture:worldgen/settings.json",
+                JsonParser.parseString("{\"z\":[null,1e-8,2.00,false],\"a\":{\"x\":\"<水>&\\n\\\"\\u2028\"}}"));
+        inputs.put("structure:fixture:village", new JsonPrimitive("1".repeat(64)));
+        inputs.put("expanded:biome:fixture", JsonParser.parseString("[\"plains\",\"river\"]"));
+        inputs.put("seed", new JsonPrimitive(-7247934432407399965L));
+        inputs.put("river-water-rules", new JsonPrimitive("water-v1"));
+        inputs.put("tree-bounds-sha256", new JsonPrimitive("2".repeat(64)));
+        inputs.put("block-classification-sha256", new JsonPrimitive("3".repeat(64)));
+        return inputs;
     }
 
     private static String modFingerprint(String peerVersion, String terrainVersion) {

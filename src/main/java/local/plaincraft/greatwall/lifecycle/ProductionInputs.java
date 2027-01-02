@@ -2,7 +2,6 @@ package local.plaincraft.greatwall.lifecycle;
 
 import com.google.gson.JsonPrimitive;
 import java.io.IOException;
-import java.util.TreeMap;
 import local.plaincraft.greatwall.generation.TreeBoundsCatalog;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.BlockCatalog;
@@ -23,10 +22,14 @@ public record ProductionInputs(WorldBootstrap.Frozen bootstrap, BlockCatalog blo
     }
 
     public static ProductionInputs freeze(ServerLevel level, int templateVersion) throws IOException {
+        return freeze(level, templateVersion, null);
+    }
+
+    static ProductionInputs freeze(ServerLevel level, int templateVersion, String expectedTerrain) throws IOException {
         var blocks = new BlockCatalog(level.registryAccess());
         var trees = new TreeBoundsCatalog(level.registryAccess(),
                 level.registryAccess().registryOrThrow(Registries.CONFIGURED_FEATURE).stream().toList());
-        var inputs = new TreeMap<>(GenerationResourceFingerprint.captureProduction(level, level.getServer().getResourceManager()));
+        var inputs = GenerationResourceFingerprint.productionInputs(level, level.getServer().getResourceManager());
         inputs.put("block-classification-sha256", new JsonPrimitive(blocks.hash()));
         inputs.put("tree-bounds-sha256", new JsonPrimitive(trees.hash()));
         // 在服务端属主线程取得本世界的河流会话；真正查询仅发生在选轴线程的有限宏观格上。
@@ -34,7 +37,7 @@ public record ProductionInputs(WorldBootstrap.Frozen bootstrap, BlockCatalog blo
                 .isModLoaded("streamsreflowing"));
         // 预热半径只约束主轴查询域。永久配方识别实际水文规则，重载时也要核对。
         inputs.put("river-water-rules", new JsonPrimitive(riverWater.identity()));
-        String terrainHash = WorldRecipeGuard.fingerprint(inputs);
+        String terrainHash = GenerationResourceFingerprint.terrainHash(inputs, expectedTerrain);
         var frozen = CpuTerrainOracle.freeze(level, terrainHash, blocks);
         var catalog = local.plaincraft.greatwall.decay.PaletteResolver.load(level.getServer().getResourceManager());
         new local.plaincraft.greatwall.decay.PaletteResolver(0, catalog);
@@ -45,9 +48,7 @@ public record ProductionInputs(WorldBootstrap.Frozen bootstrap, BlockCatalog blo
         var root = new WorldBootstrap.Frozen(frozen.bounds(), terrainHash, paletteHash, templatesHash, frozen.sharedFactory(),
                 (oracle, cursor) -> {
                     if (!(oracle instanceof CpuTerrainOracle cpu)) throw new IllegalStateException("production foundation requires its private CPU oracle");
-                    var evidence = cpu.foundationEvidence(cursor);
-                    return evidence.size() == 3 && evidence.stream()
-                            .allMatch(spec -> blocks.flags(BlockCatalog.token(BlockCatalog.resolveState(spec), false)).support());
+                    return cpu.hasContinuousFoundation(cursor);
                 },RootStructureScreen.replacingOrdinaryBuildings(),
                 local.plaincraft.greatwall.compat.erdtree.SanctuaryAvoidance.of(level), riverWater);
         return new ProductionInputs(root, blocks, trees);

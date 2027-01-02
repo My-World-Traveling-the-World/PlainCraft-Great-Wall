@@ -87,13 +87,14 @@ public final class GreatWallLoadingProgressRenderer {
                 Math.max(0, right - PADDING - font.width(pct) - 6 - stageX),
                 heading);
 
-        y += LINE;
-        drawBand(graphics, x, y, innerWidth, layout.bandHeight(), snapshot);
-
-        y += layout.bandHeight() + 6;
-        drawStepper(graphics, x, y, innerWidth, snapshot);
-
-        drawDetails(graphics, font, x, y + LINE + 4, innerWidth, snapshot);
+        int bandY = y + LINE;
+        int stepperY = bandY + layout.bandHeight() + 6;
+        // 山景、城墙和进度节点只绘制矩形，按原覆盖顺序一次提交，前后文字各自结算。
+        graphics.drawManaged(() -> {
+            drawBand(graphics, x, bandY, innerWidth, layout.bandHeight(), snapshot);
+            drawStepper(graphics, x, stepperY, innerWidth, snapshot);
+        });
+        drawDetails(graphics, font, x, stepperY + LINE + 4, innerWidth, snapshot);
         graphics.flush();
         graphics.pose().popPose();
     }

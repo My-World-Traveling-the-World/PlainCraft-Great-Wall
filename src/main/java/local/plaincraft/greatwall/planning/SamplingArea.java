@@ -1,8 +1,12 @@
 package local.plaincraft.greatwall.planning;
 
+import it.unimi.dsi.fastutil.longs.Long2LongMap;
+import it.unimi.dsi.fastutil.longs.Long2LongMaps;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import java.util.*;
 import local.plaincraft.greatwall.geometry.FixedMath;
 import local.plaincraft.greatwall.model.WallTypes.Bounds;
+import local.plaincraft.greatwall.model.WallTypes.Point2q;
 
 /** 按矩形并集统计唯一地形列，不探测地形，也不为每个方块建立第二份集合。 */
 final class SamplingArea {
@@ -10,12 +14,45 @@ final class SamplingArea {
     private final List<Bounds> rectangles = new ArrayList<>();
 
     void add(ImportedSamplePath path) {
-        for (var p : path.points()) {
+        visit(path.points(), path.footprint(), rectangles::add);
+    }
+
+    private static void visit(List<Point2q> points, ImportedSamplingFootprint footprint,
+                              java.util.function.Consumer<Bounds> accept) {
+        for (var p : points) {
             int x = FixedMath.floorBlock(p.xQ8()), z = FixedMath.floorBlock(p.zQ8());
             int r = ImportedSamplingFootprint.RADIUS;
-            rectangles.add(new Bounds(x-r, 0, z-r, x+r+1, 1, z+r+1));
+            accept.accept(new Bounds(x-r, 0, z-r, x+r+1, 1, z+r+1));
         }
-        path.footprint().byStation().values().forEach(rectangles::addAll);
+        for (var boxes : footprint.byStation().values()) boxes.forEach(accept);
+    }
+
+    static long cellKey(int cellX, int cellZ) {
+        return ((long) cellX << 32) | (cellZ & 0xffffffffL);
+    }
+
+    /** 每段只建一次，全部切片借读。每个 8×8 方格只存一个 long，覆盖四个相邻噪声单元。 */
+    static Long2LongMap cellMasks(List<Point2q> points, ImportedSamplingFootprint footprint) {
+        if (footprint == null) return Long2LongMaps.EMPTY_MAP;
+        var masks = new Long2LongOpenHashMap();
+        visit(points, footprint, box -> {
+            int lastX = (box.maxXExclusive() - 1) >> 3;
+            int lastZ = (box.maxZExclusive() - 1) >> 3;
+            for (int cz = box.minZ() >> 3; cz <= lastZ; cz++) {
+                int fromZ = Math.max(0, box.minZ() - (cz << 3));
+                int toZ = Math.min(8, box.maxZExclusive() - (cz << 3));
+                for (int cx = box.minX() >> 3; cx <= lastX; cx++) {
+                    int fromX = Math.max(0, box.minX() - (cx << 3));
+                    int toX = Math.min(8, box.maxXExclusive() - (cx << 3));
+                    long row = (1L << toX) - (1L << fromX);
+                    long mask = 0;
+                    for (int z = fromZ; z < toZ; z++) mask |= row << (8 * z);
+                    long key = cellKey(cx, cz);
+                    masks.put(key, masks.get(key) | mask);
+                }
+            }
+        });
+        return Long2LongMaps.unmodifiable(masks);
     }
 
     int finish() {

@@ -55,15 +55,24 @@ public final class RootSearchCache {
     public static Optional<Entry> read(Path worldDirectory, Identity expected) {
         java.util.Objects.requireNonNull(worldDirectory, "worldDirectory");
         java.util.Objects.requireNonNull(expected, "expected");
+        return readChecked(worldDirectory).filter(entry -> entry.identity().equals(expected));
+    }
+
+    /** 仅用于建档中断后选择待核对的发行版。复用主轴前仍由 read 核对完整身份。 */
+    static Optional<String> terrainHint(Path worldDirectory, long seed, String dimension) {
+        return readChecked(worldDirectory).map(Entry::identity)
+                .filter(identity -> identity.seed() == seed && identity.dimension().equals(dimension))
+                .map(Identity::terrainHash);
+    }
+
+    private static Optional<Entry> readChecked(Path worldDirectory) {
         Path path = file(worldDirectory);
         if (!Files.isRegularFile(path)) return Optional.empty();
         try {
             String text = Files.readString(path, StandardCharsets.UTF_8);
             var json = GSON.parse(text);
             if (json == null) return Optional.empty();
-            var entry = fromJson(json);
-            if (entry == null || !entry.identity().equals(expected)) return Optional.empty();
-            return Optional.of(entry);
+            return Optional.ofNullable(fromJson(json));
         } catch (IOException | RuntimeException unreadable) {
             return Optional.empty();
         }

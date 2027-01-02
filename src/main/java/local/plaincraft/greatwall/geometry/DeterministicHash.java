@@ -1,10 +1,15 @@
 package local.plaincraft.greatwall.geometry;
 
+import java.io.BufferedWriter;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.io.OutputStreamWriter;
+import java.io.Writer;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
@@ -44,6 +49,27 @@ public final class DeterministicHash {
         return HexFormat.of().formatHex(digest(Objects.requireNonNull(canonical, "canonical")));
     }
 
+    @FunctionalInterface
+    public interface TextSource {
+        void writeTo(Writer out) throws IOException;
+    }
+
+    /** 大型注册表和数据包按原 UTF-8 字节流计算摘要，避免同时保留整份文本与编码副本。 */
+    public static String sha256Text(TextSource source) {
+        return sha256Text(OutputStream.nullOutputStream(), source);
+    }
+
+    public static String sha256Text(OutputStream copy, TextSource source) {
+        var digest = sha256Digest();
+        var sink = new DigestOutputStream(copy, digest);
+        try (var writer = new BufferedWriter(new OutputStreamWriter(sink, StandardCharsets.UTF_8))) {
+            source.writeTo(writer);
+        } catch (IOException impossible) {
+            throw new AssertionError("memory encoding failed", impossible);
+        }
+        return HexFormat.of().formatHex(digest.digest());
+    }
+
     public static UUID entityUuid(SiteId site, int slot) {
         Objects.requireNonNull(site, "site");
         if (slot < 0) throw new IllegalArgumentException("slot must be nonnegative");
@@ -72,8 +98,12 @@ public final class DeterministicHash {
     }
 
     private static byte[] digest(byte[] bytes) {
+        return sha256Digest().digest(bytes);
+    }
+
+    public static MessageDigest sha256Digest() {
         try {
-            return MessageDigest.getInstance("SHA-256").digest(bytes);
+            return MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException impossible) {
             throw new AssertionError("JDK lacks SHA-256", impossible);
         }

@@ -5,6 +5,21 @@ import org.junit.jupiter.api.Test;
 
 /** 验证通道数由硬件与明确覆盖参数决定，并保持上下限。 */
 final class LanePolicyTest {
+    @Test void heapPressureLimitsAdmissionsAndKeepsExistingLanesUsable() {
+        String name = "plaincraft.autotune.heapPressure";
+        String old = System.getProperty(name);
+        try {
+            int[] expected = {14, 10, 7, 2, 14};
+            for (int phase = 0; phase < expected.length; phase++) {
+                System.setProperty(name, Integer.toString(phase % 4));
+                assertEquals(expected[phase], LanePolicy.availableLanes(14));
+                assertEquals(2, LanePolicy.availableLanes(2));
+            }
+        } finally {
+            if (old == null) System.clearProperty(name); else System.setProperty(name, old);
+        }
+    }
+
     @Test void derivedPolicyStaysWithinDocumentedBounds() {
         var policy = LanePolicy.resolve();
         assertTrue(policy.startupLaneCount() >= LanePolicy.MIN_LANES,

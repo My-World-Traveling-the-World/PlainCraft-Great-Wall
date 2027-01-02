@@ -154,8 +154,20 @@ public final class WorldBootstrap implements AutoCloseable {
 
     /** 在服务端准备世界时冻结原版注册表和跨模组输入。 */
     public void prepareLevelsEntered(ServerLevel level) {
-        try { prepareLevelsEntered(level, ProductionInputs.freeze(level, configuration().join().templateVersion()).bootstrap()); }
+        try { prepareLevelsEntered(level, freezeInputs(level).bootstrap()); }
         catch (IOException error) { throw new WallFailure(FailureCode.IO_FAILED, "production input freeze failed", error); }
+    }
+
+    ProductionInputs freezeInputs(ServerLevel level) throws IOException {
+        var selection = authorized.join();
+        String expected = selection.saved().map(WorldRecipe::terrainHash).orElse(null);
+        if (expected == null) {
+            var directory = worldDirectory();
+            if (directory != null) expected = RootSearchCache.terrainHint(directory, seed,
+                    level.dimension().location().toString()).orElse(null);
+        }
+        // 在创建原生采样工厂以前选定摘要，确保采样通道、规划器和持久缓存共用原有身份。
+        return ProductionInputs.freeze(level, selection.config().templateVersion(), expected);
     }
 
     public void prepareLevelsEntered(ServerLevel level, Frozen inputs) {

@@ -57,10 +57,26 @@ public final class LanePolicy {
     private static int memoryBudgetLanes() {
         long heapGiB = Math.max(1L,
                 Math.max(512L, Runtime.getRuntime().maxMemory() / (1024L * 1024L)) / 1024L);
+        // Extra sampler lanes require a live post-GC signal. Keep the original
+        // allocation on smaller heaps and on clients without the monitor.
+        if (heapGiB >= 8L && heapGiB <= 16L
+                && Integer.getInteger("plaincraft.autotune.heapPressure", -1) == 0) {
+            return Math.min(MAX_LANES, Math.max(8, Runtime.getRuntime().availableProcessors() - 2));
+        }
         return heapGiB <= 4L ? 4
                 : heapGiB <= 8L ? 8
                 : heapGiB <= 16L ? 12
                 : MAX_LANES;
+    }
+
+    /** Limit new work at batch boundaries without invalidating a lane's owned cursor. */
+    public static int availableLanes(int allocated) {
+        return switch (Integer.getInteger("plaincraft.autotune.heapPressure", 0)) {
+            case 1 -> Math.max(MIN_LANES, allocated * 3 / 4);
+            case 2 -> Math.max(MIN_LANES, allocated / 2);
+            case 3 -> MIN_LANES;
+            default -> allocated;
+        };
     }
 
     /** 返回默认硬件预算下可创建的通道数量，供 StageBudget 使用同一并发口径。 */

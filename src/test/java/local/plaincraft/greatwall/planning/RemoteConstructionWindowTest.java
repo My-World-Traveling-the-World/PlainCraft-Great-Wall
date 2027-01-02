@@ -12,6 +12,7 @@ import local.plaincraft.greatwall.model.PlanLease;
 import local.plaincraft.greatwall.model.WallRecipeRules;
 import local.plaincraft.greatwall.model.WallTypes.*;
 import local.plaincraft.greatwall.terrain.AnalyticTerrainOracle;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -19,6 +20,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 正式全窗定高器与逐段精采输入的后台接缝回归。 */
 class RemoteConstructionWindowTest {
+    @BeforeAll static void bootstrap() { ImportedProductionPlanTest.bootstrap(); }
+
     @ParameterizedTest @EnumSource(value = SiteKind.class, names = {"GATE", "PASS"})
     void aRemoteCliffCanWithdrawThePreviousGateAndRepublishItsSegment(SiteKind kind) {
         var base = AuthoredAccessTest.recipe(WallRecipeRules.LANDMARKS);

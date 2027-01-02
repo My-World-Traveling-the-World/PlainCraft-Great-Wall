@@ -21,6 +21,22 @@ class PlanningColumnViewTest {
         return AnalyticTerrainOracle.water(waterTop, bed);
     }
 
+    @Test void publishedColumnHashesKeepThePreviousPropertyAndSupportEncoding() {
+        var state = new BlockSpec("minecraft:oak_stairs", Map.of("waterlogged", "true", "facing", "south"));
+        var layer = new SupportLayer(state, false);
+        var shelf = new ColumnSample(62, OptionalInt.of(65), OptionalInt.of(62), "minecraft:river",
+                Quality.REFERENCE, false, List.of(layer, layer, layer));
+        for (var sample : List.of(dry(60), wet(73, 59), shelf,
+                new ColumnSample(80, OptionalInt.empty(), OptionalInt.empty(), "minecraft:plains", Quality.COARSE, true))) {
+            var legacy = "-12:45:" + sample.groundTopY() + ":" + sample.waterTopY() + ":" + sample.bedTopY()
+                    + ":" + sample.quality() + ":" + sample.upperCensored() + ":" + sample.foundationSupport().stream()
+                    .map(s -> s.state().id() + new java.util.TreeMap<>(s.state().properties()) + ":" + s.solidSupport()).toList();
+            var expected = local.plaincraft.greatwall.geometry.DeterministicHash.sha256(
+                    legacy.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            assertEquals(expected, new PlanningColumnView(-12, 45, sample).hash());
+        }
+    }
+
     @Test void dryColumnProbesAsSupported() {
         var view = new PlanningColumnView(1000, 0, dry(60));
         var result = new SurfaceProbe().probe(view, 90, BOUNDS);

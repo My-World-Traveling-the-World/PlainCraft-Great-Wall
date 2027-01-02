@@ -425,7 +425,7 @@ final class ProductionSession implements AutoCloseable {
         var level = levels.get("minecraft:overworld");
         if (level == null) throw new IllegalStateException("overworld LOAD has not been recorded");
         try {
-            var frozen = ProductionInputs.freeze(level, bootstrap.configuration().join().templateVersion());
+            var frozen = bootstrap.freezeInputs(level);
             frozenInputs = frozen;
             WholeStructureRemoval.configure(level, frozen.bootstrap().sanctuaryAvoidance());
             if (server.getWorldData().overworldData().isInitialized() && !bootstrap.diagnostics().containsKey("spawn-chosen")) {
@@ -741,7 +741,8 @@ final class ProductionSession implements AutoCloseable {
             rejectReload("重载发生在长城配方就绪之前");
             return;
         }
-        try (var comparison = ProductionInputs.freeze(snapshot.level(), snapshot.recipe().config().templateVersion())) {
+        try (var comparison = ProductionInputs.freeze(snapshot.level(), snapshot.recipe().config().templateVersion(),
+                snapshot.recipe().terrainHash())) {
             var next = comparison.bootstrap();
             if (!snapshot.recipe().terrainHash().equals(next.terrainHash())
                     || !snapshot.recipe().paletteHash().equals(next.paletteHash())

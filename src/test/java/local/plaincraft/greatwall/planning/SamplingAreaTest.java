@@ -34,6 +34,16 @@ class SamplingAreaTest {
         var path=new ImportedSamplePath(null,points,List.of(0L,256L,512L,768L),footprint);
         var cells=new HashSet<Long>();
         for (int i=0;i<points.size();i++) for (var t:footprint.section(path,i,i*256L)) cells.add(key(t.x(),t.z()));
+        var masked = new HashSet<Long>();
+        for (var entry : path.cellMasks().long2LongEntrySet()) {
+            int baseX = (int) (entry.getLongKey() >> 32) * 8;
+            int baseZ = (int) entry.getLongKey() * 8;
+            for (int i = 0; i < 64; i++) {
+                int x = baseX + i % 8, z = baseZ + i / 8;
+                if ((path.mask8x8(x, z) & (1L << i)) != 0) masked.add(key(x, z));
+            }
+        }
+        assertEquals(cells, masked);
         var area=new SamplingArea();
         area.add(path); area.add(path);
         assertTrue(cells.size()>1000, "先证明实际有非空墙带和宽附件");

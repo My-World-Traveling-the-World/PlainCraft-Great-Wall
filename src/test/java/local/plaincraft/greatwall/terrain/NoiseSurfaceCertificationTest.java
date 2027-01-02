@@ -9,6 +9,7 @@ import net.minecraft.data.registries.VanillaRegistries;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterLists;
+import net.minecraft.world.level.levelgen.DensityFunction;
 import net.minecraft.world.level.levelgen.DensityFunctions;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
@@ -160,6 +161,127 @@ class NoiseSurfaceCertificationTest {
             assertEquals(states, sampler.scannedStates(), "精采不得再计算已认证的四层支撑及其上方空气");
             assertEquals(cells, sampler.scannedCells());
         } finally { sampler.close(); }
+    }
+
+    @Test void maskedEdgesReuseOnlyCertifiedColumnsAndFillMissingSeamColumnsFromTheTop() {
+        var settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS)
+                .getOrThrow(NoiseGeneratorSettings.OVERWORLD).value();
+        var random = RandomState.create(settings, registries.lookupOrThrow(Registries.NOISE), -286747615445546L);
+        var noise = settings.noiseSettings();
+        var fluids = NoiseSurfaceSampler.fluidPicker(settings);
+        var dense = new NoiseSurfaceSampler(random, noise, settings, fluids);
+        var edge = new NoiseSurfaceSampler(random, noise, settings, fluids);
+        try {
+            long mask = 0L;
+            for (int i = 0; i < 4; i++) mask |= 1L << ((-2852 + i & 7) + (624 + i & 7) * 8);
+            for (int i = 0; i < 4; i++) {
+                int x = -2852 + i, z = 624 + i;
+                var expected = dense.column(x, z);
+                var actual = edge.column(x, z, mask);
+                assertEquals(expected.surface(), actual.surface());
+                assertEquals(expected.solid(), actual.solid());
+                assertArrayEquals(expected.support(), actual.support());
+            }
+            assertTrue(edge.scannedStates() < dense.scannedStates() / 2);
+            long scanned = edge.scannedStates();
+            assertEquals(dense.worldSurface(-2852, 624), edge.routeColumn(-2852, 624).surface());
+            assertEquals(scanned, edge.scannedStates());
+            for (int z = 624; z < 628; z++) for (int x = -2852; x < -2848; x++) {
+                assertEquals(dense.worldSurface(x, z), edge.worldSurface(x, z));
+                assertEquals(dense.solidTop(x, z), edge.solidTop(x, z));
+                assertArrayEquals(dense.supportColumn(x, z), edge.supportColumn(x, z));
+            }
+            assertEquals(dense.scannedStates(), edge.scannedStates());
+            assertEquals(12, edge.routeMisses());
+        } finally { dense.close(); edge.close(); }
+    }
+
+    @Test void fullyOccupiedTilesMatchIndependentCellsForEverySurfaceWaterAndSupportLayer() {
+        for (var key : java.util.List.of(NoiseGeneratorSettings.OVERWORLD, NoiseGeneratorSettings.AMPLIFIED)) {
+            var settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(key).value();
+            var random = RandomState.create(settings, registries.lookupOrThrow(Registries.NOISE), -286747615445546L);
+            var noise = settings.noiseSettings();
+            var fluids = NoiseSurfaceSampler.fluidPicker(settings);
+            var dense = new NoiseSurfaceSampler(random, noise, settings, fluids);
+            var tiled = new NoiseSurfaceSampler(random, noise, settings, fluids);
+            try {
+                for (int[] origin : new int[][]{{-2856, 624}, {3296, -4200}, {-8, -8}, {0, 0}}) {
+                    // 逆序从右下角开始，覆盖区块中部、边界及负坐标。
+                    for (int z = origin[1] + 7; z >= origin[1]; z--) for (int x = origin[0] + 7; x >= origin[0]; x--) {
+                        var expected = dense.column(x, z);
+                        var actual = tiled.column(x, z, -1L);
+                        assertEquals(expected.surface(), actual.surface());
+                        assertEquals(expected.solid(), actual.solid());
+                        assertArrayEquals(expected.support(), actual.support());
+                    }
+                }
+                assertEquals(16, tiled.cacheMisses());
+                assertEquals(dense.scannedStates(), tiled.scannedStates());
+            } finally { dense.close(); tiled.close(); }
+        }
+    }
+
+    @Test void adjacentFullCellsShareNineCornerProfilesInsteadOfFillingSixteen() {
+        var original = registries.lookupOrThrow(Registries.NOISE_SETTINGS)
+                .getOrThrow(NoiseGeneratorSettings.OVERWORLD).value();
+        var gradient = DensityFunctions.yClampedGradient(64, 65, 1, -1);
+        var counted = new DensityFunction.SimpleFunction() {
+            int profiles;
+            @Override public double compute(FunctionContext point) { return gradient.compute(point); }
+            @Override public void fillArray(double[] values, ContextProvider context) {
+                profiles++;
+                gradient.fillArray(values, context);
+            }
+            @Override public double minValue() { return gradient.minValue(); }
+            @Override public double maxValue() { return gradient.maxValue(); }
+            @Override public net.minecraft.util.KeyDispatchDataCodec<? extends DensityFunction> codec() {
+                return gradient.codec();
+            }
+        };
+        var source = original.noiseRouter();
+        var router = new NoiseRouter(source.barrierNoise(), source.fluidLevelFloodednessNoise(),
+                source.fluidLevelSpreadNoise(), source.lavaNoise(), source.temperature(), source.vegetation(),
+                source.continents(), source.erosion(), source.depth(), source.ridges(), gradient,
+                DensityFunctions.interpolated(counted), source.veinToggle(), source.veinRidged(), source.veinGap());
+        var settings = new NoiseGeneratorSettings(NoiseSettings.create(-64, 2048, 1, 2), original.defaultBlock(),
+                original.defaultFluid(), router, original.surfaceRule(), original.spawnTarget(), original.seaLevel(),
+                original.disableMobGeneration(), false, false, original.useLegacyRandomSource());
+        var random = RandomState.create(settings, registries.lookupOrThrow(Registries.NOISE), 20261224L);
+        for (long mask : new long[]{0L, -1L}) {
+            counted.profiles = 0;
+            var sampler = new NoiseSurfaceSampler(random, settings.noiseSettings(), settings, NoiseSurfaceSampler.fluidPicker(settings));
+            try {
+                for (int z = -8; z < 0; z++) for (int x = -8; x < 0; x++) sampler.column(x, z, mask);
+                assertEquals(mask == 0L ? 16 : 9, counted.profiles);
+            } finally { sampler.close(); }
+        }
+    }
+
+    @Test void slicesArePrivateToEachLaneAndReusedOnlyAfterAChunkFinishes() {
+        var lane = new NoiseSlices();
+        var first = lane.allocate(264, 1);
+        var next = lane.allocate(264, 1);
+        assertEquals(2, first.length);
+        assertEquals(265, first[0].length);
+        assertNotSame(first, next);
+        assertNotSame(first[0], first[1]);
+        assertNotSame(first[0], new NoiseSlices().allocate(264, 1)[0]);
+        first[0][264] = 25;
+        first[1][0] = -3;
+        lane.beginChunk();
+        assertSame(first, lane.allocate(264, 1));
+        assertEquals(0.0, first[0][264]);
+        assertEquals(0.0, first[1][0]);
+        assertSame(next, lane.allocate(264, 1));
+        lane.beginChunk();
+        var square = lane.allocate(264, 2);
+        assertEquals(3, square.length);
+        lane.beginChunk();
+        assertSame(first, lane.allocate(264, 1));
+        lane.beginChunk();
+        assertEquals(49, lane.allocate(48, 1)[0].length);
+        lane.clear();
+        assertNotSame(first, lane.allocate(264, 1));
     }
 
     @Test void sparseAndDenseSweepsCanReuseAquiferProbesWithoutSharingFinishedColumns() {

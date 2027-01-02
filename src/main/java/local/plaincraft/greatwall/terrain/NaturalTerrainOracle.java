@@ -16,6 +16,8 @@ public interface NaturalTerrainOracle extends AutoCloseable {
         return sample.waterTopY().orElse(sample.groundTopY());
     }
     ColumnCursor begin(int x, int z, SampleKind kind);
+    /** 精采时提供所在 8×8 方格同段所需的列，位号为局部 X + 8 * 局部 Z，零表示未知。 */
+    default ColumnCursor beginFine(int x, int z, long mask8x8) { return begin(x, z, SampleKind.REFERENCE); }
     /** 选线按单列索取完整天然证据；不区分稀疏请求的实现沿用正式采样。 */
     default ColumnCursor beginRoute(int x, int z) { return begin(x, z, SampleKind.REFERENCE); }
     WorkState advance(ColumnCursor cursor, int primitiveLimit);

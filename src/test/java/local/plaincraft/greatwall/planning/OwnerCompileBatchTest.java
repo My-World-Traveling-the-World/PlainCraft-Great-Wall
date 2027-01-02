@@ -8,6 +8,27 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class OwnerCompileBatchTest {
+    @Test void shrinkingBatchPublishesEveryOwnerInOrderAndRestoresCapacity() {
+        String key = "plaincraft.autotune.heapPressure";
+        String old = System.setProperty(key, "0");
+        var order = new java.util.ArrayList<Integer>();
+        try (var batch = new OwnerCompileBatch<Integer>(64, 8, new CompileCancellation(), order::add)) {
+            for (int i = 0; i < 96; i++) {
+                if (i == 11) System.setProperty(key, "2");
+                if (i == 19) System.setProperty(key, "3");
+                if (i == 32) System.setProperty(key, "0");
+                int owner = i;
+                batch.add(() -> owner);
+                if (i == 11 || i == 31) assertEquals(i + 1, batch.emitted());
+            }
+            batch.drain();
+            assertEquals(64, batch.peak());
+            assertEquals(java.util.stream.IntStream.range(0, 96).boxed().toList(), order);
+        } finally {
+            if (old == null) System.clearProperty(key); else System.setProperty(key, old);
+        }
+    }
+
     @Test void firstPlanIsPublishedOnTheOwnerWhileTheSecondIsStillCompiling() {
         var secondStarted = new CountDownLatch(1);
         var firstPublished = new CountDownLatch(1);
