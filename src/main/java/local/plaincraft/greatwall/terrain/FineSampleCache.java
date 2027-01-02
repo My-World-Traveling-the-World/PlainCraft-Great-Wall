@@ -12,6 +12,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -41,20 +42,20 @@ public final class FineSampleCache {
     }
 
     private static final int MAGIC = 0x50475743; // 文件魔数对应 ASCII 标识 PGWC。
-    private static final int FORMAT = 4;
+    private static final int FORMAT = 5;
+    private static final int LIMITED_DEPTH_FORMAT = 4;
+    private static final int EXTENDED_LENGTH = 255;
     private static final int SHALLOW_FORMAT = 3;
     private static final int MAX_ENTRIES = 8_000_000;
     private static final int MAX_BIOMES = 65_536;
     private static final int NO_Y = Integer.MIN_VALUE;
-    /** 只在读取旧缓存时标记需补探的水下薄壳，写回时仅保留重采结果。 */
-    private static final byte RESAMPLE = -1;
     private static final Quality[] QUALITIES = Quality.values();
     private static final Object[] FILE_LOCKS = new Object[64];
     static { Arrays.setAll(FILE_LOCKS, ignored -> new Object()); }
 
     /** 无文件缓存，每次查询均未命中，写入时直接返回。 */
     private static final FineSampleCache NONE = new FineSampleCache(null, null, new long[0], new int[0],
-            new int[0], new int[0], new byte[0], new byte[0], new String[0]);
+            new int[0], new int[0], new byte[0], new String[0]);
 
     private final Path file;
     private final String identity;
@@ -64,7 +65,7 @@ public final class FineSampleCache {
     private final int[] bedTopY;
     private final int[] biomeIndex;
     private final byte[] quality;
-    private final byte[] extraDepth;
+    private final BitSet resample;
     private final String[] biomes;
     /** 三层原始状态用字典索引保存，避免逐列重复持有相同方块属性。 */
     private final int[] supportIndex;
@@ -75,7 +76,7 @@ public final class FineSampleCache {
     private final java.util.concurrent.atomic.LongAdder misses = new java.util.concurrent.atomic.LongAdder();
 
     private FineSampleCache(Path file, String identity, long[] keys, int[] groundTopY, int[] waterTopY,
-                            int[] bedTopY, byte[] quality, byte[] extraDepth, int[] biomeIndex, String[] biomes,
+                            int[] bedTopY, byte[] quality, BitSet resample, int[] biomeIndex, String[] biomes,
                             int[] supportIndex, byte[] supportMask, SupportLayer[] supportLayers,
                             java.util.Map<Integer, int[]> extraSupport) {
         this.file = file;
@@ -85,7 +86,7 @@ public final class FineSampleCache {
         this.waterTopY = waterTopY;
         this.bedTopY = bedTopY;
         this.quality = quality;
-        this.extraDepth = extraDepth;
+        this.resample = resample;
         this.biomeIndex = biomeIndex;
         this.biomes = biomes;
         this.supportIndex = supportIndex;
@@ -95,8 +96,8 @@ public final class FineSampleCache {
     }
 
     private FineSampleCache(Path file, String identity, long[] keys, int[] groundTopY, int[] waterTopY,
-                            int[] bedTopY, byte[] quality, byte[] flags, String[] biomes) {
-        this(file, identity, keys, groundTopY, waterTopY, bedTopY, quality, flags, new int[0], biomes,
+                            int[] bedTopY, byte[] quality, String[] biomes) {
+        this(file, identity, keys, groundTopY, waterTopY, bedTopY, quality, new BitSet(), new int[0], biomes,
                 new int[0], new byte[0], new SupportLayer[0], java.util.Map.of());
     }
 
@@ -121,7 +122,7 @@ public final class FineSampleCache {
 
     private static FineSampleCache loadLocked(Path file, String identity) {
         var empty = new FineSampleCache(file, identity, new long[0], new int[0], new int[0], new int[0],
-                new byte[0], new byte[0], new String[0]);
+                new byte[0], new String[0]);
         if (!Files.isRegularFile(file)) return empty;
         var checksum = new java.util.zip.CRC32C();
         try (var source = new DataInputStream(Files.newInputStream(file))) {
@@ -134,7 +135,7 @@ public final class FineSampleCache {
                 return empty;
             }
             int format = in.readInt();
-            if (format != FORMAT && format != SHALLOW_FORMAT) {
+            if (format < SHALLOW_FORMAT || format > FORMAT) {
                 GreatWallMod.LOGGER.info("[GreatWall:S1C] fine sample cache {} is format {} (expected {}); ignoring",
                         file, format, FORMAT);
                 return empty;
@@ -160,7 +161,7 @@ public final class FineSampleCache {
             var water = new int[count];
             var bed = new int[count];
             var quality = new byte[count];
-            var extraDepth = new byte[count];
+            var resample = new BitSet();
             var extraSupport = new HashMap<Integer, int[]>();
             var biomeIndex = new int[count];
             var supportIndex = new int[Math.multiplyExact(count, 3)];
@@ -172,9 +173,11 @@ public final class FineSampleCache {
                 bed[i] = in.readInt();
                 quality[i] = in.readByte();
                 if (quality[i] != Quality.REFERENCE.ordinal()) throw new IOException("non-reference sample quality");
-                // 文件始终只含未截断的参考列，v4 将原来的零字节用于记录三层以下的实测长度。
+                // 短列沿用单字节，只有超长剖面额外记录真实长度。
                 int extra = in.readUnsignedByte();
-                if (extra > ColumnSample.MAX_SUPPORT_DEPTH - 3 || format == SHALLOW_FORMAT && extra != 0)
+                if (format == FORMAT && extra == EXTENDED_LENGTH) extra = in.readInt();
+                if (extra < 0 || extra > fileSize / Integer.BYTES
+                        || format == LIMITED_DEPTH_FORMAT && extra > 61 || format == SHALLOW_FORMAT && extra != 0)
                     throw new IOException("invalid foundation extension");
                 biomeIndex[i] = in.readInt();
                 if (biomeIndex[i] < 0 || biomeIndex[i] >= biomeCount) throw new EOFException("biome index");
@@ -182,11 +185,10 @@ public final class FineSampleCache {
                 supportMask[i] = in.readByte();
                 if (supportMask[i] < 0 || supportMask[i] > 7) throw new IOException("support flags");
                 boolean thinBed = water[i] > ground[i] && supportMask[i] != 7;
-                if (format == SHALLOW_FORMAT && thinBed) {
-                    extraDepth[i] = RESAMPLE;
+                if (format < FORMAT && thinBed && extra == 0) {
+                    resample.set(i);
                 } else if (extra != 0) {
                     if (!thinBed || supportIndex[i * 3] == -1) throw new IOException("unexpected deep support");
-                    extraDepth[i] = (byte) extra;
                     var indices = new int[extra];
                     for (int j = 0; j < extra; j++) indices[j] = in.readInt();
                     extraSupport.put(i, indices);
@@ -235,7 +237,7 @@ public final class FineSampleCache {
             if (source.readLong() != actual || source.read() != -1)
                 throw new IOException("sample cache CRC/length mismatch");
             GreatWallMod.LOGGER.info("[GreatWall:S1C] FINE_SAMPLE_CACHE loaded columns={} file={}", count, file);
-            return new FineSampleCache(file, identity, keys, ground, water, bed, quality, extraDepth, biomeIndex, biomes,
+            return new FineSampleCache(file, identity, keys, ground, water, bed, quality, resample, biomeIndex, biomes,
                     supportIndex, supportMask, supportLayers, extraSupport);
         } catch (IOException | RuntimeException e) {
             GreatWallMod.LOGGER.warn("[GreatWall:S1C] fine sample cache {} could not be read ({}); probing every column",
@@ -296,7 +298,7 @@ public final class FineSampleCache {
     /** 返回指定方块列的缓存结果，未命中时返回 null。 */
     public ColumnSample get(int x, int z) {
         int index = Arrays.binarySearch(keys, pack(x, z));
-        if (index < 0 || extraDepth[index] == RESAMPLE) {
+        if (index < 0 || resample.get(index)) {
             misses.increment();
             return null;
         }
@@ -309,10 +311,11 @@ public final class FineSampleCache {
         OptionalInt bed = bedTopY[index] == NO_Y ? OptionalInt.empty() : OptionalInt.of(bedTopY[index]);
         List<SupportLayer> support = supportIndex[index * 3] == -1 ? List.of()
                 : List.of(support(index, 0), support(index, 1), support(index, 2));
-        if (extraDepth[index] > 0) {
-            var all = new ArrayList<SupportLayer>(3 + extraDepth[index]);
+        int[] extra = extraSupport.get(index);
+        if (extra != null) {
+            var all = new ArrayList<SupportLayer>(3 + extra.length);
             all.addAll(support);
-            for (int layer : extraSupport.get(index)) all.add(supportLayers[layer]);
+            for (int layer : extra) all.add(supportLayers[layer]);
             support = all;
         }
         return new ColumnSample(groundTopY[index], water, bed, biomes[biomeIndex[index]],
@@ -373,7 +376,8 @@ public final class FineSampleCache {
                     biomeTable.put(biome, biomeNames.size());
                     biomeNames.add(biome);
                 }
-                for (int layer = 0; layer < 3 + columns.extraDepth(); layer++) {
+                int depth = 3 + columns.extraDepth();
+                for (int layer = 0; layer < depth; layer++) {
                     var state = columns.support(layer);
                     if (state != null && !supportTable.containsKey(state)) {
                         supportTable.put(state, supportNames.size());
@@ -399,14 +403,16 @@ public final class FineSampleCache {
                     out.writeInt(columns.water());
                     out.writeInt(columns.bed());
                     out.writeByte(Quality.REFERENCE.ordinal());
-                    out.writeByte(columns.extraDepth());
+                    int extra = columns.extraDepth();
+                    out.writeByte(Math.min(extra, EXTENDED_LENGTH));
+                    if (extra >= EXTENDED_LENGTH) out.writeInt(extra);
                     out.writeInt(biomeTable.get(columns.biome()));
                     for (int layer = 0; layer < 3; layer++) {
                         var state = columns.support(layer);
                         out.writeInt(state == null ? -1 : supportTable.get(state));
                     }
                     out.writeByte(columns.supportMask());
-                    for (int layer = 3; layer < 3 + columns.extraDepth(); layer++) {
+                    for (int layer = 3; layer < 3 + extra; layer++) {
                         var value = columns.deepLayer(layer);
                         out.writeInt(supportTable.get(value.state()) * 2 + (value.solidSupport() ? 1 : 0));
                     }
@@ -453,8 +459,7 @@ public final class FineSampleCache {
         }
 
         boolean next() {
-            while (nextCommitted < committed.keys.length && committed.extraDepth[nextCommitted] == RESAMPLE)
-                nextCommitted++;
+            nextCommitted = committed.resample.nextClearBit(nextCommitted);
             if (nextCommitted == committed.keys.length && nextFresh == fresh.size()) return false;
             if (nextCommitted < committed.keys.length && (nextFresh == fresh.size()
                     || committed.keys[nextCommitted] < pack(fresh.get(nextFresh).x(), fresh.get(nextFresh).z()))) {
@@ -479,7 +484,9 @@ public final class FineSampleCache {
             return sample == null ? committed.biomes[committed.biomeIndex[currentCommitted]] : sample.biomeKey();
         }
         int extraDepth() {
-            return sample == null ? committed.extraDepth[currentCommitted] : Math.max(0, sample.foundationSupport().size() - 3);
+            if (sample != null) return Math.max(0, sample.foundationSupport().size() - 3);
+            var extra = committed.extraSupport.get(currentCommitted);
+            return extra == null ? 0 : extra.length;
         }
         SupportLayer deepLayer(int layer) {
             return sample != null ? sample.foundationSupport().get(layer)

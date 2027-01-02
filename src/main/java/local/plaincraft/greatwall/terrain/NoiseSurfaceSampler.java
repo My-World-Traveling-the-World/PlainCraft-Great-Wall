@@ -4,7 +4,6 @@ import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import java.util.Arrays;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
-import local.plaincraft.greatwall.model.WallTypes.ColumnSample;
 import net.minecraft.core.QuartPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.Blocks;
@@ -349,14 +348,17 @@ final class NoiseSurfaceSampler {
                                 int depth = supportDepth[index];
                                 if (depth >= SUPPORT_STATES) {
                                     // 只在水底支撑不足时延长当前扫描，不重建噪声单元、不改变实测海床高度。
-                                    boolean finished = bearing == null || worldSurface[index] <= solidTop[index]
-                                            || depth == SUPPORT_STATES && stable(layers, 0)
-                                            || stable(layers, depth - 3) || depth == ColumnSample.MAX_SUPPORT_DEPTH;
-                                    if (finished || blockY == minY) {
+                                    boolean shallow = bearing == null || worldSurface[index] <= solidTop[index]
+                                            || depth == SUPPORT_STATES && stable(layers, 0);
+                                    boolean anchored = !shallow && stable(layers, depth - 3);
+                                    if (shallow || anchored || blockY == minY || state.is(Blocks.LAVA)) {
                                         next &= ~0x04;
-                                        if (depth < layers.length) support[index] = Arrays.copyOf(layers, depth);
-                                    } else if (depth == SUPPORT_STATES) {
-                                        support[index] = Arrays.copyOf(layers, ColumnSample.MAX_SUPPORT_DEPTH);
+                                        // 到底仍无承重面的列只保留浅层证据，避免缓存整条空腔。
+                                        int keep = anchored ? depth : SUPPORT_STATES;
+                                        if (keep < layers.length) support[index] = Arrays.copyOf(layers, keep);
+                                    } else if (depth == layers.length) {
+                                        int remaining = blockY - minY;
+                                        support[index] = Arrays.copyOf(layers, depth + Math.min(depth, remaining));
                                     }
                                 }
                             }

@@ -205,8 +205,6 @@ public final class WallTypes {
     public record ColumnSample(int groundTopY, OptionalInt waterTopY,
             OptionalInt bedTopY, String biomeKey, Quality quality, boolean upperCensored,
             List<SupportLayer> foundationSupport) {
-        /** 水下薄壳可在同一次精采中向下找一段连续实心层。 */
-        public static final int MAX_SUPPORT_DEPTH = 64;
         /** 高度预测和没有承重取证的调用方保留缺证，不能据高度合成石层。 */
         public ColumnSample(int groundTopY, OptionalInt waterTopY, OptionalInt bedTopY,
                 String biomeKey, Quality quality, boolean upperCensored) {
@@ -219,8 +217,7 @@ public final class WallTypes {
             Objects.requireNonNull(quality, "quality");
             foundationSupport = List.copyOf(foundationSupport);
             int depth = foundationSupport.size();
-            if (depth != 0 && depth != 3 && (depth < 3 || depth > MAX_SUPPORT_DEPTH
-                    || waterTopY.orElse(groundTopY) <= groundTopY))
+            if (depth != 0 && depth != 3 && (depth < 3 || waterTopY.orElse(groundTopY) <= groundTopY))
                 throw new IllegalArgumentException("invalid foundation support depth");
         }
         /** 自原地表向下逐层保存，深探在首次取得连续三层时结束。 */

@@ -3,7 +3,7 @@
   "id": "plaincraft_great_wall",
   "version": "${version}",
   "custom": {
-    "plaincraftBuild": "20270102-wall-foundation.1"
+    "plaincraftBuild": "20270102-wall-foundation.2"
   },
   "name": "PlainCraft Great Wall",
   "description": "Generates the Great Wall and its towers, gates and forts in new worlds.",

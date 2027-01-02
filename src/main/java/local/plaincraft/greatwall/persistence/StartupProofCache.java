@@ -28,7 +28,8 @@ import local.plaincraft.greatwall.planning.WallFinePlanner.FineColumn;
 /** 仅用于结构输入为空、已完成补采的启动窗。远段修订始终走单独的编译流程。 */
 public final class StartupProofCache {
     // 旧表没有版本字，且每行恰好 40 字节。新版另存一位补建策略，供尚未加载过的断墙区块复用。
-    private static final int FOUNDATION_INDEX = 0x50475733;
+    private static final int LIMITED_FOUNDATION_INDEX = 0x50475733;
+    private static final int FOUNDATION_INDEX = 0x50475734;
     private final SegmentCacheStore index;
     private final ChunkEvidenceStore evidence;
     private final byte[] identity;
@@ -48,15 +49,17 @@ public final class StartupProofCache {
             byte[] bytes = index.readStartupIndex();
             if (bytes.length < 64) return;
             var input = ByteBuffer.wrap(bytes);
-            boolean upgraded = input.getInt(0) == FOUNDATION_INDEX;
+            int format = input.getInt(0);
+            boolean upgraded = format == FOUNDATION_INDEX || format == LIMITED_FOUNDATION_INDEX;
             if (upgraded) {
                 if (!deepFoundation || bytes.length < 68 || (bytes.length - 68) % 41 != 0) return;
                 input.getInt();
             } else if ((bytes.length - 64) % 40 != 0) return;
             byte[] storedIdentity = new byte[32];
             input.get(storedIdentity);
-            boolean migrate = deepFoundation && !upgraded;
             boolean sameInputs = MessageDigest.isEqual(identity, storedIdentity);
+            // 旧版已找到实墩的计划可直接复用。补探改变地形证据时才修订旧计划。
+            boolean migrate = deepFoundation && (!upgraded || format == LIMITED_FOUNDATION_INDEX && !sameInputs);
             if (!migrate && !sameInputs) {
                 GreatWallMod.LOGGER.info("[GreatWall] WALL_STARTUP_INDEX_MISS reason=inputs exact={} columns={}",
                         terrain.exact(), terrain.size());

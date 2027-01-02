@@ -119,11 +119,16 @@ class NoiseSurfaceCertificationTest {
     }
 
     @Test void aThinSeaBedKeepsItsHeightWhileTheFootingReachesRockBelowThePocket() {
+        checkPocket(12, 7);
+        checkPocket(36, -43);
+    }
+
+    private void checkPocket(int shelfY, int rockY) {
         var original = registries.lookupOrThrow(Registries.NOISE_SETTINGS)
                 .getOrThrow(NoiseGeneratorSettings.OVERWORLD).value();
-        var base = DensityFunctions.yClampedGradient(7, 8, 1, -1);
-        var shelf = DensityFunctions.min(DensityFunctions.yClampedGradient(11, 12, -1, 1),
-                DensityFunctions.yClampedGradient(12, 13, 1, -1));
+        var base = DensityFunctions.yClampedGradient(rockY, rockY + 1, 1, -1);
+        var shelf = DensityFunctions.min(DensityFunctions.yClampedGradient(shelfY - 1, shelfY, -1, 1),
+                DensityFunctions.yClampedGradient(shelfY, shelfY + 1, 1, -1));
         var source = original.noiseRouter();
         var router = new NoiseRouter(source.barrierNoise(), source.fluidLevelFloodednessNoise(),
                 source.fluidLevelSpreadNoise(), source.lavaNoise(), source.temperature(), source.vegetation(),
@@ -138,11 +143,11 @@ class NoiseSurfaceCertificationTest {
         try {
             var column = sampler.routeColumn(-3031, -7021);
             assertEquals(63, column.surface());
-            assertEquals(13, column.solid());
+            assertEquals(shelfY + 1, column.solid());
             var layers = column.support();
-            assertEquals(8, layers.length);
-            for (int i = 0; i < 8; i++)
-                assertSame(i >= 1 && i <= 4 ? settings.defaultFluid() : settings.defaultBlock(), layers[i]);
+            assertEquals(shelfY - rockY + 3, layers.length);
+            for (int i = 0; i < layers.length; i++)
+                assertSame(i >= 1 && shelfY - i > rockY ? settings.defaultFluid() : settings.defaultBlock(), layers[i]);
             assertArrayEquals(layers, sampler.column(-3031, -7021).support());
         } finally { sampler.close(); }
     }

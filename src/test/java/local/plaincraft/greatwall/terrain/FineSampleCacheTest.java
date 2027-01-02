@@ -257,12 +257,15 @@ class FineSampleCacheTest {
         FineSampleCache.load(file, "same").store(List.of(new FineSampleCache.Entry(-3031, -7021, weak),
                 new FineSampleCache.Entry(-3032, -7021, sound)));
         var legacy = Files.readAllBytes(file);
-        java.nio.ByteBuffer.wrap(legacy).putInt(4, 3);
-        rewriteChecksum(legacy);
-        Files.write(file, legacy);
+        for (int format : List.of(3, 4)) {
+            java.nio.ByteBuffer.wrap(legacy).putInt(4, format);
+            rewriteChecksum(legacy);
+            Files.write(file, legacy);
+            var previous = FineSampleCache.load(file, "same");
+            assertNull(previous.get(-3031, -7021));
+            assertEquals(sound, previous.get(-3032, -7021));
+        }
         var cache = FineSampleCache.load(file, "same");
-        assertNull(cache.get(-3031, -7021));
-        assertEquals(sound, cache.get(-3032, -7021));
         var deep = new ColumnSample(13, OptionalInt.of(63), OptionalInt.of(13),
                 "minecraft:ocean", Quality.REFERENCE, false,
                 List.of(stone, water, water, water, water, stone, stone, stone));
@@ -277,6 +280,23 @@ class FineSampleCacheTest {
         for (int y = 8; y <= 11; y++) assertTrue(view.water(y));
         assertTrue(view.solidSupport(12));
         assertTrue(view.water(13));
+    }
+
+    @Test void deepCavitiesKeepTheirFullDepthAcrossCacheMerges(@TempDir Path dir) {
+        var file = dir.resolve("deep.bin");
+        var stone = new SupportLayer(new BlockSpec("minecraft:stone", Map.of()), true);
+        var water = new SupportLayer(new BlockSpec("minecraft:water", Map.of()), false);
+        var layers = new java.util.ArrayList<SupportLayer>();
+        layers.add(stone);
+        layers.addAll(java.util.Collections.nCopies(300, water));
+        layers.addAll(List.of(stone, stone, stone));
+        var sample = new ColumnSample(12, OptionalInt.of(63), OptionalInt.of(12),
+                "minecraft:deep_ocean", Quality.REFERENCE, false, layers);
+        FineSampleCache.load(file, "deep").store(List.of(new FineSampleCache.Entry(1, 2, sample)));
+        FineSampleCache.load(file, "deep").store(List.of(new FineSampleCache.Entry(3, 4, reference(64))));
+        var restored = FineSampleCache.load(file, "deep").get(1, 2);
+        assertEquals(sample, restored);
+        assertEquals(-289, new PlanningColumnView(1, 2, restored).highestNonPlantFeet());
     }
 
     @Test void validLookingHeightDamageAndTrailingBytesInvalidateTheWholeCache(@TempDir Path dir) throws IOException {

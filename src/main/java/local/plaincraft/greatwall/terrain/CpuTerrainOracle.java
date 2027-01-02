@@ -273,7 +273,9 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
         }
         List<SupportLayer> foundation = active.supportCount < 3 ? List.of()
                 : List.of(layer(active.support[0]), layer(active.support[1]), layer(active.support[2]));
-        if (sane && submerged && support != null && support.length > NoiseSurfaceSampler.SUPPORT_STATES) {
+        if (sane && submerged && active.supportCount == NoiseSurfaceSampler.SUPPORT_STATES
+                && !(foundation.get(0).solidSupport() && foundation.get(1).solidSupport()
+                && foundation.get(2).solidSupport())) {
             foundation = deepFoundation(support, foundation);
         }
         active.result = new ColumnSample(active.groundTop, active.waterTop, active.bedTop, biome, quality,
