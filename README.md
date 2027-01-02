@@ -1,22 +1,12 @@
-<div align="center">
+# [![云游四海 · 万里长城 · THE GREAT WALL](docs/plaincraft-cover.png)](docs/gallery/great-wall.stl)
 
-# 🏯 云游四海 · 万里长城
+**[云游四海](https://github.com/My-World-Traveling-the-World)**　·　Minecraft 1.21.1　·　Fabric　·　Java 21　·　`0.7.162-api-standardization`
 
-### PlainCraft Great Wall
+从澄海楼上马道，经过水关，再到军驿院看换马棚和医舍。图鉴里可以抬升墙段、剖开楼层，查看 **14 种楼体**的内部布置和登城马道的衔接。
 
-**从澄海楼出发，沿平原与低山口穿关隘、过水门、登烽火台。**
+[文档中心](docs/README.md)　·　[安装指南](docs/guide/installation.md)　·　[快速上手](docs/guide/quick-start.md)　·　[联动总览](docs/integration/overview.md)　·　[API 参考](docs/api/README.md)　·　[版本更新](CHANGELOG.md)　·　[任务清单](TASKS.md)
 
-[![Version](https://img.shields.io/badge/Version-0.7.162--api--standardization-blue?style=flat-square)](CHANGELOG.md)
-[![Minecraft](https://img.shields.io/badge/Minecraft-1.21.1-brightgreen?style=flat-square)](https://fabricmc.net/)
-[![Fabric Loader](https://img.shields.io/badge/Fabric%20Loader-%3E%3D0.19.3-lightgrey?style=flat-square)](https://fabricmc.net/)
-[![Java](https://img.shields.io/badge/Java-21-orange?style=flat-square)](https://adoptium.net/)
-[![License](https://img.shields.io/badge/License-%E6%9C%AA%E5%A3%B0%E6%98%8E-red?style=flat-square)](docs/maintenance/known-issues.md#%E8%AE%B8%E5%8F%AF%E8%AF%81%E4%B8%8E%E5%85%83%E6%95%B0%E6%8D%AE%E7%BC%BA%E5%A4%B1)
-[![Stars](https://img.shields.io/github/stars/My-World-Traveling-the-World/PlainCraft-Great-Wall?style=flat-square)](https://github.com/My-World-Traveling-the-World/PlainCraft-Great-Wall/stargazers)
-[![Issues](https://img.shields.io/github/issues/My-World-Traveling-the-World/PlainCraft-Great-Wall?style=flat-square)](https://github.com/My-World-Traveling-the-World/PlainCraft-Great-Wall/issues)
-
-[文档中心](docs/README.md) · [安装指南](docs/guide/installation.md) · [快速上手](docs/guide/quick-start.md) · [联动总览](docs/integration/overview.md) · [API 参考](docs/api/README.md) · [版本更新](CHANGELOG.md) · [任务清单](TASKS.md)
-
-</div>
+**从图鉴到游戏**　选「军驿院 → 接地 → 南门」，对照贴地与抬升 `3`、`6`、`10` 格的接阶。实际选线优先穿过低缓地带，马道遇到断点会先局部修复，再按需重新规划。[选线与楼位](docs/guide/gameplay.md)
 
 ## 🏯 长城营造图鉴 · v11
 
@@ -86,7 +76,7 @@ flowchart LR
 ```
 
 - **单装可用**：长城本身不强制依赖河流或道路模组即可独立在新建主世界生成。
-- **必需共享契约**：运行与编译期均需安装或提供 `roadweaver_api >= 1.2.0`（[PlainCraft-Worldgen-API](https://github.com/My-World-Traveling-the-World/PlainCraft-Worldgen-API/releases)）。
+- **必需共享契约**：长城本身要求 `roadweaver_api >= 1.2.0`，与当前道路或 Chunky AutoGen 合装时共用一份 `>= 1.4.0`（[PlainCraft-Worldgen-API](https://github.com/My-World-Traveling-the-World/PlainCraft-Worldgen-API/releases)）。
 - **详细说明**：请参阅 [联动系统总览](docs/integration/overview.md) 与 [依赖矩阵](docs/integration/dependencies.md)。
 
 ---
@@ -112,7 +102,7 @@ flowchart LR
 3. 创建新世界时，长城预热卡片依次显示选址、分段和精采、收口补采、区块编译与发布的实际计数。总百分比按工序估算，**100% 表示启动窗口的区块施工计划与道路占地保护已完整发布**。普通主世界沿线的区块在自然生成时直接铺墙。已加载的漏建块按刻补齐，卸载后等下次加载复核完成章。
 4. 遇到问题请先查看 [常见问题](docs/guide/faq.md) 与 [已知问题](docs/maintenance/known-issues.md)。
 
-0.7.162 内存修订版可直接读已有施工计划。长城按区块共享重复材质、归属和凭据，减少预热后常驻内存。具体构建标记和存档回放结果见[开发交接](HANDOFF.md)。
+`0.7.162` 的 `20270101-wall-memory.6` 构建可直接读取已有施工计划。区块内复用材质、归属和施工凭据，缓存按容量与区块数淘汰，降低预热后的常驻内存。具体构建标记和存档回放结果见[开发交接](HANDOFF.md)。
 
 ---
 
@@ -133,13 +123,8 @@ flowchart LR
 - 贡献流程与开发约束见 [CONTRIBUTING.md](CONTRIBUTING.md)
 - 安全漏洞与存档完整性问题反馈见 [SECURITY.md](SECURITY.md)
 - 历史交接与当前任务追踪见 [HANDOFF.md](HANDOFF.md) 与 [TASKS.md](TASKS.md)
-- **许可证说明**：截至 `0.7.156-api-standardization`，本仓库尚未包含 `LICENSE` 文件，`fabric.mod.json` 亦未声明 `authors` / `license` 字段；源码与构建产物的再分发前请先与仓库维护者确认授权范围。
+- **许可证说明**：截至 `0.7.162-api-standardization`，本仓库尚未包含 `LICENSE` 文件，`fabric.mod.json` 亦未声明 `authors` / `license` 字段；源码与构建产物的再分发前请先与仓库维护者确认授权范围。
+
 ---
 
-## 🧩 云游四海生态
-
-本项目属于 **[云游四海（PlainCraft）](https://github.com/My-World-Traveling-the-World)** Minecraft 1.21.1 Fabric 开源模组生态：
-
-- 🌏 **[云游四海组织主页](https://github.com/My-World-Traveling-the-World)** — 全生态 44 个公开模组/组件索引与世界生成架构总览
-- 🔌 **[PlainCraft-Worldgen-API](https://github.com/My-World-Traveling-the-World/PlainCraft-Worldgen-API)** — 公共世界生成与负载协同前置契约（`roadweaver_api`）
-- 🌊 **[Streams-Reflowing](https://github.com/My-World-Traveling-the-World/Streams-Reflowing)** → 🏯 **[PlainCraft-Great-Wall](https://github.com/My-World-Traveling-the-World/PlainCraft-Great-Wall)** → 🛤️ **[Roadweaver-Remastered](https://github.com/My-World-Traveling-the-World/Roadweaver-Remastered)** — 主世界严格串行生成核心三部曲
+[公开项目目录](https://github.com/My-World-Traveling-the-World/.github/blob/main/README.md)　·　[黄金树圣域](https://github.com/My-World-Traveling-the-World/PlainCraft-Golden-Erdtree-Sanctuary)　·　[圣名之城](https://github.com/My-World-Traveling-the-World/PlainCraft-Holy-Name-City)　·　[许可与维护说明](docs/maintenance/known-issues.md)
