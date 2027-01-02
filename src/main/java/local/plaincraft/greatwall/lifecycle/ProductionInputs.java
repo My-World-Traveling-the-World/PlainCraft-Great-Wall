@@ -26,6 +26,11 @@ public record ProductionInputs(WorldBootstrap.Frozen bootstrap, BlockCatalog blo
     }
 
     static ProductionInputs freeze(ServerLevel level, int templateVersion, String expectedTerrain) throws IOException {
+        return freeze(level, templateVersion, expectedTerrain, true);
+    }
+
+    static ProductionInputs freeze(ServerLevel level, int templateVersion, String expectedTerrain,
+                                   boolean deepFoundation) throws IOException {
         var blocks = new BlockCatalog(level.registryAccess());
         var trees = new TreeBoundsCatalog(level.registryAccess(),
                 level.registryAccess().registryOrThrow(Registries.CONFIGURED_FEATURE).stream().toList());
@@ -45,7 +50,8 @@ public record ProductionInputs(WorldBootstrap.Frozen bootstrap, BlockCatalog blo
         String paletteHash = local.plaincraft.greatwall.geometry.DeterministicHash.sha256(
                 (catalog.hash() + ":" + biomeSnapshot.hash()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
         String templatesHash = ProductionRecipeVersions.templatesHash(templateVersion);
-        var root = new WorldBootstrap.Frozen(frozen.bounds(), terrainHash, paletteHash, templatesHash, frozen.sharedFactory(),
+        var factory = deepFoundation ? frozen.sharedFactory() : frozen.shallowFactory();
+        var root = new WorldBootstrap.Frozen(frozen.bounds(), terrainHash, paletteHash, templatesHash, factory,
                 (oracle, cursor) -> {
                     if (!(oracle instanceof CpuTerrainOracle cpu)) throw new IllegalStateException("production foundation requires its private CPU oracle");
                     return cpu.hasContinuousFoundation(cursor);

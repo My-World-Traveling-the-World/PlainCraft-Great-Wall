@@ -154,7 +154,7 @@ final class WallFooting {
         return true;
     }
 
-    private static boolean gap(BlockState state) {
+    static boolean gap(BlockState state) {
         return state.isAir() || state.is(Blocks.WATER) || state.is(Blocks.BUBBLE_COLUMN)
                 || state.is(Blocks.SEAGRASS) || state.is(Blocks.TALL_SEAGRASS)
                 || state.is(Blocks.KELP) || state.is(Blocks.KELP_PLANT)

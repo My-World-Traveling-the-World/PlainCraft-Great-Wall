@@ -118,6 +118,35 @@ class NoiseSurfaceCertificationTest {
         } finally { sampler.close(); }
     }
 
+    @Test void aThinSeaBedKeepsItsHeightWhileTheFootingReachesRockBelowThePocket() {
+        var original = registries.lookupOrThrow(Registries.NOISE_SETTINGS)
+                .getOrThrow(NoiseGeneratorSettings.OVERWORLD).value();
+        var base = DensityFunctions.yClampedGradient(7, 8, 1, -1);
+        var shelf = DensityFunctions.min(DensityFunctions.yClampedGradient(11, 12, -1, 1),
+                DensityFunctions.yClampedGradient(12, 13, 1, -1));
+        var source = original.noiseRouter();
+        var router = new NoiseRouter(source.barrierNoise(), source.fluidLevelFloodednessNoise(),
+                source.fluidLevelSpreadNoise(), source.lavaNoise(), source.temperature(), source.vegetation(),
+                source.continents(), source.erosion(), source.depth(), source.ridges(), base,
+                DensityFunctions.max(base, shelf), source.veinToggle(), source.veinRidged(), source.veinGap());
+        var settings = new NoiseGeneratorSettings(original.noiseSettings(), original.defaultBlock(),
+                original.defaultFluid(), router, original.surfaceRule(), original.spawnTarget(), original.seaLevel(),
+                original.disableMobGeneration(), false, false, original.useLegacyRandomSource());
+        var random = RandomState.create(settings, registries.lookupOrThrow(Registries.NOISE), 20261224L);
+        var sampler = new NoiseSurfaceSampler(random, settings.noiseSettings(), settings,
+                NoiseSurfaceSampler.fluidPicker(settings), null, null, null, state -> state == settings.defaultBlock());
+        try {
+            var column = sampler.routeColumn(-3031, -7021);
+            assertEquals(63, column.surface());
+            assertEquals(13, column.solid());
+            var layers = column.support();
+            assertEquals(8, layers.length);
+            for (int i = 0; i < 8; i++)
+                assertSame(i >= 1 && i <= 4 ? settings.defaultFluid() : settings.defaultBlock(), layers[i]);
+            assertArrayEquals(layers, sampler.column(-3031, -7021).support());
+        } finally { sampler.close(); }
+    }
+
     @Test void sparseColumnsShareCompletedResultsAcrossLanesAndKeepDenseSamplingAvailable() {
         var settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS)
                 .getOrThrow(NoiseGeneratorSettings.OVERWORLD).value();

@@ -10,6 +10,21 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 外层事务使用独立冻结落块参照进行事件对照。 */
 class WallSettlementCursorTest {
+    @Test void foundationRevisionFillsMissingBlocksWithoutTouchingProtectedPositions() {
+        var world = new Fake(0);
+        var edited = new Point3i(0, 1, 0);
+        var removed = new Point3i(1, 1, 0);
+        var missing = new Point3i(2, 1, 0);
+        world.blocks.put(edited, "minecraft:chest");
+        world.protectedPositions = Set.of(edited, removed);
+        var cursor = new WallSettlementCursor<>(plan(3), world);
+        while (!cursor.advance(1)) {}
+        assertTrue(cursor.result().complete());
+        assertEquals(1, cursor.result().written());
+        assertEquals(Map.of(edited, "minecraft:chest", missing, "minecraft:stone"), world.blocks);
+        assertEquals(Set.of(missing), world.satisfied);
+    }
+
     @Test void omittedFeatureAndReopenedFullChunkReachTheSameWallAcrossAnUnload() throws Exception {
         // 算法 21 漏建样本 (-116,-10)，946 个体素，超过单刻 512 个的上限。
         var published = plan(946, -116 * 16, -10 * 16);
@@ -449,6 +464,7 @@ class WallSettlementCursorTest {
         final Map<Point3i, String> blocks = new HashMap<>();
         final Random random = new Random(17);
         Set<Point3i> satisfied = Set.of();
+        Set<Point3i> protectedPositions = Set.of();
         final int flags;
         String failure;
         boolean current = true;
@@ -485,6 +501,7 @@ class WallSettlementCursorTest {
             return spec.id();
         }
         public String read(Point3i p) { return blocks.getOrDefault(p, "minecraft:air"); }
+        public boolean preserve(Point3i p, String state) { return protectedPositions.contains(p); }
         public boolean write(Point3i p, String target) {
             event("write:" + p.x()); event("random:" + random.nextLong());
             if ((flags & 2) != 0 && p.x() == 0) return false;

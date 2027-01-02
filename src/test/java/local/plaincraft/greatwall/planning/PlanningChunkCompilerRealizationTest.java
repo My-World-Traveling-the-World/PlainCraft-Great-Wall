@@ -33,6 +33,34 @@ class PlanningChunkCompilerRealizationTest {
     private static final int SEAM = 8;
     private static final int WALK_Y = 84;
 
+    @Test void legacyFoundationRevisionSurvivesAnInterruptedPublishAndReopensOnce(@TempDir java.nio.file.Path root)
+            throws java.io.IOException {
+        var old = fixtureRecipe();
+        var recipe = new WorldRecipe(old.instance(), old.wallId(), old.seed(), DIM, old.frozenSpawn(), old.axis(),
+                old.bounds(), new GenerationConfig(22, 11, 2048, 4, 150000, 256, 512, 64L << 20, 64L << 20,
+                32L << 20, HASH), HASH, HASH, HASH, HASH);
+        var plans = List.of(segment(0), segment(1));
+        var terrain = FineHeightIndex.of(List.of(new WallFinePlanner.FineColumn(0, 0, 0, AnalyticTerrainOracle.dry(61))), true);
+        var owner = new ChunkKey(DIM, 0, 0);
+        var empty = new ChunkPlanCompiler().compile(owner, HASH, List.of(), Map.of());
+        var repaired = compile(new PlanWindow(plans), samples(), 64, 2).get(owner);
+        assertFalse(repaired.voxels().isEmpty());
+        var store = ChunkEvidenceStore.production(root.resolve("evidence"));
+        store.persistPlan(empty);
+        // 旧格式索引与新版共享世界和施工凭据，缺口从空计划变成真实墙体。
+        new StartupProofCache(root, old, plans, terrain, () -> {}).published(Map.of(owner, empty.hash()));
+        var upgrading = new StartupProofCache(root, recipe, plans, terrain, () -> {});
+        assertNull(upgrading.restore(owner));
+        assertTrue(upgrading.reviseFoundation(repaired));
+        var retry = new StartupProofCache(root, recipe, plans, terrain, () -> {});
+        assertTrue(retry.reviseFoundation(repaired));
+        retry.published(Map.of(owner, repaired.hash()));
+        var reopened = new StartupProofCache(root, recipe, plans, terrain, () -> {});
+        assertEquals(repaired.hash(), reopened.restore(owner).plan().hash());
+        assertTrue(reopened.additionsOnly(owner));
+        assertFalse(reopened.reviseFoundation(repaired));
+    }
+
     @Test void reloadRestoresBothSidesOfASeamAndRejectsDifferentInputs(@TempDir java.nio.file.Path root)
             throws java.io.IOException {
         var window = new PlanWindow(List.of(segment(0), segment(1)));

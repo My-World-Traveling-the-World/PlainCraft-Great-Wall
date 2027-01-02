@@ -11,6 +11,8 @@ final class PublishedPlanPainter {
         boolean validHeight(int y);
         S resolve(BlockSpec spec);
         S read(Point3i point);
+        /** 旧存档增补时，已有建筑和玩家改动也不能被纳入本轮实体初始化。 */
+        default boolean preserve(Point3i point, S state) { return false; }
         boolean write(Point3i point,S state);
         void finish(Set<Point3i> satisfied,boolean complete);
         /** 回填结案允许暂停；普通生成继续使用一次性结案入口。 */

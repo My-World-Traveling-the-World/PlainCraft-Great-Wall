@@ -1,6 +1,6 @@
 # [![云游四海 · 万里长城 · THE GREAT WALL](docs/plaincraft-cover.png)](docs/gallery/great-wall.stl)
 
-**[云游四海](https://github.com/My-World-Traveling-the-World)**　·　Minecraft 1.21.1　·　Fabric　·　Java 21　·　`0.7.162-api-standardization`
+**[云游四海](https://github.com/My-World-Traveling-the-World)**　·　Minecraft 1.21.1　·　Fabric　·　Java 21　·　`0.7.163-api-standardization`
 
 从澄海楼上马道，经过水关，再到军驿院看换马棚和医舍。图鉴里可以抬升墙段、剖开楼层，查看 **14 种楼体**的内部布置和登城马道的衔接。
 
@@ -55,7 +55,7 @@
 | ✅ 已实现 | 配置界面与指令树 | 支持 `config/greatwall.json`、Mod Menu 与创建世界页的原生设置入口。提供 `/greatwall` 系列只读诊断、查询与重绘命令（**无任何快捷键绑定**）。 |
 | ✅ 已实现 | FTB Quests 任务类型 | 安装可选依赖 `ftbquests` 时注册 `plaincraft_great_wall:beacon_count`（累计台数）与 `plaincraft_great_wall:beacon_specific`（指定台号）两种自定义任务类型，经 `WallBeaconApi` 每 20 刻轮询及登录核对。**本模组不内置任务章节或奖励配置**。 |
 | 🧪 待实机 | 无限长城远端续建（W21） | 默认开局预热 **4 段（8192 格）**。无限模式按玩家位置预取下一段，跨段定高、精采补列、编译、保护发布和补建已接通，实际远段落块和重开待验证。 |
-| ✅ 已实现 | 跨水墙与水关 | 新世界优先走平原和缓坡，翻越陡山代价较高时可改走水面。默认连续海面最多跨 512 格，超出后两岸收口，对岸续建。水关按连通水面排布，384 到 512 格的水段预选两座三孔水关。墙基和关墩从水面下填至承重层。[选线与水关](docs/guide/gameplay.md) |
+| ✅ 已实现 | 跨水墙与水关 | 默认连续海面最多跨 512 格，超出后两岸收口，对岸续建。384 到 512 格的水段预选两座三孔水关。水下遇到薄岩层时向下找稳定基岩，局部水腔可以由两侧墙墩架梁跨过。[选线与水关](docs/guide/gameplay.md) |
 | 🧪 待实机 | 专用长城群系（`great_wall_biome`） | 新建世界可启用内置数据包，依赖 Lithostitched。15 类建筑各有独立群系 ID，普通墙线使用主群系。远段改高或撤楼后，旧到访区随区块刷新。[FTB 到访任务](docs/integration/ftb-quests.md) |
 | 🛤️ 道路联动 | 长城群系范围停铺 | 道路按实际群系范围保留保护缺口，范围外继续铺设。门洞自动协商已按维护者要求取消。 |
 | 🏯 长城优先 | 普通建筑整座取消与清理 | 标准结构整座包围盒碰到长城保护范围时停止落块，已经落地的构件分刻整座清理，未加载部分随存档续办。普通建筑不参与规划避让，墙高按天然地表确定。触及任一巨构保护区的结构整座保留。真实落块验证及部署进度见 [交接](HANDOFF.md)。 |
@@ -102,7 +102,7 @@ flowchart LR
 3. 创建新世界时，长城预热卡片依次显示选址、分段和精采、收口补采、区块编译与发布的实际计数。总百分比按工序估算，**100% 表示启动窗口的区块施工计划与道路占地保护已完整发布**。普通主世界沿线的区块在自然生成时直接铺墙。已加载的漏建块按刻补齐，卸载后等下次加载复核完成章。
 4. 遇到问题请先查看 [常见问题](docs/guide/faq.md) 与 [已知问题](docs/maintenance/known-issues.md)。
 
-`0.7.162` 的 `20270102-wall-recipe.1` 构建支持升级客户端世界生成菜单后继续读取旧档。若配方校验失败，日志会列出变化的字段。可按[故障排查指南](docs/development/troubleshooting.md)恢复建档时的输入。区块内复用材质、归属和施工凭据，缓存按容量与区块数淘汰，降低预热后的常驻内存。具体构建标记和存档回放结果见[开发交接](HANDOFF.md)。
+`0.7.163` 的 `20270102-wall-foundation.1` 构建改进了海床空洞处的连续施工。若配方校验失败，日志会列出变化的字段。可按[故障排查指南](docs/development/troubleshooting.md)恢复建档时的输入。区块内复用材质、归属和施工凭据，缓存按容量与区块数淘汰，降低预热后的常驻内存。具体构建标记和存档回放结果见[开发交接](HANDOFF.md)。
 
 ---
 
@@ -123,7 +123,7 @@ flowchart LR
 - 贡献流程与开发约束见 [CONTRIBUTING.md](CONTRIBUTING.md)
 - 安全漏洞与存档完整性问题反馈见 [SECURITY.md](SECURITY.md)
 - 历史交接与当前任务追踪见 [HANDOFF.md](HANDOFF.md) 与 [TASKS.md](TASKS.md)
-- **许可证说明**：截至 `0.7.162-api-standardization`，本仓库尚未包含 `LICENSE` 文件，`fabric.mod.json` 亦未声明 `authors` / `license` 字段；源码与构建产物的再分发前请先与仓库维护者确认授权范围。
+- **许可证说明**：截至 `0.7.163-api-standardization`，本仓库尚未包含 `LICENSE` 文件，`fabric.mod.json` 亦未声明 `authors` / `license` 字段；源码与构建产物的再分发前请先与仓库维护者确认授权范围。
 
 ---
 

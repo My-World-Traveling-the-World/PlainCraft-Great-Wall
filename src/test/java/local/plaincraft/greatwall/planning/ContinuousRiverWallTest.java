@@ -14,6 +14,64 @@ import static org.junit.jupiter.api.Assertions.*;
 class ContinuousRiverWallTest {
     @BeforeAll static void bootstrap() { ImportedProductionPlanTest.bootstrap(); }
 
+    @Test void thinBedAtCellBoundaryKeepsTheDeckAndRespectsProtectedBlocks() {
+        var recipe = AuthoredAccessTest.recipe(local.plaincraft.greatwall.model.WallRecipeRules.WORKSTATIONS);
+        String hash = PlanningFixtures.HASH;
+        var stations = new ArrayList<Station>();
+        for (int x = 0; x <= 256; x += 4)
+            stations.add(new Station(x * 256L, new Point2q(x * 256L + 128, 128), 84, 0));
+        var a = stations.getFirst().point();
+        var b = stations.getLast().point();
+        var sea = new WaterEvidence(new ArcInterval(64L * 256, 192L * 256), WaterClass.NARROW,
+                128L * 256, 128L * 256, 63, List.of(), List.of(), hash);
+        var geometry = new SegmentGeometry(new SegmentKey(recipe.recipeHash(), recipe.dimension(), 0),
+                List.of(a, b), List.of(0L, 256L * 256), List.of(sea), Optional.empty(),
+                new Boundary(0, a, 84, hash), new Boundary(1, b, 84, hash), 0, 0, hash);
+        var plan = new SegmentPlan(geometry, PrefixSummaryIndex.origin(),
+                new StationTable(stations, List.of(), hash), List.of(), hash);
+        var stone = AnalyticTerrainOracle.stoneSupport().getFirst();
+        var water = new SupportLayer(new BlockSpec("minecraft:water", Map.of()), false);
+        var thin = new ColumnSample(13, OptionalInt.of(63), OptionalInt.of(13),
+                "minecraft:ocean", Quality.REFERENCE, false, List.of(stone, water, water));
+        var deep = new ColumnSample(13, OptionalInt.of(63), OptionalInt.of(13), "minecraft:ocean",
+                Quality.REFERENCE, false, List.of(stone, water, water, water, water, stone, stone, stone));
+        var index = ImportedProductionBoundaryTest.exactIndex(plan, (x, z) -> {
+            if (x == 116 && z == 0) return deep;
+            if (x >= 124 && x < 132) return thin;
+            return AnalyticTerrainOracle.water(63, 13);
+        });
+        var provider = new PlanningColumnProvider(index);
+        var coverage = new CoveragePlanner(3, true).prepareOwners(new PlanWindow(List.of(plan)));
+        var planner = ImportedProductionPlanTest.planner(recipe);
+        var placed = new HashMap<Point3i, Part>();
+        for (int arc = 1; arc <= 2; arc++) {
+            var cell = new CellKey(recipe.recipeHash(), recipe.dimension(), arc);
+            var fixture = new ImportedProductionPlanTest.Fixture(recipe, plan, null,
+                    provider.columnsFor(coverage.forCell(cell)));
+            var input = ImportedProductionPlanTest.input(fixture, arc, List.of());
+            assertTrue(planner.inspectBreaks(input).isEmpty());
+            var result = planner.resolve(input);
+            assertTrue(result.breaks().isEmpty(), result.breaks().toString());
+            for (var component : result.components()) {
+                assertFalse(component.requiredRoutes().isEmpty());
+                for (var voxel : component.voxels()) placed.put(voxel.pos(), voxel.part());
+            }
+            if (arc == 1) {
+                var protectedBlock = new Bounds(127, 70, 0, 128, 71, 1);
+                var guarded = ImportedProductionPlanTest.input(fixture, arc, List.of(protectedBlock));
+                assertTrue(planner.inspectBreaks(guarded).stream()
+                        .anyMatch(gap -> gap.reason() == BreakReason.STRUCTURE_CONFLICT));
+            }
+        }
+        for (int x = 124; x < 132; x++) {
+            assertEquals(Part.FLOOR, placed.get(new Point3i(x, 83, 0)));
+            assertEquals(Part.ARCH, placed.get(new Point3i(x, 62, 0)));
+            assertNull(placed.get(new Point3i(x, 61, 0)));
+        }
+        assertNull(placed.get(new Point3i(116, 12, 0)), "原有薄岩层应保留");
+        for (int y = 8; y <= 11; y++) assertEquals(Part.FOUNDATION, placed.get(new Point3i(116, y, 0)));
+    }
+
     @Test void capturedRiverBedAndSolidFillRemainContinuousAcrossAPlanningSeam() {
         var recipe = AdaptiveSiteSearchTest.recipe();
         String hash = PlanningFixtures.HASH;

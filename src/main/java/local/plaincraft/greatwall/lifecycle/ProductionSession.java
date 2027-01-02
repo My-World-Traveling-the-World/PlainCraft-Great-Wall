@@ -629,18 +629,14 @@ final class ProductionSession implements AutoCloseable {
         new StartupWindowPublisher(snapshot.recipe(), snapshot.planner()::releasePrewarmLeases,
                 (window, progress, sink) -> compiler.compileStartup(window, snapshot.recipe().recipeHash(),
                         snapshot.recipe().dimension(), progress, sink, ProductionSession.this::active, cache),
-                publicationAccess(level)).publish(plans, hashes -> {
+                publicationAccess(level, cache)).publish(plans, hashes -> {
                     active();
                     cache.published(hashes);
                 });
     }
 
     /** 启动窗与后台远段共用同一持久化、保护发布和实际补建入口。 */
-    private StartupWindowPublisher.Access publicationAccess(ServerLevel level) {
-        return publicationAccess(level, false);
-    }
-
-    private StartupWindowPublisher.Access publicationAccess(ServerLevel level, boolean revision) {
+    private StartupWindowPublisher.Access publicationAccess(ServerLevel level, StartupProofCache startup) {
         return new StartupWindowPublisher.Access() {
             @Override public void active() { ProductionSession.this.active(); }
 
@@ -655,8 +651,14 @@ final class ProductionSession implements AutoCloseable {
                         active();
                         WallWorldgenPlanCache.put(level, persisted);
                     };
-                    if (revision) DurablePlanInstall.revise(plan, cache);
-                    else DurablePlanInstall.accept(proof, cache);
+                    if (startup == null) {
+                        DurablePlanInstall.revise(plan, cache);
+                    } else {
+                        boolean revised = startup.reviseFoundation(plan);
+                        if (startup.additionsOnly(plan.owner())) WallBodyBackfill.onlyAddMissing(level, plan.owner());
+                        if (revised) cache.accept(plan);
+                        else DurablePlanInstall.accept(proof, cache);
+                    }
                 }
             }
 
@@ -727,7 +729,7 @@ final class ProductionSession implements AutoCloseable {
                                             snapshot.recipe().recipeHash(), snapshot.recipe().dimension(),
                                             window.firstUpdated(), planOutput -> sink.accept(PreparedPlan.streaming(planOutput)),
                                             () -> { request.active(); active(); }),
-                                    publicationAccess(snapshot.level(), true));
+                                    publicationAccess(snapshot.level(), null));
                         }, startupWork).whenComplete((ignored, error) -> prepared.close()));
                 })).thenRun(() -> remoteRetryStarts.remove(segment));
         request.finishWith(completed);

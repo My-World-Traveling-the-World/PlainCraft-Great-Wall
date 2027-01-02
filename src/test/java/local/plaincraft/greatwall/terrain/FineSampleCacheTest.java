@@ -17,6 +17,8 @@ import local.plaincraft.greatwall.model.WallTypes.ColumnSample;
 import local.plaincraft.greatwall.model.WallTypes.Quality;
 import local.plaincraft.greatwall.model.WallTypes.SupportLayer;
 import local.plaincraft.greatwall.model.WallTypes.BlockSpec;
+import local.plaincraft.greatwall.planning.PlanningColumnView;
+import local.plaincraft.greatwall.generation.SurfaceProbe;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -242,6 +244,39 @@ class FineSampleCacheTest {
             data.writeInt(2);
         }
         assertEquals(0, FineSampleCache.load(file, "identity").size());
+    }
+
+    @Test void onlyThinUnderwaterColumnsOfLegacyCachesNeedADeeperSample(@TempDir Path dir) throws IOException {
+        Path file = dir.resolve("thin-ocean.bin");
+        var stone = new SupportLayer(new BlockSpec("minecraft:stone", Map.of()), true);
+        var water = new SupportLayer(new BlockSpec("minecraft:water", Map.of()), false);
+        var weak = new ColumnSample(13, OptionalInt.of(63), OptionalInt.of(13),
+                "minecraft:ocean", Quality.REFERENCE, false, List.of(stone, water, water));
+        var sound = new ColumnSample(13, OptionalInt.of(63), OptionalInt.of(13),
+                "minecraft:ocean", Quality.REFERENCE, false, List.of(stone, stone, stone));
+        FineSampleCache.load(file, "same").store(List.of(new FineSampleCache.Entry(-3031, -7021, weak),
+                new FineSampleCache.Entry(-3032, -7021, sound)));
+        var legacy = Files.readAllBytes(file);
+        java.nio.ByteBuffer.wrap(legacy).putInt(4, 3);
+        rewriteChecksum(legacy);
+        Files.write(file, legacy);
+        var cache = FineSampleCache.load(file, "same");
+        assertNull(cache.get(-3031, -7021));
+        assertEquals(sound, cache.get(-3032, -7021));
+        var deep = new ColumnSample(13, OptionalInt.of(63), OptionalInt.of(13),
+                "minecraft:ocean", Quality.REFERENCE, false,
+                List.of(stone, water, water, water, water, stone, stone, stone));
+        cache.store(List.of(new FineSampleCache.Entry(-3031, -7021, deep)));
+        FineSampleCache.load(file, "same").store(List.of(new FineSampleCache.Entry(1, 2, reference(64))));
+        var reloaded = FineSampleCache.load(file, "same");
+        assertEquals(sound, reloaded.get(-3032, -7021));
+        assertEquals(deep, reloaded.get(-3031, -7021));
+        var view = new PlanningColumnView(-3031, -7021, deep);
+        assertEquals(8, view.highestNonPlantFeet());
+        assertTrue(SurfaceProbe.supportsFoundation(view, 8));
+        for (int y = 8; y <= 11; y++) assertTrue(view.water(y));
+        assertTrue(view.solidSupport(12));
+        assertTrue(view.water(13));
     }
 
     @Test void validLookingHeightDamageAndTrailingBytesInvalidateTheWholeCache(@TempDir Path dir) throws IOException {

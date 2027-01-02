@@ -9,7 +9,7 @@ import java.nio.charset.StandardCharsets;
 
 /**
  * 由已解析 ColumnSample 提供规划用的地形列视图。
- * 地表下三层只读取原始支撑证据，未捕获的地下层不参与承重认证。
+ * 水下薄壳按原采样顺序保留，供地基穿过空腔时跳过已有岩层。
  * 结构保护另由 ProtectedColumnView 叠加，摘要按需计算。
  */
 public final class PlanningColumnView implements SurfaceProbe.ColumnView {
@@ -79,7 +79,9 @@ public final class PlanningColumnView implements SurfaceProbe.ColumnView {
 
     @Override
     public int highestNonPlantFeet() {
-        return sample.groundTopY();
+        int depth = sample.foundationSupport().size();
+        if (depth <= 3 || !sample.hasContinuousFoundation()) return sample.groundTopY();
+        return sample.groundTopY() - (depth - 3);
     }
 
     @Override

@@ -4,6 +4,7 @@ import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import java.util.Arrays;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import local.plaincraft.greatwall.model.WallTypes.ColumnSample;
 import net.minecraft.core.QuartPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.Blocks;
@@ -36,6 +37,7 @@ final class NoiseSurfaceSampler {
     private final NoiseGeneratorSettings generatorSettings;
     private final Aquifer.FluidPicker fluidPicker;
     private final BlockState defaultBlock;
+    private final Predicate<BlockState> bearing;
     private final NoiseSlices slices = new NoiseSlices();
     // 会话工厂显式管理缓存，单独创建的采样器拥有自己的缓存。
     private final SessionCellCache<Heights> cache;
@@ -85,9 +87,17 @@ final class NoiseSurfaceSampler {
             NoiseGeneratorSettings generatorSettings, Aquifer.FluidPicker fluidPicker,
             SessionCellCache<Heights> shared, SessionCellCache<Column> sharedRouteColumns,
             SessionCellCache<Integer> aquiferSurface) {
+        this(randomState, noiseSettings, generatorSettings, fluidPicker, shared, sharedRouteColumns, aquiferSurface, null);
+    }
+
+    NoiseSurfaceSampler(RandomState randomState, NoiseSettings noiseSettings,
+            NoiseGeneratorSettings generatorSettings, Aquifer.FluidPicker fluidPicker,
+            SessionCellCache<Heights> shared, SessionCellCache<Column> sharedRouteColumns,
+            SessionCellCache<Integer> aquiferSurface, Predicate<BlockState> bearing) {
         this.randomState=randomState;this.noiseSettings=noiseSettings;
         this.generatorSettings=generatorSettings;this.fluidPicker=fluidPicker;
         this.defaultBlock=generatorSettings.defaultBlock();
+        this.bearing = bearing;
         this.aquiferSurface = aquiferSurface;
         cellSurfaces.defaultReturnValue(Integer.MIN_VALUE);
         ownsCache=shared==null;
@@ -115,7 +125,7 @@ final class NoiseSurfaceSampler {
     /** 返回从实心顶部向下的四层状态副本，包含空气；无法取得时返回 null。 */
     BlockState[] supportColumn(int x, int z) {
         BlockState[] support = column(x, z).support();
-        return support == null ? null : support.clone();
+        return support == null ? null : Arrays.copyOf(support, SUPPORT_STATES);
     }
 
     /** 一次查表交付同列的三份自然证据，支撑数组仅在包内借读，游标自行复制所需层。 */
@@ -318,8 +328,6 @@ final class NoiseSurfaceSampler {
                             states++;
                             if (state == null) state = defaultBlock;
                             byte next = mask;
-                            // 同一方块最多填一个支撑槽，锚点写入后本轮不得重复追加。
-                            boolean appended = false;
                             if (!state.isAir()) {
                                 if ((next & 0x01) != 0 && worldSurfacePredicate.test(state)) {
                                     worldSurface[index] = blockY + 1;
@@ -332,24 +340,27 @@ final class NoiseSurfaceSampler {
                                     next &= ~0x02;
                                     // 支撑层从同一实心顶部开始，水面只影响 worldSurface。
                                     supportDepth[index] = 0;
-                                    if (support[index] == null) support[index] = new BlockState[SUPPORT_STATES];
-                                    support[index][supportDepth[index]++] = state;
-                                    appended = true;
+                                    support[index] = new BlockState[SUPPORT_STATES];
                                 }
-                                // 按垂直顺序收集锚点以下状态，供墙基认证使用。
-                                if (!appended && supportDepth[index] >= 0 && supportDepth[index] < SUPPORT_STATES) {
-                                    if (support[index] == null) support[index] = new BlockState[SUPPORT_STATES];
-                                    support[index][supportDepth[index]++] = state;
+                            }
+                            if (supportDepth[index] >= 0 && (next & 0x04) != 0) {
+                                var layers = support[index];
+                                layers[supportDepth[index]++] = state;
+                                int depth = supportDepth[index];
+                                if (depth >= SUPPORT_STATES) {
+                                    // 只在水底支撑不足时延长当前扫描，不重建噪声单元、不改变实测海床高度。
+                                    boolean finished = bearing == null || worldSurface[index] <= solidTop[index]
+                                            || depth == SUPPORT_STATES && stable(layers, 0)
+                                            || stable(layers, depth - 3) || depth == ColumnSample.MAX_SUPPORT_DEPTH;
+                                    if (finished || blockY == minY) {
+                                        next &= ~0x04;
+                                        if (depth < layers.length) support[index] = Arrays.copyOf(layers, depth);
+                                    } else if (depth == SUPPORT_STATES) {
+                                        support[index] = Arrays.copyOf(layers, ColumnSample.MAX_SUPPORT_DEPTH);
+                                    }
                                 }
-                            } else if (supportDepth[index] >= 1 && supportDepth[index] < SUPPORT_STATES) {
-                                // 悬空屋顶下的空气也属于支撑证据，必须保留其缺乏支撑的事实。
-                                if (support[index] == null) support[index] = new BlockState[SUPPORT_STATES];
-                                support[index][supportDepth[index]++] = state;
                             }
-                            // 支撑槽收满或已经到维度下界后，该列的支撑扫描才结束。
-                            if (supportDepth[index] >= SUPPORT_STATES || blockY <= noiseSettings.minY()) {
-                                next &= ~0x04;
-                            }
+                            if (blockY == minY) next &= ~0x04;
                             if (next != mask) {
                                 unresolvedMasks[index] = next;
                                 if (next == 0 && --unresolvedColumns == 0) break outer;
@@ -366,6 +377,10 @@ final class NoiseSurfaceSampler {
         }
         return new Heights(worldSurface, solidTop, support,
                 unresolvedColumns == 0 && !startedInsideGround, mask4x4);
+    }
+
+    private boolean stable(BlockState[] layers, int first) {
+        return bearing.test(layers[first]) && bearing.test(layers[first + 1]) && bearing.test(layers[first + 2]);
     }
 
     private void finishChunk(AccessibleNoiseChunk chunk) {

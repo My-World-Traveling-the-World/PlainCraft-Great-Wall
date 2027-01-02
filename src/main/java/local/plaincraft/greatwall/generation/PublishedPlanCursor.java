@@ -88,7 +88,9 @@ final class PublishedPlanCursor<S> {
             if(!world.validHeight(p.y()))throw new IllegalArgumentException("计划落块超出世界高度: "+p);
             // 材料解析跨暂停保留，同一计划每种材料只解析一次。
             S target=palette.computeIfAbsent(voxel.state(),world::resolve);
-            if(!Objects.equals(world.read(p),target)) {
+            S existing=world.read(p);
+            if(world.preserve(p,existing))return;
+            if(!Objects.equals(existing,target)) {
                 if(!world.write(p,target))throw new IllegalStateException("计划落块被世界拒绝: "+p);
                 written++;
                 world.written(p,target,written);

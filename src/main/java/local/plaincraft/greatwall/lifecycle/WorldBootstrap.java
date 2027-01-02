@@ -182,7 +182,8 @@ public final class WorldBootstrap implements AutoCloseable {
                     level.dimension().location().toString()).orElse(null);
         }
         // 在创建原生采样工厂以前选定摘要，确保采样通道、规划器和持久缓存共用原有身份。
-        return ProductionInputs.freeze(level, selection.config().templateVersion(), expected);
+        return ProductionInputs.freeze(level, selection.config().templateVersion(), expected,
+                WallRecipeRules.shoreRouting(selection.config()));
     }
 
     public void prepareLevelsEntered(ServerLevel level, Frozen inputs) {

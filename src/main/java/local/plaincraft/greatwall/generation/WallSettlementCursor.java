@@ -95,6 +95,7 @@ final class WallSettlementCursor<S> {
             public boolean validHeight(int y) { return world.validHeight(y); }
             public S resolve(BlockSpec spec) { return world.resolve(spec); }
             public S read(Point3i p) { return world.read(p); }
+            public boolean preserve(Point3i p, S state) { return world.preserve(p, state); }
             public boolean write(Point3i p, S state) { return world.write(p, state); }
             public void written(Point3i p, S state, int count) { world.written(p, state, count); }
             // 暂停封装只延迟结案，保留正式施工所需的坐标范围。

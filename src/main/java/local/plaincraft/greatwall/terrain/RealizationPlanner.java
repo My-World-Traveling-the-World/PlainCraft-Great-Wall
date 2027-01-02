@@ -243,9 +243,12 @@ public final class RealizationPlanner {
         var supported=new HashMap<Point3i,ProbeResult>();
         var importedProjection=ImportedSiteGeometry.enabled(recipe)
                 ?memos==null?new ImportedRibbonProjection(stations,sites):memos.projections.get(input.plans(),stations,sites):null;
+        var ribbon = importedProjection == null ? null : new ImportedRibbonFootprint(stations, sites, importedProjection);
+        boolean deepFoundation = ribbon != null && WallRecipeRules.shoreRouting(recipe.config());
+        var weakBeds = new LinkedHashMap<Point3i, Long>();
         if(from<evidenceEnd && (inspection!=null || decisions!=null || breakInspection!=null)) {
             if(importedProjection==null) requireRibbonColumns(input,stations,from,evidenceEnd);
-            else requireWallFootprint(input,new ImportedRibbonFootprint(stations,sites,importedProjection),from,evidenceEnd);
+            else requireWallFootprint(input,ribbon,from,evidenceEnd);
         }
         var importedBoxes=ImportedSiteGeometry.enabled(recipe)?sites.stream().filter(s->s.state()==SiteState.PLANNED)
                 .map(ImportedSiteGeometry::bounds).toList():List.<Bounds>of();
@@ -280,7 +283,12 @@ public final class RealizationPlanner {
             });
             if(gap!=null) {
                 long bin=Math.floorDiv(contract.globalSQ8(),256)*256;
-                breaks.add(new BreakInterval(new ArcInterval(Math.max(0,bin-8L*256),bin+9L*256),gap,BreakScope.REALIZED));
+                var raw = input.columns().get(position);
+                if (deepFoundation && gap == BreakReason.NO_SUPPORT && raw.water(raw.highestNonPlantFeet())) {
+                    weakBeds.put(position, bin);
+                } else {
+                    breaks.add(new BreakInterval(new ArcInterval(Math.max(0,bin-8L*256),bin+9L*256),gap,BreakScope.REALIZED));
+                }
             }
         }
         var occupied=new ArrayList<ArcInterval>();
@@ -355,6 +363,13 @@ public final class RealizationPlanner {
                     field.sample(center,PaletteFamily.STONE,maintained),List.of(water),bounds,supported),input);
             if(component==null||component.voxels().isEmpty())breaks.add(new BreakInterval(water.crossing(),BreakReason.NO_SUPPORT,BreakScope.REALIZED));
             else if(breakInspection==null&&center>=from&&center<to&&center<terminal)accepted.add(component);
+        }
+        // 先排除宽海和保护冲突，再核对两端实墩。无法短跨时只避开失效站。
+        for (var entry : weakBeds.entrySet()) {
+            if (!ImportedConstructionGuard.canBridge(entry.getKey(), input, ribbon, bounds, stations, sites, breaks)) {
+                long bin = entry.getValue();
+                breaks.add(new BreakInterval(new ArcInterval(bin, bin + 256), BreakReason.NO_SUPPORT, BreakScope.REALIZED));
+            }
         }
         var merged=merge(breaks);var excluded=new ArrayList<>(occupied);merged.forEach(b->excluded.add(b.range()));
         var walkBreaks=new ArrayList<>(merged);
@@ -437,7 +452,7 @@ public final class RealizationPlanner {
             try {
                 component=section instanceof ImportedRibbonSection imported
                         ? imported.compileIntervals(candidate,buildable,subtract(new ArcInterval(from,to),walkExcluded),
-                                s->field.sample(s,PaletteFamily.STONE,maintained),gateEndPlanes,sites,importedProjection)
+                                s->field.sample(s,PaletteFamily.STONE,maintained),gateEndPlanes,sites,importedProjection,weakBeds.keySet())
                         : section.compileIntervals(candidate,buildable,subtract(new ArcInterval(from,to),walkExcluded),
                                 s->field.sample(s,PaletteFamily.STONE,maintained),gateEndPlanes,sites);
                 if(ImportedSiteGeometry.enabled(recipe))component=ImportedConstructionGuard.validate(component,input,bounds);

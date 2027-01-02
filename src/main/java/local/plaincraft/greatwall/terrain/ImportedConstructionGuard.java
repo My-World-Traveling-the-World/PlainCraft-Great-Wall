@@ -3,6 +3,7 @@ package local.plaincraft.greatwall.terrain;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import local.plaincraft.greatwall.component.ImportedRibbonFootprint;
 import local.plaincraft.greatwall.component.ImportedRibbonSection;
 import local.plaincraft.greatwall.component.WallSection;
 import local.plaincraft.greatwall.generation.SurfaceProbe;
@@ -19,7 +20,6 @@ final class ImportedConstructionGuard {
         int surface = column.highestNonPlantFeet();
         if (surface < limits.minY() || walkY >= limits.maxYExclusive()) return BreakReason.WORLD_LIMIT;
         if (surface >= walkY) return BreakReason.BURIED;
-        if (!SurfaceProbe.supportsFoundation(column, surface)) return BreakReason.NO_SUPPORT;
         boolean road = Math.abs(contract.lateralCell()) < 5;
         int top = walkY + 3;
         boolean lowCeiling = road && top <= limits.maxYExclusive() && !column.airOrReplaceablePlant(walkY + 2);
@@ -31,7 +31,46 @@ final class ImportedConstructionGuard {
         }
         if (road && (!column.airOrReplaceablePlant(walkY) || !column.airOrReplaceablePlant(walkY + 1)))
             return BreakReason.BURIED;
-        return null;
+        return SurfaceProbe.supportsFoundation(column, surface) ? null : BreakReason.NO_SUPPORT;
+    }
+
+    /** 深探后仍有薄海床时，只在同一墙带内借两侧实墩。短跨不能再充当下一跨的支点。 */
+    static boolean canBridge(Point3i pos, RealizationPlanner.Input input, ImportedRibbonFootprint ribbon,
+            DimensionBounds limits, List<Station> stations, List<SiteRecord> sites, List<BreakInterval> breaks) {
+        var column = input.columns().get(pos);
+        int bed = column.highestNonPlantFeet();
+        if (!column.water(bed) || !column.solidSupport(bed - 1)) return false;
+        return anchored(pos, 1, 0, input, ribbon, limits, stations, sites, breaks)
+                || anchored(pos, 0, 1, input, ribbon, limits, stations, sites, breaks);
+    }
+
+    private static boolean anchored(Point3i pos, int dx, int dz, RealizationPlanner.Input input,
+            ImportedRibbonFootprint ribbon, DimensionBounds limits, List<Station> stations, List<SiteRecord> sites,
+            List<BreakInterval> breaks) {
+        // 两端实墩之间最多八列。横向支撑也适用于顺墙延伸的狭窄水腔。
+        int width = 1;
+        for (int sign = -1; sign <= 1; sign += 2) {
+            for (int step = 1; ; step++) {
+                int x = pos.x() + dx * step * sign, z = pos.z() + dz * step * sign;
+                var key = new Point3i(x, 0, z);
+                var raw = input.columns().get(key);
+                if (raw == null) return false;
+                var target = ribbon.contract(x, z, stations.getFirst().globalSQ8(), stations.getLast().globalSQ8());
+                if (target == null) return false;
+                for (var gap : breaks) {
+                    if (target.globalSQ8() >= gap.range().fromQ8() && target.globalSQ8() < gap.range().toQ8())
+                        return false;
+                }
+                var view = ProtectedColumnView.wrap(raw, key, input.protectedBounds());
+                var reason = wallBreak(view, target, limits, stations, sites);
+                if (reason == null) break;
+                int bed = view.highestNonPlantFeet();
+                if (reason != BreakReason.NO_SUPPORT || !view.water(bed) || !view.solidSupport(bed - 1)) return false;
+                width++;
+                if (width > 8) return false;
+            }
+        }
+        return true;
     }
 
     static ComponentVoxels validate(ComponentVoxels value, RealizationPlanner.Input input, DimensionBounds limits) {

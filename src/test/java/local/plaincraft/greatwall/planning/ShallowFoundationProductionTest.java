@@ -120,5 +120,23 @@ class ShallowFoundationProductionTest {
                 .resolve(ImportedProductionPlanTest.input(invalid, arc, List.of())).components().stream()
                 .noneMatch(component -> component.id().equals(site.id())),
                 "同一楼基下的空洞不能沿高度伪装成三层石质支撑");
+
+        // 顶层石壳下有空腔，实测再下三层连续岩石后，只补空腔和水面，保留石壳。
+        var stone = shallow.foundationSupport().getFirst();
+        var water = new SupportLayer(new BlockSpec("minecraft:water", Map.of()), false);
+        var deep = new ColumnSample(63, OptionalInt.of(64), OptionalInt.of(63),
+                "minecraft:river", Quality.REFERENCE, false, List.of(stone, water, water, stone, stone, stone));
+        var resolved = new HashMap<>(views);
+        resolved.put(new Point3i(bottom.x(), 0, bottom.z()), new PlanningColumnView(bottom.x(), bottom.z(), deep));
+        var anchored = new ImportedProductionPlanTest.Fixture(recipe, solved, raised, resolved);
+        var footing = ImportedProductionPlanTest.planner(recipe)
+                .resolve(ImportedProductionPlanTest.input(anchored, arc, List.of())).components().stream()
+                .filter(component -> component.id().equals(site.id())).findFirst().orElseThrow()
+                .voxels().stream().filter(v -> v.part() == Part.FOUNDATION && v.pos().x() == bottom.x()
+                        && v.pos().z() == bottom.z()).map(v -> v.pos().y()).sorted().toList();
+        var expected = new ArrayList<>(List.of(60, 61));
+        actual.voxels().stream().filter(v -> v.part() == Part.FOUNDATION && v.pos().x() == bottom.x()
+                && v.pos().z() == bottom.z()).map(v -> v.pos().y()).sorted().forEach(expected::add);
+        assertEquals(expected, footing);
     }
 }

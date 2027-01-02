@@ -58,20 +58,26 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
         public CpuTerrainOracle createOracle() { return new CpuTerrainOracle(this); }
 
         /** 冻结输入每次显式创建会话工厂，不按种子字符串复用跨世界状态。 */
-        public SharedOracleFactory sharedFactory() { return new SharedOracleFactory(this); }
+        public SharedOracleFactory sharedFactory() { return new SharedOracleFactory(this, true); }
+        /** 原有海岸路线算法之前的存档按旧承重证据续建。 */
+        public SharedOracleFactory shallowFactory() { return new SharedOracleFactory(this, false); }
 
     }
 
     /** 会话共享宿主已构造的噪声状态与完成后的单元结果，NoiseChunk 仍由通道独占。 */
     public static final class SharedOracleFactory implements java.util.function.Supplier<NaturalTerrainOracle>,AutoCloseable {
         private final FrozenInput frozen;
+        private final boolean deepFoundation;
         private final SessionCellCache<NoiseSurfaceSampler.Heights> cache=new SessionCellCache<>(NoiseSurfaceSampler.CACHE_CELLS);
         private final SessionCellCache<ColumnSample> coarse=new SessionCellCache<>(NoiseSurfaceSampler.CACHE_CELLS);
         private final SessionCellCache<NoiseSurfaceSampler.Column> routeColumns =
                 new SessionCellCache<>(NoiseSurfaceSampler.CACHE_CELLS);
         private final SessionCellCache<Integer> aquiferSurface = new SessionCellCache<>(NoiseSurfaceSampler.CACHE_CELLS);
         private boolean closed;
-        private SharedOracleFactory(FrozenInput frozen) { this.frozen=frozen; }
+        private SharedOracleFactory(FrozenInput frozen, boolean deepFoundation) {
+            this.frozen = frozen;
+            this.deepFoundation = deepFoundation;
+        }
         @Override public NaturalTerrainOracle get() {
             synchronized(this) {
                 if(closed)throw new IllegalStateException("会话地形工厂已关闭");
@@ -175,10 +181,10 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
             randomStateNanos = System.nanoTime() - start;
         }
         // 每个通道独占原版噪声扫描器，仅将完成后的单元结果放入会话缓存。
-        surfaceSampler = shared == null
-                ? new NoiseSurfaceSampler(randomState, noise, settings, frozen.fluidPicker())
-                : new NoiseSurfaceSampler(randomState, noise, settings, frozen.fluidPicker(),
-                        shared.cache, shared.routeColumns, shared.aquiferSurface);
+        surfaceSampler = new NoiseSurfaceSampler(randomState, noise, settings, frozen.fluidPicker(),
+                shared == null ? null : shared.cache, shared == null ? null : shared.routeColumns,
+                shared == null ? null : shared.aquiferSurface,
+                blocks == null || shared != null && !shared.deepFoundation ? null : state -> layer(state).solidSupport());
         ownsCoarseCache = shared == null;
         coarseCache = ownsCoarseCache ? new SessionCellCache<>(NoiseSurfaceSampler.CACHE_CELLS) : shared.coarse;
     }
@@ -267,9 +273,27 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
         }
         List<SupportLayer> foundation = active.supportCount < 3 ? List.of()
                 : List.of(layer(active.support[0]), layer(active.support[1]), layer(active.support[2]));
+        if (sane && submerged && support != null && support.length > NoiseSurfaceSampler.SUPPORT_STATES) {
+            foundation = deepFoundation(support, foundation);
+        }
         active.result = new ColumnSample(active.groundTop, active.waterTop, active.bedTop, biome, quality,
                 active.censored, foundation);
         return active;
+    }
+
+    /** 仅在确实找到承重层时保留延伸剖面。地基可填水或空气，不能把熔岩等障碍当作空腔。 */
+    private List<SupportLayer> deepFoundation(BlockState[] states, List<SupportLayer> original) {
+        int end = states.length;
+        if (!layer(states[end - 1]).solidSupport() || !layer(states[end - 2]).solidSupport()
+                || !layer(states[end - 3]).solidSupport()) return original;
+        var layers = new java.util.ArrayList<SupportLayer>(end);
+        for (var state : states) {
+            var support = layer(state);
+            if (!support.solidSupport() && !state.isAir() && !state.is(net.minecraft.world.level.block.Blocks.WATER))
+                return original;
+            layers.add(support);
+        }
+        return layers;
     }
 
     private SupportLayer layer(BlockState state) {
@@ -351,12 +375,12 @@ public final class CpuTerrainOracle implements NaturalTerrainOracle {
         return List.of(BlockCatalog.specification(c.support[1]),
                 BlockCatalog.specification(c.support[2]), BlockCatalog.specification(c.support[3]));
     }
-    /** 正式墙基证据读取同一地表下的 h-1、h-2、h-3 三层。 */
+    /** 包含薄海床以下的实测剖面，最后三层用于承重验证。 */
     public List<BlockSpec> foundationEvidence(ColumnCursor cursor) {
         return sampledColumn(cursor).foundationSupport().stream().map(SupportLayer::state).toList();
     }
 
-    /** 选轴直接使用本列已经冻结的三层支撑判断。 */
+    /** 选轴直接使用本列已经冻结的承重判断。 */
     public boolean hasContinuousFoundation(ColumnCursor cursor) {
         return sampledColumn(cursor).hasContinuousFoundation();
     }

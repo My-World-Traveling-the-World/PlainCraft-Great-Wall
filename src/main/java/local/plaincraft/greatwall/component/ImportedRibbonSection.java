@@ -3,6 +3,7 @@ package local.plaincraft.greatwall.component;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.LongFunction;
 import local.plaincraft.greatwall.decay.DecayField;
 import local.plaincraft.greatwall.diagnostics.CompiledAllocation;
@@ -37,6 +38,12 @@ public final class ImportedRibbonSection implements IntervalWallTemplate {
     public ComponentVoxels compileIntervals(ComponentInput input, List<ArcInterval> intervals,
             List<ArcInterval> walkable, LongFunction<DecaySample> samples, List<Frame> gates,
             List<SiteRecord> sites, ImportedRibbonProjection projection) {
+        return compileIntervals(input, intervals, walkable, samples, gates, sites, projection, Set.of());
+    }
+
+    public ComponentVoxels compileIntervals(ComponentInput input, List<ArcInterval> intervals,
+            List<ArcInterval> walkable, LongFunction<DecaySample> samples, List<Frame> gates,
+            List<SiteRecord> sites, ImportedRibbonProjection projection, Set<Point3i> bridgeColumns) {
         var stations = input.stations();
         long from = Math.max(stations.getFirst().globalSQ8(), Math.max(0, input.site().globalSQ8() - 32L * 256));
         long to = Math.min(stations.getLast().globalSQ8(), input.site().globalSQ8() + 32L * 256);
@@ -54,10 +61,15 @@ public final class ImportedRibbonSection implements IntervalWallTemplate {
             long s = contract.globalSQ8();
             int lateral = contract.lateralCell(), w = contract.walkY();
             if (!contains(intervals, s)) continue;
-            var column = columns.get(new Point3i(x, 0, z));
+            var key = new Point3i(x, 0, z);
+            var column = columns.get(key);
             if (column == null) throw new WallFailure(FailureCode.T0_MISSING, "配套墙缺少终态列证据: " + x + "," + z);
             int surface = column.highestNonPlantFeet();
-            if (!SurfaceProbe.supportsFoundation(column, surface))
+            boolean bridge = bridgeColumns.contains(key);
+            if (bridge) {
+                // 双侧墙基承担短跨。水面下保留一层横梁，避免在薄壳上砌出悬空长墩。
+                while (surface + 1 < w && column.water(surface + 1)) surface++;
+            } else if (!SurfaceProbe.supportsFoundation(column, surface))
                 throw new WallFailure(FailureCode.OWNERSHIP_CONFLICT, "配套墙没有有效承重面: " + x + "," + z);
             if (surface >= w) throw new WallFailure(FailureCode.OWNERSHIP_CONFLICT, "配套墙马道撞入自然地表: " + x + "," + z);
             var tangent = tangent(stations, s);
@@ -96,6 +108,8 @@ public final class ImportedRibbonSection implements IntervalWallTemplate {
                 if (floor && stair != null) state = stair;
                 Part part = profileY < 0 ? Part.FOUNDATION : floor ? Part.FLOOR
                         : profileY >= 15 ? Part.PARAPET : Part.CORE;
+                // 实地补基只从墙身或基础向下填，跨洞梁底按拱顶保留过水空间。
+                if (bridge && y == surface && !floor) part = Part.ARCH;
                 IntentKind kind = IntentKind.SOLID;
                 if (state == null) {
                     if (!functional || Math.abs(lateral) >= 5 || profileY < 15 || profileY > 16) continue;

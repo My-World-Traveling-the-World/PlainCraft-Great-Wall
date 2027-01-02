@@ -7,6 +7,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import local.plaincraft.greatwall.GreatWallMod;
+import local.plaincraft.greatwall.lifecycle.PrewarmProgress;
 import local.plaincraft.greatwall.model.WallTypes.ChunkKey;
 import local.plaincraft.greatwall.model.WallTypes.ChunkWritePlan;
 import local.plaincraft.greatwall.model.WallTypes.Point3i;
@@ -229,6 +230,11 @@ public final class WallBodyBackfill {
 
     public static long persistFailures() { return PERSIST_FAILURES.get(); }
     private static final Map<ServerLevel, State> STATES = new ConcurrentHashMap<>();
+    /** 旧计划的空白区可能已有玩家建筑。按计划归属记住增补策略，区块首次进入视距时才落块。 */
+    public static void onlyAddMissing(ServerLevel level, ChunkKey key) {
+        State state = STATES.get(level);
+        if (state != null) state.additionsOnly.add(key);
+    }
     /** 仅显式重绘命令可以绕过区块的持久完成章。 */
     private static final Set<ChunkKey> FORCE_REPAIR = ConcurrentHashMap.newKeySet();
 
@@ -359,6 +365,8 @@ public final class WallBodyBackfill {
         if (level == null) return;
         State state = STATES.get(level);
         if (state == null || (state.active == null && state.work.pending.isEmpty())) return;
+        // 重进时加载事件可能先于新版增补策略。等启动窗发布后再消费旧凭据。
+        if (PrewarmProgress.isActive() && !PrewarmProgress.isPublished()) return;
         if (WholeStructureRemoval.awaitingConfiguration(level)) return;
         if (state.active == null && !state.work.beginRound()) return;
         // 空闲节流不取时钟；实际有工作才计完整回调，包含排队、落块、结案和放行。
@@ -410,7 +418,7 @@ public final class WallBodyBackfill {
             dismissEmpty(level, state, plan);
             return false;
         }
-        var cursor = createSettlement(level, chunk, key, plan,
+        var cursor = createSettlement(level, chunk, key, plan, state.additionsOnly.contains(key),
                 () -> WallWorldgenPlanCache.isReadSessionCurrent(level, session)
                         && level.getChunkSource().getChunkNow(key.x(), key.z()) == chunk
                         && session.get(key) == plan);
@@ -501,10 +509,13 @@ public final class WallBodyBackfill {
     }
 
     private static WallSettlementCursor<BlockState> createSettlement(ServerLevel level, LevelChunk chunk,
-            ChunkKey key, ChunkWritePlan plan, java.util.function.BooleanSupplier current) {
+            ChunkKey key, ChunkWritePlan plan, boolean additionsOnly, java.util.function.BooleanSupplier current) {
         // 强制重画请求必须保留到成功，否则暂停后会误用上一次完工证据。
         boolean forcedRepair = FORCE_REPAIR.contains(key);
         var existingMarker = chunk.getAttached(TerrainMarkers.PRODUCTION);
+        boolean patch = additionsOnly && !forcedRepair;
+        var previous = patch && existingMarker != null && existingMarker.complete()
+                ? chunk.getAttached(TerrainMarkers.OWNERSHIP) : null;
         // 区块加载早于异步计划回读时，从结案入口补做一次实际接地保护。
         if (existingMarker != null) WallPlanSupport.restoreFootings(chunk, plan, WallClearance.published(level));
         return new WallSettlementCursor<>(plan, new WallSettlementCursor.Boundary<BlockState>() {
@@ -552,8 +563,8 @@ public final class WallBodyBackfill {
                 return true;
             }
             public PublishedPlanPainter.World<BlockState> world() {
-                boolean initial = (existingMarker == null || !existingMarker.complete()) && !forcedRepair;
-                return createSettlementWorld(level,chunk,key,plan,prepared,initial);
+                boolean initial = (existingMarker == null || !existingMarker.complete()) && !forcedRepair && !patch;
+                return createSettlementWorld(level,chunk,key,plan,prepared,initial,patch,previous);
             }
             public boolean paint(BooleanSupplier batch) {
                 try (var authorization = OwnershipMutations.beginOwnedWrite(key, plan.metadata().gateRevision())) {
@@ -579,7 +590,8 @@ public final class WallBodyBackfill {
     }
     /** 世界适配仅搬读写边界，随机、更新标志、抽样回读和元数据次序保持原样。 */
     private static PublishedPlanPainter.World<BlockState> createSettlementWorld(ServerLevel level, LevelChunk chunk,
-            ChunkKey key, ChunkWritePlan plan, WallPlanSupport.Prepared prepared, boolean initial) {
+            ChunkKey key, ChunkWritePlan plan, WallPlanSupport.Prepared prepared, boolean initial,
+            boolean patch, TerrainMarkers.Ownership previous) {
         var services=local.plaincraft.greatwall.lifecycle.WorldServices.find(level.getServer());
         boolean authored=services!=null&&services.productionFixture()
                 &&local.plaincraft.greatwall.component.ImportedSiteGeometry.enabled(services.recipe());
@@ -595,6 +607,10 @@ public final class WallBodyBackfill {
                 return BlockCatalog.resolveState(spec);
             }
             public BlockState read(Point3i p) { return chunk.getBlockState(new BlockPos(p.x(),p.y(),p.z())); }
+            public boolean preserve(Point3i p, BlockState state) {
+                return patch && (previous != null && previous.mask().contains(p)
+                        || OwnershipMutations.wasChanged(chunk, p) || !WallFooting.gap(state));
+            }
             public boolean write(Point3i p,BlockState target) {
                 // 高程已按自然地表冻结，普通建筑按计划覆盖，不能临时把墙抬到屋顶上。
                 // 实物已冻结墙连接和楼梯形状；避免补建按临时邻居改形，发光方块仍触发原版光照更新。
@@ -661,6 +677,7 @@ public final class WallBodyBackfill {
 
     private static final class State {
         final LoadedWallRepairs work;
+        final Set<ChunkKey> additionsOnly = ConcurrentHashMap.newKeySet();
         final java.util.concurrent.atomic.AtomicInteger generated = new java.util.concurrent.atomic.AtomicInteger();
 
         State(java.util.function.Predicate<ChunkKey> loaded) {
