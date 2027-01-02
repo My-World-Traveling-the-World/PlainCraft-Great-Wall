@@ -61,10 +61,15 @@ public final class WorldManifest {
                 // 先核对界面参数，便于在建档中断后提示具体的不匹配原因。
                 if (!value.parametersHash().equals(parametersHash)) {
                     throw new WallFailure(FailureCode.RECIPE_MISMATCH,
-                            "generation parameters changed; create a new world");
+                            "generation parameters changed parametersHash[saved=" + value.parametersHash()
+                                    + ", current=" + parametersHash + "]");
                 }
-                if (value.seed() != seed || !value.configHash().equals(configHash)) {
-                    throw new WallFailure(FailureCode.RECIPE_MISMATCH, "new-world creation seed/config changed");
+                if (value.seed() != seed) {
+                    throw new WallFailure(FailureCode.RECIPE_MISMATCH, "new-world creation seed changed");
+                }
+                if (!value.configHash().equals(configHash)) {
+                    throw new WallFailure(FailureCode.RECIPE_MISMATCH, "configHash[saved=" + value.configHash()
+                            + ", current=" + configHash + "]");
                 }
                 return value;
             }

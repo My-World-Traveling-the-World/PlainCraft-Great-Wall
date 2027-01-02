@@ -1,6 +1,7 @@
 package local.plaincraft.greatwall.lifecycle;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -58,6 +59,20 @@ public final class WorldBootstrap implements AutoCloseable {
             local.plaincraft.greatwall.model.WallTypes.requireHash(paletteHash);
             local.plaincraft.greatwall.model.WallTypes.requireHash(templatesHash);
         }
+
+        /** 重进与数据包重载使用相同的冻结输入校验，列出所有不一致的字段。 */
+        List<String> differences(WorldRecipe saved) {
+            var differences = new ArrayList<String>();
+            compare(differences, "bounds", saved.bounds(), bounds);
+            compare(differences, "terrainHash", saved.terrainHash(), terrainHash);
+            compare(differences, "paletteHash", saved.paletteHash(), paletteHash);
+            compare(differences, "templatesHash", saved.templatesHash(), templatesHash);
+            return differences;
+        }
+    }
+
+    private static void compare(List<String> differences, String field, Object saved, Object current) {
+        if (!saved.equals(current)) differences.add(field + "[saved=" + saved + ", current=" + current + "]");
     }
     private record RootBatch(Optional<RootSearch.Selection> selected, RootSearch.Progress progress,
             List<RootStructureScreen.Candidate> screen) {}
@@ -612,17 +627,11 @@ public final class WorldBootstrap implements AutoCloseable {
     }
 
     private void validateSaved(WorldRecipe recipe, Frozen inputs, GenerationConfig current) {
-        // 单独记录参数差异，便于恢复配置后重开。
-        if (!recipe.config().parametersHash().equals(current.parametersHash())) {
-            GreatWallMod.LOGGER.error("[GreatWall:S1C] parameter identity drifted saved={} current={}",
-                    recipe.config().parametersHash(), current.parametersHash());
-            throw new WallFailure(FailureCode.RECIPE_MISMATCH,
-                    "generation parameters changed; create a new world");
-        }
-        if (recipe.seed() != seed || !recipe.bounds().equals(inputs.bounds())
-                || !recipe.config().equals(current) || !recipe.terrainHash().equals(inputs.terrainHash())
-                || !recipe.paletteHash().equals(inputs.paletteHash()) || !recipe.templatesHash().equals(inputs.templatesHash())) {
-            throw new WallFailure(FailureCode.RECIPE_MISMATCH, "saved production recipe/settings no longer match; new world required");
+        var differences = inputs.differences(recipe);
+        if (recipe.seed() != seed) differences.add("seed");
+        compare(differences, "config", recipe.config(), current);
+        if (!differences.isEmpty()) {
+            throw new WallFailure(FailureCode.RECIPE_MISMATCH, String.join(", ", differences));
         }
     }
 

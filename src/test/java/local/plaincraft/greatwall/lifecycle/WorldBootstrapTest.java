@@ -126,6 +126,37 @@ final class WorldBootstrapTest {
         }
     }
 
+    @Test void reportsAllChangedInputsAndKeepsFrozenRecipeOnDisk() throws Exception {
+        var manifest = new WorldManifest(directory);
+        try (var io = Executors.newSingleThreadExecutor()) {
+            var first = new WorldBootstrap(manifest, io, 1, false);
+            try {
+                first.authorizeSpawnProbe(EARLY, 11);
+                first.spawnChosen(new Point3i(-1000, 64, -1000));
+                first.prepareFrozen(frozen(new AtomicInteger()));
+                first.ready().get(30, TimeUnit.SECONDS);
+            } finally { first.close(); first.drain().get(10, TimeUnit.SECONDS); }
+            byte[] saved = Files.readAllBytes(directory.resolve("world.json"));
+            var made = new AtomicInteger();
+            var inputs = frozen(made);
+            var reopen = new WorldBootstrap(manifest, io, 1, true);
+            try {
+                reopen.prepareFrozen(new WorldBootstrap.Frozen(new DimensionBounds(-64, 640, 30000000),
+                        "b".repeat(64), "c".repeat(64), "d".repeat(64), inputs.factory(), inputs.foundation()));
+                var failure = assertThrows(ExecutionException.class, () -> reopen.ready().get(10, TimeUnit.SECONDS));
+                var error = assertInstanceOf(WallFailure.class, failure.getCause());
+                assertEquals(FailureCode.RECIPE_MISMATCH, error.code());
+                assertTrue(error.getMessage().contains("bounds[saved="));
+                assertTrue(error.getMessage().contains("terrainHash[saved=" + HASH + ", current=" + "b".repeat(64)));
+                assertTrue(error.getMessage().contains("paletteHash[saved=" + HASH + ", current=" + "c".repeat(64)));
+                assertTrue(error.getMessage().contains("templatesHash[saved=" + HASH + ", current=" + "d".repeat(64)));
+                assertFalse(error.getMessage().contains("config["));
+                assertEquals(0, made.get());
+                assertArrayEquals(saved, Files.readAllBytes(directory.resolve("world.json")));
+            } finally { reopen.close(); reopen.drain().get(10, TimeUnit.SECONDS); }
+        }
+    }
+
     @Test void initializedCreationResumesWithSpawnProtectionAndReopensAtDifferentConcurrency() throws Exception {
         net.minecraft.SharedConstants.tryDetectVersion();
         net.minecraft.server.Bootstrap.bootStrap();

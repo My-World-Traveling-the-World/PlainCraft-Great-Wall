@@ -64,6 +64,51 @@ class GenerationResourceFingerprintTest {
         assertNotEquals(before, modFingerprint("1", "2"));
     }
 
+    @Test void clientMenuReleaseIsNotTerrainButOldWorldsKeepTheirExactDigest() {
+        String menu = "plaincraft-worldgen-config-menu";
+        var current = production("0.7.25", "0.1.3-local");
+        var actual = WorldRecipeGuard.fingerprint(current);
+        GenerationResourceFingerprint.addGenerationMod(current, menu, "Worldgen Config Menu", "0.4.0-local");
+        assertFalse(current.containsKey("actual-mod:" + menu));
+        assertEquals(actual, GenerationResourceFingerprint.terrainHash(current, null));
+        for (var legacy : List.of(production("0.7.24", "0.1.2-local"), production("0.7.25", "0.1.3-local"))) {
+            for (int patch = 4; patch <= 8; patch++) {
+                legacy.put("actual-mod:" + menu, new JsonPrimitive("0.3." + patch + "-local"));
+                String saved = WorldRecipeGuard.fingerprint(legacy);
+                assertNotEquals(actual, saved);
+                assertEquals(saved, GenerationResourceFingerprint.terrainHash(current, saved));
+            }
+            legacy.put("actual-mod:" + menu, new JsonPrimitive("0.3.9-local"));
+            assertEquals(actual, GenerationResourceFingerprint.terrainHash(current, WorldRecipeGuard.fingerprint(legacy)));
+        }
+        assertEquals(actual, WorldRecipeGuard.fingerprint(current));
+    }
+
+    @Test void menuUpgradeCannotMaskChangesToAnyOtherFrozenInput() {
+        var legacy = production("0.7.24", "0.1.2-local");
+        legacy.put("actual-mod:plaincraft-worldgen-config-menu", new JsonPrimitive("0.3.6-local"));
+        String saved = WorldRecipeGuard.fingerprint(legacy);
+        var current = production("0.7.25", "0.1.3-local");
+        for (String key : current.keySet()) {
+            var changed = new TreeMap<>(current);
+            changed.put(key, new JsonPrimitive("changed"));
+            assertEquals(WorldRecipeGuard.fingerprint(changed), GenerationResourceFingerprint.terrainHash(changed, saved), key);
+            changed.remove(key);
+            assertEquals(WorldRecipeGuard.fingerprint(changed), GenerationResourceFingerprint.terrainHash(changed, saved), key);
+        }
+    }
+
+    @Test void formerMenuOnlyWorldKeepsIdentityWithoutEitherPerformanceMod() {
+        var current = new TreeMap<String, JsonElement>();
+        current.put("seed", new JsonPrimitive(17));
+        var legacy = new TreeMap<>(current);
+        legacy.put("actual-mod:plaincraft-worldgen-config-menu", new JsonPrimitive("0.3.8-local"));
+        String saved = WorldRecipeGuard.fingerprint(legacy);
+        assertEquals(saved, GenerationResourceFingerprint.terrainHash(current, saved));
+        String actual = WorldRecipeGuard.fingerprint(current);
+        assertEquals(actual, GenerationResourceFingerprint.terrainHash(current, actual));
+    }
+
     @Test void bothPublishedPairsRetainTheirOriginalTerrainIdentityOnReopenAndReload() {
         var prior = production("0.7.24", "0.1.2-local");
         var next = production("0.7.25", "0.1.3-local");

@@ -743,17 +743,13 @@ final class ProductionSession implements AutoCloseable {
         }
         try (var comparison = ProductionInputs.freeze(snapshot.level(), snapshot.recipe().config().templateVersion(),
                 snapshot.recipe().terrainHash())) {
-            var next = comparison.bootstrap();
-            if (!snapshot.recipe().terrainHash().equals(next.terrainHash())
-                    || !snapshot.recipe().paletteHash().equals(next.paletteHash())
-                    || !snapshot.recipe().templatesHash().equals(next.templatesHash())) {
-                rejectReload("地形、调色板或构件模板发生变化");
-                return;
-            }
+            var differences = comparison.bootstrap().differences(snapshot.recipe());
             // 只有检测变化时读取界面当前参数。施工和规划始终使用本世界的快照。
-            if (!snapshot.recipe().config().parametersHash()
-                    .equals(GreatWallConfig.get().semantic().landFirstDigest())) {
-                rejectReload("长城生成参数发生变化");
+            String saved = snapshot.recipe().config().parametersHash();
+            String current = GreatWallConfig.get().semantic().landFirstDigest();
+            if (!saved.equals(current)) differences.add("parametersHash[saved=" + saved + ", current=" + current + "]");
+            if (!differences.isEmpty()) {
+                rejectReload(String.join(", ", differences));
                 return;
             }
             trace.record("PRODUCTION_RECIPE_ACCEPTED", "*", 0, 0, "reload", "none");

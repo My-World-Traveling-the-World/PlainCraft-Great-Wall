@@ -13,6 +13,7 @@ import java.nio.file.Files;
 import java.security.DigestOutputStream;
 import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -105,48 +106,86 @@ public final class GenerationResourceFingerprint {
 
     private static final String ERDTREE = "actual-mod:plaincraft_erdtree_sanctuary";
     private static final String TREK = "actual-mod:plaincraft_trek_structure_optimizer";
+    private static final String MENU_ID = "plaincraft-worldgen-config-menu";
+    private static final String MENU = "actual-mod:" + MENU_ID;
+    private static final List<String> LEGACY_MENUS = List.of(
+            "0.3.4-local", "0.3.5-local", "0.3.6-local", "0.3.7-local", "0.3.8-local");
     private static final Map<String, JsonElement> PREVIOUS = Map.of(
             ERDTREE, new JsonPrimitive("0.7.24"), TREK, new JsonPrimitive("0.1.2-local"));
     private static final Map<String, JsonElement> OPTIMIZED = Map.of(
             ERDTREE, new JsonPrimitive("0.7.25"), TREK, new JsonPrimitive("0.1.3-local"));
 
-    /** 只允许已核对的两组性能发行版互认。旧清单、采样通道和缓存必须沿用同一份完整摘要。 */
+    /** 旧档可能计入客户端菜单版本。只复用与存档完整吻合的身份，采样通道和缓存共用该摘要。 */
     static String terrainHash(TreeMap<String, JsonElement> inputs, String expected) {
-        var alternate = expected == null ? Map.<String, JsonElement>of() : alternateVersions(inputs);
-        var peer = new DigestOutputStream(OutputStream.nullOutputStream(), DeterministicHash.sha256Digest());
-        peer.on(false);
-        String actual = DeterministicHash.sha256Text(peer, out -> {
+        String actual = DeterministicHash.sha256Text(out -> {
             var json = new JsonWriter(out);
-            json.setLenient(true);
-            json.beginObject();
-            // 排序后两个版本都在 actual-mod 前缀中。各写一份短前缀，后面的大型资源只遍历和编码一次。
-            var remaining = inputs.entrySet();
+            writePrefix(json, inputs);
+            json.endObject();
+        });
+        if (expected == null || actual.equals(expected)) return actual;
+
+        var matched = matchingLegacyVersions(inputs, expected);
+        if (matched.isEmpty()) return actual;
+        GreatWallMod.LOGGER.info("[GreatWall] WALL_TERRAIN_VERSION_MATCH versions={} terrain={}", matched, expected);
+        return expected;
+    }
+
+    private static Map<String, JsonElement> matchingLegacyVersions(TreeMap<String, JsonElement> inputs, String expected) {
+        var candidates = new ArrayList<Map<String, JsonElement>>();
+        var alternate = alternateVersions(inputs);
+        if (!alternate.isEmpty()) candidates.add(alternate);
+        for (String menu : LEGACY_MENUS) {
+            var version = new JsonPrimitive(menu);
+            candidates.add(Map.of(MENU, version));
             if (!alternate.isEmpty()) {
-                var prefix = new StringWriter();
-                var other = new JsonWriter(prefix);
-                other.setLenient(true);
-                other.beginObject();
-                for (var entry : inputs.headMap(TREK, true).entrySet()) {
-                    String name = entry.getKey();
-                    writeCanonical(json.name(name), entry.getValue());
-                    writeCanonical(other.name(name), alternate.getOrDefault(name, entry.getValue()));
-                }
-                json.flush();
-                peer.on(true);
-                peer.write(prefix.toString().getBytes(StandardCharsets.UTF_8));
-                remaining = inputs.tailMap(TREK, false).entrySet();
+                var combined = new TreeMap<>(alternate);
+                combined.put(MENU, version);
+                candidates.add(combined);
             }
-            for (var entry : remaining) {
+        }
+        // 每个历史组合的前缀都含有模组版本，逗号和后续大型资源只需编码一次。
+        var prefix = inputs.headMap(TREK, true);
+        var remaining = inputs.tailMap(TREK, false);
+        var primary = candidates.removeLast();
+        var peers = new ArrayList<DigestOutputStream>();
+        OutputStream copies = OutputStream.nullOutputStream();
+        for (int i = 0; i < candidates.size(); i++) {
+            var peer = new DigestOutputStream(copies, DeterministicHash.sha256Digest());
+            peer.on(false);
+            peers.add(peer);
+            copies = peer;
+        }
+        String primaryHash = DeterministicHash.sha256Text(copies, out -> {
+            var json = new JsonWriter(out);
+            var primaryFields = new TreeMap<>(prefix);
+            primaryFields.putAll(primary);
+            writePrefix(json, primaryFields);
+            json.flush();
+            for (int i = 0; i < candidates.size(); i++) {
+                var fields = new TreeMap<>(prefix);
+                fields.putAll(candidates.get(i));
+                var text = new StringWriter();
+                writePrefix(new JsonWriter(text), fields);
+                var peer = peers.get(i);
+                peer.getMessageDigest().update(text.toString().getBytes(StandardCharsets.UTF_8));
+                peer.on(true);
+            }
+            for (var entry : remaining.entrySet()) {
                 writeCanonical(json.name(entry.getKey()), entry.getValue());
             }
             json.endObject();
         });
-        if (alternate.isEmpty() || actual.equals(expected)) return actual;
-        String compatible = HexFormat.of().formatHex(peer.getMessageDigest().digest());
-        if (!compatible.equals(expected)) return actual;
-        GreatWallMod.LOGGER.info("[GreatWall] WALL_TERRAIN_VERSION_MATCH erdtree={} trek={} terrain={}",
-                alternate.get(ERDTREE).getAsString(), alternate.get(TREK).getAsString(), compatible);
-        return compatible;
+        if (primaryHash.equals(expected)) return primary;
+        for (int i = 0; i < candidates.size(); i++) {
+            if (HexFormat.of().formatHex(peers.get(i).getMessageDigest().digest()).equals(expected)) return candidates.get(i);
+        }
+        return Map.of();
+    }
+
+    private static void writePrefix(JsonWriter out, Map<String, JsonElement> fields) throws IOException {
+        out.setLenient(true);
+        out.beginObject();
+        for (var entry : fields.entrySet()) writeCanonical(out.name(entry.getKey()), entry.getValue());
     }
 
     private static Map<String, JsonElement> alternateVersions(Map<String, JsonElement> inputs) {
@@ -211,7 +250,7 @@ public final class GenerationResourceFingerprint {
     static void addGenerationMod(Map<String, JsonElement> inputs, String id, String name, String version) {
         // 协作模组的发布版本可能只改调度。长城按算法、模板和参数区分，河网由提供方给出水文规则。
         if (id.equals("plaincraft_great_wall") || id.equals("streamsreflowing")
-                || id.equals("roadweaver") || id.equals("fabric-api")) return;
+                || id.equals("roadweaver") || id.equals("fabric-api") || id.equals(MENU_ID)) return;
         if (affectsWorldgen(id, name)) inputs.put("actual-mod:" + id, new JsonPrimitive(version));
     }
 

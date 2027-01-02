@@ -36,12 +36,21 @@
 - **原因**：试图将长城模组加入一个已经生成过的旧原版存档。
 - **解决**：长城仅支持新建世界（或在已有 `creation.json` 的长城世界续玩）。
 
-### 3. `RECIPE_MISMATCH: generation parameters changed; create a new world`
+### 3. `RECIPE_REJECTED` 或 `RECIPE_MISMATCH`
 
-- **原因**：重开存档时，以下任一会影响世界生成结果的输入与创建世界时不一致：
-  - `config/greatwall.json` 中的冻结参数（`wallLengthBlocks`、`oceanBreakLengthBlocks`、走线权重）；
-  - 启用或禁用了 `great_wall_biome` 内置数据包，或更换了影响地形/结构/树界的世界生成模组与数据包。
-- **解决**：恢复创建该存档时的配置与数据包组合，或用新配置创建新世界。
+根据日志中的字段核对存档值 `saved` 与本次值 `current`，恢复建档时的配置和资源后重进。
+
+| 字段 | 检查内容 |
+| --- | --- |
+| `parametersHash` | `config/greatwall.json` 的墙长、海洋收口阈值、走线权重 |
+| `configHash`、`config` | 存档的规划算法、模板版本和生成配置 |
+| `bounds` | 世界高度与水平边界 |
+| `terrainHash` | 生效的地形、结构模板、河流规则、方块分类、群系标签、树界和地形模组 |
+| `paletteHash`、`templatesHash` | 长城材质表、构件模板及配套资源 |
+
+`20270102-wall-recipe.1` 起，客户端世界生成菜单升级时按实际生成输入核对。旧档若包含 `plaincraft-worldgen-config-menu` 的 `0.3.4-local` 至 `0.3.8-local`，完整摘要匹配时会记录 `WALL_TERRAIN_VERSION_MATCH`，并继续使用存档原有身份。旧档仅保存地形总摘要，单凭 `terrainHash` 差异无法确定具体资源。
+
+启动按河流、长城、道路依次进行。长城拒绝配方时会记录 `ROAD_GATE_HELD`。长城校验通过、施工计划和保护发布完成后才会出现 `ROAD_GATE_OPENED success=true`。
 
 ### 4. `UNSUPPORTED_ADAPTER` 提示无法读取巨构的保护范围
 
