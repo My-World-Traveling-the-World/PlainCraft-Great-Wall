@@ -23,6 +23,13 @@ public final class WallWorldgenPlanCache {
     private WallWorldgenPlanCache() {
     }
 
+    /** 只汇总各世界已发布的两张计划表。复用淘汰权重，不读盘、不获取施工锁。 */
+    public static long estimatedPlanBytes() {
+        long total = 0;
+        for (var session : SESSIONS.values()) total += session.planBytes();
+        return total;
+    }
+
     public static ChunkWritePlan get(ServerLevel level, ChunkKey key) {
         if (level == null || key == null) return null;
         return peek(level, key);
@@ -82,6 +89,9 @@ public final class WallWorldgenPlanCache {
         private final SanctuaryAvoidance sanctuaries;
         private final PlanLru nonEmpty;
         private final PlanLru empty;
+        private volatile long planBytes;
+
+        long planBytes() { return planBytes; }
 
         Session() { this(SanctuaryAvoidance.none()); }
 
@@ -149,6 +159,7 @@ public final class WallWorldgenPlanCache {
                 previews.clear();
                 nonEmpty.clear();
                 empty.clear();
+                planBytes = 0;
             }
         }
 
@@ -218,6 +229,7 @@ public final class WallWorldgenPlanCache {
             empty.remove(key);
             var target = entry.plan().voxels().isEmpty() ? empty : nonEmpty;
             target.add(key, entry);
+            planBytes = nonEmpty.bytes + empty.bytes;
         }
     }
 }

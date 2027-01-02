@@ -189,8 +189,9 @@ public final class WholeStructureRemoval {
         private volatile SanctuaryAvoidance sanctuary = SanctuaryAvoidance.none();
         private volatile boolean configured;
         private Iterator<Observation> checking = java.util.Collections.emptyIterator();
-        private Iterator<LevelChunk> scanning = java.util.Collections.emptyIterator();
-        private Iterator<LevelChunk> schedulingChunks = java.util.Collections.emptyIterator();
+        // 分刻迭代器在下一轮发布前可能长期驻留。只保留坐标，不能借快照继续持有已卸载区块。
+        private Iterator<Long> scanning = java.util.Collections.emptyIterator();
+        private Iterator<Long> schedulingChunks = java.util.Collections.emptyIterator();
         private StructureRemoval schedulingRemoval;
         private Work active;
         private LevelChunk activeChunk;
@@ -301,9 +302,12 @@ public final class WholeStructureRemoval {
             long deadline = System.nanoTime() + TICK_BUDGET_NANOS;
             readOrigins(deadline);
             if (!scanning.hasNext() && dirty.getAndSet(false)) {
-                scanning = List.copyOf(loaded.values()).iterator();
+                scanning = List.copyOf(loaded.keySet()).iterator();
             }
-            while (System.nanoTime() < deadline && scanning.hasNext()) inspect(scanning.next());
+            while (System.nanoTime() < deadline && scanning.hasNext()) {
+                var chunk = loaded.get(scanning.next());
+                if (chunk != null) inspect(chunk);
+            }
             if (!checking.hasNext()) checking = observed.values().iterator();
             while (System.nanoTime() < deadline && checking.hasNext()) {
                 var observation = checking.next();
@@ -321,9 +325,12 @@ public final class WholeStructureRemoval {
                 if (!schedulingChunks.hasNext()) {
                     schedulingRemoval = scheduling.poll();
                     if (schedulingRemoval == null) break;
-                    schedulingChunks = List.copyOf(loaded.values()).iterator();
+                    schedulingChunks = List.copyOf(loaded.keySet()).iterator();
                 }
-                if (schedulingChunks.hasNext()) enqueue(schedulingRemoval, schedulingChunks.next());
+                if (schedulingChunks.hasNext()) {
+                    var chunk = loaded.get(schedulingChunks.next());
+                    if (chunk != null) enqueue(schedulingRemoval, chunk);
+                }
             }
             try {
                 while (System.nanoTime() < deadline) {

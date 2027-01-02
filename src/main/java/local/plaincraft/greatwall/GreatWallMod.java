@@ -1,8 +1,10 @@
 package local.plaincraft.greatwall;
 
+import java.util.function.LongSupplier;
 import local.plaincraft.greatwall.diagnostics.RuntimeVersions;
 import local.plaincraft.greatwall.lifecycle.WorldServices;
 import local.plaincraft.greatwall.generation.TerrainMarkers;
+import local.plaincraft.greatwall.generation.WallWorldgenPlanCache;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.loader.api.FabricLoader;
 import org.slf4j.Logger;
@@ -13,6 +15,8 @@ public final class GreatWallMod implements ModInitializer {
 
     @Override
     public void onInitialize() {
+        FabricLoader.getInstance().getObjectShare().put(BuildContract.MOD_ID + ":heap_bytes_v1",
+                (LongSupplier) WallWorldgenPlanCache::estimatedPlanBytes);
         TerrainMarkers.register();
         local.plaincraft.greatwall.gameplay.ModTreasure.register();
         local.plaincraft.greatwall.generation.WallPreviewProvider.register();

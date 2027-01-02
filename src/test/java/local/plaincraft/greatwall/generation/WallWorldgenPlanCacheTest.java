@@ -104,9 +104,11 @@ class WallWorldgenPlanCacheTest {
         session.put(b, plan(b, false));
         session.preview(b);
         session.put(a, plan(a, false));
+        assertEquals(2 * weight, session.planBytes());
         assertNotNull(session.get(b));
         var hot = session.get(a);
         session.put(c, plan(c, false));
+        assertEquals(2 * weight, session.planBytes());
         assertSame(hot, session.get(a));
         assertNull(session.get(b));
         assertEquals(WorldgenPreviewApi.State.UNAVAILABLE, session.preview(b).state());
@@ -114,6 +116,7 @@ class WallWorldgenPlanCacheTest {
         var ticket = session.beginRead(b);
         assertNotNull(ticket);
         assertTrue(session.finishRead(b, ticket, session.prepare(plan(b, false))));
+        assertEquals(2 * weight + session.prepare(plan(a, true)).bytes(), session.planBytes());
         assertNotNull(session.get(c));
         assertNotNull(session.get(b));
         assertTrue(session.get(a).voxels().isEmpty());
@@ -124,6 +127,7 @@ class WallWorldgenPlanCacheTest {
         assertNull(session.get(c));
         assertSame(installed, session.get(a));
         session.retire();
+        assertEquals(0, session.planBytes());
         assertNull(session.get(a));
     }
 
